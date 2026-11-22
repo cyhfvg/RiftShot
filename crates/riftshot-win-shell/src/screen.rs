@@ -373,6 +373,7 @@ pub mod win32 {
         }
         // SAFETY: `lparam` was cast from `&mut Vec<MonitorInfo>` inside `enumerate_monitors`.
         let list = unsafe { &mut *(lparam as *mut Vec<MonitorInfo>) };
+        // SAFETY: `MONITORINFOEXW` is a plain C struct valid when zero-initialized.
         let mut info: MONITORINFOEXW = unsafe { std::mem::zeroed() };
         info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
         // SAFETY: `info` has `cbSize` initialized properly.
@@ -454,6 +455,7 @@ pub mod win32 {
             return Err(anyhow!("CreateCompatibleDC failed"));
         }
 
+        // SAFETY: `BITMAPINFO` is a plain C struct valid when zero-initialized.
         let mut bmi: BITMAPINFO = unsafe { std::mem::zeroed() };
         bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
         bmi.bmiHeader.biWidth = width as i32;
@@ -546,6 +548,7 @@ pub mod win32 {
         let mut dib = Vec::with_capacity(
             size_of::<BITMAPINFOHEADER>() + (image.width() as usize * image.height() as usize * 4),
         );
+        // SAFETY: `BITMAPINFOHEADER` is a plain C struct valid when zero-initialized.
         let mut hdr: BITMAPINFOHEADER = unsafe { std::mem::zeroed() };
         hdr.biSize = size_of::<BITMAPINFOHEADER>() as u32;
         hdr.biWidth = image.width() as i32;
@@ -666,6 +669,7 @@ pub mod win32 {
             .collect();
         let def_ext = to_wide_null("png");
 
+        // SAFETY: `OPENFILENAMEW` is a plain C struct valid when zero-initialized.
         let mut ofn: OPENFILENAMEW = unsafe { std::mem::zeroed() };
         ofn.lStructSize = size_of::<OPENFILENAMEW>() as u32;
         ofn.hwndOwner = owner;
@@ -726,6 +730,7 @@ pub mod win32 {
             .encode_utf16()
             .collect();
 
+        // SAFETY: `OPENFILENAMEW` is a plain C struct valid when zero-initialized.
         let mut ofn: OPENFILENAMEW = unsafe { std::mem::zeroed() };
         ofn.lStructSize = size_of::<OPENFILENAMEW>() as u32;
         ofn.hwndOwner = owner;

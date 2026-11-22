@@ -3,7 +3,7 @@ name: Release
 on:
   push:
     tags:
-      - "v*"
+      - "v*.*.*"
 
 env:
   CARGO_TERM_COLOR: always
@@ -27,7 +27,7 @@ jobs:
             os: windows-latest
             archive_ext: zip
             asset_suffix: .exe
-          # Native Apple Silicon macOS single-file build (Rust core + statically linked Swift thin shell).
+          # Native Apple Silicon macOS build (single-file binary packaged in RiftShot.app).
           - target: aarch64-apple-darwin
             os: macos-latest
             archive_ext: tar.gz
@@ -47,9 +47,13 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
+      - name: Run test suite
+        shell: bash
+        run: cargo test --locked --target ${{ matrix.target }}
+
       - name: Build release binary
         shell: bash
-        run: cargo build --locked --release --target ${{ matrix.target }}
+        run: cargo build --locked --release --target ${{ matrix.target }} --bin "${BINARY_NAME}"
 
       - name: Package release asset
         shell: bash
@@ -61,23 +65,35 @@ jobs:
           set -euo pipefail
 
           TAG_NAME="${GITHUB_REF_NAME}"
+          VERSION="${TAG_NAME#v}"
           ASSET_BASENAME="${BINARY_NAME}-${TAG_NAME}-${TARGET}"
+          rm -rf dist
           mkdir -p dist
-          cp "target/${TARGET}/release/${BINARY_NAME}${ASSET_SUFFIX}" "dist/${BINARY_NAME}${ASSET_SUFFIX}"
           cp README.md README.zh-CN.md LICENSE dist/
 
-          if [ "${ARCHIVE_EXT}" = "tar.gz" ]; then
+          if [ "${TARGET}" = "aarch64-apple-darwin" ]; then
+            BUNDLE="dist/${BINARY_NAME}.app"
+            mkdir -p "${BUNDLE}/Contents/MacOS" "${BUNDLE}/Contents/Resources"
+            cp "target/${TARGET}/release/${BINARY_NAME}" "${BUNDLE}/Contents/MacOS/${BINARY_NAME}"
+            chmod +x "${BUNDLE}/Contents/MacOS/${BINARY_NAME}"
+            cp macos/RiftShotMac/Info.plist "${BUNDLE}/Contents/Info.plist"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${BUNDLE}/Contents/Info.plist"
+            codesign --force --deep --sign - --identifier "dev.csan.riftshot" "${BUNDLE}"
+
             tar -C dist -czf "${ASSET_BASENAME}.tar.gz" \
-              "${BINARY_NAME}${ASSET_SUFFIX}" README.md README.zh-CN.md LICENSE
-          elif command -v zip >/dev/null 2>&1; then
-            (
-              cd dist
-              zip -9 "../${ASSET_BASENAME}.zip" \
-                "${BINARY_NAME}${ASSET_SUFFIX}" README.md README.zh-CN.md LICENSE
-            )
+              "${BINARY_NAME}.app" README.md README.zh-CN.md LICENSE
           else
-            tar -C dist -a -cf "${ASSET_BASENAME}.zip" \
-              "${BINARY_NAME}${ASSET_SUFFIX}" README.md README.zh-CN.md LICENSE
+            cp "target/${TARGET}/release/${BINARY_NAME}${ASSET_SUFFIX}" "dist/${BINARY_NAME}${ASSET_SUFFIX}"
+            if command -v zip >/dev/null 2>&1; then
+              (
+                cd dist
+                zip -9 "../${ASSET_BASENAME}.zip" \
+                  "${BINARY_NAME}${ASSET_SUFFIX}" README.md README.zh-CN.md LICENSE
+              )
+            else
+              tar -C dist -a -cf "${ASSET_BASENAME}.zip" \
+                "${BINARY_NAME}${ASSET_SUFFIX}" README.md README.zh-CN.md LICENSE
+            fi
           fi
 
           ls -la "${ASSET_BASENAME}.${ARCHIVE_EXT}"

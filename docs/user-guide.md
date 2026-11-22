@@ -1,6 +1,34 @@
 # RiftShot User Guide
 
-## 1. Launching the Native Tray Application
+## 1. Installing Release Artifacts
+
+### macOS (Apple Silicon, macOS 14+)
+
+Release asset: `RiftShot-vX.Y.Z-aarch64-apple-darwin.tar.gz` (contains `RiftShot.app`).
+
+```bash
+tar -xzf RiftShot-vX.Y.Z-aarch64-apple-darwin.tar.gz
+mv RiftShot.app /Applications/
+# Clear Gatekeeper quarantine for ad-hoc signed release builds:
+xattr -dr com.apple.quarantine /Applications/RiftShot.app
+open /Applications/RiftShot.app
+```
+
+- On first capture (`⌥⌘A`), grant **RiftShot** access in **System Settings → Privacy & Security → Screen Recording** and reopen the app.
+- To also use the CLI from any terminal:
+  ```bash
+  sudo ln -sf /Applications/RiftShot.app/Contents/MacOS/RiftShot /usr/local/bin/RiftShot
+  ```
+
+### Windows (x64)
+
+Release asset: `RiftShot-vX.Y.Z-x86_64-pc-windows-msvc.zip` (portable single-file `RiftShot.exe`).
+
+1. Unzip to any directory (e.g. `C:\Tools\RiftShot`). No installer or external DLLs are needed.
+2. Double-click `RiftShot.exe` to start in the Windows system tray (console detaches automatically).
+3. Optional: add the directory to `PATH` to invoke `RiftShot.exe` CLI subcommands, or create a shortcut in `shell:startup` (`Win+R` → `shell:startup`) to launch automatically at Windows login.
+
+## 2. Launching from a Local Build
 
 Run the single-file `RiftShot` binary with no arguments (or `RiftShot gui`):
 
@@ -13,7 +41,7 @@ Run the single-file `RiftShot` binary with no arguments (or `RiftShot gui`):
   - **Launched as a standalone app** (`./scripts/build_macos_app.sh && open dist/RiftShot.app`): RiftShot runs as its own TCC responsible app (`dev.csan.riftshot`) independent of any terminal. If you rebuild after granting permission, remove the stale entry (`-`) and re-add `dist/RiftShot.app` (`+`) in **System Settings → Privacy & Security → Screen Recording**.
 - **Windows**: Resides in the Windows notification area (system tray) with Per-Monitor DPI Aware v2 enabled.
 
-## 2. Global Shortcuts
+## 3. Global Shortcuts
 
 | Action | macOS Shortcut | Windows Shortcut |
 | :--- | :--- | :--- |
@@ -22,7 +50,7 @@ Run the single-file `RiftShot` binary with no arguments (or `RiftShot gui`):
 
 If another application already holds a shortcut, RiftShot warns gracefully and remains fully usable via its tray menu.
 
-## 3. Rectangular Selection Overlay Controls
+## 4. Rectangular Selection Overlay Controls
 
 | Input | Behavior |
 | :--- | :--- |
@@ -37,7 +65,7 @@ If another application already holds a shortcut, RiftShot warns gracefully and r
 | **`Esc`** | Cancel capture |
 | **Floating Toolbar (macOS)** | Quick actions: **Edit**, **Copy**, **Stitch+**, **Save**, **Cancel** |
 
-## 4. FastStone Capture-Style Annotation Editor
+## 5. FastStone Capture-Style Annotation Editor
 
 Supported primitives:
 - **Select**: Click any annotation to select, drag to move, press `Delete`/`Backspace` to remove, use **Front** / **Back** to adjust Z-order.
@@ -49,13 +77,13 @@ Supported primitives:
 - **History**: Bounded 50-step Undo (`⌘Z` / `Ctrl+Z`) and Redo (`⇧⌘Z` / `Ctrl+Y`).
 - **Output**: Copy to clipboard (`⌘C` / `Ctrl+C`), Save as **PNG / JPEG / WebP** (`⌘S` / `Ctrl+S`), or **Send to Stitcher** (`Ctrl+T` on Windows).
 
-## 5. FastStone Capture-Style Multi-Image Stitcher
+## 6. FastStone Capture-Style Multi-Image Stitcher
 
 - **Queue Management**: Add continuous captures (`Capture+` / `⌥⌘S` / `Ctrl+Alt+S`), import external PNG/JPEG/WebP files, reorder via **Up**/**Down** or drag-and-drop, delete, or clear.
 - **Layout Controls**: Vertical or Horizontal direction; Start / Center / End alignment; Gap (`px`); Padding (`px`); Background (White, Dark Gray, Transparent, or Custom); Cross-axis resize strategy (`Original`, `Match Max`, `Match Min`, `Match First`).
 - **OOM Memory Protection**: Output dimensions and estimated raw RGBA footprint are computed live before allocating pixels. Oversized layouts are intercepted with a clear warning banner.
 
-## 6. Headless CLI Reference
+## 7. Headless CLI Reference
 
 ```bash
 # Inspect image format and dimensions as JSON

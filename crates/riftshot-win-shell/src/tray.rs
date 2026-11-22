@@ -77,6 +77,7 @@ pub mod win32 {
 
     use anyhow::{Result, anyhow};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows_sys::Win32::System::Console::FreeConsole;
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey};
     use windows_sys::Win32::UI::Shell::{
@@ -107,13 +108,16 @@ pub mod win32 {
         static STITCH_STATE: RefCell<WinStitchController> = RefCell::new(WinStitchController::new());
     }
 
-    /// Runs the persistent Windows RiftShot thin shell (Per-Monitor DPI v2, system tray, global hotkeys).
+    /// Runs the persistent Windows `RiftShot` thin shell (Per-Monitor DPI v2, system tray, global hotkeys).
+    ///
+    /// Detaches any inherited console window via `FreeConsole` so double-clicking `RiftShot.exe`
+    /// in Explorer runs cleanly in the system tray without leaving an empty console window open.
     ///
     /// # Arguments
     /// * None.
     ///
     /// # Returns
-    /// * `Result<()>` - Exits cleanly when the user selects Quit from the tray menu.
+    /// * `Result<()>` - `Ok(())` when the user selects Quit from the tray menu.
     ///
     /// # Errors / Exceptions
     /// * Returns an error if hidden tray message window creation fails.
@@ -123,6 +127,8 @@ pub mod win32 {
     /// run_tray_event_loop()?;
     /// ```
     pub fn run_tray_event_loop() -> Result<()> {
+        // SAFETY: `FreeConsole` is safe to call even if no console is attached (returns 0).
+        let _ = unsafe { FreeConsole() };
         let _ = enable_per_monitor_dpi_aware_v2();
 
         let class_name = to_wide_null("RiftShotTrayHiddenClass");
@@ -166,6 +172,7 @@ pub mod win32 {
         }
 
         // Register persistent tray icon
+        // SAFETY: `NOTIFYICONDATAW` is a plain C struct valid when zero-initialized.
         let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
         nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
         nid.hWnd = hwnd;
@@ -192,6 +199,7 @@ pub mod win32 {
             }
         }
 
+        // SAFETY: `MSG` is a plain C struct valid when zero-initialized.
         let mut msg: MSG = unsafe { std::mem::zeroed() };
         // SAFETY: Main thread message pump.
         while unsafe { GetMessageW(&mut msg, ptr::null_mut(), 0, 0) } > 0 {

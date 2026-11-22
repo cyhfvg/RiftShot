@@ -37,7 +37,25 @@
 
 ## 快速开始
 
-### 编译单文件可执行程序
+### 从 GitHub Releases 安装使用
+
+前往仓库 **Releases** 页面下载对应平台压缩包：
+
+- **macOS（Apple Silicon，macOS 14+）**：
+  ```bash
+  tar -xzf RiftShot-vX.Y.Z-aarch64-apple-darwin.tar.gz
+  mv RiftShot.app /Applications/
+  # 未经 Apple 公证的 ad-hoc 签名包首次需移除下载隔离属性：
+  xattr -dr com.apple.quarantine /Applications/RiftShot.app
+  open /Applications/RiftShot.app
+  # 可选：建立命令行软链以使用 CLI 模式
+  sudo ln -sf /Applications/RiftShot.app/Contents/MacOS/RiftShot /usr/local/bin/RiftShot
+  ```
+- **Windows（x64）**：
+  1. 解压 `RiftShot-vX.Y.Z-x86_64-pc-windows-msvc.zip`（绿色单文件 `RiftShot.exe`，零外部 DLL 依赖）。
+  2. 双击 `RiftShot.exe` 直接托盘常驻运行（若出现 SmartScreen 提示，点击「更多信息 → 仍要运行」）；如需命令行模式，将所在目录加入 `PATH`。
+
+### 从源码编译单文件可执行程序
 
 ```bash
 # 构建优化后的单文件 Release 程序（target/release/RiftShot 或 RiftShot.exe）

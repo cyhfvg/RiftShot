@@ -497,6 +497,7 @@ pub mod win32 {
         // SAFETY: Valid `hwnd` created above.
         unsafe { ShowWindow(hwnd, SW_SHOW) };
 
+        // SAFETY: `MSG` is a plain C struct valid when zero-initialized.
         let mut msg: MSG = unsafe { std::mem::zeroed() };
         // SAFETY: Standard Win32 modal message pump for this thread's overlay window.
         while unsafe { GetMessageW(&mut msg, ptr::null_mut(), 0, 0) } > 0 {
@@ -581,11 +582,11 @@ pub mod win32 {
             }
             WM_LBUTTONDBLCLK => {
                 let done = CURRENT_OVERLAY.with(|slot| {
-                    if let Some(ref mut ov) = *slot.borrow_mut() {
-                        if let Ok(cropped) = ov.state.crop_selection(&ov.framebuffer) {
-                            ov.confirmed = Some((cropped, ov.default_action));
-                            return true;
-                        }
+                    if let Some(ref mut ov) = *slot.borrow_mut()
+                        && let Ok(cropped) = ov.state.crop_selection(&ov.framebuffer)
+                    {
+                        ov.confirmed = Some((cropped, ov.default_action));
+                        return true;
                     }
                     false
                 });
@@ -604,11 +605,11 @@ pub mod win32 {
                 }
                 if vk == VK_RETURN {
                     let done = CURRENT_OVERLAY.with(|slot| {
-                        if let Some(ref mut ov) = *slot.borrow_mut() {
-                            if let Ok(cropped) = ov.state.crop_selection(&ov.framebuffer) {
-                                ov.confirmed = Some((cropped, ov.default_action));
-                                return true;
-                            }
+                        if let Some(ref mut ov) = *slot.borrow_mut()
+                            && let Ok(cropped) = ov.state.crop_selection(&ov.framebuffer)
+                        {
+                            ov.confirmed = Some((cropped, ov.default_action));
+                            return true;
                         }
                         false
                     });
@@ -648,6 +649,7 @@ pub mod win32 {
                 0
             }
             WM_PAINT => {
+                // SAFETY: `PAINTSTRUCT` is a plain C struct valid when zero-initialized.
                 let mut ps: PAINTSTRUCT = unsafe { std::mem::zeroed() };
                 // SAFETY: Paired with `EndPaint` below.
                 let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
@@ -673,6 +675,7 @@ pub mod win32 {
                                 }
                             }
                         }
+                        // SAFETY: `BITMAPINFO` is a plain C struct valid when zero-initialized.
                         let mut bmi: BITMAPINFO = unsafe { std::mem::zeroed() };
                         bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
                         bmi.bmiHeader.biWidth = w;

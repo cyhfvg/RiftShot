@@ -37,7 +37,24 @@
 
 ## Quick Start
 
-### Build Single-File Binary
+### Install from GitHub Releases
+
+Download the archive for your platform from **Releases**:
+
+- **macOS (Apple Silicon, macOS 14+)**:
+  ```bash
+  tar -xzf RiftShot-vX.Y.Z-aarch64-apple-darwin.tar.gz
+  mv RiftShot.app /Applications/
+  xattr -dr com.apple.quarantine /Applications/RiftShot.app
+  open /Applications/RiftShot.app
+  # Optional CLI link:
+  sudo ln -sf /Applications/RiftShot.app/Contents/MacOS/RiftShot /usr/local/bin/RiftShot
+  ```
+- **Windows (x64)**:
+  1. Extract `RiftShot-vX.Y.Z-x86_64-pc-windows-msvc.zip` (portable single-file `RiftShot.exe`, zero external DLLs).
+  2. Double-click `RiftShot.exe` to run in the system tray, or add the folder to `PATH` for CLI usage.
+
+### Build from Source
 
 ```bash
 # Release single-file binary (target/release/RiftShot or RiftShot.exe)

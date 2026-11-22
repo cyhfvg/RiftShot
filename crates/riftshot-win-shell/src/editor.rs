@@ -607,7 +607,7 @@ pub mod win32 {
         static CURRENT_EDITOR: RefCell<Option<ActiveEditor>> = const { RefCell::new(None) };
     }
 
-    /// Opens a native Win32 FastStone-style annotation editor window for `image`.
+    /// Opens a native Win32 `FastStone`-style annotation editor window for `image`.
     ///
     /// Hotkeys inside the editor window:
     /// `1` Arrow, `2` Rect, `3` RoundedRect, `4` Ellipse, `5` Line, `6` Highlighter,
@@ -685,6 +685,7 @@ pub mod win32 {
         // SAFETY: Valid `hwnd`.
         unsafe { ShowWindow(hwnd, SW_SHOW) };
 
+        // SAFETY: `MSG` is a plain C struct valid when zero-initialized.
         let mut msg: MSG = unsafe { std::mem::zeroed() };
         // SAFETY: Modal message loop for editor window.
         while unsafe { GetMessageW(&mut msg, ptr::null_mut(), 0, 0) } > 0 {
@@ -741,10 +742,10 @@ pub mod win32 {
             }
             WM_LBUTTONUP => {
                 CURRENT_EDITOR.with(|slot| {
-                    if let Some(ref mut ed) = *slot.borrow_mut() {
-                        if let Some(start) = ed.drag_start.take() {
-                            let _ = ed.ctrl.commit_drag(start, Point2D::new(low_x, low_y), None);
-                        }
+                    if let Some(ref mut ed) = *slot.borrow_mut()
+                        && let Some(start) = ed.drag_start.take()
+                    {
+                        let _ = ed.ctrl.commit_drag(start, Point2D::new(low_x, low_y), None);
                     }
                 });
                 // SAFETY: Trigger repaint after annotation commit.
@@ -820,6 +821,7 @@ pub mod win32 {
                 0
             }
             WM_PAINT => {
+                // SAFETY: `PAINTSTRUCT` is a plain C struct valid when zero-initialized.
                 let mut ps: PAINTSTRUCT = unsafe { std::mem::zeroed() };
                 // SAFETY: Paired with `EndPaint`.
                 let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
@@ -827,6 +829,7 @@ pub mod win32 {
                     if let Some(ref ed) = *slot.borrow() {
                         let rendered = ed.ctrl.render();
                         let bgra = rgba_to_bgra(&rendered);
+                        // SAFETY: `BITMAPINFO` is a plain C struct valid when zero-initialized.
                         let mut bmi: BITMAPINFO = unsafe { std::mem::zeroed() };
                         bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
                         bmi.bmiHeader.biWidth = rendered.width() as i32;
