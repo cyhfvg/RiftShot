@@ -55,6 +55,8 @@ scripts/local_build.sh --release
 otool -L target/release/RiftShot
 ```
 
+> **macOS symbol stripping note**: `[profile.release]` sets `debug = false` and `strip = "none"` rather than Cargo's `strip = true`, and `crates/riftshot/build.rs` passes `-Wl,-S` and `-Wl,-x` directly to Apple `ld64` in release builds. This keeps the single-file binary stripped (~2.1 MB) while avoiding `rust-objcopy` `SIGABRT` (`Library not loaded: @rpath/libLLVM.dylib`) warnings when Cargo runs under wrapper tools (such as `mbx` or `sccache`) that strip `DYLD_FALLBACK_LIBRARY_PATH`.
+
 ### Optional macOS `.app` Bundle
 
 To package `dist/RiftShot.app` with `Info.plist` (`NSScreenCaptureUsageDescription` and `LSUIElement = true`) around the single-file binary:

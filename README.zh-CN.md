@@ -46,9 +46,11 @@ scripts/local_build.sh --release
 # 启动原生托盘常驻应用（macOS 顶部状态栏 / Windows 系统托盘）
 ./target/release/RiftShot
 
-# 可选：在 macOS 打包带权限说明 Info.plist 的 dist/RiftShot.app
-scripts/build_macos_app.sh
+# 可选：在 macOS 打包并启动 dist/RiftShot.app（推荐，拥有独立的屏幕录制权限条目）
+scripts/build_macos_app.sh && open dist/RiftShot.app
 ```
+
+> **macOS 屏幕录制权限说明**：在终端直接运行裸二进制 `./target/release/RiftShot` 时，macOS TCC 会将屏幕录制权限归属到**父级终端应用**（如 Terminal / iTerm2 / Ghostty / VS Code），而非二进制路径本身。请在系统设置中勾选对应的终端应用并重启终端，或使用 `scripts/build_macos_app.sh && open dist/RiftShot.app` 以独立 App 身份获取专属权限条目（`dev.csan.riftshot`）。
 
 ### 默认全局快捷键
 

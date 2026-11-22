@@ -71,7 +71,8 @@ broken_intra_doc_links = "deny"
 
 [profile.release]
 opt-level = 3
+debug = false
 lto = "thin"
 codegen-units = 1
 panic = "abort"
-strip = true
+strip = "none"

@@ -46,9 +46,11 @@ scripts/local_build.sh --release
 # Launch native tray app (macOS menu bar / Windows system tray)
 ./target/release/RiftShot
 
-# Optional: package macOS dist/RiftShot.app bundle
-scripts/build_macos_app.sh
+# Optional: package & launch macOS dist/RiftShot.app (recommended for independent Screen Recording permission)
+scripts/build_macos_app.sh && open dist/RiftShot.app
 ```
+
+> **macOS Screen Recording Permission Note**: Running the bare binary (`./target/release/RiftShot`) from a terminal attributes macOS Screen Recording permission to the **parent terminal app** (Terminal, iTerm2, Ghostty, VS Code, etc.), not the binary path itself. Either grant Screen Recording access to your terminal app, or launch `dist/RiftShot.app` via `open dist/RiftShot.app` so RiftShot manages its own permission entry (`dev.csan.riftshot`).
 
 ### Default Global Shortcuts
 

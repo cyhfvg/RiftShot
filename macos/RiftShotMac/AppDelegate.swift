@@ -54,7 +54,10 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     private var hotKeyRefs: [EventHotKeyRef] = []
     private var eventHandlerRef: EventHandlerRef?
 
-    /// Configures the menu bar status item, registers global hotkeys, and checks Screen Recording permissions on launch.
+    /// Configures the menu bar status item and registers global hotkeys on launch without blocking startup.
+    ///
+    /// Screen Recording permission is validated authoritatively via `ScreenCaptureKit` when capturing
+    /// or when the user chooses "Check Screen Recording Permission..." from the menu bar.
     ///
     /// - Parameters:
     ///   - notification: AppKit finish-launching notification.
@@ -65,10 +68,6 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         setupStatusBarMenu()
         registerGlobalHotKeys()
-
-        if !MacScreenCapture.hasScreenRecordingPermission() {
-            MacScreenCapture.presentPermissionGuide()
-        }
     }
 
     /// Cleans up registered Carbon global hotkeys before application termination.
@@ -420,21 +419,23 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Shows the current Screen Recording authorization status or opens System Settings guidance.
+    /// Shows the live `ScreenCaptureKit` authorization status or opens System Settings guidance.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Wired to menu bar item.
     @objc private func checkPermissionMenuAction() {
-        if MacScreenCapture.hasScreenRecordingPermission() {
-            let alert = NSAlert()
-            alert.alertStyle = .informational
-            alert.messageText = "Screen Recording Permission Granted"
-            alert.informativeText = "RiftShot is authorized to capture your displays."
-            alert.runModal()
-        } else {
-            MacScreenCapture.presentPermissionGuide()
+        MacScreenCapture.probeScreenCapturePermission { granted in
+            if granted {
+                let alert = NSAlert()
+                alert.alertStyle = .informational
+                alert.messageText = "Screen Recording Permission Granted"
+                alert.informativeText = "RiftShot is authorized to capture your displays via ScreenCaptureKit."
+                alert.runModal()
+            } else {
+                MacScreenCapture.presentPermissionGuide()
+            }
         }
     }
 

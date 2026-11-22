@@ -47,6 +47,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .to_path_buf();
 
     let swift_dir = workspace_root.join("macos").join("RiftShotMac");
+    let info_plist_path = swift_dir.join("Info.plist");
     let header_path = workspace_root
         .join("crates")
         .join("riftshot-core")
@@ -54,6 +55,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .join("riftshot_core.h");
 
     println!("cargo:rerun-if-changed={}", header_path.display());
+    println!("cargo:rerun-if-changed={}", info_plist_path.display());
     let mut source_paths = Vec::with_capacity(MACOS_SWIFT_SOURCES.len());
     for file in MACOS_SWIFT_SOURCES {
         let full = swift_dir.join(file);
@@ -123,6 +125,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rustc-link-lib=static=riftshot_mac_shell");
     println!("cargo:rustc-link-search=native=/usr/lib/swift");
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
+    // Embed Info.plist directly into the single-file Mach-O binary so macOS TCC / Bundle APIs
+    // see a stable CFBundleIdentifier (`dev.csan.riftshot`) and NSScreenCaptureUsageDescription.
+    println!(
+        "cargo:rustc-link-arg=-Wl,-sectcreate,__TEXT,__info_plist,{}",
+        info_plist_path.display()
+    );
+    if profile == "release" {
+        // Strip local/debug symbols directly inside Apple ld64 without invoking rust-objcopy.
+        println!("cargo:rustc-link-arg=-Wl,-S");
+        println!("cargo:rustc-link-arg=-Wl,-x");
+    }
 
     for framework in [
         "Foundation",

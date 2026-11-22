@@ -77,7 +77,39 @@ public enum MacScreenCapture {
         }
     }
 
-    /// Shows a native guidance alert explaining how to enable Screen Recording permission.
+    /// Runs an authoritative asynchronous `ScreenCaptureKit` probe to verify live Screen Recording access.
+    ///
+    /// Unlike `CGPreflightScreenCaptureAccess()`, this reflects permissions inherited from a parent
+    /// terminal (when running the bare single-file binary) and never returns stale preflight denials.
+    ///
+    /// - Parameters:
+    ///   - completion: Main-actor callback receiving `true` when Screen Recording is permitted.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `MacScreenCapture.probeScreenCapturePermission { granted in ... }`
+    @MainActor
+    public static func probeScreenCapturePermission(
+        completion: @escaping @MainActor (Bool) -> Void
+    ) {
+        if #available(macOS 14.0, *) {
+            Task {
+                do {
+                    _ = try await SCShareableContent.excludingDesktopWindows(
+                        false,
+                        onScreenWindowsOnly: true
+                    )
+                    await MainActor.run { completion(true) }
+                } catch {
+                    await MainActor.run { completion(false) }
+                }
+            }
+        } else {
+            completion(hasScreenRecordingPermission())
+        }
+    }
+
+    /// Shows a native guidance alert explaining how to grant macOS Screen Recording permission,
+    /// including terminal parent-process attribution when running the bare single-file binary.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -86,12 +118,33 @@ public enum MacScreenCapture {
     @MainActor
     public static func presentPermissionGuide() {
         _ = requestScreenRecordingPermission()
+        let isAppBundle = Bundle.main.bundlePath.hasSuffix(".app")
+        let termProgram = ProcessInfo.processInfo.environment["TERM_PROGRAM"]
+        let execPath = Bundle.main.executablePath ?? CommandLine.arguments.first ?? "RiftShot"
+
+        let detail: String
+        if !isAppBundle {
+            let hostDesc = termProgram.map { " (\($0))" } ?? ""
+            detail =
+                "RiftShot was launched as a standalone CLI binary from a terminal\(hostDesc):\n"
+                + "\(execPath)\n\n"
+                + "On macOS, Screen Recording permission for bare binaries is attributed to the parent terminal app, not the binary itself.\n\n"
+                + "Choose either option:\n"
+                + "1. Enable your terminal app\(hostDesc) in System Settings → Privacy & Security → Screen Recording, then quit and reopen the terminal.\n"
+                + "2. Or launch the packaged app bundle so RiftShot has its own permission entry:\n"
+                + "   ./scripts/build_macos_app.sh && open dist/RiftShot.app"
+        } else {
+            detail =
+                "RiftShot requires Screen Recording access to capture your displays.\n\n"
+                + "1. Open System Settings → Privacy & Security → Screen Recording.\n"
+                + "2. Enable RiftShot (if you rebuilt RiftShot, remove the old entry with '-' and re-add dist/RiftShot.app).\n"
+                + "3. Quit and reopen RiftShot."
+        }
+
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = "Screen Recording Permission Required"
-        alert.informativeText =
-            "RiftShot needs Screen Recording access to capture your display.\n\n"
-            + "Open System Settings → Privacy & Security → Screen Recording, enable RiftShot, and try again."
+        alert.informativeText = detail
         alert.addButton(withTitle: "Open System Settings")
         alert.addButton(withTitle: "Cancel")
         if alert.runModal() == .alertFirstButtonReturn {
@@ -99,7 +152,27 @@ public enum MacScreenCapture {
         }
     }
 
+    /// Detects whether a `ScreenCaptureKit` error indicates macOS TCC Screen Recording denial.
+    ///
+    /// - Parameters:
+    ///   - error: Error thrown by `SCShareableContent` or `SCScreenshotManager`.
+    /// - Returns: `true` if the failure was caused by missing Screen Recording authorization.
+    /// - Throws: Never.
+    /// - Example: `if MacScreenCapture.isPermissionDeniedError(err) { ... }`
+    private static func isPermissionDeniedError(_ error: Error) -> Bool {
+        let nsErr = error as NSError
+        // SCStreamError.userDeclined == -3801 in com.apple.ScreenCaptureKit.SCStreamErrorDomain
+        if nsErr.domain == SCStreamErrorDomain && nsErr.code == SCStreamError.userDeclined.rawValue {
+            return true
+        }
+        let lower = nsErr.localizedDescription.lowercased()
+        return lower.contains("declined") || lower.contains("tcc") || lower.contains("permission")
+    }
+
     /// Captures all active displays using `ScreenCaptureKit` (`SCScreenshotManager` on macOS 14+).
+    ///
+    /// Calls `SCShareableContent` directly without gating on `CGPreflightScreenCaptureAccess()`,
+    /// avoiding false negatives on macOS 15+ when permission is granted to the parent terminal or ad-hoc binary.
     ///
     /// - Parameters:
     ///   - completion: Main-actor callback receiving either the list of captured displays or an error.
@@ -110,11 +183,6 @@ public enum MacScreenCapture {
     public static func captureAllDisplays(
         completion: @escaping @MainActor (Result<[CapturedDisplay], Error>) -> Void
     ) {
-        if !hasScreenRecordingPermission() {
-            completion(.failure(MacCaptureError.permissionDenied))
-            return
-        }
-
         let screens = NSScreen.screens
         guard let primaryScreen = screens.first else {
             completion(.failure(MacCaptureError.noDisplaysFound))
@@ -180,8 +248,11 @@ public enum MacScreenCapture {
                         }
                     }
                 } catch {
+                    let mapped: Error = isPermissionDeniedError(error)
+                        ? MacCaptureError.permissionDenied
+                        : MacCaptureError.captureFailed(error.localizedDescription)
                     await MainActor.run {
-                        completion(.failure(MacCaptureError.captureFailed(error.localizedDescription)))
+                        completion(.failure(mapped))
                     }
                 }
             }

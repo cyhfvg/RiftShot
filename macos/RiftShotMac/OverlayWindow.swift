@@ -185,6 +185,7 @@ private final class OverlayView: NSView {
     private var lastPanPoint: NSPoint?
     private var trackingArea: NSTrackingArea?
 
+    private let actionBarContainer = NSVisualEffectView()
     private let actionBar = NSStackView()
     private let handleSize: CGFloat = 8.0
 
@@ -256,38 +257,81 @@ private final class OverlayView: NSView {
         trackingArea = area
     }
 
-    /// Builds the floating action toolbar positioned directly beneath the active selection rectangle.
+    /// Builds a bright, frosted macOS-native floating action toolbar positioned beneath the active selection.
+    ///
+    /// Uses a translucent light frosted surface with crisp border, soft elevation shadow, SF Symbols,
+    /// hover states, and an accent highlight on the active default confirm action.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Called from `init`.
     private func setupActionBar() {
-        actionBar.orientation = .horizontal
-        actionBar.spacing = 6
-        actionBar.edgeInsets = NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
-        actionBar.wantsLayer = true
-        actionBar.layer?.backgroundColor = NSColor(white: 0.12, alpha: 0.92).cgColor
-        actionBar.layer?.cornerRadius = 6
-        actionBar.isHidden = true
+        actionBarContainer.material = .popover
+        actionBarContainer.blendingMode = .withinWindow
+        actionBarContainer.state = .active
+        actionBarContainer.appearance = NSAppearance(named: .aqua)
+        actionBarContainer.wantsLayer = true
+        actionBarContainer.layer?.cornerRadius = 10
+        actionBarContainer.layer?.masksToBounds = false
+        actionBarContainer.layer?.backgroundColor = NSColor(
+            srgbRed: 0.97, green: 0.98, blue: 0.99, alpha: 0.93
+        ).cgColor
+        actionBarContainer.layer?.borderWidth = 1.0
+        actionBarContainer.layer?.borderColor = NSColor(white: 1.0, alpha: 0.75).cgColor
+        actionBarContainer.layer?.shadowColor = NSColor.black.cgColor
+        actionBarContainer.layer?.shadowOpacity = 0.24
+        actionBarContainer.layer?.shadowRadius = 10
+        actionBarContainer.layer?.shadowOffset = NSSize(width: 0, height: -3)
+        actionBarContainer.isHidden = true
 
-        let buttons: [(String, Selector)] = [
-            ("Edit", #selector(handleEditAction)),
-            ("Copy", #selector(handleCopyAction)),
-            ("Stitch+", #selector(handleStitchAction)),
-            ("Save", #selector(handleSaveAction)),
-            ("Cancel", #selector(handleCancelAction)),
+        actionBar.orientation = .horizontal
+        actionBar.alignment = .centerY
+        actionBar.spacing = 4
+        actionBar.edgeInsets = NSEdgeInsets(top: 5, left: 6, bottom: 5, right: 6)
+        actionBar.translatesAutoresizingMaskIntoConstraints = false
+
+        let items: [(String, String, OverlayConfirmAction?, Selector, Bool)] = [
+            ("Edit", "pencil.tip.crop.circle", .edit, #selector(handleEditAction), false),
+            ("Copy", "doc.on.doc", .copy, #selector(handleCopyAction), false),
+            ("Stitch+", "rectangle.stack.badge.plus", .addToStitch, #selector(handleStitchAction), false),
+            ("Save", "square.and.arrow.down", .save, #selector(handleSaveAction), false),
+            ("Cancel", "xmark", nil, #selector(handleCancelAction), true),
         ]
-        for (title, sel) in buttons {
-            let btn = NSButton(title: title, target: self, action: sel)
-            btn.bezelStyle = .rounded
-            btn.controlSize = .small
+
+        for (index, item) in items.enumerated() {
+            if index == items.count - 1 {
+                let divider = NSView()
+                divider.wantsLayer = true
+                divider.layer?.backgroundColor = NSColor(white: 0.0, alpha: 0.12).cgColor
+                divider.translatesAutoresizingMaskIntoConstraints = false
+                divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
+                divider.heightAnchor.constraint(equalToConstant: 18).isActive = true
+                actionBar.addArrangedSubview(divider)
+            }
+            let isPrimary = item.2 == defaultAction
+            let btn = OverlayToolbarButton(
+                title: item.0,
+                symbolName: item.1,
+                isPrimary: isPrimary,
+                isDestructive: item.4,
+                target: self,
+                action: item.3
+            )
             actionBar.addArrangedSubview(btn)
         }
-        addSubview(actionBar)
+
+        actionBarContainer.addSubview(actionBar)
+        NSLayoutConstraint.activate([
+            actionBar.topAnchor.constraint(equalTo: actionBarContainer.topAnchor),
+            actionBar.bottomAnchor.constraint(equalTo: actionBarContainer.bottomAnchor),
+            actionBar.leadingAnchor.constraint(equalTo: actionBarContainer.leadingAnchor),
+            actionBar.trailingAnchor.constraint(equalTo: actionBarContainer.trailingAnchor),
+        ])
+        addSubview(actionBarContainer)
     }
 
-    /// Repositions the floating action toolbar below (or above) the active selection rectangle.
+    /// Repositions the floating action toolbar cleanly below (or above) the active selection rectangle.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -295,18 +339,19 @@ private final class OverlayView: NSView {
     /// - Example: Called whenever `selection` changes.
     private func updateActionBarPosition() {
         guard hasSelection, selection.width >= 4, selection.height >= 4 else {
-            actionBar.isHidden = true
+            actionBarContainer.isHidden = true
             return
         }
-        let barSize = NSSize(width: 318, height: 32)
+        let fit = actionBar.fittingSize
+        let barSize = NSSize(width: max(360, fit.width), height: max(36, fit.height))
         var bx = selection.maxX - barSize.width
         bx = max(8, min(bounds.width - barSize.width - 8, bx))
-        var by = selection.maxY + 8
+        var by = selection.maxY + 10
         if by + barSize.height > bounds.height - 8 {
-            by = max(8, selection.minY - barSize.height - 8)
+            by = max(8, selection.minY - barSize.height - 10)
         }
-        actionBar.frame = NSRect(origin: NSPoint(x: bx, y: by), size: barSize)
-        actionBar.isHidden = false
+        actionBarContainer.frame = NSRect(origin: NSPoint(x: bx, y: by), size: barSize)
+        actionBarContainer.isHidden = false
     }
 
     /// Draws the full-display capture, darkened overlay outside selection, border, 8 handles,
@@ -360,10 +405,14 @@ private final class OverlayView: NSView {
             drawDimensionBadge()
         }
 
-        drawMagnifierLoupe(in: ctx)
+        let hoveringActionBar = !actionBarContainer.isHidden
+            && actionBarContainer.frame.insetBy(dx: -8, dy: -8).contains(cursorPoint)
+        if !hoveringActionBar {
+            drawMagnifierLoupe(in: ctx)
+        }
     }
 
-    /// Draws the physical pixel size pill (`W × H px`) above the selection rectangle.
+    /// Draws the physical pixel size pill (`W × H px`) above the selection rectangle in matching frosted styling.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -376,18 +425,22 @@ private final class OverlayView: NSView {
         let text = "\(pw) × \(ph) px"
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold),
-            .foregroundColor: NSColor.white,
+            .foregroundColor: NSColor(srgbRed: 0.12, green: 0.14, blue: 0.18, alpha: 1.0),
         ]
         let size = (text as NSString).size(withAttributes: attrs)
-        let pillW = size.width + 14
-        let pillH = size.height + 6
+        let pillW = size.width + 16
+        let pillH = size.height + 8
         let px = max(8, min(bounds.width - pillW - 8, selection.minX))
-        let py = selection.minY >= pillH + 10 ? selection.minY - pillH - 6 : selection.minY + 6
+        let py = selection.minY >= pillH + 10 ? selection.minY - pillH - 8 : selection.minY + 8
         let pill = NSRect(x: px, y: py, width: pillW, height: pillH)
 
-        NSColor(white: 0.1, alpha: 0.85).setFill()
-        NSBezierPath(roundedRect: pill, xRadius: 4, yRadius: 4).fill()
-        (text as NSString).draw(at: NSPoint(x: px + 7, y: py + 3), withAttributes: attrs)
+        let path = NSBezierPath(roundedRect: pill, xRadius: 6, yRadius: 6)
+        NSColor(srgbRed: 0.97, green: 0.98, blue: 0.99, alpha: 0.94).setFill()
+        path.fill()
+        NSColor(white: 0.0, alpha: 0.14).setStroke()
+        path.lineWidth = 1.0
+        path.stroke()
+        (text as NSString).draw(at: NSPoint(x: px + 8, y: py + 4), withAttributes: attrs)
     }
 
     /// Draws a 9×9 zoomed magnifier loupe and RGB/HEX color readout near the cursor.
@@ -415,12 +468,16 @@ private final class OverlayView: NSView {
         let pxY = max(0, min(Int(display.image.height) - 1, Int((Double(cursorPoint.y) * scale).rounded())))
 
         let cardRect = NSRect(x: lx, y: ly, width: loupeW, height: totalH)
-        NSColor(white: 0.1, alpha: 0.92).setFill()
-        NSBezierPath(roundedRect: cardRect, xRadius: 6, yRadius: 6).fill()
+        let cardPath = NSBezierPath(roundedRect: cardRect, xRadius: 8, yRadius: 8)
+        NSColor(srgbRed: 0.97, green: 0.98, blue: 0.99, alpha: 0.95).setFill()
+        cardPath.fill()
 
-        // 9x9 zoomed pixel cells
+        // 9x9 zoomed pixel cells clipped to the top rounded corners of the card
+        ctx.saveGState()
+        cardPath.addClip()
         let cells = 9
         let cellSize = loupeW / CGFloat(cells)
+        let cellH = gridH / CGFloat(cells)
         let half = cells / 2
         for dy in -half...half {
             for dx in -half...half {
@@ -437,36 +494,63 @@ private final class OverlayView: NSView {
                 )
                 let cellRect = CGRect(
                     x: lx + CGFloat(dx + half) * cellSize,
-                    y: ly + CGFloat(dy + half) * (gridH / CGFloat(cells)),
+                    y: ly + CGFloat(dy + half) * cellH,
                     width: cellSize,
-                    height: gridH / CGFloat(cells)
+                    height: cellH
                 )
                 ctx.fill(cellRect)
             }
         }
+        ctx.restoreGState()
+
+        // Subtle separator between zoomed grid and color footer
+        NSColor(white: 0.0, alpha: 0.12).setFill()
+        NSRect(x: lx, y: ly + gridH, width: loupeW, height: 1).fill()
 
         // Center pixel crosshair highlight
         let centerRect = NSRect(
             x: lx + CGFloat(half) * cellSize,
-            y: ly + CGFloat(half) * (gridH / CGFloat(cells)),
+            y: ly + CGFloat(half) * cellH,
             width: cellSize,
-            height: gridH / CGFloat(cells)
+            height: cellH
         )
-        NSColor(srgbRed: 0.16, green: 0.72, blue: 1.0, alpha: 1.0).setStroke()
+        NSColor(srgbRed: 0.08, green: 0.50, blue: 0.98, alpha: 1.0).setStroke()
         let cross = NSBezierPath(rect: centerRect)
         cross.lineWidth = 1.5
         cross.stroke()
 
-        // Color readout
+        // Crisp card border
+        NSColor(white: 0.0, alpha: 0.16).setStroke()
+        cardPath.lineWidth = 1.0
+        cardPath.stroke()
+
+        // Live color swatch + readout
         let centerColor = pixelAt(x: pxX, y: pxY)
+        let swatchRect = NSRect(x: lx + 8, y: ly + gridH + 7, width: 10, height: 10)
+        NSColor(
+            srgbRed: CGFloat(centerColor.r) / 255.0,
+            green: CGFloat(centerColor.g) / 255.0,
+            blue: CGFloat(centerColor.b) / 255.0,
+            alpha: 1.0
+        ).setFill()
+        let swatchPath = NSBezierPath(roundedRect: swatchRect, xRadius: 2, yRadius: 2)
+        swatchPath.fill()
+        NSColor(white: 0.0, alpha: 0.2).setStroke()
+        swatchPath.lineWidth = 0.75
+        swatchPath.stroke()
+
         let hex = String(format: "#%02X%02X%02X", centerColor.r, centerColor.g, centerColor.b)
         let rgb = "RGB(\(centerColor.r),\(centerColor.g),\(centerColor.b))"
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .medium),
-            .foregroundColor: NSColor.white,
+        let hexAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .semibold),
+            .foregroundColor: NSColor(srgbRed: 0.12, green: 0.14, blue: 0.18, alpha: 1.0),
         ]
-        ("\(hex) [C]" as NSString).draw(at: NSPoint(x: lx + 8, y: ly + gridH + 5), withAttributes: attrs)
-        (rgb as NSString).draw(at: NSPoint(x: lx + 8, y: ly + gridH + 22), withAttributes: attrs)
+        let rgbAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedSystemFont(ofSize: 9.5, weight: .regular),
+            .foregroundColor: NSColor(srgbRed: 0.34, green: 0.37, blue: 0.42, alpha: 1.0),
+        ]
+        ("\(hex) [C]" as NSString).draw(at: NSPoint(x: lx + 23, y: ly + gridH + 5), withAttributes: hexAttrs)
+        (rgb as NSString).draw(at: NSPoint(x: lx + 8, y: ly + gridH + 23), withAttributes: rgbAttrs)
     }
 
     /// Reads an RGBA pixel from `display.image` clamped to valid bounds.
@@ -583,7 +667,7 @@ private final class OverlayView: NSView {
         hasSelection = true
         selection = NSRect(origin: pt, size: .zero)
         dragMode = .creating(origin: pt)
-        actionBar.isHidden = true
+        actionBarContainer.isHidden = true
         needsDisplay = true
     }
 
@@ -797,4 +881,162 @@ private final class OverlayView: NSView {
     /// - Throws: Never.
     /// - Example: Triggered by floating action toolbar.
     @objc private func handleCancelAction() { onCancel() }
+}
+
+/// Custom flat-pill button with SF Symbol icon, clean hover fill, and accent styling for the overlay HUD toolbar.
+@MainActor
+private final class OverlayToolbarButton: NSButton {
+    private let isPrimary: Bool
+    private let isDestructive: Bool
+    private var isHovered: Bool = false
+    private var hoverTrackingArea: NSTrackingArea?
+
+    /// Creates a styled floating toolbar action button with an SF Symbol icon and text label.
+    ///
+    /// - Parameters:
+    ///   - title: Visible action label.
+    ///   - symbolName: macOS SF Symbol name.
+    ///   - isPrimary: Highlights the button with system blue accent styling when `true`.
+    ///   - isDestructive: Uses subtle red hover styling for Cancel when `true`.
+    ///   - target: Action target object.
+    ///   - action: Target selector.
+    /// - Returns: Configured `OverlayToolbarButton`.
+    /// - Throws: Never.
+    /// - Example: `OverlayToolbarButton(title: "Edit", symbolName: "pencil", isPrimary: true, isDestructive: false, target: self, action: #selector(handleEditAction))`
+    init(
+        title: String,
+        symbolName: String,
+        isPrimary: Bool,
+        isDestructive: Bool,
+        target: AnyObject?,
+        action: Selector?
+    ) {
+        self.isPrimary = isPrimary
+        self.isDestructive = isDestructive
+        super.init(frame: .zero)
+        self.target = target
+        self.action = action
+        self.isBordered = false
+        self.wantsLayer = true
+        self.layer?.cornerRadius = 7
+        self.imagePosition = .imageLeading
+        self.font = NSFont.systemFont(ofSize: 12, weight: isPrimary ? .semibold : .medium)
+
+        if let sym = NSImage(systemSymbolName: symbolName, accessibilityDescription: title) {
+            let cfg = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
+            self.image = sym.withSymbolConfiguration(cfg)
+        }
+
+        let fgColor: NSColor = isPrimary
+            ? .white
+            : NSColor(srgbRed: 0.14, green: 0.16, blue: 0.20, alpha: 1.0)
+        self.contentTintColor = fgColor
+        self.attributedTitle = NSAttributedString(
+            string: " \(title)",
+            attributes: [
+                .font: self.font ?? NSFont.systemFont(ofSize: 12, weight: .medium),
+                .foregroundColor: fgColor,
+            ]
+        )
+
+        self.translatesAutoresizingMaskIntoConstraints = false
+        self.heightAnchor.constraint(equalToConstant: 26).isActive = true
+        updateVisualState()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    /// Adds comfortable horizontal pill padding around the icon and text label.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Padded intrinsic content size.
+    /// - Throws: Never.
+    /// - Example: Queried automatically by Auto Layout.
+    override var intrinsicContentSize: NSSize {
+        let base = super.intrinsicContentSize
+        return NSSize(width: base.width + 16, height: 26)
+    }
+
+    /// Registers mouse hover tracking for smooth pill feedback.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let area = hoverTrackingArea {
+            removeTrackingArea(area)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    /// Activates hovered pill background when pointer enters the button.
+    ///
+    /// - Parameters:
+    ///   - event: AppKit mouse-entered event.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered automatically by AppKit.
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        updateVisualState()
+    }
+
+    /// Restores resting pill background when pointer exits the button.
+    ///
+    /// - Parameters:
+    ///   - event: AppKit mouse-exited event.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered automatically by AppKit.
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        updateVisualState()
+    }
+
+    /// Updates background fill color for primary, destructive, hovered, and resting states.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called on hover enter/exit and initialization.
+    private func updateVisualState() {
+        let bg: NSColor
+        if isPrimary {
+            bg = isHovered
+                ? NSColor(srgbRed: 0.04, green: 0.44, blue: 0.92, alpha: 1.0)
+                : NSColor(srgbRed: 0.08, green: 0.50, blue: 0.98, alpha: 1.0)
+        } else if isDestructive {
+            bg = isHovered
+                ? NSColor(srgbRed: 0.92, green: 0.24, blue: 0.22, alpha: 0.16)
+                : .clear
+            let fg: NSColor = isHovered
+                ? NSColor(srgbRed: 0.80, green: 0.14, blue: 0.14, alpha: 1.0)
+                : NSColor(srgbRed: 0.32, green: 0.34, blue: 0.38, alpha: 1.0)
+            contentTintColor = fg
+            attributedTitle = NSAttributedString(
+                string: attributedTitle.string,
+                attributes: [
+                    .font: font ?? NSFont.systemFont(ofSize: 12, weight: .medium),
+                    .foregroundColor: fg,
+                ]
+            )
+        } else {
+            bg = isHovered
+                ? NSColor(srgbRed: 0.0, green: 0.0, blue: 0.0, alpha: 0.08)
+                : .clear
+        }
+        layer?.backgroundColor = bg.cgColor
+    }
 }

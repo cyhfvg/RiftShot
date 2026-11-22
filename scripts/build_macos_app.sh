@@ -64,40 +64,13 @@ main() {
 
     rm -rf "${BUNDLE_DIR}"
     mkdir -p "${BUNDLE_DIR}/Contents/MacOS" "${BUNDLE_DIR}/Contents/Resources"
-    cp "${bin_path}" "${BUNDLE_DIR}/Contents/MacOS/${BIN_NAME}"
+    # Dereference symlinks (e.g. mbx-managed target/release/RiftShot) into a real standalone binary inside the bundle.
+    cp -L "${bin_path}" "${BUNDLE_DIR}/Contents/MacOS/${BIN_NAME}"
+    cp "${PROJECT_ROOT}/macos/RiftShotMac/Info.plist" "${BUNDLE_DIR}/Contents/Info.plist"
 
-    cat <<'PLIST' > "${BUNDLE_DIR}/Contents/Info.plist"
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleDevelopmentRegion</key>
-    <string>en</string>
-    <key>CFBundleExecutable</key>
-    <string>RiftShot</string>
-    <key>CFBundleIdentifier</key>
-    <string>dev.csan.riftshot</string>
-    <key>CFBundleInfoDictionaryVersion</key>
-    <string>6.0</string>
-    <key>CFBundleName</key>
-    <string>RiftShot</string>
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-    <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
-    <key>CFBundleVersion</key>
-    <string>1</string>
-    <key>LSMinimumSystemVersion</key>
-    <string>14.0</string>
-    <key>LSUIElement</key>
-    <true/>
-    <key>NSHighResolutionCapable</key>
-    <true/>
-    <key>NSScreenCaptureUsageDescription</key>
-    <string>RiftShot requires Screen Recording access to capture rectangular screen regions for annotation and stitching.</string>
-</dict>
-</plist>
-PLIST
+    if command -v codesign >/dev/null 2>&1; then
+        codesign --force --deep --sign - --identifier "dev.csan.riftshot" "${BUNDLE_DIR}"
+    fi
 
     printf "[build_macos_app] packaged %s\n" "${BUNDLE_DIR}"
 }

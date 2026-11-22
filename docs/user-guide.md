@@ -8,7 +8,9 @@ Run the single-file `RiftShot` binary with no arguments (or `RiftShot gui`):
 ./RiftShot
 ```
 
-- **macOS**: Resides in the top menu bar (`camera.viewfinder` icon). On first launch, if Screen Recording access is not granted, RiftShot guides you to **System Settings → Privacy & Security → Screen Recording**.
+- **macOS**: Resides in the top menu bar (`camera.viewfinder` icon). Screen Recording access is validated live via `ScreenCaptureKit` when capturing:
+  - **Launched from a terminal** (`./target/release/RiftShot`): macOS TCC attributes Screen Recording permission to the **parent terminal app** (Terminal / iTerm2 / Ghostty / Warp / VS Code), not the bare CLI binary. Grant Screen Recording permission to that terminal app (then quit and reopen the terminal).
+  - **Launched as a standalone app** (`./scripts/build_macos_app.sh && open dist/RiftShot.app`): RiftShot runs as its own TCC responsible app (`dev.csan.riftshot`) independent of any terminal. If you rebuild after granting permission, remove the stale entry (`-`) and re-add `dist/RiftShot.app` (`+`) in **System Settings → Privacy & Security → Screen Recording**.
 - **Windows**: Resides in the Windows notification area (system tray) with Per-Monitor DPI Aware v2 enabled.
 
 ## 2. Global Shortcuts
