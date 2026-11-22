@@ -1,0 +1,686 @@
+import AppKit
+import CoreGraphics
+import Foundation
+
+/// Structured error propagated across the `riftshot-core` C ABI boundary.
+public struct CoreBridgeError: Error, LocalizedError, Sendable {
+    /// Stable integer error code matching `FfiErrorCode` in `riftshot-core`.
+    public let code: Int32
+    /// Human-readable UTF-8 diagnostic message returned by Rust.
+    public let message: String
+
+    /// Returns a formatted localized description suitable for native macOS alerts.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Formatted error string containing code and message.
+    /// - Throws: Never.
+    /// - Example: `let text = err.errorDescription`
+    public var errorDescription: String? {
+        "RiftShot Core Error (\(code)): \(message)"
+    }
+}
+
+/// Owned RGBA8 image buffer decoded or produced by `riftshot-core`.
+public struct CoreImageData: Sendable {
+    /// Image width in physical pixels.
+    public let width: UInt32
+    /// Image height in physical pixels.
+    public let height: UInt32
+    /// Row-major unpremultiplied RGBA8 pixel data (`width * height * 4` bytes).
+    public let rgba: [UInt8]
+
+    /// Creates a new `CoreImageData` wrapper.
+    ///
+    /// - Parameters:
+    ///   - width: Image width in pixels.
+    ///   - height: Image height in pixels.
+    ///   - rgba: Row-major RGBA8 pixel bytes.
+    /// - Returns: Initialized `CoreImageData`.
+    /// - Throws: Never.
+    /// - Example: `let img = CoreImageData(width: 10, height: 10, rgba: bytes)`
+    public init(width: UInt32, height: UInt32, rgba: [UInt8]) {
+        self.width = width
+        self.height = height
+        self.rgba = rgba
+    }
+
+    /// Converts the RGBA8 pixel buffer into a macOS `CGImage`.
+    ///
+    /// - Parameters: None.
+    /// - Returns: A newly constructed `CGImage`, or `nil` if creation fails.
+    /// - Throws: Never.
+    /// - Example: `if let cg = img.toCGImage() { ... }`
+    public func toCGImage() -> CGImage? {
+        let w = Int(width)
+        let h = Int(height)
+        guard w > 0, h > 0, rgba.count == w * h * 4 else { return nil }
+        let data = Data(rgba)
+        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue)
+        return CGImage(
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: w * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo,
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
+        )
+    }
+
+    /// Converts the RGBA8 pixel buffer into an `NSImage`.
+    ///
+    /// - Parameters: None.
+    /// - Returns: An `NSImage` sized in pixels, or `nil` if conversion fails.
+    /// - Throws: Never.
+    /// - Example: `let nsImg = img.toNSImage()`
+    public func toNSImage() -> NSImage? {
+        guard let cg = toCGImage() else { return nil }
+        return NSImage(cgImage: cg, size: NSSize(width: Int(width), height: Int(height)))
+    }
+
+    /// Extracts an unpremultiplied RGBA8 `CoreImageData` buffer from a `CGImage`.
+    ///
+    /// - Parameters:
+    ///   - cgImage: Source macOS `CGImage`.
+    /// - Returns: Extracted `CoreImageData`, or `nil` if context creation fails.
+    /// - Throws: Never.
+    /// - Example: `let coreImg = CoreImageData.from(cgImage: captured)`
+    public static func from(cgImage: CGImage) -> CoreImageData? {
+        let w = cgImage.width
+        let h = cgImage.height
+        guard w > 0, h > 0 else { return nil }
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        let drew = bytes.withUnsafeMutableBytes { rawBuf -> Bool in
+            guard let ptr = rawBuf.baseAddress else { return false }
+            guard let ctx = CGContext(
+                data: ptr,
+                width: w,
+                height: h,
+                bitsPerComponent: 8,
+                bytesPerRow: w * 4,
+                space: colorSpace,
+                bitmapInfo: bitmapInfo
+            ) else {
+                return false
+            }
+            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drew else { return nil }
+
+        // Unpremultiply alpha for exact RGBA8 semantics in riftshot-core
+        var idx = 0
+        while idx < bytes.count {
+            let a = bytes[idx + 3]
+            if a > 0 && a < 255 {
+                let af = Float(a) / 255.0
+                bytes[idx] = UInt8(min(255.0, (Float(bytes[idx]) / af).rounded()))
+                bytes[idx + 1] = UInt8(min(255.0, (Float(bytes[idx + 1]) / af).rounded()))
+                bytes[idx + 2] = UInt8(min(255.0, (Float(bytes[idx + 2]) / af).rounded()))
+            }
+            idx += 4
+        }
+        return CoreImageData(width: UInt32(w), height: UInt32(h), rgba: bytes)
+    }
+}
+
+/// JSON DTO matching `DisplayGeometry` in `riftshot-core`.
+public struct DisplayGeometryDTO: Codable, Sendable {
+    public let origin_x: Double
+    public let origin_y: Double
+    public let width: Double
+    public let height: Double
+    public let scale_factor: Double
+}
+
+/// JSON DTO matching `LogicalRect` in `riftshot-core`.
+public struct LogicalRectDTO: Codable, Sendable {
+    public let x: Double
+    public let y: Double
+    public let width: Double
+    public let height: Double
+}
+
+/// JSON DTO matching `PhysicalRect` in `riftshot-core`.
+public struct PhysicalRectDTO: Codable, Sendable {
+    public let x: UInt32
+    public let y: UInt32
+    public let width: UInt32
+    public let height: UInt32
+}
+
+/// JSON DTO matching `RgbaColor` in `riftshot-core`.
+public struct RgbaColorDTO: Codable, Sendable, Equatable {
+    public let r: UInt8
+    public let g: UInt8
+    public let b: UInt8
+    public let a: UInt8
+
+    /// Converts an AppKit `NSColor` into an sRGB `RgbaColorDTO`.
+    ///
+    /// - Parameters:
+    ///   - color: AppKit color to convert.
+    /// - Returns: Equivalent sRGB `RgbaColorDTO`.
+    /// - Throws: Never.
+    /// - Example: `let dto = RgbaColorDTO.from(nsColor: .systemRed)`
+    public static func from(nsColor: NSColor) -> RgbaColorDTO {
+        let rgb = nsColor.usingColorSpace(.sRGB) ?? NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
+        return RgbaColorDTO(
+            r: UInt8(max(0, min(255, Int((rgb.redComponent * 255.0).rounded())))),
+            g: UInt8(max(0, min(255, Int((rgb.greenComponent * 255.0).rounded())))),
+            b: UInt8(max(0, min(255, Int((rgb.blueComponent * 255.0).rounded())))),
+            a: UInt8(max(0, min(255, Int((rgb.alphaComponent * 255.0).rounded()))))
+        )
+    }
+}
+
+/// JSON DTO matching `EncodeOptions` in `riftshot-core`.
+public struct EncodeOptionsDTO: Codable, Sendable {
+    public let format: String
+    public let quality: UInt8
+}
+
+/// JSON DTO matching `StitchMemoryLimits` in `riftshot-core`.
+public struct StitchLimitsDTO: Codable, Sendable {
+    public let max_width: UInt32
+    public let max_height: UInt32
+    public let max_pixels: UInt64
+    public let max_bytes: UInt64
+}
+
+/// JSON DTO matching `ResizeStrategy` in `riftshot-core`.
+public struct ResizeStrategyDTO: Codable, Sendable {
+    public let mode: String
+    public let target: UInt32?
+}
+
+/// JSON DTO matching `StitchConfig` in `riftshot-core`.
+public struct StitchConfigDTO: Codable, Sendable {
+    public let direction: String
+    public let alignment: String
+    public let gap: UInt32
+    public let padding: UInt32
+    public let background: RgbaColorDTO
+    public let resize_strategy: ResizeStrategyDTO
+    public let limits: StitchLimitsDTO
+}
+
+/// JSON DTO matching `StitchPlan` in `riftshot-core`.
+public struct StitchPlanDTO: Codable, Sendable {
+    public let output_width: UInt32
+    public let output_height: UInt32
+    public let estimated_bytes: UInt64
+}
+
+/// JSON DTO matching `AddAnnotationResponse` returned by `riftshot_session_add_json`.
+public struct AddAnnotationResultDTO: Codable, Sendable {
+    public let id: UInt64
+    public let next_step_number: UInt32
+}
+
+/// JSON DTO matching `HitTestResponse` returned by `riftshot_session_hit_test`.
+public struct HitTestResultDTO: Codable, Sendable {
+    public let id: UInt64?
+}
+
+/// JSON DTO matching `HistoryActionResponse` returned by undo/redo FFI calls.
+public struct HistoryActionResultDTO: Codable, Sendable {
+    public let changed: Bool
+    public let undo_count: Int
+    public let redo_count: Int
+    public let next_step_number: UInt32
+}
+
+/// Memory-safe namespace bridging Swift calls to the `riftshot-core` C ABI.
+public enum CoreBridge {
+    /// Returns the semantic version string of the linked `riftshot-core` static library.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Version string such as `"0.1.0"`.
+    /// - Throws: Never.
+    /// - Example: `let ver = CoreBridge.version()`
+    public static func version() -> String {
+        guard let ptr = riftshot_core_version() else { return "unknown" }
+        return String(cString: ptr)
+    }
+
+    /// Converts a logical selection rectangle to physical pixels via `riftshot-core`.
+    ///
+    /// - Parameters:
+    ///   - display: Monitor logical origin, logical size, and backing scale factor.
+    ///   - selection: Selection rectangle in virtual desktop logical points.
+    /// - Returns: Clamped physical pixel rectangle.
+    /// - Throws: `CoreBridgeError` if inputs are invalid or selection is empty/out-of-bounds.
+    /// - Example: `let px = try CoreBridge.logicalToPhysical(display: d, selection: s)`
+    public static func logicalToPhysical(
+        display: DisplayGeometryDTO,
+        selection: LogicalRectDTO
+    ) throws -> PhysicalRectDTO {
+        let dispJson = try encodeJSON(display)
+        let selJson = try encodeJSON(selection)
+        let data = try dispJson.withCString { dPtr in
+            try selJson.withCString { sPtr in
+                let raw = riftshot_logical_to_physical_json(dPtr, sPtr)
+                return try consumeResult(raw)
+            }
+        }
+        return try decodeJSON(PhysicalRectDTO.self, from: data)
+    }
+
+    /// Crops a full-display RGBA8 capture using display DPI metadata and a logical selection rectangle.
+    ///
+    /// - Parameters:
+    ///   - image: Full-display captured RGBA8 framebuffer.
+    ///   - display: Monitor DPI geometry.
+    ///   - selection: Selection rectangle in virtual desktop logical points.
+    /// - Returns: Pixel-accurate cropped `CoreImageData`.
+    /// - Throws: `CoreBridgeError` if cropping fails.
+    /// - Example: `let cropped = try CoreBridge.cropRGBA(image: fb, display: d, selection: s)`
+    public static func cropRGBA(
+        image: CoreImageData,
+        display: DisplayGeometryDTO,
+        selection: LogicalRectDTO
+    ) throws -> CoreImageData {
+        let dispJson = try encodeJSON(display)
+        let selJson = try encodeJSON(selection)
+        return try image.rgba.withUnsafeBufferPointer { buf in
+            try dispJson.withCString { dPtr in
+                try selJson.withCString { sPtr in
+                    let raw = riftshot_crop_rgba(
+                        buf.baseAddress,
+                        buf.count,
+                        image.width,
+                        image.height,
+                        dPtr,
+                        sPtr
+                    )
+                    return try consumeImageResult(raw)
+                }
+            }
+        }
+    }
+
+    /// Encodes a `CoreImageData` into PNG, JPEG, or WebP bytes using `riftshot-core`.
+    ///
+    /// - Parameters:
+    ///   - image: Source RGBA8 image.
+    ///   - format: `"png"`, `"jpeg"`, or `"webp"`.
+    ///   - quality: Quality (`1...100`, used for JPEG).
+    /// - Returns: Encoded binary file `Data`.
+    /// - Throws: `CoreBridgeError` if encoding fails.
+    /// - Example: `let png = try CoreBridge.encode(image: img, format: "png", quality: 90)`
+    public static func encode(image: CoreImageData, format: String, quality: UInt8 = 90) throws -> Data {
+        let optsJson = try encodeJSON(EncodeOptionsDTO(format: format, quality: quality))
+        return try image.rgba.withUnsafeBufferPointer { buf in
+            try optsJson.withCString { oPtr in
+                let raw = riftshot_encode_rgba(buf.baseAddress, buf.count, image.width, image.height, oPtr)
+                return try consumeResult(raw)
+            }
+        }
+    }
+
+    /// Decodes PNG, JPEG, or lossless WebP bytes via `riftshot-core`.
+    ///
+    /// - Parameters:
+    ///   - data: Encoded file bytes.
+    /// - Returns: Decoded RGBA8 `CoreImageData`.
+    /// - Throws: `CoreBridgeError` if the format is unsupported or corrupted.
+    /// - Example: `let img = try CoreBridge.decode(data: fileData)`
+    public static func decode(data: Data) throws -> CoreImageData {
+        try data.withUnsafeBytes { rawBuf in
+            let ptr = rawBuf.bindMemory(to: UInt8.self).baseAddress
+            let raw = riftshot_decode_image(ptr, rawBuf.count)
+            return try consumeImageResult(raw)
+        }
+    }
+
+    /// Estimates output dimensions and raw memory footprint for stitching without allocating pixels.
+    ///
+    /// - Parameters:
+    ///   - dimensions: List of `(width, height)` tuples for queued images.
+    ///   - config: Stitch configuration and safety limits.
+    /// - Returns: Validated `StitchPlanDTO`.
+    /// - Throws: `CoreBridgeError` (including code `12` when memory/dimension limits are exceeded).
+    /// - Example: `let plan = try CoreBridge.stitchEstimate(dimensions: [(800, 600)], config: cfg)`
+    public static func stitchEstimate(
+        dimensions: [(UInt32, UInt32)],
+        config: StitchConfigDTO
+    ) throws -> StitchPlanDTO {
+        struct DimEntry: Encodable {
+            let width: UInt32
+            let height: UInt32
+        }
+        let dimsJson = try encodeJSON(dimensions.map { DimEntry(width: $0.0, height: $0.1) })
+        let cfgJson = try encodeJSON(config)
+        let data = try dimsJson.withCString { dPtr in
+            try cfgJson.withCString { cPtr in
+                let raw = riftshot_stitch_estimate_json(dPtr, cPtr)
+                return try consumeResult(raw)
+            }
+        }
+        return try decodeJSON(StitchPlanDTO.self, from: data)
+    }
+
+    /// Stitches multiple `CoreImageData` buffers into one image via `riftshot-core`.
+    ///
+    /// - Parameters:
+    ///   - images: Ordered array of source RGBA8 images.
+    ///   - config: Stitch layout, alignment, spacing, background, scaling, and memory limits.
+    /// - Returns: Stitched `CoreImageData`.
+    /// - Throws: `CoreBridgeError` if the queue is empty or safety limits are exceeded.
+    /// - Example: `let combined = try CoreBridge.stitch(images: queue, config: cfg)`
+    public static func stitch(images: [CoreImageData], config: StitchConfigDTO) throws -> CoreImageData {
+        let cfgJson = try encodeJSON(config)
+        let pinnedData: [Data] = images.map { Data($0.rgba) }
+        var slices: [RiftShotRgbaSlice] = []
+        slices.reserveCapacity(images.count)
+
+        // Pin all buffers for the duration of the FFI call using temporary contiguous allocation
+        let buffers: [UnsafeMutableBufferPointer<UInt8>] = pinnedData.indices.map { i in
+            let count = pinnedData[i].count
+            let ptr = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: count)
+            _ = pinnedData[i].copyBytes(to: ptr)
+            return ptr
+        }
+        defer {
+            for b in buffers {
+                b.deallocate()
+            }
+        }
+
+        for i in images.indices {
+            slices.append(
+                RiftShotRgbaSlice(
+                    data: UnsafePointer(buffers[i].baseAddress),
+                    len: buffers[i].count,
+                    width: images[i].width,
+                    height: images[i].height
+                )
+            )
+        }
+
+        return try slices.withUnsafeBufferPointer { sliceBuf in
+            try cfgJson.withCString { cPtr in
+                let raw = riftshot_stitch_rgba(sliceBuf.baseAddress, sliceBuf.count, cPtr)
+                return try consumeImageResult(raw)
+            }
+        }
+    }
+
+    /// Consumes a `RiftShotResult`, freeing Rust-owned heap memory unconditionally before returning or throwing.
+    ///
+    /// - Parameters:
+    ///   - result: Raw C ABI `RiftShotResult` returned by Rust.
+    /// - Returns: Copied Swift `Data` payload.
+    /// - Throws: `CoreBridgeError` if `result.code != 0`.
+    /// - Example: `let bytes = try CoreBridge.consumeResult(raw)`
+    fileprivate static func consumeResult(_ result: RiftShotResult) throws -> Data {
+        defer { riftshot_free_result(result) }
+        if result.code != 0 {
+            let msg = result.error_message.map { String(cString: $0) } ?? "unknown core error"
+            throw CoreBridgeError(code: result.code, message: msg)
+        }
+        if let ptr = result.buffer.data, result.buffer.len > 0 {
+            return Data(bytes: ptr, count: result.buffer.len)
+        }
+        return Data()
+    }
+
+    /// Consumes a `RiftShotImageResult`, freeing Rust-owned heap memory unconditionally before returning or throwing.
+    ///
+    /// - Parameters:
+    ///   - result: Raw C ABI `RiftShotImageResult` returned by Rust.
+    /// - Returns: Copied `CoreImageData`.
+    /// - Throws: `CoreBridgeError` if `result.code != 0`.
+    /// - Example: `let img = try CoreBridge.consumeImageResult(raw)`
+    fileprivate static func consumeImageResult(_ result: RiftShotImageResult) throws -> CoreImageData {
+        defer { riftshot_free_image_result(result) }
+        if result.code != 0 {
+            let msg = result.error_message.map { String(cString: $0) } ?? "unknown core image error"
+            throw CoreBridgeError(code: result.code, message: msg)
+        }
+        var bytes = [UInt8](repeating: 0, count: result.rgba.len)
+        if let ptr = result.rgba.data, result.rgba.len > 0 {
+            bytes.withUnsafeMutableBytes { dst in
+                if let base = dst.baseAddress {
+                    memcpy(base, ptr, result.rgba.len)
+                }
+            }
+        }
+        return CoreImageData(width: result.width, height: result.height, rgba: bytes)
+    }
+
+    /// Serializes an `Encodable` value to a UTF-8 JSON string.
+    ///
+    /// - Parameters:
+    ///   - value: Value to encode.
+    /// - Returns: UTF-8 JSON string.
+    /// - Throws: `CoreBridgeError` if encoding fails.
+    /// - Example: `let json = try CoreBridge.encodeJSON(opts)`
+    fileprivate static func encodeJSON<T: Encodable>(_ value: T) throws -> String {
+        do {
+            let data = try JSONEncoder().encode(value)
+            guard let str = String(data: data, encoding: .utf8) else {
+                throw CoreBridgeError(code: 3, message: "failed to convert JSON bytes to UTF-8")
+            }
+            return str
+        } catch let err as CoreBridgeError {
+            throw err
+        } catch {
+            throw CoreBridgeError(code: 3, message: error.localizedDescription)
+        }
+    }
+
+    /// Deserializes a `Decodable` value from UTF-8 JSON `Data`.
+    ///
+    /// - Parameters:
+    ///   - type: Target Swift type.
+    ///   - data: UTF-8 JSON bytes.
+    /// - Returns: Decoded value.
+    /// - Throws: `CoreBridgeError` if decoding fails.
+    /// - Example: `let plan = try CoreBridge.decodeJSON(StitchPlanDTO.self, from: data)`
+    fileprivate static func decodeJSON<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        do {
+            return try JSONDecoder().decode(type, from: data)
+        } catch {
+            throw CoreBridgeError(code: 3, message: error.localizedDescription)
+        }
+    }
+}
+
+/// RAII Swift wrapper managing an opaque `RiftShotSessionHandle` for stateful FastStone-style annotation editing.
+public final class AnnotationSessionBridge {
+    private var handle: OpaquePointer?
+    /// Width of the base screenshot in pixels.
+    public let width: UInt32
+    /// Height of the base screenshot in pixels.
+    public let height: UInt32
+
+    /// Creates a new annotation editing session in `riftshot-core`.
+    ///
+    /// - Parameters:
+    ///   - baseImage: Base captured RGBA8 screenshot.
+    ///   - maxHistory: Maximum undo/redo depth (default `50`).
+    /// - Returns: Initialized `AnnotationSessionBridge`.
+    /// - Throws: `CoreBridgeError` if session allocation fails.
+    /// - Example: `let session = try AnnotationSessionBridge(baseImage: img)`
+    public init(baseImage: CoreImageData, maxHistory: Int = 50) throws {
+        self.width = baseImage.width
+        self.height = baseImage.height
+        let ptr: OpaquePointer? = baseImage.rgba.withUnsafeBufferPointer { buf in
+            riftshot_session_create(
+                buf.baseAddress,
+                buf.count,
+                baseImage.width,
+                baseImage.height,
+                maxHistory
+            )
+        }
+        guard let validPtr = ptr else {
+            throw CoreBridgeError(code: 4, message: "failed to create annotation session")
+        }
+        self.handle = validPtr
+    }
+
+    /// Releases the underlying Rust session handle automatically on deallocation.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called automatically by Swift ARC.
+    deinit {
+        if let h = handle {
+            riftshot_session_destroy(h)
+            handle = nil
+        }
+    }
+
+    /// Adds a JSON-encoded `AnnotationKind` primitive to the session.
+    ///
+    /// - Parameters:
+    ///   - kindJSON: UTF-8 JSON payload matching `AnnotationKind` in `riftshot-core`.
+    /// - Returns: Assigned annotation ID and next auto-incrementing step number.
+    /// - Throws: `CoreBridgeError` if validation or JSON decoding fails.
+    /// - Example: `let added = try session.addAnnotationJSON(json)`
+    public func addAnnotationJSON(_ kindJSON: String) throws -> AddAnnotationResultDTO {
+        guard let h = handle else { throw CoreBridgeError(code: 1, message: "session destroyed") }
+        let data = try kindJSON.withCString { ptr in
+            try CoreBridge.consumeResult(riftshot_session_add_json(h, ptr))
+        }
+        return try CoreBridge.decodeJSON(AddAnnotationResultDTO.self, from: data)
+    }
+
+    /// Deletes an annotation by identifier.
+    ///
+    /// - Parameters:
+    ///   - id: Annotation identifier to delete.
+    /// - Returns: None.
+    /// - Throws: `CoreBridgeError` if the identifier does not exist.
+    /// - Example: `try session.delete(id: 3)`
+    public func delete(id: UInt64) throws {
+        guard let h = handle else { throw CoreBridgeError(code: 1, message: "session destroyed") }
+        _ = try CoreBridge.consumeResult(riftshot_session_delete(h, id))
+    }
+
+    /// Translates an annotation by `(dx, dy)` pixels.
+    ///
+    /// - Parameters:
+    ///   - id: Target annotation identifier.
+    ///   - dx: Horizontal pixel delta.
+    ///   - dy: Vertical pixel delta.
+    /// - Returns: None.
+    /// - Throws: `CoreBridgeError` on missing id or non-finite delta.
+    /// - Example: `try session.move(id: 1, dx: 12, dy: -4)`
+    public func move(id: UInt64, dx: Float, dy: Float) throws {
+        guard let h = handle else { throw CoreBridgeError(code: 1, message: "session destroyed") }
+        _ = try CoreBridge.consumeResult(riftshot_session_move(h, id, dx, dy))
+    }
+
+    /// Resizes an annotation (or drags line/arrow endpoints) using a named resize handle.
+    ///
+    /// - Parameters:
+    ///   - id: Target annotation identifier.
+    ///   - handleName: Snake-case handle name such as `"bottom_right"` or `"top_left"`.
+    ///   - dx: Horizontal pixel delta.
+    ///   - dy: Vertical pixel delta.
+    /// - Returns: None.
+    /// - Throws: `CoreBridgeError` if handle name or id is invalid.
+    /// - Example: `try session.resize(id: 1, handleName: "bottom_right", dx: 20, dy: 10)`
+    public func resize(id: UInt64, handleName: String, dx: Float, dy: Float) throws {
+        guard let h = handle else { throw CoreBridgeError(code: 1, message: "session destroyed") }
+        let quoted = "\"\(handleName)\""
+        _ = try quoted.withCString { ptr in
+            try CoreBridge.consumeResult(riftshot_session_resize(h, id, ptr, dx, dy))
+        }
+    }
+
+    /// Reorders an annotation in the Z-order stack.
+    ///
+    /// - Parameters:
+    ///   - id: Target annotation identifier.
+    ///   - opName: `"bring_forward"`, `"send_backward"`, `"bring_to_front"`, or `"send_to_back"`.
+    /// - Returns: None.
+    /// - Throws: `CoreBridgeError` if the op name or id is invalid.
+    /// - Example: `try session.reorder(id: 2, opName: "bring_to_front")`
+    public func reorder(id: UInt64, opName: String) throws {
+        guard let h = handle else { throw CoreBridgeError(code: 1, message: "session destroyed") }
+        let quoted = "\"\(opName)\""
+        _ = try quoted.withCString { ptr in
+            try CoreBridge.consumeResult(riftshot_session_reorder(h, id, ptr))
+        }
+    }
+
+    /// Hit-tests annotations top-most-first at image coordinate `(x, y)`.
+    ///
+    /// - Parameters:
+    ///   - x: Pixel X coordinate.
+    ///   - y: Pixel Y coordinate.
+    ///   - tolerance: Extra hit tolerance in pixels.
+    /// - Returns: Top-most hit annotation ID, or `nil`.
+    /// - Throws: `CoreBridgeError` if the session is closed.
+    /// - Example: `let hitId = try session.hitTest(x: 42, y: 18)`
+    public func hitTest(x: Float, y: Float, tolerance: Float = 8.0) throws -> UInt64? {
+        guard let h = handle else { throw CoreBridgeError(code: 1, message: "session destroyed") }
+        let data = try CoreBridge.consumeResult(riftshot_session_hit_test(h, x, y, tolerance))
+        return try CoreBridge.decodeJSON(HitTestResultDTO.self, from: data).id
+    }
+
+    /// Undoes the latest edit in the session.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Updated history counts and whether state changed.
+    /// - Throws: `CoreBridgeError` if the session is closed.
+    /// - Example: `let res = try session.undo()`
+    public func undo() throws -> HistoryActionResultDTO {
+        guard let h = handle else { throw CoreBridgeError(code: 1, message: "session destroyed") }
+        let data = try CoreBridge.consumeResult(riftshot_session_undo(h))
+        return try CoreBridge.decodeJSON(HistoryActionResultDTO.self, from: data)
+    }
+
+    /// Redoes the latest undone edit in the session.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Updated history counts and whether state changed.
+    /// - Throws: `CoreBridgeError` if the session is closed.
+    /// - Example: `let res = try session.redo()`
+    public func redo() throws -> HistoryActionResultDTO {
+        guard let h = handle else { throw CoreBridgeError(code: 1, message: "session destroyed") }
+        let data = try CoreBridge.consumeResult(riftshot_session_redo(h))
+        return try CoreBridge.decodeJSON(HistoryActionResultDTO.self, from: data)
+    }
+
+    /// Renders and burns all active annotations into an RGBA8 image.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Composited `CoreImageData`.
+    /// - Throws: `CoreBridgeError` if rendering fails.
+    /// - Example: `let composited = try session.renderRGBA()`
+    public func renderRGBA() throws -> CoreImageData {
+        guard let h = handle else { throw CoreBridgeError(code: 1, message: "session destroyed") }
+        return try CoreBridge.consumeImageResult(riftshot_session_render_rgba(h))
+    }
+
+    /// Renders and encodes the session into PNG, JPEG, or WebP bytes.
+    ///
+    /// - Parameters:
+    ///   - format: `"png"`, `"jpeg"`, or `"webp"`.
+    ///   - quality: Quality (`1...100`, used for JPEG).
+    /// - Returns: Encoded binary file data.
+    /// - Throws: `CoreBridgeError` if export fails.
+    /// - Example: `let pngBytes = try session.exportEncoded(format: "png")`
+    public func exportEncoded(format: String, quality: UInt8 = 90) throws -> Data {
+        guard let h = handle else { throw CoreBridgeError(code: 1, message: "session destroyed") }
+        let optsJson = try CoreBridge.encodeJSON(EncodeOptionsDTO(format: format, quality: quality))
+        return try optsJson.withCString { ptr in
+            try CoreBridge.consumeResult(riftshot_session_export_encoded(h, ptr))
+        }
+    }
+}

@@ -8,7 +8,7 @@ on:
 env:
   CARGO_TERM_COLOR: always
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  BINARY_NAME: rift
+  BINARY_NAME: RiftShot
 
 permissions:
   contents: write
@@ -22,45 +22,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Native Windows build (MSVC host/toolchain on windows-latest).
+          # Native Windows single-file build (MSVC host/toolchain on windows-latest).
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             archive_ext: zip
             asset_suffix: .exe
-            packages: ""
-          # Native Apple Silicon macOS build.
+          # Native Apple Silicon macOS single-file build (Rust core + statically linked Swift thin shell).
           - target: aarch64-apple-darwin
             os: macos-latest
             archive_ext: tar.gz
             asset_suffix: ""
-            packages: ""
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
-
-      # openssl crate (vendored) on MSVC needs a full Perl + NASM.
-      # Git Bash ships an incomplete MSYS perl that fails OpenSSL Configure
-      # (missing Locale::Maketext::Simple). Prefer image Strawberry Perl via pwsh.
-      - name: Install Windows OpenSSL build tools
-        if: runner.os == 'Windows'
-        uses: ilammy/setup-nasm@v1
-
-      - name: Prefer Strawberry Perl on PATH (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $strawberry = 'C:\Strawberry\perl\bin'
-          if (-not (Test-Path (Join-Path $strawberry 'perl.exe'))) {
-            choco install strawberryperl -y --no-progress
-          }
-          if (-not (Test-Path (Join-Path $strawberry 'perl.exe'))) {
-            throw "Strawberry Perl not found at $strawberry"
-          }
-          # Prepend so cargo/openssl-src does not pick Git\usr\bin\perl.
-          $strawberry | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          & (Join-Path $strawberry 'perl.exe') -v
-          & (Join-Path $strawberry 'perl.exe') -MLocale::Maketext::Simple -e "print qq(Locale::Maketext::Simple OK$/)"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -72,16 +47,8 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
-      # Windows: use pwsh so PATH keeps Strawberry Perl ahead of Git Bash perl.
-      # Note: `shell` cannot reference the `runner` context; branch via matrix.os.
       - name: Build release binary
-        if: matrix.os != 'windows-latest'
         shell: bash
-        run: cargo build --locked --release --target ${{ matrix.target }}
-
-      - name: Build release binary (Windows)
-        if: matrix.os == 'windows-latest'
-        shell: pwsh
         run: cargo build --locked --release --target ${{ matrix.target }}
 
       - name: Package release asset
@@ -97,21 +64,20 @@ jobs:
           ASSET_BASENAME="${BINARY_NAME}-${TAG_NAME}-${TARGET}"
           mkdir -p dist
           cp "target/${TARGET}/release/${BINARY_NAME}${ASSET_SUFFIX}" "dist/${BINARY_NAME}${ASSET_SUFFIX}"
-          cp README.md LICENSE dist/
+          cp README.md README.zh-CN.md LICENSE dist/
 
           if [ "${ARCHIVE_EXT}" = "tar.gz" ]; then
             tar -C dist -czf "${ASSET_BASENAME}.tar.gz" \
-              "${BINARY_NAME}${ASSET_SUFFIX}" README.md LICENSE
+              "${BINARY_NAME}${ASSET_SUFFIX}" README.md README.zh-CN.md LICENSE
           elif command -v zip >/dev/null 2>&1; then
             (
               cd dist
               zip -9 "../${ASSET_BASENAME}.zip" \
-                "${BINARY_NAME}${ASSET_SUFFIX}" README.md LICENSE
+                "${BINARY_NAME}${ASSET_SUFFIX}" README.md README.zh-CN.md LICENSE
             )
           else
-            # windows-latest may not ship zip(1); bsdtar can emit .zip via -a.
             tar -C dist -a -cf "${ASSET_BASENAME}.zip" \
-              "${BINARY_NAME}${ASSET_SUFFIX}" README.md LICENSE
+              "${BINARY_NAME}${ASSET_SUFFIX}" README.md README.zh-CN.md LICENSE
           fi
 
           ls -la "${ASSET_BASENAME}.${ARCHIVE_EXT}"

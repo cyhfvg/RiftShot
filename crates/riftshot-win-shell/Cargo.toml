@@ -1,0 +1,32 @@
+[package]
+name = "riftshot-win-shell"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Thin native Windows shell (Win32 / Per-Monitor DPI v2 / GDI capture / tray / overlay / editor / stitcher) for RiftShot"
+
+[lib]
+name = "riftshot_win_shell"
+
+[[bin]]
+name = "riftshot-win-shell"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+riftshot-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

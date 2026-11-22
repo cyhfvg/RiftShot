@@ -1,0 +1,523 @@
+//! Unified command-line and native GUI dispatcher for the single-file `RiftShot` binary.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, anyhow};
+use clap::{Parser, Subcommand, ValueEnum};
+use riftshot_core::annotate::{AnnotationItem, render_annotations};
+use riftshot_core::capture_math::{DisplayGeometry, LogicalRect, crop_display_rgba};
+use riftshot_core::codec::{EncodeOptions, ImageFormat, decode_image, detect_format, encode_image};
+use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+use riftshot_core::stitch::{
+    DEFAULT_STITCH_MAX_BYTES, DEFAULT_STITCH_MAX_DIMENSION, DEFAULT_STITCH_MAX_PIXELS,
+    ResizeStrategy, StitchAlignment, StitchConfig, StitchDirection, StitchMemoryLimits,
+    stitch_images,
+};
+use serde::Serialize;
+
+use crate::macos_bridge;
+
+/// `RiftShot` cross-platform screenshot, `FastStone`-style annotation, and multi-image stitching tool.
+#[derive(Debug, Parser)]
+#[command(
+    name = "RiftShot",
+    version,
+    about = "Cross-platform screenshot, FastStone-style annotation, and multi-image stitching tool"
+)]
+pub struct Cli {
+    /// Subcommand to execute. Omit to launch the native tray & capture GUI shell.
+    #[command(subcommand)]
+    pub command: Option<Commands>,
+}
+
+/// Supported CLI subcommands.
+#[derive(Debug, Subcommand)]
+pub enum Commands {
+    /// Launch the persistent native GUI thin shell (macOS `AppKit`/`ScreenCaptureKit` or Windows Win32).
+    #[command(
+        about = "Launch the persistent native GUI thin shell (macOS AppKit/ScreenCaptureKit or Windows Win32)"
+    )]
+    Gui,
+
+    /// Crop an image using logical selection coordinates and display DPI scale math.
+    Crop {
+        /// Source image path (PNG, JPEG, or WebP).
+        #[arg(short, long)]
+        input: PathBuf,
+        /// Destination image path (extension selects PNG, JPEG, or WebP).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Selection left X in logical points.
+        #[arg(long, allow_hyphen_values = true)]
+        x: f64,
+        /// Selection top Y in logical points.
+        #[arg(long, allow_hyphen_values = true)]
+        y: f64,
+        /// Selection width in logical points.
+        #[arg(long, allow_hyphen_values = true)]
+        width: f64,
+        /// Selection height in logical points.
+        #[arg(long, allow_hyphen_values = true)]
+        height: f64,
+        /// Monitor logical origin X (default `0.0`).
+        #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+        origin_x: f64,
+        /// Monitor logical origin Y (default `0.0`).
+        #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+        origin_y: f64,
+        /// Monitor DPI / backing scale factor (default `1.0`).
+        #[arg(long, default_value_t = 1.0)]
+        scale: f64,
+        /// Output quality (`1..=100`, used for JPEG).
+        #[arg(long, default_value_t = 90)]
+        quality: u8,
+    },
+
+    /// Burn a JSON array of `FastStone`-style annotations (shapes, arrows, steps, text, mosaic, blur) onto an image.
+    #[command(
+        about = "Burn a JSON array of FastStone-style annotations (shapes, arrows, steps, text, mosaic, blur) onto an image"
+    )]
+    Annotate {
+        /// Source image path (PNG, JPEG, or WebP).
+        #[arg(short, long)]
+        input: PathBuf,
+        /// Path to a JSON file containing an array of `AnnotationItem` entries.
+        #[arg(short, long)]
+        annotations: PathBuf,
+        /// Destination image path (PNG, JPEG, or WebP).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Output quality (`1..=100`, used for JPEG).
+        #[arg(long, default_value_t = 90)]
+        quality: u8,
+    },
+
+    /// Stitch two or more images vertically or horizontally with alignment, spacing, scaling, and memory protection.
+    Stitch {
+        /// Ordered input image paths (PNG, JPEG, or WebP).
+        #[arg(short, long, required = true, num_args = 1..)]
+        inputs: Vec<PathBuf>,
+        /// Destination image path (PNG, JPEG, or WebP).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Stitching layout direction.
+        #[arg(long, value_enum, default_value_t = CliDirection::Vertical)]
+        direction: CliDirection,
+        /// Cross-axis alignment.
+        #[arg(long, value_enum, default_value_t = CliAlignment::Center)]
+        alignment: CliAlignment,
+        /// Spacing between consecutive images in pixels.
+        #[arg(long, default_value_t = 0)]
+        gap: u32,
+        /// Outer margin around the stitched canvas in pixels.
+        #[arg(long, default_value_t = 0)]
+        padding: u32,
+        /// Canvas background hex color (`#RRGGBB` or `#RRGGBBAA`, e.g. `#FFFFFFFF`, `#202225FF`, `#00000000`).
+        #[arg(long, default_value = "#FFFFFFFF")]
+        background: String,
+        /// Cross-axis resize strategy (`none`, `match-max`, `match-min`, `match-first`, or `fixed:<px>`).
+        #[arg(long, default_value = "none")]
+        resize: String,
+        /// Maximum output width/height safety limit in pixels.
+        #[arg(long, default_value_t = DEFAULT_STITCH_MAX_DIMENSION)]
+        max_dimension: u32,
+        /// Maximum raw RGBA8 memory safety limit in bytes.
+        #[arg(long, default_value_t = DEFAULT_STITCH_MAX_BYTES)]
+        max_bytes: u64,
+        /// Output quality (`1..=100`, used for JPEG).
+        #[arg(long, default_value_t = 90)]
+        quality: u8,
+    },
+
+    /// Convert an image between PNG, JPEG, and lossless WebP formats.
+    Convert {
+        /// Input image path.
+        #[arg(short, long)]
+        input: PathBuf,
+        /// Output image path (format inferred from extension).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Output quality (`1..=100`, used for JPEG).
+        #[arg(long, default_value_t = 90)]
+        quality: u8,
+    },
+
+    /// Print JSON metadata (format, dimensions, raw RGBA byte size) for an image file.
+    Info {
+        /// Input image path.
+        #[arg(short, long)]
+        input: PathBuf,
+    },
+}
+
+/// CLI value enum for stitching direction.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum CliDirection {
+    /// Stack top-to-bottom.
+    Vertical,
+    /// Arrange left-to-right.
+    Horizontal,
+}
+
+/// CLI value enum for stitching cross-axis alignment.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum CliAlignment {
+    /// Left (vertical) or Top (horizontal).
+    Start,
+    /// Centered along the cross axis.
+    Center,
+    /// Right (vertical) or Bottom (horizontal).
+    End,
+}
+
+/// JSON structure printed by `RiftShot info`.
+#[derive(Debug, Serialize)]
+struct ImageInfoOutput {
+    format: ImageFormat,
+    width: u32,
+    height: u32,
+    rgba_bytes: usize,
+    core_version: &'static str,
+}
+
+/// Executes the parsed [`Cli`] command or launches the native platform GUI shell.
+///
+/// # Arguments
+/// * `cli` - Parsed command-line arguments.
+///
+/// # Returns
+/// * `Result<()>` - `Ok(())` when the operation succeeds.
+///
+/// # Errors / Exceptions
+/// * Returns an error on invalid arguments, file I/O failures, codec errors, or stitch memory-limit violations.
+///
+/// # Examples
+/// ```text
+/// RiftShot info --input sample.png
+/// ```
+pub fn execute(cli: Cli) -> Result<()> {
+    match cli.command {
+        None | Some(Commands::Gui) => launch_native_gui(),
+        Some(Commands::Crop {
+            input,
+            output,
+            x,
+            y,
+            width,
+            height,
+            origin_x,
+            origin_y,
+            scale,
+            quality,
+        }) => {
+            let img = load_image(&input)?;
+            let display = DisplayGeometry::new(
+                origin_x,
+                origin_y,
+                f64::from(img.width()) / scale,
+                f64::from(img.height()) / scale,
+                scale,
+            );
+            let sel = LogicalRect::new(x, y, width, height);
+            let cropped = crop_display_rgba(&img, display, sel)
+                .context("failed to crop image with DPI coordinates")?;
+            save_image(&cropped, &output, quality)
+        }
+        Some(Commands::Annotate {
+            input,
+            annotations,
+            output,
+            quality,
+        }) => {
+            let img = load_image(&input)?;
+            let raw_json = std::fs::read_to_string(&annotations).with_context(|| {
+                format!("failed to read annotations file {}", annotations.display())
+            })?;
+            let items: Vec<AnnotationItem> = serde_json::from_str(&raw_json)
+                .context("failed to parse AnnotationItem JSON array")?;
+            let composited =
+                render_annotations(&img, &items).context("failed to render annotations")?;
+            save_image(&composited, &output, quality)
+        }
+        Some(Commands::Stitch {
+            inputs,
+            output,
+            direction,
+            alignment,
+            gap,
+            padding,
+            background,
+            resize,
+            max_dimension,
+            max_bytes,
+            quality,
+        }) => {
+            let mut decoded = Vec::with_capacity(inputs.len());
+            for path in &inputs {
+                decoded.push(load_image(path)?);
+            }
+            let bg = RgbaColor::from_hex(&background)?;
+            let strategy = parse_resize_strategy(&resize)?;
+            let config = StitchConfig {
+                direction: match direction {
+                    CliDirection::Vertical => StitchDirection::Vertical,
+                    CliDirection::Horizontal => StitchDirection::Horizontal,
+                },
+                alignment: match alignment {
+                    CliAlignment::Start => StitchAlignment::Start,
+                    CliAlignment::Center => StitchAlignment::Center,
+                    CliAlignment::End => StitchAlignment::End,
+                },
+                gap,
+                padding,
+                background: bg,
+                resize_strategy: strategy,
+                limits: StitchMemoryLimits {
+                    max_width: max_dimension,
+                    max_height: max_dimension,
+                    max_pixels: DEFAULT_STITCH_MAX_PIXELS.max(max_bytes / 4),
+                    max_bytes,
+                },
+            };
+            let refs: Vec<&RgbaImage> = decoded.iter().collect();
+            let stitched = stitch_images(&refs, &config).context("stitch failed")?;
+            save_image(&stitched, &output, quality)
+        }
+        Some(Commands::Convert {
+            input,
+            output,
+            quality,
+        }) => {
+            let img = load_image(&input)?;
+            save_image(&img, &output, quality)
+        }
+        Some(Commands::Info { input }) => {
+            let bytes = std::fs::read(&input)
+                .with_context(|| format!("failed to read {}", input.display()))?;
+            let format = detect_format(&bytes)?;
+            let img = decode_image(&bytes)?;
+            let info = ImageInfoOutput {
+                format,
+                width: img.width(),
+                height: img.height(),
+                rgba_bytes: img.as_bytes().len(),
+                core_version: env!("CARGO_PKG_VERSION"),
+            };
+            println!("{}", serde_json::to_string_pretty(&info)?);
+            Ok(())
+        }
+    }
+}
+
+/// Launches the native desktop thin shell for the current target operating system.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `Result<()>` - `Ok(())` when the desktop shell exits cleanly.
+///
+/// # Errors / Exceptions
+/// * Returns an error on unsupported GUI platforms (e.g., headless Linux) advising CLI usage.
+///
+/// # Examples
+/// ```ignore
+/// launch_native_gui()?;
+/// ```
+fn launch_native_gui() -> Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        macos_bridge::run_macos_shell()
+    }
+    #[cfg(windows)]
+    {
+        let _ = macos_bridge::run_macos_shell;
+        riftshot_win_shell::run_windows_shell()
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let _ = macos_bridge::run_macos_shell;
+        Err(anyhow!(
+            "RiftShot native GUI shell supports macOS and Windows; use CLI subcommands (`RiftShot --help`) on this platform"
+        ))
+    }
+}
+
+/// Parses a CLI resize strategy token (`none`, `match-max`, `match-min`, `match-first`, `fixed:<px>`).
+///
+/// # Arguments
+/// * `spec` - Strategy specifier string.
+///
+/// # Returns
+/// * `Result<ResizeStrategy>` - Parsed strategy variant.
+///
+/// # Errors / Exceptions
+/// * Returns an error if the strategy string or fixed pixel value is invalid.
+///
+/// # Examples
+/// ```ignore
+/// assert_eq!(parse_resize_strategy("match-max")?, ResizeStrategy::MatchMax);
+/// ```
+fn parse_resize_strategy(spec: &str) -> Result<ResizeStrategy> {
+    let lower = spec.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "none" => Ok(ResizeStrategy::None),
+        "match-max" | "match_max" => Ok(ResizeStrategy::MatchMax),
+        "match-min" | "match_min" => Ok(ResizeStrategy::MatchMin),
+        "match-first" | "match_first" => Ok(ResizeStrategy::MatchFirst),
+        _ => {
+            if let Some(val_str) = lower.strip_prefix("fixed:") {
+                let target: u32 = val_str
+                    .parse()
+                    .with_context(|| format!("invalid fixed cross-axis size '{val_str}'"))?;
+                return Ok(ResizeStrategy::FixedCrossAxis(target));
+            }
+            Err(anyhow!(
+                "unknown resize strategy '{spec}'; expected none, match-max, match-min, match-first, or fixed:<px>"
+            ))
+        }
+    }
+}
+
+/// Reads and decodes a PNG, JPEG, or WebP image file via `riftshot-core`.
+///
+/// # Arguments
+/// * `path` - Path to source image file.
+///
+/// # Returns
+/// * `Result<RgbaImage>` - Decoded RGBA8 image.
+///
+/// # Errors / Exceptions
+/// * Returns an error if reading the file or decoding pixels fails.
+///
+/// # Examples
+/// ```ignore
+/// let img = load_image(Path::new("input.png"))?;
+/// ```
+fn load_image(path: &Path) -> Result<RgbaImage> {
+    let bytes =
+        std::fs::read(path).with_context(|| format!("failed to read image {}", path.display()))?;
+    decode_image(&bytes).with_context(|| format!("failed to decode image {}", path.display()))
+}
+
+/// Encodes and writes an [`RgbaImage`] to `path`, inferring format from the file extension.
+///
+/// # Arguments
+/// * `image` - Source RGBA8 image.
+/// * `path` - Destination file path (`.png`, `.jpg`, `.jpeg`, or `.webp`).
+/// * `quality` - Quality (`1..=100`, used for JPEG).
+///
+/// # Returns
+/// * `Result<()>` - `Ok(())` on successful write.
+///
+/// # Errors / Exceptions
+/// * Returns an error on unsupported extension, encoding error, or write failure.
+///
+/// # Examples
+/// ```ignore
+/// save_image(&img, Path::new("out.webp"), 90)?;
+/// ```
+fn save_image(image: &RgbaImage, path: &Path, quality: u8) -> Result<()> {
+    let format = ImageFormat::from_path(path)?;
+    let encoded = encode_image(image, EncodeOptions::new(format, quality))
+        .with_context(|| format!("failed to encode image as {format:?}"))?;
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("failed to create parent dir {}", parent.display()))?;
+    }
+    std::fs::write(path, encoded)
+        .with_context(|| format!("failed to write output image {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use riftshot_core::annotate::{AnnotationKind, Point2D};
+    use tempfile::tempdir;
+
+    #[test]
+    fn cli_crop_annotate_stitch_and_convert_end_to_end() {
+        let dir = tempdir().expect("tempdir");
+        let base_path = dir.path().join("base.png");
+        let crop_path = dir.path().join("crop.png");
+        let ann_json_path = dir.path().join("ann.json");
+        let ann_out_path = dir.path().join("annotated.webp");
+        let stitch_out_path = dir.path().join("stitched.jpg");
+
+        let base = RgbaImage::filled(100, 80, RgbaColor::rgb(240, 240, 240)).expect("valid");
+        save_image(&base, &base_path, 90).expect("save base");
+
+        // Crop with 2x scale: logical 50x40 -> select (5, 5, 30, 20) -> 60x40 px
+        execute(Cli {
+            command: Some(Commands::Crop {
+                input: base_path,
+                output: crop_path.clone(),
+                x: 5.0,
+                y: 5.0,
+                width: 30.0,
+                height: 20.0,
+                origin_x: 0.0,
+                origin_y: 0.0,
+                scale: 2.0,
+                quality: 90,
+            }),
+        })
+        .expect("crop ok");
+        let cropped = load_image(&crop_path).expect("load crop");
+        assert_eq!((cropped.width(), cropped.height()), (60, 40));
+
+        // Annotate to lossless WebP
+        let items = vec![AnnotationItem {
+            id: 1,
+            kind: AnnotationKind::StepNumber {
+                center: Point2D::new(30.0, 20.0),
+                number: 1,
+                radius: 10.0,
+                fill_color: RgbaColor::rgb(220, 40, 40),
+                text_color: RgbaColor::white(),
+                border_color: None,
+                font_size: 12.0,
+            },
+        }];
+        std::fs::write(
+            &ann_json_path,
+            serde_json::to_string_pretty(&items).expect("json"),
+        )
+        .expect("write json");
+        execute(Cli {
+            command: Some(Commands::Annotate {
+                input: crop_path.clone(),
+                annotations: ann_json_path,
+                output: ann_out_path.clone(),
+                quality: 90,
+            }),
+        })
+        .expect("annotate ok");
+
+        // Stitch PNG + WebP -> JPEG
+        execute(Cli {
+            command: Some(Commands::Stitch {
+                inputs: vec![crop_path, ann_out_path],
+                output: stitch_out_path.clone(),
+                direction: CliDirection::Horizontal,
+                alignment: CliAlignment::Center,
+                gap: 8,
+                padding: 4,
+                background: "#202225FF".to_string(),
+                resize: "none".to_string(),
+                max_dimension: 16_384,
+                max_bytes: 256 * 1024 * 1024,
+                quality: 92,
+            }),
+        })
+        .expect("stitch ok");
+
+        let stitched = load_image(&stitch_out_path).expect("load stitched jpg");
+        assert_eq!(
+            (stitched.width(), stitched.height()),
+            (60 + 60 + 8 + 8, 40 + 8)
+        );
+    }
+}

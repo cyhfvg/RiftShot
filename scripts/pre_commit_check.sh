@@ -69,7 +69,7 @@ main() {
     [[ -f "${MANIFEST_PATH}" ]] || die "missing manifest: ${MANIFEST_PATH}"
 
     log "checking shell script syntax"
-    bash -n "${SCRIPT_DIR}/local_build.sh" "${SCRIPT_DIR}/pre_commit_check.sh"
+    bash -n "${SCRIPT_DIR}/local_build.sh" "${SCRIPT_DIR}/pre_commit_check.sh" "${SCRIPT_DIR}/build_macos_app.sh"
 
     log "keeping protocol labs out of CI workflows"
     local workflow
@@ -82,10 +82,10 @@ main() {
 
     if [[ "${format_mode}" == "write" ]]; then
         log "formatting Rust sources"
-        cargo fmt --manifest-path "${MANIFEST_PATH}"
+        cargo fmt --all --manifest-path "${MANIFEST_PATH}"
     else
         log "checking Rust formatting"
-        cargo fmt --manifest-path "${MANIFEST_PATH}" --check
+        cargo fmt --all --manifest-path "${MANIFEST_PATH}" --check
     fi
 
     log "running Clippy"

@@ -1,0 +1,41 @@
+//! `riftshot-win-shell`: Thin native Windows shell (Win32 / Per-Monitor DPI v2 / GDI capture /
+//! tray / global hotkeys / overlay / `FastStone`-style editor & stitcher) backed by `riftshot-core`.
+
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
+
+pub mod editor;
+pub mod overlay;
+pub mod screen;
+pub mod tray;
+
+use anyhow::Result;
+
+/// Launches the persistent native Windows thin shell (system tray, global hotkeys, overlay, editor, stitcher).
+///
+/// On non-Windows targets, returns an informative error explaining that the Win32 shell only runs on Windows.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `Result<()>` - `Ok(())` when the Windows event loop exits cleanly.
+///
+/// # Errors / Exceptions
+/// * Returns an error on non-Windows platforms or if Win32 tray initialization fails.
+///
+/// # Examples
+/// ```no_run
+/// riftshot_win_shell::run_windows_shell().unwrap();
+/// ```
+pub fn run_windows_shell() -> Result<()> {
+    #[cfg(windows)]
+    {
+        tray::win32::run_tray_event_loop()
+    }
+    #[cfg(not(windows))]
+    {
+        Err(anyhow::anyhow!(
+            "riftshot-win-shell native UI is only supported on Windows targets"
+        ))
+    }
+}

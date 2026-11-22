@@ -1,0 +1,233 @@
+#ifndef RIFTSHOT_CORE_H
+#define RIFTSHOT_CORE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * Owned heap byte buffer returned by riftshot-core.
+ * Must be released with riftshot_free_buffer() or riftshot_free_bytes().
+ */
+typedef struct RiftShotBuffer {
+    uint8_t *data;
+    size_t len;
+    size_t capacity;
+} RiftShotBuffer;
+
+/**
+ * Borrowed read-only byte slice passed into riftshot-core.
+ */
+typedef struct RiftShotByteSlice {
+    const uint8_t *data;
+    size_t len;
+} RiftShotByteSlice;
+
+/**
+ * Borrowed read-only RGBA8 image descriptor passed into riftshot-core.
+ */
+typedef struct RiftShotRgbaSlice {
+    const uint8_t *data;
+    size_t len;
+    uint32_t width;
+    uint32_t height;
+} RiftShotRgbaSlice;
+
+/**
+ * Generic C ABI return struct carrying error code, optional UTF-8 error message,
+ * and optional heap-allocated byte/JSON payload.
+ */
+typedef struct RiftShotResult {
+    int32_t code;
+    char *error_message;
+    RiftShotBuffer buffer;
+} RiftShotResult;
+
+/**
+ * Image C ABI return struct carrying error code, optional UTF-8 error message,
+ * image dimensions, and heap-allocated RGBA8 pixel bytes.
+ */
+typedef struct RiftShotImageResult {
+    int32_t code;
+    char *error_message;
+    uint32_t width;
+    uint32_t height;
+    RiftShotBuffer rgba;
+} RiftShotImageResult;
+
+/**
+ * Opaque stateful annotation editing session handle.
+ */
+typedef struct RiftShotSessionHandle RiftShotSessionHandle;
+
+/** Returns a static NUL-terminated semantic version string (do NOT free). */
+const char *riftshot_core_version(void);
+
+/** Explicitly frees raw bytes allocated by riftshot-core. */
+void riftshot_free_bytes(uint8_t *ptr, size_t len, size_t capacity);
+
+/** Explicitly frees a RiftShotBuffer allocated by riftshot-core. */
+void riftshot_free_buffer(RiftShotBuffer buffer);
+
+/** Explicitly frees a UTF-8 error string allocated by riftshot-core. */
+void riftshot_free_string(char *ptr);
+
+/** Explicitly frees both error_message and buffer inside a RiftShotResult. */
+void riftshot_free_result(RiftShotResult result);
+
+/** Explicitly frees both error_message and rgba buffer inside a RiftShotImageResult. */
+void riftshot_free_image_result(RiftShotImageResult result);
+
+/** Converts logical display selection JSON into physical pixel rectangle JSON. */
+RiftShotResult riftshot_logical_to_physical_json(
+    const char *display_json,
+    const char *selection_json
+);
+
+/** Crops a full-display RGBA8 buffer using logical selection coordinates and display DPI metadata. */
+RiftShotImageResult riftshot_crop_rgba(
+    const uint8_t *rgba_ptr,
+    size_t rgba_len,
+    uint32_t width,
+    uint32_t height,
+    const char *display_json,
+    const char *selection_json
+);
+
+/** Encodes an RGBA8 image into PNG, JPEG, or WebP bytes according to EncodeOptions JSON. */
+RiftShotResult riftshot_encode_rgba(
+    const uint8_t *rgba_ptr,
+    size_t rgba_len,
+    uint32_t width,
+    uint32_t height,
+    const char *options_json
+);
+
+/** Decodes PNG, JPEG, or lossless WebP bytes into RGBA8 pixels. */
+RiftShotImageResult riftshot_decode_image(
+    const uint8_t *encoded_ptr,
+    size_t encoded_len
+);
+
+/** Statelessly renders a JSON array of AnnotationItem objects onto an RGBA8 image. */
+RiftShotImageResult riftshot_annotate_rgba(
+    const uint8_t *rgba_ptr,
+    size_t rgba_len,
+    uint32_t width,
+    uint32_t height,
+    const char *items_json
+);
+
+/** Creates a stateful annotation editing session (max_history == 0 defaults to 50). */
+RiftShotSessionHandle *riftshot_session_create(
+    const uint8_t *rgba_ptr,
+    size_t rgba_len,
+    uint32_t width,
+    uint32_t height,
+    size_t max_history
+);
+
+/** Destroys a session handle created by riftshot_session_create(). */
+void riftshot_session_destroy(RiftShotSessionHandle *handle);
+
+/** Adds a JSON AnnotationKind to the session; returns {"id", "next_step_number"}. */
+RiftShotResult riftshot_session_add_json(
+    RiftShotSessionHandle *handle,
+    const char *kind_json
+);
+
+/** Replaces an existing annotation by id with updated JSON AnnotationKind. */
+RiftShotResult riftshot_session_update_json(
+    RiftShotSessionHandle *handle,
+    uint64_t id,
+    const char *kind_json
+);
+
+/** Deletes an annotation by id from the session. */
+RiftShotResult riftshot_session_delete(
+    RiftShotSessionHandle *handle,
+    uint64_t id
+);
+
+/** Translates an annotation by (dx, dy) pixels. */
+RiftShotResult riftshot_session_move(
+    RiftShotSessionHandle *handle,
+    uint64_t id,
+    float dx,
+    float dy
+);
+
+/** Resizes an annotation (or moves line/arrow endpoints) by handle JSON and (dx, dy). */
+RiftShotResult riftshot_session_resize(
+    RiftShotSessionHandle *handle,
+    uint64_t id,
+    const char *handle_json,
+    float dx,
+    float dy
+);
+
+/** Reorders an annotation in the session Z-order stack according to LayerOrderOp JSON. */
+RiftShotResult riftshot_session_reorder(
+    RiftShotSessionHandle *handle,
+    uint64_t id,
+    const char *op_json
+);
+
+/** Top-most-first hit test at (x, y); returns {"id": u64 | null}. */
+RiftShotResult riftshot_session_hit_test(
+    const RiftShotSessionHandle *handle,
+    float x,
+    float y,
+    float tolerance
+);
+
+/** Returns serialized SessionSnapshot JSON (items, next_step_number, undo_count, redo_count). */
+RiftShotResult riftshot_session_snapshot_json(
+    const RiftShotSessionHandle *handle
+);
+
+/** Undoes the last edit inside the session. */
+RiftShotResult riftshot_session_undo(RiftShotSessionHandle *handle);
+
+/** Redoes the last undone edit inside the session. */
+RiftShotResult riftshot_session_redo(RiftShotSessionHandle *handle);
+
+/** Renders and burns all active annotations into an RGBA8 image. */
+RiftShotImageResult riftshot_session_render_rgba(
+    const RiftShotSessionHandle *handle
+);
+
+/** Renders and encodes the active session into PNG, JPEG, or WebP bytes. */
+RiftShotResult riftshot_session_export_encoded(
+    const RiftShotSessionHandle *handle,
+    const char *options_json
+);
+
+/** Estimates stitch output dimensions and memory footprint before allocating pixels. */
+RiftShotResult riftshot_stitch_estimate_json(
+    const char *dimensions_json,
+    const char *config_json
+);
+
+/** Stitches an array of raw RGBA8 images into one RGBA8 image. */
+RiftShotImageResult riftshot_stitch_rgba(
+    const RiftShotRgbaSlice *images_ptr,
+    size_t count,
+    const char *config_json
+);
+
+/** Decodes and stitches an array of PNG/JPEG/WebP images into one RGBA8 image. */
+RiftShotImageResult riftshot_stitch_encoded(
+    const RiftShotByteSlice *buffers_ptr,
+    size_t count,
+    const char *config_json
+);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* RIFTSHOT_CORE_H */

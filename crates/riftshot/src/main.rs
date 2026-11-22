@@ -1,0 +1,41 @@
+//! Unified single-file `RiftShot` binary entry point.
+
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
+
+mod cli;
+mod macos_bridge;
+
+use std::process::ExitCode;
+
+use clap::Parser;
+
+/// Parses command-line arguments and executes the selected `RiftShot` GUI or CLI command.
+///
+/// # Arguments
+/// * None. Reads process arguments via `std::env::args_os`.
+///
+/// # Returns
+/// * `ExitCode` - `ExitCode::SUCCESS` on success, or `ExitCode::FAILURE` if an error occurs.
+///
+/// # Errors / Exceptions
+/// * Never panics; runtime errors are printed to stderr with cause chain context.
+///
+/// # Examples
+/// ```text
+/// RiftShot
+/// RiftShot --help
+/// ```
+fn main() -> ExitCode {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .try_init();
+
+    let args = cli::Cli::parse();
+    match cli::execute(args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("RiftShot error: {err:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
