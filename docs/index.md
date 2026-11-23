@@ -12,7 +12,7 @@ Welcome to the engineering and user documentation for **RiftShot** — a single-
 | [architecture.md](./architecture.md) | Engineers | Layered architecture, module boundaries, DPI coordinate specification, and single-file static linking |
 | [ffi-abi.md](./ffi-abi.md) | Native Shell Developers | C ABI reference (`riftshot_core.h`), explicit memory management rules, error codes, and JSON schemas |
 | [user-guide.md](./user-guide.md) | End Users | macOS & Windows shortcuts, rectangular capture overlay, FastStone-style annotation editor, stitcher, and CLI recipes |
-| [development.md](./development.md) | Contributors | Local builds, pre-commit checks, tests, Cargo target slimming, and release packaging |
+| [development.md](./development.md) | Contributors | Local builds, pre-commit checks, Windows cross-target verification, tests, Cargo target slimming, and release packaging |
 
 ## Source Layout Map
 

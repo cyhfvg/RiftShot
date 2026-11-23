@@ -610,8 +610,8 @@ pub mod win32 {
     /// Opens a native Win32 `FastStone`-style annotation editor window for `image`.
     ///
     /// Hotkeys inside the editor window:
-    /// `1` Arrow, `2` Rect, `3` RoundedRect, `4` Ellipse, `5` Line, `6` Highlighter,
-    /// `7` StepNumber, `8` Mosaic, `9` Blur, `0` Select, `Ctrl+Z` Undo, `Ctrl+Y` Redo,
+    /// `1` Arrow, `2` Rect, `3` `RoundedRect`, `4` Ellipse, `5` Line, `6` Highlighter,
+    /// `7` `StepNumber`, `8` Mosaic, `9` Blur, `0` Select, `Ctrl+Z` Undo, `Ctrl+Y` Redo,
     /// `Ctrl+C` Copy, `Ctrl+S` Save, `Ctrl+T` Send to Stitcher.
     ///
     /// # Arguments
@@ -772,16 +772,22 @@ pub mod win32 {
                                 0x43 => {
                                     // Ctrl+C Copy
                                     let img = ed.ctrl.render();
-                                    if let Err(err) = copy_image_to_clipboard(hwnd, &img) {
-                                        show_error_box(hwnd, &err.to_string());
+                                    // SAFETY: `hwnd` is the live editor window dispatched by Win32.
+                                    if let Err(err) = unsafe { copy_image_to_clipboard(hwnd, &img) }
+                                    {
+                                        // SAFETY: `hwnd` is the live editor window dispatched by Win32.
+                                        unsafe { show_error_box(hwnd, &err.to_string()) };
                                     }
                                 }
                                 0x53 => {
                                     // Ctrl+S Save
                                     let img = ed.ctrl.render();
-                                    if let Err(err) = save_image_dialog(hwnd, &img, "RiftShot.png")
-                                    {
-                                        show_error_box(hwnd, &err.to_string());
+                                    // SAFETY: `hwnd` is the live editor window dispatched by Win32.
+                                    let save_res =
+                                        unsafe { save_image_dialog(hwnd, &img, "RiftShot.png") };
+                                    if let Err(err) = save_res {
+                                        // SAFETY: `hwnd` is the live editor window dispatched by Win32.
+                                        unsafe { show_error_box(hwnd, &err.to_string()) };
                                     }
                                 }
                                 0x54 => {
@@ -876,20 +882,24 @@ pub mod win32 {
     /// Displays a native Win32 modal error dialog.
     ///
     /// # Arguments
-    /// * `owner` - Owner window handle.
+    /// * `owner` - Owner window handle (may be null).
     /// * `message` - Error message text.
     ///
     /// # Returns
     /// * `()` - Blocks until dismissed.
+    ///
+    /// # Safety
+    /// * `owner` must be either null or a valid live Win32 `HWND`.
     ///
     /// # Errors / Exceptions
     /// * None. Infallible UI call.
     ///
     /// # Examples
     /// ```ignore
-    /// show_error_box(hwnd, "Stitch memory limit exceeded");
+    /// // SAFETY: `hwnd` is a valid live window handle on the UI thread.
+    /// unsafe { show_error_box(hwnd, "Stitch memory limit exceeded") };
     /// ```
-    pub fn show_error_box(owner: HWND, message: &str) {
+    pub unsafe fn show_error_box(owner: HWND, message: &str) {
         let title = to_wide_null("RiftShot Error");
         let body = to_wide_null(message);
         // SAFETY: Both UTF-16 slices are NUL-terminated and live across `MessageBoxW`.

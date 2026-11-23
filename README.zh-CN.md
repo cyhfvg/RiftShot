@@ -66,6 +66,9 @@ scripts/local_build.sh --release
 
 # 可选：在 macOS 打包并启动 dist/RiftShot.app（推荐，拥有独立的屏幕录制权限条目）
 scripts/build_macos_app.sh && open dist/RiftShot.app
+
+# 可选：在 macOS/Linux 上交叉校验 Windows Win32 原生壳编译与 Clippy
+rustup target add x86_64-pc-windows-msvc && cargo clippy --locked --all-targets --all-features --target x86_64-pc-windows-msvc -- -D warnings
 ```
 
 > **macOS 屏幕录制权限说明**：在终端直接运行裸二进制 `./target/release/RiftShot` 时，macOS TCC 会将屏幕录制权限归属到**父级终端应用**（如 Terminal / iTerm2 / Ghostty / VS Code），而非二进制路径本身。请在系统设置中勾选对应的终端应用并重启终端，或使用 `scripts/build_macos_app.sh && open dist/RiftShot.app` 以独立 App 身份获取专属权限条目（`dev.csan.riftshot`）。

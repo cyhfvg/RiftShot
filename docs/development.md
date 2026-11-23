@@ -20,6 +20,9 @@ cargo clippy --locked --all-targets --all-features -- -D warnings
 
 # Run all unit, integration, and doc tests
 cargo test --locked
+
+# Cross-check Windows Win32 thin shell from macOS/Linux (requires `rustup target add x86_64-pc-windows-msvc`)
+cargo clippy --locked --all-targets --all-features --target x86_64-pc-windows-msvc -- -D warnings
 ```
 
 When developing multiple Rust projects on the same machine, share a single compilation cache directory to avoid duplicating `target/` artifacts:
@@ -71,4 +74,5 @@ scripts/build_macos_app.sh
 - **English function documentation**: Every Rust and Swift function must include English documentation covering purpose, arguments, return value, errors/exceptions, and a usage example.
 - **No `unwrap()` in production code**: Workspace Clippy lints enforce `unwrap_used = "deny"`, `undocumented_unsafe_blocks = "deny"`, and `unsafe_op_in_unsafe_fn = "deny"`.
 - **No vendor patches or external dynamic libraries**: Prefer mature Rust crates (`png`, `serde`, `thiserror`, `clap`) or pure-Rust implementations.
+- **Target-scoped dependencies**: Keep OS-specific dependencies (such as `windows-sys`, Windows-only `tracing`, and `riftshot-win-shell` in `crates/riftshot`) inside `[target.'cfg(windows)'.dependencies]` and avoid unused crate dependencies so `cargo::unused_dependencies` stays clean across all targets.
 - **Keep docs synchronized**: Update `docs/index.md`, `README.md`, and `README.zh-CN.md` whenever behavior, commands, or APIs change.

@@ -263,7 +263,8 @@ pub mod win32 {
     use windows_sys::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleDC,
         CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, EnumDisplayMonitors, GetDC,
-        GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW, ReleaseDC, SRCCOPY, SelectObject,
+        GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW, ReleaseDC, SRCCOPY,
+        SelectObject,
     };
     use windows_sys::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
@@ -324,7 +325,7 @@ pub mod win32 {
     /// ```
     pub fn enumerate_monitors() -> Result<Vec<MonitorInfo>> {
         let mut monitors: Vec<MonitorInfo> = Vec::new();
-        let data_ptr = (&mut monitors as *mut Vec<MonitorInfo>) as LPARAM;
+        let data_ptr = ptr::from_mut(&mut monitors) as LPARAM;
 
         // SAFETY: `monitors` outlives the synchronous `EnumDisplayMonitors` callback invocation.
         let ok = unsafe {
@@ -376,8 +377,10 @@ pub mod win32 {
         // SAFETY: `MONITORINFOEXW` is a plain C struct valid when zero-initialized.
         let mut info: MONITORINFOEXW = unsafe { std::mem::zeroed() };
         info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
-        // SAFETY: `info` has `cbSize` initialized properly.
-        if unsafe { GetMonitorInfoW(hmonitor, (&mut info.monitorInfo as *mut _).cast()) } == 0 {
+        // SAFETY: `info` has `cbSize` initialized to `size_of::<MONITORINFOEXW>()`, and
+        // `MONITORINFO` is the first field of `#[repr(C)]` struct `MONITORINFOEXW`.
+        if unsafe { GetMonitorInfoW(hmonitor, ptr::from_mut(&mut info).cast::<MONITORINFO>()) } == 0
+        {
             return 1;
         }
 
@@ -533,14 +536,18 @@ pub mod win32 {
     /// # Returns
     /// * `Result<()>` - `Ok(())` when placed on the clipboard.
     ///
+    /// # Safety
+    /// * `owner` must be either null or a valid live Win32 `HWND` owned by the current thread.
+    ///
     /// # Errors / Exceptions
     /// * Returns an error if the clipboard cannot be opened or global memory allocation fails.
     ///
     /// # Examples
     /// ```ignore
-    /// copy_image_to_clipboard(ptr::null_mut(), &img)?;
+    /// // SAFETY: Passing a null owner handle is valid for Win32 `OpenClipboard`.
+    /// unsafe { copy_image_to_clipboard(ptr::null_mut(), &img)? };
     /// ```
-    pub fn copy_image_to_clipboard(owner: HWND, image: &RgbaImage) -> Result<()> {
+    pub unsafe fn copy_image_to_clipboard(owner: HWND, image: &RgbaImage) -> Result<()> {
         let png_bytes = encode_image(image, EncodeOptions::new(ImageFormat::Png, 100))
             .context("failed to encode PNG for clipboard")?;
 
@@ -556,12 +563,15 @@ pub mod win32 {
         hdr.biPlanes = 1;
         hdr.biBitCount = 32;
         hdr.biCompression = BI_RGB;
-        hdr.biSizeImage = (image.width() * image.height() * 4) as u32;
+        hdr.biSizeImage = image
+            .width()
+            .saturating_mul(image.height())
+            .saturating_mul(4);
 
         // SAFETY: `BITMAPINFOHEADER` is a plain-old-data C struct.
         let hdr_bytes = unsafe {
             std::slice::from_raw_parts(
-                (&hdr as *const BITMAPINFOHEADER).cast::<u8>(),
+                ptr::from_ref(&hdr).cast::<u8>(),
                 size_of::<BITMAPINFOHEADER>(),
             )
         };
@@ -640,21 +650,25 @@ pub mod win32 {
     /// Opens a native Win32 Save File dialog for PNG/JPEG/WebP and writes the encoded image.
     ///
     /// # Arguments
-    /// * `owner` - Owner window handle.
+    /// * `owner` - Owner window handle (may be null).
     /// * `image` - RGBA8 image to save.
     /// * `default_name` - Initial suggested filename.
     ///
     /// # Returns
     /// * `Result<Option<PathBuf>>` - Saved path, or `None` if user cancelled.
     ///
+    /// # Safety
+    /// * `owner` must be either null or a valid live Win32 `HWND`.
+    ///
     /// # Errors / Exceptions
     /// * Returns an error if encoding or writing the file fails.
     ///
     /// # Examples
     /// ```ignore
-    /// let path = save_image_dialog(hwnd, &img, "RiftShot.png")?;
+    /// // SAFETY: `hwnd` is a valid live window handle on the UI thread.
+    /// let path = unsafe { save_image_dialog(hwnd, &img, "RiftShot.png")? };
     /// ```
-    pub fn save_image_dialog(
+    pub unsafe fn save_image_dialog(
         owner: HWND,
         image: &RgbaImage,
         default_name: &str,
@@ -711,20 +725,27 @@ pub mod win32 {
     /// Opens a native Win32 Open File dialog to import one or more PNG/JPEG/WebP images.
     ///
     /// # Arguments
-    /// * `owner` - Owner window handle.
+    /// * `owner` - Owner window handle (may be null).
     /// * `multi_select` - Whether multiple files may be picked.
     ///
     /// # Returns
     /// * `Result<Vec<(String, RgbaImage)>>` - Decoded `(filename, RgbaImage)` pairs.
+    ///
+    /// # Safety
+    /// * `owner` must be either null or a valid live Win32 `HWND`.
     ///
     /// # Errors / Exceptions
     /// * Returns an error if a chosen file cannot be read or decoded.
     ///
     /// # Examples
     /// ```ignore
-    /// let images = open_images_dialog(hwnd, true)?;
+    /// // SAFETY: `hwnd` is a valid live window handle on the UI thread.
+    /// let images = unsafe { open_images_dialog(hwnd, true)? };
     /// ```
-    pub fn open_images_dialog(owner: HWND, multi_select: bool) -> Result<Vec<(String, RgbaImage)>> {
+    pub unsafe fn open_images_dialog(
+        owner: HWND,
+        multi_select: bool,
+    ) -> Result<Vec<(String, RgbaImage)>> {
         let mut file_buf = vec![0u16; 8192];
         let filter: Vec<u16> = "Images (*.png;*.jpg;*.jpeg;*.webp)\0*.png;*.jpg;*.jpeg;*.webp\0\0"
             .encode_utf16()

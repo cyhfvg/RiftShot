@@ -228,23 +228,31 @@ pub mod win32 {
     /// # Returns
     /// * `()` - Errors are surfaced via native `MessageBoxW`.
     ///
+    /// # Safety
+    /// * `hwnd` must be either null or a valid live Win32 `HWND` on the current thread.
+    ///
     /// # Errors / Exceptions
     /// * None. Caught and displayed to the user.
     ///
     /// # Examples
     /// ```ignore
-    /// trigger_capture(hwnd, WinOverlayAction::Edit);
+    /// // SAFETY: `hwnd` is the live tray window handle on the UI thread.
+    /// unsafe { trigger_capture(hwnd, WinOverlayAction::Edit) };
     /// ```
-    fn trigger_capture(hwnd: HWND, default_action: WinOverlayAction) {
+    unsafe fn trigger_capture(hwnd: HWND, default_action: WinOverlayAction) {
         match run_selection_overlay(default_action) {
             Ok(Some((img, WinOverlayAction::Copy))) => {
-                if let Err(err) = copy_image_to_clipboard(hwnd, &img) {
-                    show_error_box(hwnd, &err.to_string());
+                // SAFETY: Caller guarantees `hwnd` is a valid live Win32 window handle.
+                if let Err(err) = unsafe { copy_image_to_clipboard(hwnd, &img) } {
+                    // SAFETY: Caller guarantees `hwnd` is a valid live Win32 window handle.
+                    unsafe { show_error_box(hwnd, &err.to_string()) };
                 }
             }
             Ok(Some((img, WinOverlayAction::Save))) => {
-                if let Err(err) = save_image_dialog(hwnd, &img, "RiftShot.png") {
-                    show_error_box(hwnd, &err.to_string());
+                // SAFETY: Caller guarantees `hwnd` is a valid live Win32 window handle.
+                if let Err(err) = unsafe { save_image_dialog(hwnd, &img, "RiftShot.png") } {
+                    // SAFETY: Caller guarantees `hwnd` is a valid live Win32 window handle.
+                    unsafe { show_error_box(hwnd, &err.to_string()) };
                 }
             }
             Ok(Some((img, WinOverlayAction::AddToStitch))) => {
@@ -259,10 +267,16 @@ pub mod win32 {
                     });
                 }
                 Ok(None) => {}
-                Err(err) => show_error_box(hwnd, &err.to_string()),
+                Err(err) => {
+                    // SAFETY: Caller guarantees `hwnd` is a valid live Win32 window handle.
+                    unsafe { show_error_box(hwnd, &err.to_string()) };
+                }
             },
             Ok(None) => {}
-            Err(err) => show_error_box(hwnd, &err.to_string()),
+            Err(err) => {
+                // SAFETY: Caller guarantees `hwnd` is a valid live Win32 window handle.
+                unsafe { show_error_box(hwnd, &err.to_string()) };
+            }
         }
     }
 
@@ -296,9 +310,11 @@ pub mod win32 {
         match msg {
             WM_HOTKEY => {
                 if wparam == 1 {
-                    trigger_capture(hwnd, WinOverlayAction::Edit);
+                    // SAFETY: `hwnd` is the live tray window dispatched by Win32.
+                    unsafe { trigger_capture(hwnd, WinOverlayAction::Edit) };
                 } else if wparam == 2 {
-                    trigger_capture(hwnd, WinOverlayAction::AddToStitch);
+                    // SAFETY: `hwnd` is the live tray window dispatched by Win32.
+                    unsafe { trigger_capture(hwnd, WinOverlayAction::AddToStitch) };
                 }
                 0
             }
@@ -311,11 +327,14 @@ pub mod win32 {
             WM_COMMAND => {
                 let cmd = (wparam & 0xFFFF) as u16;
                 if cmd == TrayCommand::CaptureArea as u16 {
-                    trigger_capture(hwnd, WinOverlayAction::Edit);
+                    // SAFETY: `hwnd` is the live tray window dispatched by Win32.
+                    unsafe { trigger_capture(hwnd, WinOverlayAction::Edit) };
                 } else if cmd == TrayCommand::CaptureToStitch as u16 {
-                    trigger_capture(hwnd, WinOverlayAction::AddToStitch);
+                    // SAFETY: `hwnd` is the live tray window dispatched by Win32.
+                    unsafe { trigger_capture(hwnd, WinOverlayAction::AddToStitch) };
                 } else if cmd == TrayCommand::ImportToStitchQueue as u16 {
-                    match open_images_dialog(hwnd, true) {
+                    // SAFETY: `hwnd` is the live tray window dispatched by Win32.
+                    match unsafe { open_images_dialog(hwnd, true) } {
                         Ok(imgs) => {
                             STITCH_STATE.with(|s| {
                                 let mut guard = s.borrow_mut();
@@ -324,20 +343,30 @@ pub mod win32 {
                                 }
                             });
                         }
-                        Err(err) => show_error_box(hwnd, &err.to_string()),
+                        Err(err) => {
+                            // SAFETY: `hwnd` is the live tray window dispatched by Win32.
+                            unsafe { show_error_box(hwnd, &err.to_string()) };
+                        }
                     }
                 } else if cmd == TrayCommand::ExportStitchQueue as u16 {
                     let rendered = STITCH_STATE.with(|s| s.borrow().render());
                     match rendered {
                         Ok(stitched) => {
-                            let _ = copy_image_to_clipboard(hwnd, &stitched);
-                            if let Err(err) =
+                            // SAFETY: `hwnd` is the live tray window dispatched by Win32.
+                            let _ = unsafe { copy_image_to_clipboard(hwnd, &stitched) };
+                            // SAFETY: `hwnd` is the live tray window dispatched by Win32.
+                            let save_res = unsafe {
                                 save_image_dialog(hwnd, &stitched, "RiftShot-Stitched.png")
-                            {
-                                show_error_box(hwnd, &err.to_string());
+                            };
+                            if let Err(err) = save_res {
+                                // SAFETY: `hwnd` is the live tray window dispatched by Win32.
+                                unsafe { show_error_box(hwnd, &err.to_string()) };
                             }
                         }
-                        Err(err) => show_error_box(hwnd, &err.to_string()),
+                        Err(err) => {
+                            // SAFETY: `hwnd` is the live tray window dispatched by Win32.
+                            unsafe { show_error_box(hwnd, &err.to_string()) };
+                        }
                     }
                 } else if cmd == TrayCommand::ClearStitchQueue as u16 {
                     STITCH_STATE.with(|s| s.borrow_mut().queue_mut().clear());

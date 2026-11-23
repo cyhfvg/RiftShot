@@ -65,6 +65,9 @@ scripts/local_build.sh --release
 
 # Optional: package & launch macOS dist/RiftShot.app (recommended for independent Screen Recording permission)
 scripts/build_macos_app.sh && open dist/RiftShot.app
+
+# Optional: cross-check Windows Win32 shell from macOS/Linux
+rustup target add x86_64-pc-windows-msvc && cargo clippy --locked --all-targets --all-features --target x86_64-pc-windows-msvc -- -D warnings
 ```
 
 > **macOS Screen Recording Permission Note**: Running the bare binary (`./target/release/RiftShot`) from a terminal attributes macOS Screen Recording permission to the **parent terminal app** (Terminal, iTerm2, Ghostty, VS Code, etc.), not the binary path itself. Either grant Screen Recording access to your terminal app, or launch `dist/RiftShot.app` via `open dist/RiftShot.app` so RiftShot manages its own permission entry (`dev.csan.riftshot`).
