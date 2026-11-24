@@ -9,13 +9,13 @@
 - **Single-File Binary, Zero External Dynamic Libraries**: No Electron, no embedded browser, no external `libwebp`/`libjpeg`/`OpenSSL` `.dylib`/`.dll` files. On macOS, the Swift/AppKit/ScreenCaptureKit thin shell statically links directly with `riftshot-core` into one standalone `RiftShot` executable; on Windows, the Win32 shell compiles into one standalone `RiftShot.exe`.
 - **Precision Multi-Monitor & High-DPI Rectangular Capture**:
   - Logical-to-physical DPI coordinate math prevents blur or offset across macOS Retina (`2x`/`3x`) and Windows Per-Monitor DPI v2 (`125%`/`150%`/`175%`).
-  - Arbitrary drag directions, 8 corner/edge resize handles, arrow-key `1px` physical fine-tuning, `Space` panning, `Esc` cancel, `Enter`/double-click confirm, physical pixel dimension badge, `9×9` magnifier loupe, and `#RRGGBB` color picker.
+  - Arbitrary drag directions, 8 corner/edge resize handles, arrow-key `1px` (`Shift+Arrow` `10px`) physical fine-tuning, `Space` panning, `Esc` cancel, `Enter`/double-click confirm, floating action toolbar (`Edit`, `Copy`, `Stitch+`, `Save`, `Cancel`), physical pixel dimension badge, `9×9` magnifier loupe, and `#RRGGBB` color picker (`C` to copy) on both macOS and Windows.
 - **FastStone Capture-Style Lightweight Annotation Editor**:
-  - Shapes (Rectangle, Rounded Rectangle, Ellipse, Line, Directional Arrow), Fluorescent Highlighter, Auto-Incrementing Step Numbers (`1, 2, 3...`), Text callouts (with optional background box and native CoreText CJK burn-in on macOS), and irreversible burn-in **Mosaic / Blur** redaction (rectangle & freehand brush).
+  - Clickable 13-tool toolbar, native color picker, stroke/font size selector, scrollable canvas with live rubber-band preview, shapes (Rectangle, Rounded Rectangle, Ellipse, Line, Directional Arrow), Fluorescent Highlighter, Auto-Incrementing Step Numbers (`1, 2, 3...`), Text callouts (with optional background box and native CoreText / Win32 GDI CJK burn-in), and irreversible burn-in **Mosaic / Blur** redaction (rectangle & freehand brush).
   - Top-most hit-testing, move/resize/delete/Z-order controls, bounded 50-step Undo/Redo stack, clipboard copy, PNG/JPEG/WebP export, and one-click send to Stitcher.
 - **FastStone Capture-Style Multi-Image Stitcher**:
-  - Vertical & Horizontal stitching, Start / Center / End alignment, configurable Gap, Padding, Background (Transparent, White, Dark Gray, Custom), and aspect-ratio-preserving Cross-Axis Resize (`Original`, `Match Max`, `Match Min`, `Match First`, `Fixed`).
-  - Queue management (continuous capture, file import, drag-and-drop / Up / Down reorder, remove, clear) with live dimension estimation and **pre-allocation OOM memory guard**.
+  - Persistent interactive Stitcher window on both macOS and Windows with Vertical & Horizontal stitching, Start / Center / End alignment, configurable Gap, Padding, Background (Transparent, White, Dark Gray, Custom), and aspect-ratio-preserving Cross-Axis Resize (`Original`, `Match Max`, `Match Min`, `Match First`, `Fixed`).
+  - Queue management (continuous `Capture+`, file import, reorder, remove, clear), live stitched preview, one-click `Copy` / `Open in Editor` / `Save...`, live dimension estimation, and **pre-allocation OOM memory guard**.
 - **Pure-Rust Codecs & Headless CLI**:
   - Built-in lossless PNG, Baseline DCT JPEG, and lossless WebP (`VP8L`) encoding/decoding exposed through both the native GUI and CLI (`crop`, `annotate`, `stitch`, `convert`, `info`).
 

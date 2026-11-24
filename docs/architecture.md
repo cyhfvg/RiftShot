@@ -19,8 +19,8 @@ RiftShot adopts a **"Thin Native Shell + Shared Pure-Rust Core Library"** archit
 |   Swift / AppKit / ScreenCaptureKit   |   | Rust / Win32 / Per-Monitor DPI v2     |
 |   - Menu bar tray & Carbon hotkeys    |   | - Shell_NotifyIconW tray & hotkeys    |
 |   - Screen Recording permission guide |   | - Multi-monitor virtual desktop       |
-|   - Multi-screen overlay & loupe      |   | - Borderless overlay & GDI capture    |
-|   - FastStone editor & stitcher UI    |   | - Win32 editor, clipboard & dialogs   |
+|   - Multi-screen overlay & loupe      |   | - Overlay, floating bar & 9×9 loupe   |
+|   - FastStone editor & stitcher UI    |   | - 13-tool editor & stitcher panel UI  |
 |   - Statically linked via build.rs    |   | - Statically linked via Cargo         |
 +-------------------+-------------------+   +-------------------+-------------------+
                     | C ABI (`riftshot_core.h`)                 | Direct Rust API

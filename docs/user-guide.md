@@ -59,11 +59,11 @@ If another application already holds a shortcut, RiftShot warns gracefully and r
 | **Drag Inside Selection** | Move the selection box |
 | **Hold `Space` + Move Mouse** | Pan selection smoothly while preserving exact size |
 | **Arrow Keys (`↑ ↓ ← →`)** | Fine-tune selection by **`1` physical pixel** |
-| **`Shift` + Arrow Keys** | Fine-tune selection by `10` physical pixels (macOS) |
+| **`Shift` + Arrow Keys** | Fine-tune selection by `10` physical pixels |
 | **`C`** | Copy hovered pixel's `#RRGGBB` color code from the magnifier loupe |
 | **`Enter` or Double-Click** | Confirm selection using the active mode (Edit / Add to Stitch) |
-| **`Esc`** | Cancel capture |
-| **Floating Toolbar (macOS)** | Quick actions: **Edit**, **Copy**, **Stitch+**, **Save**, **Cancel** |
+| **`Esc` (or Right-Click on Windows)** | Cancel capture |
+| **Floating Action Toolbar** | Quick actions below/above selection: **Edit**, **Copy**, **Stitch+**, **Save**, **Cancel** |
 
 ## 5. FastStone Capture-Style Annotation Editor
 
@@ -72,16 +72,18 @@ Supported primitives:
 - **Shapes**: Rectangle, Rounded Rectangle, Ellipse, Line, Directional Arrow.
 - **Highlighter**: Semi-transparent fluorescent pen preserving dark text legibility.
 - **Step Numbers (`1, 2, 3...`)**: Click anywhere to drop auto-incrementing numbered badges.
-- **Text**: Add single- or multi-line callouts with customizable font size, color, and optional rounded background box (supports CJK/Unicode on macOS via CoreText burn-in).
+- **Text**: Add single- or multi-line callouts with customizable font size, color, and optional rounded background box (supports CJK/Unicode burn-in via native CoreText on macOS and native GDI on Windows).
 - **Redaction (Burn-In)**: Mosaic Rect, Mosaic Brush, Blur Rect, Blur Brush — irreversibly burned into output pixels when copied or saved.
-- **History**: Bounded 50-step Undo (`⌘Z` / `Ctrl+Z`) and Redo (`⇧⌘Z` / `Ctrl+Y`).
-- **Output**: Copy to clipboard (`⌘C` / `Ctrl+C`), Save as **PNG / JPEG / WebP** (`⌘S` / `Ctrl+S`), or **Send to Stitcher** (`Ctrl+T` on Windows).
+- **Toolbar & Style Controls**: Clickable 13-tool top bar (`Select`, `Rect`, `Round`, `Ellipse`, `Line`, `Arrow`, `High`, `1,2,3`, `Text`, `Mosaic`, `M-Brush`, `Blur`, `B-Brush`), native color picker, stroke/font size selector (`2px`–`22px`), scrollable canvas with live dashed rubber-band preview, and bottom action/status bar.
+- **History**: Bounded 50-step Undo (`⌘Z` / `Ctrl+Z`) and Redo (`⇧⌘Z` / `Ctrl+Y` or `Ctrl+Shift+Z`).
+- **Output**: Copy to clipboard (`⌘C` / `Ctrl+C`), Save as **PNG / JPEG / WebP** (`⌘S` / `Ctrl+S`), or **Send to Stitcher** (button or `Ctrl+T` on Windows) to append and open the Multi-Image Stitcher panel.
 
 ## 6. FastStone Capture-Style Multi-Image Stitcher
 
-- **Queue Management**: Add continuous captures (`Capture+` / `⌥⌘S` / `Ctrl+Alt+S`), import external PNG/JPEG/WebP files, reorder via **Up**/**Down** or drag-and-drop, delete, or clear.
-- **Layout Controls**: Vertical or Horizontal direction; Start / Center / End alignment; Gap (`px`); Padding (`px`); Background (White, Dark Gray, Transparent, or Custom); Cross-axis resize strategy (`Original`, `Match Max`, `Match Min`, `Match First`).
-- **OOM Memory Protection**: Output dimensions and estimated raw RGBA footprint are computed live before allocating pixels. Oversized layouts are intercepted with a clear warning banner.
+- **Persistent Interactive Panel (macOS & Windows)**: Opens automatically after **Capture & Add to Stitcher** (`⌥⌘S` / `Ctrl+Alt+S`), clicking **Stitch+** on the overlay toolbar, clicking **Send to Stitch** in the editor, or choosing **Open Multi-Image Stitcher...** from the tray/menu bar.
+- **Queue Management**: Add continuous captures (`Capture+` — automatically hides the Stitcher window while capturing on Windows), import external PNG/JPEG/WebP files, reorder via **Up**/**Down** (or drag-and-drop on macOS), delete, or clear.
+- **Layout Controls**: Vertical or Horizontal direction; Start / Center / End alignment; Gap (`px`); Padding (`px`); Background (White, Dark Gray, Transparent, or Custom color picker); Cross-axis resize strategy (`Original`, `Match Max`, `Match Min`, `Match First`).
+- **Live Preview & OOM Memory Protection**: Output dimensions, estimated raw RGBA footprint, and proportionally fitted preview update live before allocating oversized canvases. Oversized layouts are intercepted with a clear red warning banner. Export directly via **Copy**, **Open in Editor**, or **Save...**.
 
 ## 7. Headless CLI Reference
 

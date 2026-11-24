@@ -6,7 +6,9 @@
 pub mod editor;
 pub mod overlay;
 pub mod screen;
+pub mod stitcher;
 pub mod tray;
+pub mod ui;
 
 use anyhow::Result;
 

@@ -17,7 +17,7 @@ Welcome to the engineering and user documentation for **RiftShot** — a single-
 ## Source Layout Map
 
 - [`crates/riftshot-core/`](../crates/riftshot-core/) — Shared pure-Rust core library (`rlib` + `staticlib`) and C header [`include/riftshot_core.h`](../crates/riftshot-core/include/riftshot_core.h)
-- [`crates/riftshot-win-shell/`](../crates/riftshot-win-shell/) — Thin native Windows shell (Win32 / Per-Monitor DPI v2 / GDI capture / tray / overlay / editor / stitcher)
+- [`crates/riftshot-win-shell/`](../crates/riftshot-win-shell/) — Thin native Windows shell (Win32 / Per-Monitor DPI v2 / GDI capture / tray / floating-toolbar overlay & loupe / 13-tool `FastStone`-style editor / persistent Multi-Image Stitcher)
 - [`macos/RiftShotMac/`](../macos/RiftShotMac/) — Thin native macOS shell (Swift / AppKit / ScreenCaptureKit / Carbon hotkeys / overlay / editor / stitcher)
 - [`crates/riftshot/`](../crates/riftshot/) — Unified single-file `RiftShot` binary crate (statically embeds the platform thin shell + full CLI)
 - [`scripts/`](../scripts/) — Local build, pre-commit verification, and macOS `.app` packaging scripts

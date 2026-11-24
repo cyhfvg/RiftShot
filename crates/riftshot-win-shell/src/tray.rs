@@ -1,4 +1,4 @@
-//! Windows persistent system tray and global hotkey configuration + Win32 tray message loop.
+//! Windows persistent system tray, global hotkey configuration, and single-loop Win32 window coordinator.
 
 use serde::{Deserialize, Serialize};
 
@@ -8,14 +8,20 @@ use serde::{Deserialize, Serialize};
 pub enum TrayCommand {
     /// Launch rectangular area capture into the editor.
     CaptureArea = 1001,
-    /// Launch rectangular area capture and append directly into the stitcher queue.
+    /// Launch rectangular area capture and append directly into the stitcher queue (opening the Stitcher window).
     CaptureToStitch = 1002,
     /// Export the current stitcher queue immediately (copy & save dialog).
     ExportStitchQueue = 1003,
-    /// Import external PNG/JPEG/WebP files into the stitcher queue.
+    /// Import external PNG/JPEG/WebP files into the stitcher queue and open the Stitcher window.
     ImportToStitchQueue = 1004,
     /// Clear the current stitcher queue.
     ClearStitchQueue = 1005,
+    /// Open or focus the persistent Multi-Image Stitcher window.
+    OpenStitcher = 1006,
+    /// Open an existing PNG/JPEG/WebP file directly in the annotation editor.
+    OpenImageInEditor = 1007,
+    /// Display the About `RiftShot` dialog.
+    About = 1008,
     /// Terminate `RiftShot` cleanly.
     Quit = 1099,
 }
@@ -68,15 +74,18 @@ pub const fn default_hotkey_bindings() -> [HotkeyBinding; 2] {
     ]
 }
 
-/// Native Win32 system tray icon, popup menu, and global hotkey event loop.
+/// Native Win32 system tray icon, popup menu, global hotkeys, and modeless window coordinator.
 #[cfg(windows)]
 pub mod win32 {
-    use std::cell::RefCell;
+    use std::cell::Cell;
     use std::mem::size_of;
     use std::ptr;
+    use std::time::Duration;
 
     use anyhow::{Result, anyhow};
+    use riftshot_core::image_buf::RgbaImage;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows_sys::Win32::Graphics::Dwm::DwmFlush;
     use windows_sys::Win32::System::Console::FreeConsole;
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey};
@@ -86,29 +95,56 @@ pub mod win32 {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
         DispatchMessageW, GetCursorPos, GetMessageW, IDI_APPLICATION, LoadIconW, MF_SEPARATOR,
-        MF_STRING, MSG, PostQuitMessage, RegisterClassW, SetForegroundWindow, TPM_BOTTOMALIGN,
-        TPM_LEFTALIGN, TrackPopupMenu, TranslateMessage, WM_APP, WM_COMMAND, WM_DESTROY, WM_HOTKEY,
-        WM_RBUTTONUP, WNDCLASSW,
+        MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
+        TPM_BOTTOMALIGN, TPM_LEFTALIGN, TrackPopupMenu, TranslateMessage, WM_APP, WM_COMMAND,
+        WM_DESTROY, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
     };
 
     use super::{TrayCommand, default_hotkey_bindings};
-    use crate::editor::WinStitchController;
-    use crate::editor::win32::{open_editor_window, show_error_box};
+    use crate::editor::win32::{
+        close_all_editor_windows, open_editor_window, try_dispatch_editor_shortcut,
+    };
     use crate::overlay::WinOverlayAction;
-    use crate::overlay::win32::run_selection_overlay;
+    use crate::overlay::win32::{dismiss_active_overlay, start_selection_overlay};
     use crate::screen::to_wide_null;
     use crate::screen::win32::{
         copy_image_to_clipboard, enable_per_monitor_dpi_aware_v2, open_images_dialog,
         save_image_dialog,
     };
+    use crate::stitcher::win32::{
+        append_image_and_show, clear_stitch_queue, destroy_stitcher_window,
+        export_stitch_queue_direct, hide_stitcher_for_capture, show_stitcher_window,
+        stitch_queue_len,
+    };
+    use crate::ui::gdi::{show_error_box, show_info_box};
 
     const WM_TRAY_ICON: u32 = WM_APP + 1;
 
     thread_local! {
-        static STITCH_STATE: RefCell<WinStitchController> = RefCell::new(WinStitchController::new());
+        static TRAY_HWND: Cell<HWND> = const { Cell::new(ptr::null_mut()) };
     }
 
-    /// Runs the persistent Windows `RiftShot` thin shell (Per-Monitor DPI v2, system tray, global hotkeys).
+    /// Returns the live hidden tray coordinator window handle on the UI thread.
+    ///
+    /// # Arguments
+    /// * None.
+    ///
+    /// # Returns
+    /// * `HWND` - Coordinator window handle (or null before startup).
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let owner = tray_owner_hwnd();
+    /// ```
+    fn tray_owner_hwnd() -> HWND {
+        TRAY_HWND.with(Cell::get)
+    }
+
+    /// Runs the persistent Windows `RiftShot` thin shell (Per-Monitor DPI v2, system tray, global hotkeys,
+    /// overlay, `FastStone`-style editor, and persistent Multi-Image Stitcher on one unified event loop).
     ///
     /// Detaches any inherited console window via `FreeConsole` so double-clicking `RiftShot.exe`
     /// in Explorer runs cleanly in the system tray without leaving an empty console window open.
@@ -170,6 +206,7 @@ pub mod win32 {
         if hwnd.is_null() {
             return Err(anyhow!("CreateWindowExW failed for tray window"));
         }
+        TRAY_HWND.with(|slot| slot.set(hwnd));
 
         // Register persistent tray icon
         // SAFETY: `NOTIFYICONDATAW` is a plain C struct valid when zero-initialized.
@@ -201,8 +238,14 @@ pub mod win32 {
 
         // SAFETY: `MSG` is a plain C struct valid when zero-initialized.
         let mut msg: MSG = unsafe { std::mem::zeroed() };
-        // SAFETY: Main thread message pump.
+        // SAFETY: Main thread message pump driving tray, overlay, editor, and stitcher windows.
         while unsafe { GetMessageW(&mut msg, ptr::null_mut(), 0, 0) } > 0 {
+            if msg.message == WM_KEYDOWN {
+                // SAFETY: `msg.hwnd` was delivered by `GetMessageW` on this UI thread.
+                if unsafe { try_dispatch_editor_shortcut(msg.hwnd, msg.wParam) } {
+                    continue;
+                }
+            }
             // SAFETY: Dispatch retrieved message.
             unsafe {
                 TranslateMessage(&msg);
@@ -210,73 +253,204 @@ pub mod win32 {
             }
         }
 
+        dismiss_active_overlay();
+        close_all_editor_windows();
+        destroy_stitcher_window();
+
         for id in registered_ids {
             // SAFETY: Unregistering previously registered hotkey.
             unsafe { UnregisterHotKey(hwnd, id) };
         }
         // SAFETY: Removing tray icon before exit.
         unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
+        TRAY_HWND.with(|slot| slot.set(ptr::null_mut()));
         Ok(())
     }
 
-    /// Executes a capture session and routes the result to editor, clipboard, save dialog, or stitcher queue.
+    /// Waits briefly for DWM composition so closing menus or hidden windows vanish before screen `BitBlt`.
     ///
     /// # Arguments
-    /// * `hwnd` - Tray owner window handle.
-    /// * `default_action` - Action executed when user confirms selection.
+    /// * None.
+    ///
+    /// # Returns
+    /// * `()` - Synchronizes one compositor frame.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// settle_desktop_before_capture();
+    /// ```
+    fn settle_desktop_before_capture() {
+        // SAFETY: `DwmFlush` has no preconditions and safely returns an HRESULT if DWM is inactive.
+        let _ = unsafe { DwmFlush() };
+        std::thread::sleep(Duration::from_millis(70));
+    }
+
+    /// Launches a modeless selection overlay session for `default_action`.
+    ///
+    /// # Arguments
+    /// * `default_action` - Primary confirm action (`Edit` or `AddToStitch`).
+    /// * `wait_settle` - `true` when invoked from a closing popup menu or hidden Stitcher window.
+    /// * `restore_stitcher_on_cancel` - Whether cancelling should restore the Stitcher window.
     ///
     /// # Returns
     /// * `()` - Errors are surfaced via native `MessageBoxW`.
-    ///
-    /// # Safety
-    /// * `hwnd` must be either null or a valid live Win32 `HWND` on the current thread.
     ///
     /// # Errors / Exceptions
     /// * None. Caught and displayed to the user.
     ///
     /// # Examples
     /// ```ignore
-    /// // SAFETY: `hwnd` is the live tray window handle on the UI thread.
-    /// unsafe { trigger_capture(hwnd, WinOverlayAction::Edit) };
+    /// start_capture(WinOverlayAction::Edit, false, false);
     /// ```
-    unsafe fn trigger_capture(hwnd: HWND, default_action: WinOverlayAction) {
-        match run_selection_overlay(default_action) {
-            Ok(Some((img, WinOverlayAction::Copy))) => {
-                // SAFETY: Caller guarantees `hwnd` is a valid live Win32 window handle.
-                if let Err(err) = unsafe { copy_image_to_clipboard(hwnd, &img) } {
-                    // SAFETY: Caller guarantees `hwnd` is a valid live Win32 window handle.
-                    unsafe { show_error_box(hwnd, &err.to_string()) };
+    fn start_capture(
+        default_action: WinOverlayAction,
+        wait_settle: bool,
+        restore_stitcher_on_cancel: bool,
+    ) {
+        if wait_settle {
+            settle_desktop_before_capture();
+        }
+        if let Err(err) = start_selection_overlay(default_action, restore_stitcher_on_cancel) {
+            if restore_stitcher_on_cancel {
+                let _ = show_stitcher_window();
+            }
+            let owner = tray_owner_hwnd();
+            // SAFETY: `owner` is the live hidden tray coordinator handle.
+            unsafe { show_error_box(owner, &err.to_string()) };
+        }
+    }
+
+    /// Triggered by the Stitcher window's `Capture+` button: temporarily hides the Stitcher window,
+    /// launches the selection overlay in `AddToStitch` mode, and restores the Stitcher afterwards.
+    ///
+    /// # Arguments
+    /// * None.
+    ///
+    /// # Returns
+    /// * `()` - Starts capture overlay.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Errors are displayed via `MessageBoxW`.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// start_capture_from_stitcher();
+    /// ```
+    pub fn start_capture_from_stitcher() {
+        let was_visible = hide_stitcher_for_capture();
+        start_capture(WinOverlayAction::AddToStitch, was_visible, was_visible);
+    }
+
+    /// Handles a confirmed capture overlay result by routing to clipboard, editor, Stitcher window, or Save dialog.
+    ///
+    /// # Arguments
+    /// * `img` - Pixel-accurate cropped RGBA8 screenshot.
+    /// * `action` - User-chosen confirm action.
+    ///
+    /// # Returns
+    /// * `()` - Dispatches action cleanly.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Errors are surfaced via `show_error_box`.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// handle_overlay_completed(cropped, WinOverlayAction::AddToStitch);
+    /// ```
+    pub fn handle_overlay_completed(img: RgbaImage, action: WinOverlayAction) {
+        let owner = tray_owner_hwnd();
+        match action {
+            WinOverlayAction::Copy => {
+                // SAFETY: `owner` is the live tray coordinator window handle.
+                if let Err(err) = unsafe { copy_image_to_clipboard(owner, &img) } {
+                    // SAFETY: `owner` is live.
+                    unsafe { show_error_box(owner, &err.to_string()) };
                 }
             }
-            Ok(Some((img, WinOverlayAction::Save))) => {
-                // SAFETY: Caller guarantees `hwnd` is a valid live Win32 window handle.
-                if let Err(err) = unsafe { save_image_dialog(hwnd, &img, "RiftShot.png") } {
-                    // SAFETY: Caller guarantees `hwnd` is a valid live Win32 window handle.
-                    unsafe { show_error_box(hwnd, &err.to_string()) };
+            WinOverlayAction::Save => {
+                // SAFETY: `owner` is live.
+                if let Err(err) = unsafe { save_image_dialog(owner, &img, "RiftShot.png") } {
+                    // SAFETY: `owner` is live.
+                    unsafe { show_error_box(owner, &err.to_string()) };
                 }
             }
-            Ok(Some((img, WinOverlayAction::AddToStitch))) => {
-                STITCH_STATE.with(|s| {
-                    s.borrow_mut().queue_mut().push(img);
-                });
+            WinOverlayAction::Edit => {
+                open_editor_from_coordinator(img);
             }
-            Ok(Some((img, WinOverlayAction::Edit))) => match open_editor_window(img) {
-                Ok(Some(to_stitch)) => {
-                    STITCH_STATE.with(|s| {
-                        s.borrow_mut().queue_mut().push(to_stitch);
-                    });
-                }
-                Ok(None) => {}
-                Err(err) => {
-                    // SAFETY: Caller guarantees `hwnd` is a valid live Win32 window handle.
-                    unsafe { show_error_box(hwnd, &err.to_string()) };
-                }
-            },
-            Ok(None) => {}
-            Err(err) => {
-                // SAFETY: Caller guarantees `hwnd` is a valid live Win32 window handle.
-                unsafe { show_error_box(hwnd, &err.to_string()) };
+            WinOverlayAction::AddToStitch => {
+                send_image_to_stitcher(img, None);
             }
+        }
+    }
+
+    /// Handles capture cancellation (`Esc`, right-click, or toolbar `Cancel`), restoring the Stitcher window if needed.
+    ///
+    /// # Arguments
+    /// * `restore_stitcher` - `true` when capture was triggered from Stitcher's `Capture+` button.
+    ///
+    /// # Returns
+    /// * `()` - Restores Stitcher visibility if requested.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// handle_overlay_cancelled(true);
+    /// ```
+    pub fn handle_overlay_cancelled(restore_stitcher: bool) {
+        if restore_stitcher {
+            let _ = show_stitcher_window();
+        }
+    }
+
+    /// Opens a modeless `FastStone`-style annotation editor window for `image`.
+    ///
+    /// # Arguments
+    /// * `image` - RGBA8 image to annotate.
+    ///
+    /// # Returns
+    /// * `()` - Displays error box if window creation fails.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// open_editor_from_coordinator(img);
+    /// ```
+    pub fn open_editor_from_coordinator(image: RgbaImage) {
+        if let Err(err) = open_editor_window(image) {
+            let owner = tray_owner_hwnd();
+            // SAFETY: `owner` is the live tray coordinator handle.
+            unsafe { show_error_box(owner, &err.to_string()) };
+        }
+    }
+
+    /// Appends `image` to the Stitcher queue and immediately opens & focuses the Multi-Image Stitcher window.
+    ///
+    /// # Arguments
+    /// * `image` - RGBA8 image to enqueue.
+    /// * `label` - Optional entry display label (e.g. `"Annotated"`).
+    ///
+    /// # Returns
+    /// * `()` - Displays error box if Stitcher window creation fails.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// send_image_to_stitcher(img, Some("Annotated".into()));
+    /// ```
+    pub fn send_image_to_stitcher(image: RgbaImage, label: Option<String>) {
+        if let Err(err) = append_image_and_show(image, label) {
+            let owner = tray_owner_hwnd();
+            // SAFETY: `owner` is the live tray coordinator handle.
+            unsafe { show_error_box(owner, &err.to_string()) };
         }
     }
 
@@ -310,16 +484,15 @@ pub mod win32 {
         match msg {
             WM_HOTKEY => {
                 if wparam == 1 {
-                    // SAFETY: `hwnd` is the live tray window dispatched by Win32.
-                    unsafe { trigger_capture(hwnd, WinOverlayAction::Edit) };
+                    start_capture(WinOverlayAction::Edit, false, false);
                 } else if wparam == 2 {
-                    // SAFETY: `hwnd` is the live tray window dispatched by Win32.
-                    unsafe { trigger_capture(hwnd, WinOverlayAction::AddToStitch) };
+                    start_capture(WinOverlayAction::AddToStitch, false, false);
                 }
                 0
             }
             WM_TRAY_ICON => {
-                if lparam as u32 == WM_RBUTTONUP {
+                let mouse_msg = lparam as u32;
+                if mouse_msg == WM_RBUTTONUP || mouse_msg == WM_LBUTTONUP {
                     show_tray_context_menu(hwnd);
                 }
                 0
@@ -327,51 +500,61 @@ pub mod win32 {
             WM_COMMAND => {
                 let cmd = (wparam & 0xFFFF) as u16;
                 if cmd == TrayCommand::CaptureArea as u16 {
-                    // SAFETY: `hwnd` is the live tray window dispatched by Win32.
-                    unsafe { trigger_capture(hwnd, WinOverlayAction::Edit) };
+                    start_capture(WinOverlayAction::Edit, true, false);
                 } else if cmd == TrayCommand::CaptureToStitch as u16 {
-                    // SAFETY: `hwnd` is the live tray window dispatched by Win32.
-                    unsafe { trigger_capture(hwnd, WinOverlayAction::AddToStitch) };
-                } else if cmd == TrayCommand::ImportToStitchQueue as u16 {
-                    // SAFETY: `hwnd` is the live tray window dispatched by Win32.
-                    match unsafe { open_images_dialog(hwnd, true) } {
+                    start_capture(WinOverlayAction::AddToStitch, true, false);
+                } else if cmd == TrayCommand::OpenStitcher as u16 {
+                    if let Err(err) = show_stitcher_window() {
+                        // SAFETY: `hwnd` is the live tray coordinator window.
+                        unsafe { show_error_box(hwnd, &err.to_string()) };
+                    }
+                } else if cmd == TrayCommand::OpenImageInEditor as u16 {
+                    // SAFETY: `hwnd` is the live tray coordinator window.
+                    match unsafe { open_images_dialog(hwnd, false) } {
                         Ok(imgs) => {
-                            STITCH_STATE.with(|s| {
-                                let mut guard = s.borrow_mut();
-                                for (_, img) in imgs {
-                                    guard.queue_mut().push(img);
-                                }
-                            });
+                            if let Some((_, first)) = imgs.into_iter().next() {
+                                open_editor_from_coordinator(first);
+                            }
                         }
                         Err(err) => {
-                            // SAFETY: `hwnd` is the live tray window dispatched by Win32.
+                            // SAFETY: `hwnd` is live.
+                            unsafe { show_error_box(hwnd, &err.to_string()) };
+                        }
+                    }
+                } else if cmd == TrayCommand::ImportToStitchQueue as u16 {
+                    // SAFETY: `hwnd` is the live tray coordinator window.
+                    match unsafe { open_images_dialog(hwnd, true) } {
+                        Ok(imgs) => {
+                            for (name, img) in imgs {
+                                send_image_to_stitcher(img, Some(name));
+                            }
+                        }
+                        Err(err) => {
+                            // SAFETY: `hwnd` is live.
                             unsafe { show_error_box(hwnd, &err.to_string()) };
                         }
                     }
                 } else if cmd == TrayCommand::ExportStitchQueue as u16 {
-                    let rendered = STITCH_STATE.with(|s| s.borrow().render());
-                    match rendered {
-                        Ok(stitched) => {
-                            // SAFETY: `hwnd` is the live tray window dispatched by Win32.
-                            let _ = unsafe { copy_image_to_clipboard(hwnd, &stitched) };
-                            // SAFETY: `hwnd` is the live tray window dispatched by Win32.
-                            let save_res = unsafe {
-                                save_image_dialog(hwnd, &stitched, "RiftShot-Stitched.png")
-                            };
-                            if let Err(err) = save_res {
-                                // SAFETY: `hwnd` is the live tray window dispatched by Win32.
-                                unsafe { show_error_box(hwnd, &err.to_string()) };
-                            }
-                        }
-                        Err(err) => {
-                            // SAFETY: `hwnd` is the live tray window dispatched by Win32.
-                            unsafe { show_error_box(hwnd, &err.to_string()) };
-                        }
+                    // SAFETY: `hwnd` is the live tray coordinator window.
+                    if let Err(err) = unsafe { export_stitch_queue_direct(hwnd) } {
+                        // SAFETY: `hwnd` is live.
+                        unsafe { show_error_box(hwnd, &err.to_string()) };
                     }
                 } else if cmd == TrayCommand::ClearStitchQueue as u16 {
-                    STITCH_STATE.with(|s| s.borrow_mut().queue_mut().clear());
+                    clear_stitch_queue();
+                } else if cmd == TrayCommand::About as u16 {
+                    let body = format!(
+                        "RiftShot v{}\n\
+                         Thin native Windows shell (Win32 / Per-Monitor DPI v2 / GDI) + shared pure-Rust riftshot-core.\n\n\
+                         Shortcuts:\n\
+                         • Ctrl+Alt+A — Capture Area → Annotation Editor\n\
+                         • Ctrl+Alt+S — Capture & Add to Multi-Image Stitcher",
+                        env!("CARGO_PKG_VERSION")
+                    );
+                    // SAFETY: `hwnd` is the live tray coordinator window.
+                    unsafe { show_info_box(hwnd, "About RiftShot", &body) };
                 } else if cmd == TrayCommand::Quit as u16 {
-                    // SAFETY: Terminates tray window and message loop.
+                    // SAFETY: Terminates tray window and main message loop.
                     unsafe { DestroyWindow(hwnd) };
                 }
                 0
@@ -388,7 +571,7 @@ pub mod win32 {
         }
     }
 
-    /// Displays the right-click context menu anchored at the cursor for the Windows system tray icon.
+    /// Displays the context menu anchored at the cursor when the user left- or right-clicks the tray icon.
     ///
     /// # Arguments
     /// * `hwnd` - Owner tray window handle.
@@ -409,50 +592,42 @@ pub mod win32 {
         if hmenu.is_null() {
             return;
         }
-        let queued = STITCH_STATE.with(|s| s.borrow().queue().len());
-        let items: [(u16, String); 5] = [
-            (
-                TrayCommand::CaptureArea as u16,
-                "Capture Area (Ctrl+Alt+A)".to_string(),
-            ),
-            (
-                TrayCommand::CaptureToStitch as u16,
-                "Capture & Add to Stitch (Ctrl+Alt+S)".to_string(),
-            ),
-            (
-                TrayCommand::ImportToStitchQueue as u16,
-                "Import Images to Stitch Queue...".to_string(),
-            ),
-            (
-                TrayCommand::ExportStitchQueue as u16,
-                format!("Stitch & Save Queue ({queued} images)..."),
-            ),
-            (
-                TrayCommand::ClearStitchQueue as u16,
-                "Clear Stitch Queue".to_string(),
-            ),
-        ];
+        let queued = stitch_queue_len();
+        let open_stitch_lbl = if queued > 0 {
+            format!("Open Multi-Image Stitcher ({queued} images)...")
+        } else {
+            "Open Multi-Image Stitcher...".to_string()
+        };
 
-        for (id, label) in items {
-            let wide = to_wide_null(&label);
+        let add_item = |id: TrayCommand, label: &str| {
+            let wide = to_wide_null(label);
             // SAFETY: Valid `hmenu` and NUL-terminated UTF-16 label.
-            unsafe { AppendMenuW(hmenu, MF_STRING, usize::from(id), wide.as_ptr()) };
-        }
-        // SAFETY: Valid `hmenu`.
-        unsafe { AppendMenuW(hmenu, MF_SEPARATOR, 0, ptr::null()) };
-        let quit_lbl = to_wide_null("Quit RiftShot");
-        // SAFETY: Valid `hmenu` and UTF-16 label.
-        unsafe {
-            AppendMenuW(
-                hmenu,
-                MF_STRING,
-                usize::from(TrayCommand::Quit as u16),
-                quit_lbl.as_ptr(),
-            );
-        }
+            unsafe { AppendMenuW(hmenu, MF_STRING, usize::from(id as u16), wide.as_ptr()) };
+        };
+        let add_sep = || {
+            // SAFETY: Valid `hmenu`.
+            unsafe { AppendMenuW(hmenu, MF_SEPARATOR, 0, ptr::null()) };
+        };
+
+        add_item(TrayCommand::CaptureArea, "Capture Area (Ctrl+Alt+A)");
+        add_item(
+            TrayCommand::CaptureToStitch,
+            "Capture && Add to Stitcher (Ctrl+Alt+S)",
+        );
+        add_sep();
+        add_item(TrayCommand::OpenStitcher, &open_stitch_lbl);
+        add_item(TrayCommand::OpenImageInEditor, "Open Image in Editor...");
+        add_item(
+            TrayCommand::ImportToStitchQueue,
+            "Import Images to Stitcher...",
+        );
+        add_sep();
+        add_item(TrayCommand::About, "About RiftShot");
+        add_sep();
+        add_item(TrayCommand::Quit, "Quit RiftShot");
 
         let mut pt = POINT { x: 0, y: 0 };
-        // SAFETY: Valid `POINT` output pointer.
+        // SAFETY: Standard Win32 tray menu sequence with `WM_NULL` post to ensure clean dismiss.
         unsafe {
             GetCursorPos(&mut pt);
             SetForegroundWindow(hwnd);
@@ -465,6 +640,7 @@ pub mod win32 {
                 hwnd,
                 ptr::null(),
             );
+            PostMessageW(hwnd, WM_NULL, 0, 0);
             DestroyMenu(hmenu);
         }
     }

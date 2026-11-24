@@ -225,6 +225,41 @@ pub fn rgba_to_bgra(image: &RgbaImage) -> Vec<u8> {
     out
 }
 
+/// Produces a darkened copy of top-down 32bpp `BGRA` pixels (`~55%` brightness, matching a `45%` black scrim).
+///
+/// Precomputing a dimmed framebuffer once per overlay session allows `WM_PAINT` to composite
+/// the darkened desktop and bright selection cutout via hardware-accelerated `BitBlt` with zero flicker.
+///
+/// # Arguments
+/// * `bgra` - Row-major 32bpp BGRA pixel slice (`len % 4 == 0`).
+///
+/// # Returns
+/// * `Vec<u8>` - Darkened BGRA pixel buffer with preserved alpha bytes.
+///
+/// # Errors / Exceptions
+/// * None. Trailing incomplete bytes `< 4` are ignored safely.
+///
+/// # Examples
+/// ```
+/// use riftshot_win_shell::screen::dim_bgra_pixels;
+///
+/// let dimmed = dim_bgra_pixels(&[200, 100, 50, 255]);
+/// assert_eq!(dimmed[3], 255);
+/// assert!(dimmed[0] < 200 && dimmed[0] > 90);
+/// ```
+#[must_use]
+pub fn dim_bgra_pixels(bgra: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bgra.len());
+    for px in bgra.chunks_exact(4) {
+        // 141 / 256 ≈ 0.55 (equivalent to overlaying 45% opaque black)
+        let b = ((u16::from(px[0]) * 141) >> 8) as u8;
+        let g = ((u16::from(px[1]) * 141) >> 8) as u8;
+        let r = ((u16::from(px[2]) * 141) >> 8) as u8;
+        out.extend_from_slice(&[b, g, r, px[3]]);
+    }
+    out
+}
+
 /// Encodes a Rust string slice as a NUL-terminated UTF-16 `Vec<u16>` for Win32 `*W` APIs.
 ///
 /// # Arguments
@@ -274,7 +309,7 @@ pub mod win32 {
     };
     use windows_sys::Win32::UI::Controls::Dialogs::{
         GetOpenFileNameW, GetSaveFileNameW, OFN_ALLOWMULTISELECT, OFN_EXPLORER, OFN_FILEMUSTEXIST,
-        OFN_OVERWRITEPROMPT, OPENFILENAMEW,
+        OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OPENFILENAMEW,
     };
     use windows_sys::Win32::UI::HiDpi::{
         DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
@@ -287,6 +322,8 @@ pub mod win32 {
 
     /// Standard Win32 `CF_DIB` clipboard format constant.
     const CF_DIB_FORMAT: u32 = 8;
+    /// Standard Win32 `CF_UNICODETEXT` clipboard format constant.
+    const CF_UNICODETEXT_FORMAT: u32 = 13;
 
     /// Enables Per-Monitor DPI Awareness v2 for the current Windows process.
     ///
@@ -604,6 +641,44 @@ pub mod win32 {
         dib_res
     }
 
+    /// Copies a UTF-8 string to the Windows clipboard as `CF_UNICODETEXT` (UTF-16LE with NUL terminator).
+    ///
+    /// # Arguments
+    /// * `owner` - Owner window handle (may be null).
+    /// * `text` - UTF-8 text to place on the clipboard (e.g. `#RRGGBB` hex color code).
+    ///
+    /// # Returns
+    /// * `Result<()>` - `Ok(())` when placed on the clipboard.
+    ///
+    /// # Safety
+    /// * `owner` must be either null or a valid live Win32 `HWND` owned by the current thread.
+    ///
+    /// # Errors / Exceptions
+    /// * Returns an error if the clipboard cannot be opened or global memory allocation fails.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// // SAFETY: Null owner handle is valid for Win32 `OpenClipboard`.
+    /// unsafe { copy_text_to_clipboard(ptr::null_mut(), "#FF5500")? };
+    /// ```
+    pub unsafe fn copy_text_to_clipboard(owner: HWND, text: &str) -> Result<()> {
+        let wide = to_wide_null(text);
+        let mut bytes = Vec::with_capacity(wide.len() * 2);
+        for unit in wide {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        // SAFETY: Opening and emptying the system clipboard; paired with `CloseClipboard`.
+        if unsafe { OpenClipboard(owner) } == 0 {
+            return Err(anyhow!("OpenClipboard failed"));
+        }
+        // SAFETY: Clipboard is open by this thread.
+        unsafe { EmptyClipboard() };
+        let res = set_clipboard_bytes(CF_UNICODETEXT_FORMAT, &bytes);
+        // SAFETY: Always close clipboard before returning.
+        unsafe { CloseClipboard() };
+        res
+    }
+
     /// Allocates `GMEM_MOVEABLE` global memory, copies `bytes` into it, and hands ownership to the Windows clipboard.
     ///
     /// # Arguments
@@ -692,7 +767,7 @@ pub mod win32 {
         ofn.lpstrFile = file_buf.as_mut_ptr();
         ofn.nMaxFile = file_buf.len() as u32;
         ofn.lpstrDefExt = def_ext.as_ptr();
-        ofn.Flags = OFN_OVERWRITEPROMPT | OFN_EXPLORER;
+        ofn.Flags = OFN_OVERWRITEPROMPT | OFN_EXPLORER | OFN_NOCHANGEDIR;
 
         // SAFETY: All pointers in `ofn` remain valid for the synchronous `GetSaveFileNameW` call.
         if unsafe { GetSaveFileNameW(&mut ofn) } == 0 {
@@ -760,6 +835,7 @@ pub mod win32 {
         ofn.nMaxFile = file_buf.len() as u32;
         ofn.Flags = OFN_FILEMUSTEXIST
             | OFN_EXPLORER
+            | OFN_NOCHANGEDIR
             | if multi_select {
                 OFN_ALLOWMULTISELECT
             } else {
