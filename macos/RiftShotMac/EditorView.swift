@@ -3,19 +3,43 @@ import Foundation
 
 /// Active annotation tool in the FastStone-style macOS editor.
 public enum EditorTool: String, CaseIterable, Sendable {
-    case select = "Select"
-    case rect = "Rect"
-    case roundedRect = "Round"
-    case ellipse = "Ellipse"
-    case line = "Line"
-    case arrow = "Arrow"
-    case highlighter = "High"
-    case stepNumber = "1,2,3"
-    case text = "Text"
-    case mosaicRect = "Mosaic"
-    case mosaicBrush = "M-Brush"
-    case blurRect = "Blur"
-    case blurBrush = "B-Brush"
+    case select
+    case rect
+    case roundedRect
+    case ellipse
+    case line
+    case arrow
+    case highlighter
+    case stepNumber
+    case text
+    case mosaicRect
+    case mosaicBrush
+    case blurRect
+    case blurBrush
+
+    /// Returns the `i18n` translation key for this tool's button label.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Translation key string.
+    /// - Throws: Never.
+    /// - Example: `EditorTool.arrow.i18nKey`
+    public var i18nKey: String {
+        switch self {
+        case .select: return "editor.tool.select"
+        case .rect: return "editor.tool.rect"
+        case .roundedRect: return "editor.tool.round"
+        case .ellipse: return "editor.tool.ellipse"
+        case .line: return "editor.tool.line"
+        case .arrow: return "editor.tool.arrow"
+        case .highlighter: return "editor.tool.highlighter"
+        case .stepNumber: return "editor.tool.step"
+        case .text: return "editor.tool.text"
+        case .mosaicRect: return "editor.tool.mosaic"
+        case .mosaicBrush: return "editor.tool.mosaic_brush"
+        case .blurRect: return "editor.tool.blur"
+        case .blurBrush: return "editor.tool.blur_brush"
+        }
+    }
 }
 
 /// FastStone Capture-style lightweight annotation editor window backed by `AnnotationSessionBridge`.
@@ -36,6 +60,15 @@ public final class EditorWindowController: NSWindowController {
     private let sizePopup = NSPopUpButton()
     private var toolButtons: [EditorTool: NSButton] = [:]
 
+    private let undoBtn = NSButton()
+    private let redoBtn = NSButton()
+    private let delBtn = NSButton()
+    private let frontBtn = NSButton()
+    private let backBtn = NSButton()
+    private let copyBtn = NSButton()
+    private let stitchBtn = NSButton()
+    private let saveBtn = NSButton()
+
     /// Creates an editor window around `image` and connects output actions to the app coordinator.
     ///
     /// - Parameters:
@@ -50,7 +83,7 @@ public final class EditorWindowController: NSWindowController {
         self.canvasView = EditorCanvasView(imageWidth: Int(image.width), imageHeight: Int(image.height))
 
         let screenSize = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1280, height: 800)
-        let winW = max(860, min(screenSize.width - 80, CGFloat(image.width) + 48))
+        let winW = max(920, min(screenSize.width - 80, CGFloat(image.width) + 48))
         let winH = max(560, min(screenSize.height - 80, CGFloat(image.height) + 128))
         let win = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: winW, height: winH),
@@ -58,14 +91,24 @@ public final class EditorWindowController: NSWindowController {
             backing: .buffered,
             defer: false
         )
-        win.title = "RiftShot Editor — \(image.width) × \(image.height) px"
         win.center()
         win.isReleasedWhenClosed = false
 
         super.init(window: win)
         setupUI(in: win)
         wireCanvasCallbacks()
+        refreshLocalizedStrings()
         refreshRenderedImage()
+
+        NotificationCenter.default.addObserver(
+            forName: .riftShotSettingsChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshLocalizedStrings()
+            }
+        }
     }
 
     @available(*, unavailable)
@@ -84,7 +127,6 @@ public final class EditorWindowController: NSWindowController {
         let root = NSView(frame: win.contentView?.bounds ?? .zero)
         root.autoresizingMask = [.width, .height]
 
-        // Top toolbar
         let toolbar = NSStackView()
         toolbar.orientation = .horizontal
         toolbar.spacing = 4
@@ -92,7 +134,7 @@ public final class EditorWindowController: NSWindowController {
         toolbar.translatesAutoresizingMaskIntoConstraints = false
 
         for tool in EditorTool.allCases {
-            let btn = NSButton(title: tool.rawValue, target: self, action: #selector(selectToolButton(_:)))
+            let btn = NSButton(title: L.tr(tool.i18nKey), target: self, action: #selector(selectToolButton(_:)))
             btn.bezelStyle = .rounded
             btn.controlSize = .small
             btn.setButtonType(.pushOnPushOff)
@@ -116,31 +158,36 @@ public final class EditorWindowController: NSWindowController {
         sizePopup.action = #selector(sizeChanged(_:))
         toolbar.addArrangedSubview(sizePopup)
 
-        // Scrollable canvas
         let scroll = NSScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
         scroll.drawsBackground = true
-        scroll.backgroundColor = NSColor(white: 0.16, alpha: 1.0)
+        scroll.backgroundColor = NSColor(white: 0.14, alpha: 1.0)
         scroll.documentView = canvasView
 
-        // Bottom bar
         let bottomBar = NSStackView()
         bottomBar.orientation = .horizontal
         bottomBar.spacing = 8
         bottomBar.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
         bottomBar.translatesAutoresizingMaskIntoConstraints = false
 
-        let undoBtn = NSButton(title: "Undo", target: self, action: #selector(performUndo))
-        let redoBtn = NSButton(title: "Redo", target: self, action: #selector(performRedo))
-        let delBtn = NSButton(title: "Delete", target: self, action: #selector(deleteSelected))
-        let frontBtn = NSButton(title: "Front", target: self, action: #selector(bringSelectedToFront))
-        let backBtn = NSButton(title: "Back", target: self, action: #selector(sendSelectedToBack))
-        let spacer = NSView()
-        let copyBtn = NSButton(title: "Copy", target: self, action: #selector(copyComposited))
-        let stitchBtn = NSButton(title: "Send to Stitch", target: self, action: #selector(sendToStitch))
-        let saveBtn = NSButton(title: "Save...", target: self, action: #selector(saveComposited))
+        undoBtn.target = self
+        undoBtn.action = #selector(performUndo)
+        redoBtn.target = self
+        redoBtn.action = #selector(performRedo)
+        delBtn.target = self
+        delBtn.action = #selector(deleteSelected)
+        frontBtn.target = self
+        frontBtn.action = #selector(bringSelectedToFront)
+        backBtn.target = self
+        backBtn.action = #selector(sendSelectedToBack)
+        copyBtn.target = self
+        copyBtn.action = #selector(copyComposited)
+        stitchBtn.target = self
+        stitchBtn.action = #selector(sendToStitch)
+        saveBtn.target = self
+        saveBtn.action = #selector(saveComposited)
         saveBtn.keyEquivalent = "\r"
 
         for b in [undoBtn, redoBtn, delBtn, frontBtn, backBtn, copyBtn, stitchBtn, saveBtn] {
@@ -152,6 +199,7 @@ public final class EditorWindowController: NSWindowController {
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.lineBreakMode = .byTruncatingTail
 
+        let spacer = NSView()
         bottomBar.addArrangedSubview(undoBtn)
         bottomBar.addArrangedSubview(redoBtn)
         bottomBar.addArrangedSubview(delBtn)
@@ -185,6 +233,37 @@ public final class EditorWindowController: NSWindowController {
         win.contentView = root
     }
 
+    /// Updates all window titles, button captions, and status hints to the active language & shortcuts.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `refreshLocalizedStrings()`
+    private func refreshLocalizedStrings() {
+        window?.title = L.tr(
+            "editor.window_title",
+            ["width": "\(session.width)", "height": "\(session.height)"]
+        )
+        for (tool, btn) in toolButtons {
+            btn.title = L.tr(tool.i18nKey)
+        }
+        undoBtn.title = L.tr("editor.undo")
+        redoBtn.title = L.tr("editor.redo")
+        delBtn.title = L.tr("editor.delete")
+        frontBtn.title = L.tr("editor.front")
+        backBtn.title = L.tr("editor.back")
+        copyBtn.title = L.tr("editor.copy")
+        stitchBtn.title = L.tr("editor.send_to_stitch")
+        saveBtn.title = L.tr("editor.save")
+
+        let undoShort = AppStateManager.shared.shortcutDisplay("editor_undo")
+        let copyShort = AppStateManager.shared.shortcutDisplay("editor_copy")
+        statusLabel.stringValue = L.tr(
+            "editor.status.ready",
+            ["tool": L.tr(activeTool.i18nKey), "undo": undoShort, "copy": copyShort]
+        )
+    }
+
     /// Connects canvas gesture callbacks to `AnnotationSessionBridge` operations in `riftshot-core`.
     ///
     /// - Parameters: None.
@@ -206,6 +285,7 @@ public final class EditorWindowController: NSWindowController {
         canvasView.onDeleteShortcut = { [weak self] in self?.deleteSelected() }
         canvasView.onCopyShortcut = { [weak self] in self?.copyComposited() }
         canvasView.onSaveShortcut = { [weak self] in self?.saveComposited() }
+        canvasView.onSendToStitchShortcut = { [weak self] in self?.sendToStitch() }
     }
 
     /// Translates a completed mouse stroke into an `AnnotationKind` JSON payload and commits it to `riftshot-core`.
@@ -306,7 +386,6 @@ public final class EditorWindowController: NSWindowController {
                     "padding": Float(6),
                     "corner_radius": Float(4),
                 ]
-                // Render non-ASCII/CJK text via native CoreText so Chinese/Emoji burns cleanly
                 if !entered.allSatisfy(\.isASCII),
                    let bmp = MacScreenCapture.rasterizeNativeText(entered, fontSize: CGFloat(fontSize), color: activeColor)
                 {
@@ -352,7 +431,10 @@ public final class EditorWindowController: NSWindowController {
             if let json = jsonPayload {
                 let added = try session.addAnnotationJSON(json)
                 selectedAnnotationID = added.id
-                statusLabel.stringValue = "Added #\(added.id) · Next step: \(added.next_step_number)"
+                statusLabel.stringValue = L.tr(
+                    "editor.status.added",
+                    ["id": "\(added.id)", "next": "\(added.next_step_number)"]
+                )
                 refreshRenderedImage()
             }
         } catch {
@@ -371,10 +453,10 @@ public final class EditorWindowController: NSWindowController {
         do {
             selectedAnnotationID = try session.hitTest(x: Float(pt.x), y: Float(pt.y), tolerance: 8.0)
             if let id = selectedAnnotationID {
-                statusLabel.stringValue = "Selected annotation #\(id) (drag to move, Delete to remove)"
+                statusLabel.stringValue = L.tr("editor.status.selected", ["id": "\(id)"])
                 return true
             }
-            statusLabel.stringValue = "No annotation selected"
+            statusLabel.stringValue = L.tr("editor.status.none_selected")
             return false
         } catch {
             return false
@@ -399,7 +481,7 @@ public final class EditorWindowController: NSWindowController {
         }
     }
 
-    /// Prompts the user for annotation text using a lightweight modal input sheet.
+    /// Prompts the user for annotation text using a localized modal input dialog.
     ///
     /// - Parameters: None.
     /// - Returns: Non-empty entered text string, or `nil` if cancelled.
@@ -407,13 +489,14 @@ public final class EditorWindowController: NSWindowController {
     /// - Example: `if let text = promptForText() { ... }`
     private func promptForText() -> String? {
         let alert = NSAlert()
-        alert.messageText = "Add Text Annotation"
-        alert.informativeText = "Enter annotation text (supports multi-line with Option+Return):"
+        alert.icon = AppIcons.applicationIcon()
+        alert.messageText = L.tr("editor.text_prompt.title")
+        alert.informativeText = L.tr("editor.text_prompt.hint_mac")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
-        field.placeholderString = "Annotation text..."
+        field.placeholderString = L.tr("editor.text_prompt.placeholder")
         alert.accessoryView = field
-        alert.addButton(withTitle: "Add")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: L.tr("editor.text_prompt.add"))
+        alert.addButton(withTitle: L.tr("editor.text_prompt.cancel"))
         alert.window.initialFirstResponder = field
         guard alert.runModal() == .alertFirstButtonReturn else { return nil }
         let trimmed = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -450,7 +533,7 @@ public final class EditorWindowController: NSWindowController {
         for (t, btn) in toolButtons {
             btn.state = t == tool ? .on : .off
         }
-        statusLabel.stringValue = "Tool: \(tool.rawValue)"
+        statusLabel.stringValue = L.tr("editor.status.tool", ["tool": L.tr(tool.i18nKey)])
     }
 
     /// Updates the active stroke/fill/text color from `colorWell`.
@@ -484,11 +567,13 @@ public final class EditorWindowController: NSWindowController {
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Triggered by Undo button or `⌘Z`.
+    /// - Example: Triggered by Undo button or configured Undo shortcut.
     @objc private func performUndo() {
         do {
             let res = try session.undo()
-            statusLabel.stringValue = res.changed ? "Undo (\(res.undo_count) left)" : "Nothing to undo"
+            statusLabel.stringValue = res.changed
+                ? L.tr("editor.status.undo_left", ["count": "\(res.undo_count)"])
+                : L.tr("editor.status.undo_empty")
             refreshRenderedImage()
         } catch {
             NSAlert(error: error).runModal()
@@ -500,11 +585,13 @@ public final class EditorWindowController: NSWindowController {
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Triggered by Redo button or `⇧⌘Z`.
+    /// - Example: Triggered by Redo button or configured Redo shortcut.
     @objc private func performRedo() {
         do {
             let res = try session.redo()
-            statusLabel.stringValue = res.changed ? "Redo (\(res.redo_count) left)" : "Nothing to redo"
+            statusLabel.stringValue = res.changed
+                ? L.tr("editor.status.redo_left", ["count": "\(res.redo_count)"])
+                : L.tr("editor.status.redo_empty")
             refreshRenderedImage()
         } catch {
             NSAlert(error: error).runModal()
@@ -516,13 +603,13 @@ public final class EditorWindowController: NSWindowController {
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Triggered by Delete button or `Backspace`.
+    /// - Example: Triggered by Delete button or configured Delete shortcut.
     @objc private func deleteSelected() {
         guard let id = selectedAnnotationID else { return }
         do {
             try session.delete(id: id)
             selectedAnnotationID = nil
-            statusLabel.stringValue = "Deleted annotation #\(id)"
+            statusLabel.stringValue = L.tr("editor.status.deleted", ["id": "\(id)"])
             refreshRenderedImage()
         } catch {
             NSAlert(error: error).runModal()
@@ -538,6 +625,7 @@ public final class EditorWindowController: NSWindowController {
     @objc private func bringSelectedToFront() {
         guard let id = selectedAnnotationID else { return }
         try? session.reorder(id: id, opName: "bring_to_front")
+        statusLabel.stringValue = L.tr("editor.status.front")
         refreshRenderedImage()
     }
 
@@ -550,6 +638,7 @@ public final class EditorWindowController: NSWindowController {
     @objc private func sendSelectedToBack() {
         guard let id = selectedAnnotationID else { return }
         try? session.reorder(id: id, opName: "send_to_back")
+        statusLabel.stringValue = L.tr("editor.status.back")
         refreshRenderedImage()
     }
 
@@ -558,12 +647,12 @@ public final class EditorWindowController: NSWindowController {
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Triggered by Copy button or `⌘C`.
+    /// - Example: Triggered by Copy button or configured Copy shortcut.
     @objc private func copyComposited() {
         do {
             let img = try session.renderRGBA()
             try MacScreenCapture.copyImageToPasteboard(img)
-            statusLabel.stringValue = "Copied composited image to clipboard"
+            statusLabel.stringValue = L.tr("editor.status.copied")
         } catch {
             NSAlert(error: error).runModal()
         }
@@ -574,12 +663,12 @@ public final class EditorWindowController: NSWindowController {
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Triggered by Send to Stitch button.
+    /// - Example: Triggered by Send to Stitch button or configured shortcut.
     @objc private func sendToStitch() {
         do {
             let img = try session.renderRGBA()
             onSendToStitch(img)
-            statusLabel.stringValue = "Sent to Stitcher queue"
+            statusLabel.stringValue = L.tr("editor.status.sent_stitch")
         } catch {
             NSAlert(error: error).runModal()
         }
@@ -590,12 +679,12 @@ public final class EditorWindowController: NSWindowController {
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Triggered by Save button or `⌘S`.
+    /// - Example: Triggered by Save button or configured Save shortcut.
     @objc private func saveComposited() {
         do {
             let img = try session.renderRGBA()
             if let url = try MacScreenCapture.saveImageInteractive(img, defaultName: "RiftShot-Annotated", parentWindow: window) {
-                statusLabel.stringValue = "Saved to \(url.lastPathComponent)"
+                statusLabel.stringValue = L.tr("editor.status.saved", ["file": url.lastPathComponent])
             }
         } catch {
             NSAlert(error: error).runModal()
@@ -643,6 +732,7 @@ private final class EditorCanvasView: NSView {
     var onDeleteShortcut: (() -> Void)?
     var onCopyShortcut: (() -> Void)?
     var onSaveShortcut: (() -> Void)?
+    var onSendToStitchShortcut: (() -> Void)?
 
     private var strokePoints: [CGPoint] = []
     private var draggingSelection: Bool = false
@@ -673,7 +763,7 @@ private final class EditorCanvasView: NSView {
     /// - Example: Queried automatically by AppKit.
     override var isFlipped: Bool { true }
 
-    /// Accepts keyboard shortcuts (`⌘Z`, `⇧⌘Z`, `⌘C`, `⌘S`, `Delete`).
+    /// Accepts customizable keyboard shortcuts.
     ///
     /// - Parameters: None.
     /// - Returns: Always `true`.
@@ -698,7 +788,6 @@ private final class EditorCanvasView: NSView {
             ctx.restoreGState()
         }
 
-        // Live rubber-band preview while dragging
         if strokePoints.count >= 2, let first = strokePoints.first, let last = strokePoints.last {
             NSColor.systemCyan.setStroke()
             let path = NSBezierPath()
@@ -795,7 +884,7 @@ private final class EditorCanvasView: NSView {
         }
     }
 
-    /// Handles keyboard shortcuts (`⌘Z`, `⇧⌘Z`, `⌘C`, `⌘S`, `Delete`/`Backspace`).
+    /// Dispatches user-customizable editor shortcuts (`editor_undo`, `editor_redo`, `editor_copy`, `editor_save`, `editor_send_to_stitch`, `editor_delete`).
     ///
     /// - Parameters:
     ///   - event: AppKit key-down event.
@@ -803,17 +892,18 @@ private final class EditorCanvasView: NSView {
     /// - Throws: Never.
     /// - Example: Delivered automatically by AppKit.
     override func keyDown(with event: NSEvent) {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
-        if flags == .command && key == "z" {
+        let mgr = AppStateManager.shared
+        if mgr.matchesShortcut("editor_undo", event: event) {
             onUndoShortcut?()
-        } else if flags == [.command, .shift] && key == "z" {
+        } else if mgr.matchesShortcut("editor_redo", event: event) {
             onRedoShortcut?()
-        } else if flags == .command && key == "c" {
+        } else if mgr.matchesShortcut("editor_copy", event: event) {
             onCopyShortcut?()
-        } else if flags == .command && key == "s" {
+        } else if mgr.matchesShortcut("editor_save", event: event) {
             onSaveShortcut?()
-        } else if event.keyCode == 51 || event.keyCode == 117 {
+        } else if mgr.matchesShortcut("editor_send_to_stitch", event: event) {
+            onSendToStitchShortcut?()
+        } else if mgr.matchesShortcut("editor_delete", event: event) {
             onDeleteShortcut?()
         } else {
             super.keyDown(with: event)

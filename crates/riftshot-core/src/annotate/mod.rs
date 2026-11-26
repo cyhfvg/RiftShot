@@ -1,0 +1,541 @@
+//! `FastStone` Capture-style annotation model, interactive hit-testing, Undo/Redo stack, and burn-in rasterizer.
+
+mod geometry;
+mod raster;
+mod session;
+
+pub use session::AnnotationSession;
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::CoreResult;
+use crate::image_buf::{RgbaColor, RgbaImage};
+use geometry::validate_annotation;
+use raster::rasterize_kind;
+
+/// Default maximum number of history snapshots retained in Undo/Redo stacks.
+pub const DEFAULT_MAX_HISTORY: usize = 50;
+
+/// 2D point in image pixel coordinates.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Point2D {
+    /// Horizontal pixel coordinate.
+    pub x: f32,
+    /// Vertical pixel coordinate.
+    pub y: f32,
+}
+
+impl Point2D {
+    /// Creates a new [`Point2D`].
+    ///
+    /// # Arguments
+    /// * `x` - Horizontal pixel coordinate.
+    /// * `y` - Vertical pixel coordinate.
+    ///
+    /// # Returns
+    /// * [`Point2D`] - Constructed 2D coordinate.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Infallible constructor.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::annotate::Point2D;
+    ///
+    /// let p = Point2D::new(12.5, 24.0);
+    /// assert_eq!(p.x, 12.5);
+    /// ```
+    #[must_use]
+    pub const fn new(x: f32, y: f32) -> Self {
+        Self { x, y }
+    }
+}
+
+/// Optional pre-rasterized RGBA glyph bitmap supplied by a native shell (for CJK/system font text burn-in).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RasterTextBitmap {
+    /// Bitmap width in pixels.
+    pub width: u32,
+    /// Bitmap height in pixels.
+    pub height: u32,
+    /// Row-major RGBA8 bytes (`width * height * 4`).
+    pub rgba: Vec<u8>,
+}
+
+/// Structured annotation primitive supported by `RiftShot`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AnnotationKind {
+    /// Axis-aligned rectangle with optional corner radius, outline stroke, and fill.
+    Rect {
+        /// Left X coordinate in pixels.
+        x: f32,
+        /// Top Y coordinate in pixels.
+        y: f32,
+        /// Width in pixels.
+        width: f32,
+        /// Height in pixels.
+        height: f32,
+        /// Border stroke color.
+        stroke_color: RgbaColor,
+        /// Border stroke thickness in pixels.
+        stroke_width: f32,
+        /// Optional interior fill color.
+        #[serde(default)]
+        fill_color: Option<RgbaColor>,
+        /// Corner rounding radius in pixels (`0.0` for sharp corners).
+        #[serde(default)]
+        corner_radius: f32,
+    },
+
+    /// Axis-aligned ellipse bounded by `(x, y, width, height)`.
+    Ellipse {
+        /// Bounding box left X in pixels.
+        x: f32,
+        /// Bounding box top Y in pixels.
+        y: f32,
+        /// Bounding box width in pixels.
+        width: f32,
+        /// Bounding box height in pixels.
+        height: f32,
+        /// Outline stroke color.
+        stroke_color: RgbaColor,
+        /// Outline stroke thickness in pixels.
+        stroke_width: f32,
+        /// Optional interior fill color.
+        #[serde(default)]
+        fill_color: Option<RgbaColor>,
+    },
+
+    /// Straight line segment with anti-aliased round end caps.
+    Line {
+        /// Start endpoint in pixels.
+        start: Point2D,
+        /// End endpoint in pixels.
+        end: Point2D,
+        /// Stroke color.
+        color: RgbaColor,
+        /// Stroke width in pixels.
+        stroke_width: f32,
+    },
+
+    /// Directional arrow pointing from `start` to `end`.
+    Arrow {
+        /// Tail point in pixels.
+        start: Point2D,
+        /// Tip point in pixels.
+        end: Point2D,
+        /// Shaft and arrowhead color.
+        color: RgbaColor,
+        /// Shaft stroke width in pixels.
+        stroke_width: f32,
+        /// Arrowhead length along the shaft direction in pixels.
+        #[serde(default = "default_arrow_head_len")]
+        head_length: f32,
+        /// Arrowhead base width perpendicular to the shaft in pixels.
+        #[serde(default = "default_arrow_head_width")]
+        head_width: f32,
+    },
+
+    /// Semi-transparent fluorescent highlighter polyline blended with multiply-style tinting.
+    Highlighter {
+        /// Ordered polyline vertices in pixels.
+        points: Vec<Point2D>,
+        /// Highlighter tint color (alpha controls tint strength).
+        color: RgbaColor,
+        /// Highlighter nib width in pixels.
+        stroke_width: f32,
+    },
+
+    /// Auto-incrementing numbered step badge (`1`, `2`, `3`, ...).
+    StepNumber {
+        /// Badge center in pixels.
+        center: Point2D,
+        /// Displayed step number (`>= 1`).
+        number: u32,
+        /// Badge circle radius in pixels.
+        radius: f32,
+        /// Circle fill color.
+        fill_color: RgbaColor,
+        /// Digit ink color.
+        text_color: RgbaColor,
+        /// Optional outer ring color.
+        #[serde(default)]
+        border_color: Option<RgbaColor>,
+        /// Digit height in pixels.
+        font_size: f32,
+    },
+
+    /// Text callout with configurable font size, foreground color, and optional rounded background box.
+    Text {
+        /// Top-left anchor X in pixels.
+        x: f32,
+        /// Top-left anchor Y in pixels.
+        y: f32,
+        /// UTF-8 annotation text.
+        text: String,
+        /// Character height in pixels.
+        font_size: f32,
+        /// Foreground text color.
+        text_color: RgbaColor,
+        /// Optional background box fill color.
+        #[serde(default)]
+        background_color: Option<RgbaColor>,
+        /// Padding around text inside the optional background box.
+        #[serde(default = "default_text_padding")]
+        padding: f32,
+        /// Corner radius of the optional background box.
+        #[serde(default)]
+        corner_radius: f32,
+        /// Optional native-rendered RGBA glyph bitmap (used by macOS/Windows shells for CJK/system fonts).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        raster_bitmap: Option<RasterTextBitmap>,
+    },
+
+    /// Rectangular mosaic (pixelation) redaction burned irreversibly into pixels on export.
+    MosaicRect {
+        /// Left X in pixels.
+        x: f32,
+        /// Top Y in pixels.
+        y: f32,
+        /// Width in pixels.
+        width: f32,
+        /// Height in pixels.
+        height: f32,
+        /// Mosaic block size in pixels (clamped to `>= 2`).
+        block_size: u32,
+    },
+
+    /// Freehand brush mosaic (pixelation) redaction along a stroke path.
+    MosaicBrush {
+        /// Polyline brush centers in pixels.
+        points: Vec<Point2D>,
+        /// Brush radius in pixels.
+        radius: f32,
+        /// Mosaic block size in pixels (clamped to `>= 2`).
+        block_size: u32,
+    },
+
+    /// Rectangular blur redaction burned irreversibly into pixels on export.
+    BlurRect {
+        /// Left X in pixels.
+        x: f32,
+        /// Top Y in pixels.
+        y: f32,
+        /// Width in pixels.
+        width: f32,
+        /// Height in pixels.
+        height: f32,
+        /// Box blur kernel radius in pixels (`1..=64`).
+        radius: u32,
+    },
+
+    /// Freehand brush blur redaction along a stroke path.
+    BlurBrush {
+        /// Polyline brush centers in pixels.
+        points: Vec<Point2D>,
+        /// Brush radius in pixels.
+        brush_radius: f32,
+        /// Box blur kernel radius in pixels (`1..=64`).
+        blur_radius: u32,
+    },
+}
+
+/// Default arrow head length (`18.0` pixels).
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `f32` - Default arrowhead length.
+///
+/// # Errors / Exceptions
+/// * None. Constant helper.
+///
+/// # Examples
+/// ```ignore
+/// assert_eq!(default_arrow_head_len(), 18.0);
+/// ```
+const fn default_arrow_head_len() -> f32 {
+    18.0
+}
+
+/// Default arrow head width (`14.0` pixels).
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `f32` - Default arrowhead width.
+///
+/// # Errors / Exceptions
+/// * None. Constant helper.
+///
+/// # Examples
+/// ```ignore
+/// assert_eq!(default_arrow_head_width(), 14.0);
+/// ```
+const fn default_arrow_head_width() -> f32 {
+    14.0
+}
+
+/// Default padding around text annotations (`6.0` pixels).
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `f32` - Default text box padding.
+///
+/// # Errors / Exceptions
+/// * None. Constant helper.
+///
+/// # Examples
+/// ```ignore
+/// assert_eq!(default_text_padding(), 6.0);
+/// ```
+const fn default_text_padding() -> f32 {
+    6.0
+}
+
+/// Identifiable annotation object stored inside an [`AnnotationSession`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnnotationItem {
+    /// Stable unique identifier within the editing session.
+    pub id: u64,
+    /// Structured primitive payload and styling.
+    pub kind: AnnotationKind,
+}
+
+/// Layer Z-order reordering operations for annotations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayerOrderOp {
+    /// Move one step closer to the top (drawn later).
+    BringForward,
+    /// Move one step closer to the bottom (drawn earlier).
+    SendBackward,
+    /// Move to the very top of the layer stack.
+    BringToFront,
+    /// Move to the very bottom of the layer stack.
+    SendToBack,
+}
+
+/// Serializable summary snapshot of an [`AnnotationSession`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionSnapshot {
+    /// Active annotations in bottom-to-top Z-order.
+    pub items: Vec<AnnotationItem>,
+    /// Next auto-incrementing step badge number.
+    pub next_step_number: u32,
+    /// Number of available undo steps.
+    pub undo_count: usize,
+    /// Number of available redo steps.
+    pub redo_count: usize,
+}
+
+/// Stateless one-shot helper that validates and burns a slice of [`AnnotationItem`]s onto `base`.
+///
+/// # Arguments
+/// * `base` - Source RGBA8 image buffer.
+/// * `items` - Ordered slice of annotation items to burn in.
+///
+/// # Returns
+/// * `CoreResult<RgbaImage>` - Newly composited RGBA8 image.
+///
+/// # Errors / Exceptions
+/// * Returns [`CoreError::InvalidAnnotation`] if any annotation fails validation.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::annotate::{AnnotationItem, AnnotationKind, Point2D, render_annotations};
+/// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+///
+/// let base = RgbaImage::filled(80, 40, RgbaColor::white()).unwrap();
+/// let items = vec![AnnotationItem {
+///     id: 1,
+///     kind: AnnotationKind::Arrow {
+///         start: Point2D::new(5.0, 20.0),
+///         end: Point2D::new(70.0, 20.0),
+///         color: RgbaColor::rgb(255, 0, 0),
+///         stroke_width: 3.0,
+///         head_length: 14.0,
+///         head_width: 10.0,
+///     },
+/// }];
+/// let out = render_annotations(&base, &items).unwrap();
+/// assert_eq!(out.width(), 80);
+/// ```
+pub fn render_annotations(base: &RgbaImage, items: &[AnnotationItem]) -> CoreResult<RgbaImage> {
+    for item in items {
+        validate_annotation(&item.kind)?;
+    }
+    let mut canvas = base.clone();
+    for item in items {
+        rasterize_kind(&mut canvas, &item.kind);
+    }
+    Ok(canvas)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn undo_redo_stack_respects_50_step_limit() {
+        let base = RgbaImage::filled(64, 64, RgbaColor::white()).expect("valid");
+        let mut session = AnnotationSession::new(base, DEFAULT_MAX_HISTORY);
+
+        for i in 0..60u32 {
+            session
+                .add_item(AnnotationKind::StepNumber {
+                    center: Point2D::new(10.0 + (i % 5) as f32 * 8.0, 20.0),
+                    number: 0,
+                    radius: 8.0,
+                    fill_color: RgbaColor::rgb(220, 38, 38),
+                    text_color: RgbaColor::white(),
+                    border_color: None,
+                    font_size: 10.0,
+                })
+                .expect("add ok");
+        }
+
+        assert_eq!(session.items().len(), 60);
+        assert_eq!(session.snapshot().undo_count, 50);
+
+        let mut undone = 0usize;
+        while session.undo() {
+            undone += 1;
+        }
+        assert_eq!(undone, 50);
+        assert_eq!(session.items().len(), 10);
+
+        assert!(session.redo());
+        assert_eq!(session.items().len(), 11);
+    }
+
+    #[test]
+    fn mosaic_and_blur_burn_irreversibly_into_output_pixels() {
+        // Checkerboard high-contrast secret pattern
+        let mut base = RgbaImage::filled(32, 32, RgbaColor::black()).expect("valid");
+        for y in 0..32 {
+            for x in 0..32 {
+                let c = if (x + y) % 2 == 0 {
+                    RgbaColor::white()
+                } else {
+                    RgbaColor::black()
+                };
+                base.set_pixel(x, y, c);
+            }
+        }
+
+        let mut session = AnnotationSession::new(base.clone(), 50);
+        session
+            .add_item(AnnotationKind::MosaicRect {
+                x: 0.0,
+                y: 0.0,
+                width: 16.0,
+                height: 16.0,
+                block_size: 8,
+            })
+            .expect("mosaic ok");
+        session
+            .add_item(AnnotationKind::BlurRect {
+                x: 16.0,
+                y: 16.0,
+                width: 16.0,
+                height: 16.0,
+                radius: 4,
+            })
+            .expect("blur ok");
+
+        let out = session.render_composited();
+        // Mosaic cell averages black (0) and white (255) -> uniform gray ~127
+        let m0 = out.pixel(0, 0).expect("px");
+        let m1 = out.pixel(1, 0).expect("px");
+        assert_eq!(m0, m1);
+        assert!(m0.r > 100 && m0.r < 155);
+
+        // Blur region averages high-contrast checkerboard -> gray ~127
+        let b = out.pixel(24, 24).expect("px");
+        assert!(b.r > 100 && b.r < 155);
+
+        // Untouched corner remains sharp
+        assert_eq!(out.pixel(31, 0), base.pixel(31, 0));
+    }
+
+    #[test]
+    fn all_primitives_render_and_hit_test() {
+        let base = RgbaImage::filled(200, 160, RgbaColor::white()).expect("valid");
+        let mut session = AnnotationSession::new(base, 50);
+
+        let rect_id = session
+            .add_item(AnnotationKind::Rect {
+                x: 10.0,
+                y: 10.0,
+                width: 60.0,
+                height: 40.0,
+                stroke_color: RgbaColor::rgb(255, 0, 0),
+                stroke_width: 3.0,
+                fill_color: None,
+                corner_radius: 6.0,
+            })
+            .expect("rect");
+        let ellipse_id = session
+            .add_item(AnnotationKind::Ellipse {
+                x: 90.0,
+                y: 10.0,
+                width: 60.0,
+                height: 40.0,
+                stroke_color: RgbaColor::rgb(0, 128, 0),
+                stroke_width: 3.0,
+                fill_color: None,
+            })
+            .expect("ellipse");
+        let arrow_id = session
+            .add_item(AnnotationKind::Arrow {
+                start: Point2D::new(10.0, 80.0),
+                end: Point2D::new(90.0, 80.0),
+                color: RgbaColor::rgb(0, 0, 255),
+                stroke_width: 3.0,
+                head_length: 14.0,
+                head_width: 10.0,
+            })
+            .expect("arrow");
+        let hi_id = session
+            .add_item(AnnotationKind::Highlighter {
+                points: vec![Point2D::new(10.0, 110.0), Point2D::new(100.0, 110.0)],
+                color: RgbaColor::new(255, 255, 0, 180),
+                stroke_width: 14.0,
+            })
+            .expect("highlighter");
+        let text_id = session
+            .add_item(AnnotationKind::Text {
+                x: 110.0,
+                y: 90.0,
+                text: "Note 1".to_string(),
+                font_size: 16.0,
+                text_color: RgbaColor::black(),
+                background_color: Some(RgbaColor::rgb(255, 248, 200)),
+                padding: 4.0,
+                corner_radius: 3.0,
+                raster_bitmap: None,
+            })
+            .expect("text");
+
+        assert_eq!(session.hit_test(10.0, 25.0, 4.0), Some(rect_id));
+        assert_eq!(session.hit_test(120.0, 10.0, 4.0), Some(ellipse_id));
+        assert_eq!(session.hit_test(50.0, 80.0, 4.0), Some(arrow_id));
+        assert_eq!(session.hit_test(50.0, 110.0, 4.0), Some(hi_id));
+        assert_eq!(session.hit_test(125.0, 98.0, 4.0), Some(text_id));
+
+        let rendered = session.render_composited();
+        // Arrow shaft pixel is blue
+        assert_eq!(rendered.pixel(40, 80), Some(RgbaColor::rgb(0, 0, 255)));
+        // Highlighter turns white background yellowish (blue channel reduced)
+        let hi_px = rendered.pixel(40, 110).expect("px");
+        assert_eq!(hi_px.r, 255);
+        assert_eq!(hi_px.g, 255);
+        assert!(hi_px.b < 150);
+    }
+}

@@ -125,28 +125,18 @@ public enum MacScreenCapture {
         let detail: String
         if !isAppBundle {
             let hostDesc = termProgram.map { " (\($0))" } ?? ""
-            detail =
-                "RiftShot was launched as a standalone CLI binary from a terminal\(hostDesc):\n"
-                + "\(execPath)\n\n"
-                + "On macOS, Screen Recording permission for bare binaries is attributed to the parent terminal app, not the binary itself.\n\n"
-                + "Choose either option:\n"
-                + "1. Enable your terminal app\(hostDesc) in System Settings → Privacy & Security → Screen Recording, then quit and reopen the terminal.\n"
-                + "2. Or launch the packaged app bundle so RiftShot has its own permission entry:\n"
-                + "   ./scripts/build_macos_app.sh && open dist/RiftShot.app"
+            detail = L.tr("perm.guide_cli", ["host": hostDesc, "path": execPath])
         } else {
-            detail =
-                "RiftShot requires Screen Recording access to capture your displays.\n\n"
-                + "1. Open System Settings → Privacy & Security → Screen Recording.\n"
-                + "2. Enable RiftShot (if you rebuilt RiftShot, remove the old entry with '-' and re-add dist/RiftShot.app).\n"
-                + "3. Quit and reopen RiftShot."
+            detail = L.tr("perm.guide_bundle")
         }
 
         let alert = NSAlert()
         alert.alertStyle = .informational
-        alert.messageText = "Screen Recording Permission Required"
+        alert.icon = AppIcons.applicationIcon()
+        alert.messageText = L.tr("perm.required_title")
         alert.informativeText = detail
-        alert.addButton(withTitle: "Open System Settings")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: L.tr("perm.open_settings"))
+        alert.addButton(withTitle: L.tr("overlay.cancel"))
         if alert.runModal() == .alertFirstButtonReturn {
             openScreenRecordingSettings()
         }
@@ -310,15 +300,15 @@ public enum MacScreenCapture {
         parentWindow: NSWindow? = nil
     ) throws -> URL? {
         let panel = NSSavePanel()
-        panel.title = "Save Screenshot"
+        panel.title = L.tr("dialog.save_title")
         panel.nameFieldStringValue = "\(defaultName).png"
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
 
-        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 34))
-        let label = NSTextField(labelWithString: "Format:")
-        label.frame = NSRect(x: 8, y: 8, width: 58, height: 20)
-        let popup = NSPopUpButton(frame: NSRect(x: 70, y: 5, width: 190, height: 26), pullsDown: false)
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 290, height: 34))
+        let label = NSTextField(labelWithString: L.tr("dialog.format_label"))
+        label.frame = NSRect(x: 8, y: 8, width: 68, height: 20)
+        let popup = NSPopUpButton(frame: NSRect(x: 78, y: 5, width: 196, height: 26), pullsDown: false)
         popup.addItems(withTitles: ["PNG (Lossless)", "JPEG (Quality 90)", "WebP (Lossless)"])
         accessory.addSubview(label)
         accessory.addSubview(popup)
@@ -372,7 +362,7 @@ public enum MacScreenCapture {
     @MainActor
     public static func openImagesInteractive(allowMultiple: Bool) throws -> [(String, CoreImageData)] {
         let panel = NSOpenPanel()
-        panel.title = allowMultiple ? "Import Images for Stitching" : "Open Image in Editor"
+        panel.title = allowMultiple ? L.tr("dialog.open_stitch_title") : L.tr("dialog.open_editor_title")
         panel.allowsMultipleSelection = allowMultiple
         panel.canChooseDirectories = false
         panel.canChooseFiles = true

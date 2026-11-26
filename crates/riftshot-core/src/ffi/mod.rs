@@ -4,22 +4,25 @@
 //! [`riftshot_free_bytes`], [`riftshot_free_buffer`], [`riftshot_free_string`],
 //! [`riftshot_free_result`], or [`riftshot_free_image_result`].
 
+mod session;
+mod stitch_settings;
+#[cfg(test)]
+mod tests;
+
+pub use session::*;
+pub use stitch_settings::*;
+
 use std::ffi::{CStr, CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::annotate::{
-    AnnotationItem, AnnotationKind, AnnotationSession, LayerOrderOp, render_annotations,
-};
-use crate::capture_math::{
-    DisplayGeometry, LogicalRect, ResizeHandle, crop_display_rgba, logical_to_physical,
-};
+use crate::annotate::AnnotationSession;
+use crate::capture_math::{DisplayGeometry, LogicalRect, crop_display_rgba, logical_to_physical};
 use crate::codec::{EncodeOptions, decode_image, encode_image};
 use crate::error::{CoreError, CoreResult, FfiErrorCode};
 use crate::image_buf::RgbaImage;
-use crate::stitch::{StitchConfig, plan_stitch, stitch_images};
 
 /// Static NUL-terminated semantic version string for `riftshot-core`.
 const VERSION_CSTR: &[u8] = concat!(env!("CARGO_PKG_VERSION"), "\0").as_bytes();
@@ -268,20 +271,20 @@ pub struct RiftShotSessionHandle {
 
 /// Response JSON payload returned by [`riftshot_session_add_json`].
 #[derive(Debug, Serialize, Deserialize)]
-struct AddAnnotationResponse {
+pub(super) struct AddAnnotationResponse {
     id: u64,
     next_step_number: u32,
 }
 
 /// Response JSON payload returned by [`riftshot_session_hit_test`].
 #[derive(Debug, Serialize, Deserialize)]
-struct HitTestResponse {
+pub(super) struct HitTestResponse {
     id: Option<u64>,
 }
 
 /// Response JSON payload returned by [`riftshot_session_undo`] and [`riftshot_session_redo`].
 #[derive(Debug, Serialize, Deserialize)]
-struct HistoryActionResponse {
+pub(super) struct HistoryActionResponse {
     changed: bool,
     undo_count: usize,
     redo_count: usize,
@@ -290,7 +293,7 @@ struct HistoryActionResponse {
 
 /// Dimension pair used in JSON requests to [`riftshot_stitch_estimate_json`].
 #[derive(Debug, Deserialize)]
-struct DimensionEntry {
+pub(super) struct DimensionEntry {
     width: u32,
     height: u32,
 }
@@ -626,692 +629,6 @@ pub unsafe extern "C" fn riftshot_decode_image(
     })
 }
 
-/// Statelessly burns a JSON array of [`AnnotationItem`]s onto an RGBA8 image.
-///
-/// # Arguments
-/// * `rgba_ptr` - Pointer to base RGBA8 pixel bytes.
-/// * `rgba_len` - Byte length of `rgba_ptr`.
-/// * `width` - Base image width in pixels.
-/// * `height` - Base image height in pixels.
-/// * `items_json` - NUL-terminated UTF-8 JSON array of [`AnnotationItem`].
-///
-/// # Returns
-/// * [`RiftShotImageResult`] - Composited RGBA8 image on success.
-///
-/// # Safety
-/// * `rgba_ptr` must be readable for `rgba_len` bytes, and `items_json` must be a valid C string.
-///
-/// # Errors / Exceptions
-/// * Returns non-zero `code` on invalid JSON, dimensions, or annotation geometry.
-///
-/// # Examples
-/// ```ignore
-/// let out = unsafe { riftshot_annotate_rgba(ptr, len, w, h, items_cstr) };
-/// ```
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn riftshot_annotate_rgba(
-    rgba_ptr: *const u8,
-    rgba_len: usize,
-    width: u32,
-    height: u32,
-    items_json: *const c_char,
-) -> RiftShotImageResult {
-    ffi_guard_image(|| {
-        // SAFETY: Caller guarantees readable slice `(rgba_ptr, rgba_len)`.
-        let slice = unsafe { read_bytes(rgba_ptr, rgba_len, "rgba_ptr") }?;
-        // SAFETY: Caller guarantees valid NUL-terminated C string.
-        let items_str = unsafe { read_c_str(items_json, "items_json") }?;
-        let base = RgbaImage::new(width, height, slice.to_vec())?;
-        let items: Vec<AnnotationItem> = serde_json::from_str(items_str)?;
-        render_annotations(&base, &items)
-    })
-}
-
-/// Creates a stateful [`RiftShotSessionHandle`] wrapping a base RGBA8 screenshot for interactive editing.
-///
-/// # Arguments
-/// * `rgba_ptr` - Pointer to base RGBA8 pixel bytes.
-/// * `rgba_len` - Byte length of `rgba_ptr`.
-/// * `width` - Base image width in pixels.
-/// * `height` - Base image height in pixels.
-/// * `max_history` - Maximum undo/redo depth (`0` uses default `50`).
-///
-/// # Returns
-/// * `*mut RiftShotSessionHandle` - Opaque heap handle on success, or null pointer on invalid input.
-///
-/// # Safety
-/// * `rgba_ptr` must be valid for `rgba_len` bytes.
-/// * Returned non-null handle MUST be destroyed exactly once with [`riftshot_session_destroy`].
-///
-/// # Errors / Exceptions
-/// * Returns null pointer if dimensions or buffer length are invalid, or if a panic is caught.
-///
-/// # Examples
-/// ```ignore
-/// let handle = unsafe { riftshot_session_create(ptr, len, w, h, 50) };
-/// unsafe { riftshot_session_destroy(handle) };
-/// ```
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn riftshot_session_create(
-    rgba_ptr: *const u8,
-    rgba_len: usize,
-    width: u32,
-    height: u32,
-    max_history: usize,
-) -> *mut RiftShotSessionHandle {
-    let outcome = catch_unwind(AssertUnwindSafe(
-        || -> CoreResult<*mut RiftShotSessionHandle> {
-            // SAFETY: Caller guarantees readable slice `(rgba_ptr, rgba_len)`.
-            let slice = unsafe { read_bytes(rgba_ptr, rgba_len, "rgba_ptr") }?;
-            let base = RgbaImage::new(width, height, slice.to_vec())?;
-            let boxed = Box::new(RiftShotSessionHandle {
-                session: AnnotationSession::new(base, max_history),
-            });
-            Ok(Box::into_raw(boxed))
-        },
-    ));
-    match outcome {
-        Ok(Ok(ptr)) => ptr,
-        _ => ptr::null_mut(),
-    }
-}
-
-/// Destroys a [`RiftShotSessionHandle`] created by [`riftshot_session_create`].
-///
-/// # Arguments
-/// * `handle` - Opaque session pointer (null is a safe no-op).
-///
-/// # Returns
-/// * `()` - Frees the session and its base image.
-///
-/// # Safety
-/// * `handle` must come from [`riftshot_session_create`] and must not be used after destruction.
-///
-/// # Errors / Exceptions
-/// * None. Null handles are ignored safely.
-///
-/// # Examples
-/// ```ignore
-/// unsafe { riftshot_session_destroy(handle) };
-/// ```
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn riftshot_session_destroy(handle: *mut RiftShotSessionHandle) {
-    if handle.is_null() {
-        return;
-    }
-    // SAFETY: Caller guarantees `handle` originated from `Box::into_raw` in `riftshot_session_create`.
-    let _ = unsafe { Box::from_raw(handle) };
-}
-
-/// Appends a new annotation primitive (JSON [`AnnotationKind`]) to an active editing session.
-///
-/// # Arguments
-/// * `handle` - Mutable session handle.
-/// * `kind_json` - NUL-terminated UTF-8 JSON encoding an [`AnnotationKind`].
-///
-/// # Returns
-/// * [`RiftShotResult`] - JSON `{"id": <u64>, "next_step_number": <u32>}` on success.
-///
-/// # Safety
-/// * `handle` must be a live handle from [`riftshot_session_create`] with exclusive access; `kind_json` must be a valid C string.
-///
-/// # Errors / Exceptions
-/// * Returns non-zero `code` on null pointer, invalid JSON, or invalid annotation parameters.
-///
-/// # Examples
-/// ```ignore
-/// let res = unsafe { riftshot_session_add_json(handle, kind_cstr) };
-/// ```
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn riftshot_session_add_json(
-    handle: *mut RiftShotSessionHandle,
-    kind_json: *const c_char,
-) -> RiftShotResult {
-    ffi_guard_result(|| {
-        // SAFETY: Caller guarantees exclusive valid session pointer.
-        let session = unsafe { session_mut(handle) }?;
-        // SAFETY: Caller guarantees valid NUL-terminated C string.
-        let raw = unsafe { read_c_str(kind_json, "kind_json") }?;
-        let kind: AnnotationKind = serde_json::from_str(raw)?;
-        let id = session.add_item(kind)?;
-        let resp = AddAnnotationResponse {
-            id,
-            next_step_number: session.next_step_number(),
-        };
-        Ok(serde_json::to_vec(&resp)?)
-    })
-}
-
-/// Updates an existing annotation by `id` with new JSON [`AnnotationKind`] geometry/styling.
-///
-/// # Arguments
-/// * `handle` - Mutable session handle.
-/// * `id` - Target annotation identifier.
-/// * `kind_json` - NUL-terminated UTF-8 JSON encoding [`AnnotationKind`].
-///
-/// # Returns
-/// * [`RiftShotResult`] - Empty buffer with `code == 0` on success.
-///
-/// # Safety
-/// * `handle` must be a live handle with exclusive access; `kind_json` must be a valid C string.
-///
-/// # Errors / Exceptions
-/// * Returns non-zero `code` if `id` is missing or `kind_json` is invalid.
-///
-/// # Examples
-/// ```ignore
-/// let res = unsafe { riftshot_session_update_json(handle, id, kind_cstr) };
-/// ```
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn riftshot_session_update_json(
-    handle: *mut RiftShotSessionHandle,
-    id: u64,
-    kind_json: *const c_char,
-) -> RiftShotResult {
-    ffi_guard_result(|| {
-        // SAFETY: Caller guarantees exclusive valid session pointer.
-        let session = unsafe { session_mut(handle) }?;
-        // SAFETY: Caller guarantees valid NUL-terminated C string.
-        let raw = unsafe { read_c_str(kind_json, "kind_json") }?;
-        let kind: AnnotationKind = serde_json::from_str(raw)?;
-        session.update_item(id, kind)?;
-        Ok(Vec::new())
-    })
-}
-
-/// Deletes an annotation by `id` from an active session.
-///
-/// # Arguments
-/// * `handle` - Mutable session handle.
-/// * `id` - Annotation identifier to remove.
-///
-/// # Returns
-/// * [`RiftShotResult`] - Serialized deleted [`AnnotationItem`] JSON on success.
-///
-/// # Safety
-/// * `handle` must be a live handle with exclusive access.
-///
-/// # Errors / Exceptions
-/// * Returns [`FfiErrorCode::AnnotationNotFound`] if `id` does not exist.
-///
-/// # Examples
-/// ```ignore
-/// let res = unsafe { riftshot_session_delete(handle, id) };
-/// ```
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn riftshot_session_delete(
-    handle: *mut RiftShotSessionHandle,
-    id: u64,
-) -> RiftShotResult {
-    ffi_guard_result(|| {
-        // SAFETY: Caller guarantees exclusive valid session pointer.
-        let session = unsafe { session_mut(handle) }?;
-        let removed = session.delete_item(id)?;
-        Ok(serde_json::to_vec(&removed)?)
-    })
-}
-
-/// Translates an annotation by `(dx, dy)` pixels inside an active session.
-///
-/// # Arguments
-/// * `handle` - Mutable session handle.
-/// * `id` - Target annotation identifier.
-/// * `dx` - Horizontal offset in pixels.
-/// * `dy` - Vertical offset in pixels.
-///
-/// # Returns
-/// * [`RiftShotResult`] - Empty buffer with `code == 0` on success.
-///
-/// # Safety
-/// * `handle` must be a live handle with exclusive access.
-///
-/// # Errors / Exceptions
-/// * Returns non-zero `code` on null handle, missing `id`, or non-finite deltas.
-///
-/// # Examples
-/// ```ignore
-/// let res = unsafe { riftshot_session_move(handle, id, 10.0, -4.0) };
-/// ```
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn riftshot_session_move(
-    handle: *mut RiftShotSessionHandle,
-    id: u64,
-    dx: f32,
-    dy: f32,
-) -> RiftShotResult {
-    ffi_guard_result(|| {
-        // SAFETY: Caller guarantees exclusive valid session pointer.
-        let session = unsafe { session_mut(handle) }?;
-        session.move_item(id, dx, dy)?;
-        Ok(Vec::new())
-    })
-}
-
-/// Resizes an annotation (or moves line/arrow endpoints) using a JSON-named [`ResizeHandle`].
-///
-/// # Arguments
-/// * `handle` - Mutable session handle.
-/// * `id` - Target annotation identifier.
-/// * `handle_json` - NUL-terminated JSON string for [`ResizeHandle`] (e.g. `"\"bottom_right\""`).
-/// * `dx` - Horizontal delta in pixels.
-/// * `dy` - Vertical delta in pixels.
-///
-/// # Returns
-/// * [`RiftShotResult`] - Empty buffer with `code == 0` on success.
-///
-/// # Safety
-/// * `handle` must be a live handle with exclusive access; `handle_json` must be a valid C string.
-///
-/// # Errors / Exceptions
-/// * Returns non-zero `code` on invalid handle JSON, missing `id`, or non-finite deltas.
-///
-/// # Examples
-/// ```ignore
-/// let res = unsafe { riftshot_session_resize(handle, id, handle_cstr, 12.0, 8.0) };
-/// ```
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn riftshot_session_resize(
-    handle: *mut RiftShotSessionHandle,
-    id: u64,
-    handle_json: *const c_char,
-    dx: f32,
-    dy: f32,
-) -> RiftShotResult {
-    ffi_guard_result(|| {
-        // SAFETY: Caller guarantees exclusive valid session pointer.
-        let session = unsafe { session_mut(handle) }?;
-        // SAFETY: Caller guarantees valid NUL-terminated C string.
-        let raw = unsafe { read_c_str(handle_json, "handle_json") }?;
-        let resize_handle: ResizeHandle = serde_json::from_str(raw)?;
-        session.resize_item(id, resize_handle, dx, dy)?;
-        Ok(Vec::new())
-    })
-}
-
-/// Reorders an annotation in the session's Z-order stack.
-///
-/// # Arguments
-/// * `handle` - Mutable session handle.
-/// * `id` - Target annotation identifier.
-/// * `op_json` - NUL-terminated JSON string for [`LayerOrderOp`] (e.g. `"\"bring_to_front\""`).
-///
-/// # Returns
-/// * [`RiftShotResult`] - Empty buffer with `code == 0` on success.
-///
-/// # Safety
-/// * `handle` must be a live handle with exclusive access; `op_json` must be a valid C string.
-///
-/// # Errors / Exceptions
-/// * Returns non-zero `code` on invalid op JSON or missing `id`.
-///
-/// # Examples
-/// ```ignore
-/// let res = unsafe { riftshot_session_reorder(handle, id, op_cstr) };
-/// ```
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn riftshot_session_reorder(
-    handle: *mut RiftShotSessionHandle,
-    id: u64,
-    op_json: *const c_char,
-) -> RiftShotResult {
-    ffi_guard_result(|| {
-        // SAFETY: Caller guarantees exclusive valid session pointer.
-        let session = unsafe { session_mut(handle) }?;
-        // SAFETY: Caller guarantees valid NUL-terminated C string.
-        let raw = unsafe { read_c_str(op_json, "op_json") }?;
-        let op: LayerOrderOp = serde_json::from_str(raw)?;
-        session.reorder_item(id, op)?;
-        Ok(Vec::new())
-    })
-}
-
-/// Performs top-most-first hit testing at `(x, y)` inside an active session.
-///
-/// # Arguments
-/// * `handle` - Session handle.
-/// * `x` - Query X in image pixels.
-/// * `y` - Query Y in image pixels.
-/// * `tolerance` - Extra hit-test padding in pixels.
-///
-/// # Returns
-/// * [`RiftShotResult`] - JSON `{"id": <u64 | null>}` on success.
-///
-/// # Safety
-/// * `handle` must be a live handle from [`riftshot_session_create`].
-///
-/// # Errors / Exceptions
-/// * Returns [`FfiErrorCode::NullPointer`] if `handle` is null.
-///
-/// # Examples
-/// ```ignore
-/// let res = unsafe { riftshot_session_hit_test(handle, 40.0, 40.0, 6.0) };
-/// ```
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn riftshot_session_hit_test(
-    handle: *const RiftShotSessionHandle,
-    x: f32,
-    y: f32,
-    tolerance: f32,
-) -> RiftShotResult {
-    ffi_guard_result(|| {
-        // SAFETY: Caller guarantees valid shared session pointer.
-        let session = unsafe { session_ref(handle) }?;
-        let resp = HitTestResponse {
-            id: session.hit_test(x, y, tolerance),
-        };
-        Ok(serde_json::to_vec(&resp)?)
-    })
-}
-
-/// Returns the full JSON [`crate::annotate::SessionSnapshot`] of an active session.
-///
-/// # Arguments
-/// * `handle` - Session handle.
-///
-/// # Returns
-/// * [`RiftShotResult`] - UTF-8 JSON [`crate::annotate::SessionSnapshot`] on success.
-///
-/// # Safety
-/// * `handle` must be a live handle from [`riftshot_session_create`].
-///
-/// # Errors / Exceptions
-/// * Returns [`FfiErrorCode::NullPointer`] if `handle` is null.
-///
-/// # Examples
-/// ```ignore
-/// let res = unsafe { riftshot_session_snapshot_json(handle) };
-/// ```
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn riftshot_session_snapshot_json(
-    handle: *const RiftShotSessionHandle,
-) -> RiftShotResult {
-    ffi_guard_result(|| {
-        // SAFETY: Caller guarantees valid shared session pointer.
-        let session = unsafe { session_ref(handle) }?;
-        Ok(serde_json::to_vec(&session.snapshot())?)
-    })
-}
-
-/// Undoes the last edit inside an active session.
-///
-/// # Arguments
-/// * `handle` - Mutable session handle.
-///
-/// # Returns
-/// * [`RiftShotResult`] - JSON `{"changed": bool, "undo_count": usize, "redo_count": usize, "next_step_number": u32}`.
-///
-/// # Safety
-/// * `handle` must be a live handle with exclusive access.
-///
-/// # Errors / Exceptions
-/// * Returns [`FfiErrorCode::NullPointer`] if `handle` is null.
-///
-/// # Examples
-/// ```ignore
-/// let res = unsafe { riftshot_session_undo(handle) };
-/// ```
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn riftshot_session_undo(
-    handle: *mut RiftShotSessionHandle,
-) -> RiftShotResult {
-    ffi_guard_result(|| {
-        // SAFETY: Caller guarantees exclusive valid session pointer.
-        let session = unsafe { session_mut(handle) }?;
-        let changed = session.undo();
-        let snap = session.snapshot();
-        Ok(serde_json::to_vec(&HistoryActionResponse {
-            changed,
-            undo_count: snap.undo_count,
-            redo_count: snap.redo_count,
-            next_step_number: snap.next_step_number,
-        })?)
-    })
-}
-
-/// Redoes the last undone edit inside an active session.
-///
-/// # Arguments
-/// * `handle` - Mutable session handle.
-///
-/// # Returns
-/// * [`RiftShotResult`] - JSON `{"changed": bool, "undo_count": usize, "redo_count": usize, "next_step_number": u32}`.
-///
-/// # Safety
-/// * `handle` must be a live handle with exclusive access.
-///
-/// # Errors / Exceptions
-/// * Returns [`FfiErrorCode::NullPointer`] if `handle` is null.
-///
-/// # Examples
-/// ```ignore
-/// let res = unsafe { riftshot_session_redo(handle) };
-/// ```
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn riftshot_session_redo(
-    handle: *mut RiftShotSessionHandle,
-) -> RiftShotResult {
-    ffi_guard_result(|| {
-        // SAFETY: Caller guarantees exclusive valid session pointer.
-        let session = unsafe { session_mut(handle) }?;
-        let changed = session.redo();
-        let snap = session.snapshot();
-        Ok(serde_json::to_vec(&HistoryActionResponse {
-            changed,
-            undo_count: snap.undo_count,
-            redo_count: snap.redo_count,
-            next_step_number: snap.next_step_number,
-        })?)
-    })
-}
-
-/// Renders and burns all annotations in an active session into an RGBA8 image buffer.
-///
-/// # Arguments
-/// * `handle` - Session handle.
-///
-/// # Returns
-/// * [`RiftShotImageResult`] - Composited RGBA8 image on success.
-///
-/// # Safety
-/// * `handle` must be a live handle from [`riftshot_session_create`].
-///
-/// # Errors / Exceptions
-/// * Returns [`FfiErrorCode::NullPointer`] if `handle` is null.
-///
-/// # Examples
-/// ```ignore
-/// let img = unsafe { riftshot_session_render_rgba(handle) };
-/// ```
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn riftshot_session_render_rgba(
-    handle: *const RiftShotSessionHandle,
-) -> RiftShotImageResult {
-    ffi_guard_image(|| {
-        // SAFETY: Caller guarantees valid shared session pointer.
-        let session = unsafe { session_ref(handle) }?;
-        Ok(session.render_composited())
-    })
-}
-
-/// Renders an active session and encodes the composited result to PNG, JPEG, or WebP bytes.
-///
-/// # Arguments
-/// * `handle` - Session handle.
-/// * `options_json` - NUL-terminated UTF-8 JSON for [`EncodeOptions`].
-///
-/// # Returns
-/// * [`RiftShotResult`] - Encoded file bytes on success.
-///
-/// # Safety
-/// * `handle` must be a live handle; `options_json` must be a valid C string.
-///
-/// # Errors / Exceptions
-/// * Returns non-zero `code` on null pointers, invalid JSON, or codec errors.
-///
-/// # Examples
-/// ```ignore
-/// let encoded = unsafe { riftshot_session_export_encoded(handle, opts_cstr) };
-/// ```
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn riftshot_session_export_encoded(
-    handle: *const RiftShotSessionHandle,
-    options_json: *const c_char,
-) -> RiftShotResult {
-    ffi_guard_result(|| {
-        // SAFETY: Caller guarantees valid shared session pointer.
-        let session = unsafe { session_ref(handle) }?;
-        // SAFETY: Caller guarantees valid NUL-terminated C string.
-        let opts_str = unsafe { read_c_str(options_json, "options_json") }?;
-        let options: EncodeOptions = serde_json::from_str(opts_str)?;
-        let composited = session.render_composited();
-        encode_image(&composited, options)
-    })
-}
-
-/// Estimates output dimensions, placements, and raw memory footprint for a multi-image stitch without allocating pixels.
-///
-/// # Arguments
-/// * `dimensions_json` - NUL-terminated JSON array of `{"width": u32, "height": u32}` entries.
-/// * `config_json` - NUL-terminated JSON for [`StitchConfig`].
-///
-/// # Returns
-/// * [`RiftShotResult`] - UTF-8 JSON for [`crate::stitch::StitchPlan`] on success.
-///
-/// # Safety
-/// * Both pointers must be valid NUL-terminated UTF-8 C strings when non-null.
-///
-/// # Errors / Exceptions
-/// * Returns [`FfiErrorCode::StitchMemoryLimitExceeded`] when the stitch would exceed configured memory/dimension guards.
-///
-/// # Examples
-/// ```ignore
-/// let plan = unsafe { riftshot_stitch_estimate_json(dims_cstr, cfg_cstr) };
-/// ```
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn riftshot_stitch_estimate_json(
-    dimensions_json: *const c_char,
-    config_json: *const c_char,
-) -> RiftShotResult {
-    ffi_guard_result(|| {
-        // SAFETY: Caller guarantees valid NUL-terminated C strings.
-        let dims_str = unsafe { read_c_str(dimensions_json, "dimensions_json") }?;
-        // SAFETY: Caller guarantees valid NUL-terminated C strings.
-        let cfg_str = unsafe { read_c_str(config_json, "config_json") }?;
-        let entries: Vec<DimensionEntry> = serde_json::from_str(dims_str)?;
-        let dims: Vec<(u32, u32)> = entries.into_iter().map(|d| (d.width, d.height)).collect();
-        let config: StitchConfig = serde_json::from_str(cfg_str)?;
-        let plan = plan_stitch(&dims, &config)?;
-        Ok(serde_json::to_vec(&plan)?)
-    })
-}
-
-/// Stitches an array of raw RGBA8 images into one composited RGBA8 image.
-///
-/// # Arguments
-/// * `images_ptr` - Pointer to `count` [`RiftShotRgbaSlice`] structs.
-/// * `count` - Number of input images.
-/// * `config_json` - NUL-terminated UTF-8 JSON for [`StitchConfig`].
-///
-/// # Returns
-/// * [`RiftShotImageResult`] - Stitched RGBA8 image on success.
-///
-/// # Safety
-/// * `images_ptr` must be valid for `count` structs and every element's `data` valid for `len` bytes.
-/// * `config_json` must be a valid NUL-terminated C string.
-///
-/// # Errors / Exceptions
-/// * Returns [`FfiErrorCode::EmptyStitchInput`], [`FfiErrorCode::StitchMemoryLimitExceeded`],
-///   or validation errors on failure.
-///
-/// # Examples
-/// ```ignore
-/// let stitched = unsafe { riftshot_stitch_rgba(slices.as_ptr(), slices.len(), cfg_cstr) };
-/// ```
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn riftshot_stitch_rgba(
-    images_ptr: *const RiftShotRgbaSlice,
-    count: usize,
-    config_json: *const c_char,
-) -> RiftShotImageResult {
-    ffi_guard_image(|| {
-        if count == 0 {
-            return Err(CoreError::EmptyStitchInput);
-        }
-        if images_ptr.is_null() {
-            return Err(CoreError::InvalidArgument {
-                detail: "images_ptr is null".to_string(),
-            });
-        }
-        // SAFETY: Caller guarantees `images_ptr` points to `count` initialized `RiftShotRgbaSlice` items.
-        let raw_slices = unsafe { std::slice::from_raw_parts(images_ptr, count) };
-        // SAFETY: Caller guarantees valid NUL-terminated C string.
-        let cfg_str = unsafe { read_c_str(config_json, "config_json") }?;
-        let config: StitchConfig = serde_json::from_str(cfg_str)?;
-
-        let mut owned = Vec::with_capacity(count);
-        for s in raw_slices {
-            // SAFETY: Caller guarantees each slice's `(data, len)` is readable.
-            let bytes = unsafe { read_bytes(s.data, s.len, "image.data") }?;
-            owned.push(RgbaImage::new(s.width, s.height, bytes.to_vec())?);
-        }
-        let refs: Vec<&RgbaImage> = owned.iter().collect();
-        stitch_images(&refs, &config)
-    })
-}
-
-/// Decodes and stitches an array of encoded image byte slices (PNG/JPEG/WebP) into one RGBA8 image.
-///
-/// # Arguments
-/// * `buffers_ptr` - Pointer to `count` [`RiftShotByteSlice`] structs.
-/// * `count` - Number of encoded input images.
-/// * `config_json` - NUL-terminated UTF-8 JSON for [`StitchConfig`].
-///
-/// # Returns
-/// * [`RiftShotImageResult`] - Stitched RGBA8 image on success.
-///
-/// # Safety
-/// * `buffers_ptr` must be valid for `count` structs and every element's `data` valid for `len` bytes.
-/// * `config_json` must be a valid NUL-terminated C string.
-///
-/// # Errors / Exceptions
-/// * Returns codec, empty-input, or memory-limit errors on failure.
-///
-/// # Examples
-/// ```ignore
-/// let stitched = unsafe { riftshot_stitch_encoded(bufs.as_ptr(), bufs.len(), cfg_cstr) };
-/// ```
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn riftshot_stitch_encoded(
-    buffers_ptr: *const RiftShotByteSlice,
-    count: usize,
-    config_json: *const c_char,
-) -> RiftShotImageResult {
-    ffi_guard_image(|| {
-        if count == 0 {
-            return Err(CoreError::EmptyStitchInput);
-        }
-        if buffers_ptr.is_null() {
-            return Err(CoreError::InvalidArgument {
-                detail: "buffers_ptr is null".to_string(),
-            });
-        }
-        // SAFETY: Caller guarantees `buffers_ptr` points to `count` initialized `RiftShotByteSlice` items.
-        let raw_slices = unsafe { std::slice::from_raw_parts(buffers_ptr, count) };
-        // SAFETY: Caller guarantees valid NUL-terminated C string.
-        let cfg_str = unsafe { read_c_str(config_json, "config_json") }?;
-        let config: StitchConfig = serde_json::from_str(cfg_str)?;
-
-        let mut owned = Vec::with_capacity(count);
-        for s in raw_slices {
-            // SAFETY: Caller guarantees each slice's `(data, len)` is readable.
-            let bytes = unsafe { read_bytes(s.data, s.len, "buffer.data") }?;
-            owned.push(decode_image(bytes)?);
-        }
-        let refs: Vec<&RgbaImage> = owned.iter().collect();
-        stitch_images(&refs, &config)
-    })
-}
-
 /// Retains strong references to all exported C ABI symbols so LTO/dead-code stripping preserves them
 /// when a native thin shell (e.g. Swift static archive on macOS) links into the same binary.
 ///
@@ -1353,13 +670,21 @@ pub fn ensure_ffi_symbols_linked() {
         riftshot_session_snapshot_json as *const () as usize,
         riftshot_stitch_encoded as *const () as usize,
     ];
-    let extra: [usize; 6] = [
+    let extra: [usize; 14] = [
         riftshot_session_undo as *const () as usize,
         riftshot_session_redo as *const () as usize,
         riftshot_session_render_rgba as *const () as usize,
         riftshot_session_export_encoded as *const () as usize,
         riftshot_stitch_estimate_json as *const () as usize,
         riftshot_stitch_rgba as *const () as usize,
+        riftshot_i18n_locales_json as *const () as usize,
+        riftshot_i18n_bundle_json as *const () as usize,
+        riftshot_about_metadata_json as *const () as usize,
+        riftshot_app_icon_png as *const () as usize,
+        riftshot_settings_load_json as *const () as usize,
+        riftshot_settings_default_json as *const () as usize,
+        riftshot_settings_save_json as *const () as usize,
+        riftshot_settings_set_shortcut_macos_json as *const () as usize,
     ];
     let _ = std::hint::black_box((symbols, extra));
 }
@@ -1379,7 +704,7 @@ pub fn ensure_ffi_symbols_linked() {
 /// ```ignore
 /// let res = ffi_guard_result(|| Ok(vec![1, 2]));
 /// ```
-fn ffi_guard_result<F>(f: F) -> RiftShotResult
+pub(super) fn ffi_guard_result<F>(f: F) -> RiftShotResult
 where
     F: FnOnce() -> CoreResult<Vec<u8>>,
 {
@@ -1408,7 +733,7 @@ where
 /// ```ignore
 /// let res = ffi_guard_image(|| RgbaImage::transparent(4, 4));
 /// ```
-fn ffi_guard_image<F>(f: F) -> RiftShotImageResult
+pub(super) fn ffi_guard_image<F>(f: F) -> RiftShotImageResult
 where
     F: FnOnce() -> CoreResult<RgbaImage>,
 {
@@ -1438,7 +763,7 @@ where
 /// let p = alloc_c_string("hello");
 /// unsafe { riftshot_free_string(p) };
 /// ```
-fn alloc_c_string(msg: &str) -> *mut c_char {
+pub(super) fn alloc_c_string(msg: &str) -> *mut c_char {
     let sanitized = if msg.contains('\0') {
         msg.replace('\0', "?")
     } else {
@@ -1468,7 +793,7 @@ fn alloc_c_string(msg: &str) -> *mut c_char {
 /// ```ignore
 /// let s = unsafe { read_c_str(ptr, "config_json") }?;
 /// ```
-unsafe fn read_c_str<'a>(ptr: *const c_char, name: &str) -> CoreResult<&'a str> {
+pub(super) unsafe fn read_c_str<'a>(ptr: *const c_char, name: &str) -> CoreResult<&'a str> {
     if ptr.is_null() {
         return Err(CoreError::InvalidArgument {
             detail: format!("null pointer for {name}"),
@@ -1501,7 +826,11 @@ unsafe fn read_c_str<'a>(ptr: *const c_char, name: &str) -> CoreResult<&'a str> 
 /// ```ignore
 /// let bytes = unsafe { read_bytes(ptr, len, "rgba_ptr") }?;
 /// ```
-unsafe fn read_bytes<'a>(ptr: *const u8, len: usize, name: &str) -> CoreResult<&'a [u8]> {
+pub(super) unsafe fn read_bytes<'a>(
+    ptr: *const u8,
+    len: usize,
+    name: &str,
+) -> CoreResult<&'a [u8]> {
     if ptr.is_null() {
         return Err(CoreError::InvalidArgument {
             detail: format!("null pointer for {name}"),
@@ -1529,7 +858,7 @@ unsafe fn read_bytes<'a>(ptr: *const u8, len: usize, name: &str) -> CoreResult<&
 /// ```ignore
 /// let session = unsafe { session_ref(handle) }?;
 /// ```
-unsafe fn session_ref<'a>(
+pub(super) unsafe fn session_ref<'a>(
     handle: *const RiftShotSessionHandle,
 ) -> CoreResult<&'a AnnotationSession> {
     if handle.is_null() {
@@ -1559,7 +888,7 @@ unsafe fn session_ref<'a>(
 /// ```ignore
 /// let session = unsafe { session_mut(handle) }?;
 /// ```
-unsafe fn session_mut<'a>(
+pub(super) unsafe fn session_mut<'a>(
     handle: *mut RiftShotSessionHandle,
 ) -> CoreResult<&'a mut AnnotationSession> {
     if handle.is_null() {
@@ -1569,90 +898,4 @@ unsafe fn session_mut<'a>(
     }
     // SAFETY: Caller guarantees exclusive access to a live `RiftShotSessionHandle`.
     Ok(&mut unsafe { &mut *handle }.session)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::image_buf::RgbaColor;
-
-    #[test]
-    fn ffi_crop_session_and_stitch_round_trip() {
-        let img = RgbaImage::filled(80, 60, RgbaColor::rgb(20, 40, 60)).expect("valid");
-        let disp = CString::new(
-            r#"{"origin_x":0,"origin_y":0,"width":40,"height":30,"scale_factor":2.0}"#,
-        )
-        .expect("cstr");
-        let sel = CString::new(r#"{"x":5,"y":5,"width":20,"height":10}"#).expect("cstr");
-
-        // SAFETY: Valid image bytes and C strings for crop FFI call.
-        let cropped = unsafe {
-            riftshot_crop_rgba(
-                img.as_bytes().as_ptr(),
-                img.as_bytes().len(),
-                img.width(),
-                img.height(),
-                disp.as_ptr(),
-                sel.as_ptr(),
-            )
-        };
-        assert_eq!(cropped.code, FfiErrorCode::Ok.as_i32());
-        assert_eq!((cropped.width, cropped.height), (40, 20));
-
-        // Create session from cropped RGBA
-        // SAFETY: `cropped.rgba` holds valid `40*20*4` bytes until freed below.
-        let handle = unsafe {
-            riftshot_session_create(
-                cropped.rgba.data,
-                cropped.rgba.len,
-                cropped.width,
-                cropped.height,
-                50,
-            )
-        };
-        assert!(!handle.is_null());
-
-        let step_json = CString::new(
-            r#"{"type":"step_number","center":{"x":15.0,"y":10.0},"number":0,"radius":6.0,"fill_color":{"r":255,"g":0,"b":0,"a":255},"text_color":{"r":255,"g":255,"b":255,"a":255},"font_size":10.0}"#,
-        )
-        .expect("cstr");
-        // SAFETY: Valid live session handle and C string.
-        let add_res = unsafe { riftshot_session_add_json(handle, step_json.as_ptr()) };
-        assert_eq!(add_res.code, FfiErrorCode::Ok.as_i32());
-
-        let export_opts = CString::new(r#"{"format":"png","quality":90}"#).expect("cstr");
-        // SAFETY: Valid live session handle and C string.
-        let png_res = unsafe { riftshot_session_export_encoded(handle, export_opts.as_ptr()) };
-        assert_eq!(png_res.code, FfiErrorCode::Ok.as_i32());
-        assert!(png_res.buffer.len > 32);
-
-        // Stitch two copies of the exported PNG
-        let slices = [
-            RiftShotByteSlice {
-                data: png_res.buffer.data,
-                len: png_res.buffer.len,
-            },
-            RiftShotByteSlice {
-                data: png_res.buffer.data,
-                len: png_res.buffer.len,
-            },
-        ];
-        let stitch_cfg =
-            CString::new(r#"{"direction":"vertical","gap":4,"padding":2}"#).expect("cstr");
-        // SAFETY: Both slices point into valid `png_res.buffer` memory.
-        let stitched =
-            unsafe { riftshot_stitch_encoded(slices.as_ptr(), slices.len(), stitch_cfg.as_ptr()) };
-        assert_eq!(stitched.code, FfiErrorCode::Ok.as_i32());
-        assert_eq!((stitched.width, stitched.height), (44, 48));
-
-        // Explicit cleanup of all FFI allocations
-        // SAFETY: Each value was allocated by `riftshot-core` and freed once here.
-        unsafe {
-            riftshot_free_image_result(stitched);
-            riftshot_free_result(png_res);
-            riftshot_free_result(add_res);
-            riftshot_session_destroy(handle);
-            riftshot_free_image_result(cropped);
-        }
-    }
 }

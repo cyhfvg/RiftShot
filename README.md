@@ -1,23 +1,29 @@
 # RiftShot
 
-[English](./README.md) | [简体中文](./README.zh-CN.md)
+[English](./README.md) | [简体中文](./README.zh-CN.md) | [繁體中文](./README.zh-TW.md) | [日本語](./README.ja.md)
+
+**Capture crisp, annotate fast, stitch effortlessly.**
 
 **RiftShot** is a lightweight, single-file cross-platform screenshot, FastStone Capture-style annotation, and multi-image stitching tool built with **thin native platform shells (macOS / Windows)** over a **shared pure-Rust core library (`riftshot-core`)**.
 
 ## Highlights
 
-- **Single-File Binary, Zero External Dynamic Libraries**: No Electron, no embedded browser, no external `libwebp`/`libjpeg`/`OpenSSL` `.dylib`/`.dll` files. On macOS, the Swift/AppKit/ScreenCaptureKit thin shell statically links directly with `riftshot-core` into one standalone `RiftShot` executable; on Windows, the Win32 shell compiles into one standalone `RiftShot.exe`.
+- **Single-File Binary, Embedded Multi-DPI Icons & Zero External Dynamic Libraries**:
+  - No Electron, no embedded browser, and no external `libwebp`/`libjpeg`/`OpenSSL` `.dylib`/`.dll` files.
+  - Multi-size macOS (`AppIcon.icns`, `16`–`1024` px) and Windows (`app_icon.ico`, `16`–`256` px) icons are compiled directly into the standalone `RiftShot` / `RiftShot.exe` executable, menu bar / system tray, window chrome, and About dialog.
+- **Built-In `i18n` (`en` Default) + Compile-Time Extensibility**:
+  - Ships with **English (`en`, default)**, **Simplified Chinese (`zh-CN`)**, **Traditional Chinese (`zh-TW`)**, and **Japanese (`ja`)**, switchable live at runtime without restarting.
+  - Compile-time auto-discovery (`crates/riftshot-core/build.rs` + `RIFTSHOT_EXTRA_LOCALES_DIR` + automatic `"en"` fallback) lets contributors add new languages simply by dropping `resources/i18n/<code.json>` and rebuilding.
+- **Customizable Keyboard Shortcuts**:
+  - Click-to-record **Settings & Shortcuts** window on both macOS and Windows (plus `RiftShot settings` CLI) for customizing global capture hotkeys (`Capture Area`, `Capture & Add to Stitcher`), editor shortcuts (`Undo`, `Redo`, `Copy`, `Save`, `Send to Stitcher`, `Delete`), and the overlay color-copy key with conflict validation and live OS hotkey rebinding.
 - **Precision Multi-Monitor & High-DPI Rectangular Capture**:
   - Logical-to-physical DPI coordinate math prevents blur or offset across macOS Retina (`2x`/`3x`) and Windows Per-Monitor DPI v2 (`125%`/`150%`/`175%`).
-  - Arbitrary drag directions, 8 corner/edge resize handles, arrow-key `1px` (`Shift+Arrow` `10px`) physical fine-tuning, `Space` panning, `Esc` cancel, `Enter`/double-click confirm, floating action toolbar (`Edit`, `Copy`, `Stitch+`, `Save`, `Cancel`), physical pixel dimension badge, `9×9` magnifier loupe, and `#RRGGBB` color picker (`C` to copy) on both macOS and Windows.
-- **FastStone Capture-Style Lightweight Annotation Editor**:
-  - Clickable 13-tool toolbar, native color picker, stroke/font size selector, scrollable canvas with live rubber-band preview, shapes (Rectangle, Rounded Rectangle, Ellipse, Line, Directional Arrow), Fluorescent Highlighter, Auto-Incrementing Step Numbers (`1, 2, 3...`), Text callouts (with optional background box and native CoreText / Win32 GDI CJK burn-in), and irreversible burn-in **Mosaic / Blur** redaction (rectangle & freehand brush).
-  - Top-most hit-testing, move/resize/delete/Z-order controls, bounded 50-step Undo/Redo stack, clipboard copy, PNG/JPEG/WebP export, and one-click send to Stitcher.
-- **FastStone Capture-Style Multi-Image Stitcher**:
-  - Persistent interactive Stitcher window on both macOS and Windows with Vertical & Horizontal stitching, Start / Center / End alignment, configurable Gap, Padding, Background (Transparent, White, Dark Gray, Custom), and aspect-ratio-preserving Cross-Axis Resize (`Original`, `Match Max`, `Match Min`, `Match First`, `Fixed`).
-  - Queue management (continuous `Capture+`, file import, reorder, remove, clear), live stitched preview, one-click `Copy` / `Open in Editor` / `Save...`, live dimension estimation, and **pre-allocation OOM memory guard**.
+  - Arbitrary drag directions, 8 corner/edge resize handles, arrow-key `1px` (`Shift+Arrow` `10px`) fine-tuning, `Space` panning, floating post-selection action toolbar (`Edit`, `Copy`, `Stitch+`, `Save`, `Cancel`), physical dimension badge, `9×9` magnifier loupe, and `#RRGGBB` color picker.
+- **Modern macOS-Aligned Annotation Editor & Multi-Image Stitcher**:
+  - Sleek unified design across macOS and Windows: sub-pixel anti-aliased elevated cards, recessed segmented 13-tool capsules, circular color swatch pill, smooth anchored popover dropdowns, `[ - | px | + ]` numeric steppers, drag-and-drop Stitcher queue rows, and a `#1E2127` dark studio canvas/preview.
+  - 13 annotation tools (`Select`, `Rect`, `Round`, `Ellipse`, `Line`, `Arrow`, `Highlighter`, `1,2,3`, `Text` with CJK burn-in, `Mosaic Rect/Brush`, `Blur Rect/Brush`), 50-step Undo/Redo, vertical/horizontal stitching with cross-axis scaling, and **pre-allocation OOM memory guard**.
 - **Pure-Rust Codecs & Headless CLI**:
-  - Built-in lossless PNG, Baseline DCT JPEG, and lossless WebP (`VP8L`) encoding/decoding exposed through both the native GUI and CLI (`crop`, `annotate`, `stitch`, `convert`, `info`).
+  - Built-in lossless PNG, Baseline DCT JPEG, and lossless WebP (`VP8L`) encoding/decoding exposed through both GUI and CLI (`crop`, `annotate`, `stitch`, `convert`, `info`, `about`, `settings`).
 
 ## Architecture Overview
 
@@ -25,21 +31,19 @@
 +-------------------------------------------------------------------+
 |                     Thin Native Shell (GUI)                       |
 |  [macOS: Swift / AppKit / ScreenCaptureKit / Carbon]              |
-|  [Windows: Rust / Win32 / Per-Monitor DPI Aware v2 / GDI]         |
+|  [Windows: Rust / Win32 / Per-Monitor DPI v2 / SDF modern_ui]     |
 +---------------------------------+---------------------------------+
                                   | C ABI (`riftshot_core.h`) / Rust API
                                   v
 +-------------------------------------------------------------------+
 |                Shared Pure-Rust Core (`riftshot-core`)            |
-|  capture_math | annotate | text_render | stitch | codec | ffi     |
+|  capture_math | annotate | stitch | codec | i18n | settings | ffi |
 +-------------------------------------------------------------------+
 ```
 
 ## Quick Start
 
 ### Install from GitHub Releases
-
-Download the archive for your platform from **Releases**:
 
 - **macOS (Apple Silicon, macOS 14+)**:
   ```bash
@@ -63,25 +67,33 @@ scripts/local_build.sh --release
 # Launch native tray app (macOS menu bar / Windows system tray)
 ./target/release/RiftShot
 
-# Optional: package & launch macOS dist/RiftShot.app (recommended for independent Screen Recording permission)
+# Optional: package & launch macOS dist/RiftShot.app (with AppIcon.icns & independent TCC entry)
 scripts/build_macos_app.sh && open dist/RiftShot.app
 
 # Optional: cross-check Windows Win32 shell from macOS/Linux
 rustup target add x86_64-pc-windows-msvc && cargo clippy --locked --all-targets --all-features --target x86_64-pc-windows-msvc -- -D warnings
 ```
 
-> **macOS Screen Recording Permission Note**: Running the bare binary (`./target/release/RiftShot`) from a terminal attributes macOS Screen Recording permission to the **parent terminal app** (Terminal, iTerm2, Ghostty, VS Code, etc.), not the binary path itself. Either grant Screen Recording access to your terminal app, or launch `dist/RiftShot.app` via `open dist/RiftShot.app` so RiftShot manages its own permission entry (`dev.csan.riftshot`).
+> **macOS Screen Recording Permission Note**: Running `./target/release/RiftShot` directly from a terminal attributes Screen Recording permission to the **parent terminal app**. Grant Screen Recording access to your terminal app, or launch `dist/RiftShot.app` via `open dist/RiftShot.app` so RiftShot uses its own TCC entry (`dev.csan.riftshot`).
 
-### Default Global Shortcuts
+### Default Shortcuts (Customizable in Settings)
 
-| Action | macOS | Windows |
+| Action | Default macOS | Default Windows |
 | :--- | :--- | :--- |
 | Capture Area → Editor | `⌥⌘A` | `Ctrl+Alt+A` |
 | Capture Area → Stitcher Queue | `⌥⌘S` | `Ctrl+Alt+S` |
+| Editor: Undo / Redo | `⌘Z` / `⇧⌘Z` | `Ctrl+Z` / `Ctrl+Y` |
+| Editor: Copy / Save / Send to Stitcher | `⌘C` / `⌘S` / `⌘T` | `Ctrl+C` / `Ctrl+S` / `Ctrl+T` |
+| Overlay: Copy Hovered `#RRGGBB` | `C` | `C` |
 
 ### Headless CLI Examples
 
 ```bash
+# Display About info & manage language/shortcut settings
+./target/release/RiftShot about --lang en
+./target/release/RiftShot settings --list-languages
+./target/release/RiftShot settings --set-language zh-CN --set-shortcut capture-area="Ctrl+Shift+A"
+
 # Inspect image metadata
 ./target/release/RiftShot info --input sample.png
 
@@ -107,10 +119,12 @@ Browse the full documentation index in [`docs/index.md`](./docs/index.md):
 
 - [Architecture & Cross-Layer Contract](./docs/architecture.md)
 - [C ABI & JSON Protocol Specification](./docs/ffi-abi.md)
-- [User Guide (macOS, Windows, CLI)](./docs/user-guide.md)
+- [User Guide (macOS, Windows, Shortcuts, i18n, CLI)](./docs/user-guide.md)
 - [Development & Build Guide](./docs/development.md)
-- [Original Technical Design](./docs/design-goal.md)
+- [Adding New `i18n` Languages](./resources/i18n/README.md)
 
-## License
+## About & License
 
-Licensed under the [BSD 3-Clause License](./LICENSE).
+- **Author**: `cSan`
+- **Repository**: <https://github.com/cyhfvg/RiftShot>
+- **License**: [BSD 3-Clause License](./LICENSE)

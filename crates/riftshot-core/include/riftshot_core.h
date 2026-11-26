@@ -226,6 +226,38 @@ RiftShotImageResult riftshot_stitch_encoded(
     const char *config_json
 );
 
+/** Returns a JSON array of all compiled-in locales (with "en" first). */
+RiftShotResult riftshot_i18n_locales_json(void);
+
+/** Returns the resolved TranslationBundle JSON for locale_code (falling back to "en"). */
+RiftShotResult riftshot_i18n_bundle_json(const char *locale_code);
+
+/** Returns localized AboutMetadata JSON (name, version, slogan, author, repository). */
+RiftShotResult riftshot_about_metadata_json(const char *locale_code);
+
+/** Returns embedded macOS PNG icon bytes for target_px (16, 32, 64, 128, 256, 512). */
+RiftShotResult riftshot_app_icon_png(uint32_t target_px);
+
+/** Loads user settings from disk (or defaults with language="en") as an enriched snapshot JSON. */
+RiftShotResult riftshot_settings_load_json(const char *platform);
+
+/** Returns default user settings (language="en") for platform as an enriched snapshot JSON. */
+RiftShotResult riftshot_settings_default_json(const char *platform);
+
+/** Validates and persists AppSettings JSON to disk, returning the normalized snapshot JSON. */
+RiftShotResult riftshot_settings_save_json(
+    const char *platform,
+    const char *settings_json
+);
+
+/** Validates and applies a macOS key event to action_name inside settings_json. */
+RiftShotResult riftshot_settings_set_shortcut_macos_json(
+    const char *settings_json,
+    const char *action_name,
+    uint16_t key_code,
+    uint16_t carbon_modifiers
+);
+
 #ifdef __cplusplus
 }
 #endif

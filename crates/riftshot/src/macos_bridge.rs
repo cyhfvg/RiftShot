@@ -5,6 +5,20 @@ use anyhow::{Result, anyhow};
 #[cfg(all(target_os = "macos", feature = "macos-shell"))]
 unsafe extern "C" {
     /// Entry point exported via `@_cdecl("riftshot_mac_run_app")` in `macos/RiftShotMac/AppDelegate.swift`.
+    ///
+    /// # Arguments
+    /// * None.
+    ///
+    /// # Returns
+    /// * `i32` - `0` on clean exit, non-zero on initialization failure.
+    ///
+    /// # Errors / Exceptions
+    /// * Never unwinds across the C ABI boundary.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let status = unsafe { riftshot_mac_run_app() };
+    /// ```
     fn riftshot_mac_run_app() -> i32;
 }
 

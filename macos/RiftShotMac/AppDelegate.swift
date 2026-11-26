@@ -43,21 +43,22 @@ private func carbonHotKeyHandler(
     return noErr
 }
 
-/// Main macOS AppKit delegate managing the menu bar tray, global hotkeys, Screen Recording permissions,
-/// multi-display capture overlay, FastStone-style editor windows, and stitcher panel.
+/// Main macOS AppKit delegate managing the menu bar tray, icons, i18n language switching,
+/// customizable global hotkeys, Screen Recording permissions, multi-display capture overlay,
+/// FastStone-style editor windows, stitcher panel, Settings window, and About window.
 @MainActor
 public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var overlayController: MultiDisplayOverlayController?
     private var editorControllers: [EditorWindowController] = []
     private var stitchController: StitchWindowController?
+    private var aboutController: AboutWindowController?
+    private var settingsController: SettingsWindowController?
     private var hotKeyRefs: [EventHotKeyRef] = []
     private var eventHandlerRef: EventHandlerRef?
 
-    /// Configures the menu bar status item and registers global hotkeys on launch without blocking startup.
-    ///
-    /// Screen Recording permission is validated authoritatively via `ScreenCaptureKit` when capturing
-    /// or when the user chooses "Check Screen Recording Permission..." from the menu bar.
+    /// Configures application icons, loads persisted settings (`"en"` default), builds the menu bar,
+    /// and registers global hotkeys on launch without blocking startup.
     ///
     /// - Parameters:
     ///   - notification: AppKit finish-launching notification.
@@ -65,9 +66,23 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     /// - Throws: Never.
     /// - Example: Invoked automatically by `NSApplication.shared.run()`.
     public func applicationDidFinishLaunching(_ notification: Notification) {
+        _ = AppStateManager.shared
         NSApp.setActivationPolicy(.accessory)
+        NSApp.applicationIconImage = AppIcons.applicationIcon()
         setupStatusBarMenu()
-        registerGlobalHotKeys()
+        installCarbonEventHandlerIfNeeded()
+        registerGlobalHotKeys(showConflictAlert: true)
+
+        NotificationCenter.default.addObserver(
+            forName: .riftShotSettingsChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.rebuildStatusBarMenu()
+                self?.registerGlobalHotKeys(showConflictAlert: false)
+            }
+        }
     }
 
     /// Cleans up registered Carbon global hotkeys before application termination.
@@ -78,17 +93,14 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     /// - Throws: Never.
     /// - Example: Invoked automatically by AppKit.
     public func applicationWillTerminate(_ notification: Notification) {
-        for ref in hotKeyRefs {
-            UnregisterEventHotKey(ref)
-        }
-        hotKeyRefs.removeAll()
+        unregisterGlobalHotKeys()
         if let handler = eventHandlerRef {
             RemoveEventHandler(handler)
             eventHandlerRef = nil
         }
     }
 
-    /// Builds the persistent macOS menu bar status item and dropdown actions.
+    /// Creates the persistent macOS menu bar status item with the embedded RiftShot icon.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -97,18 +109,32 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     private func setupStatusBarMenu() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
-            if let sym = NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: "RiftShot") {
-                sym.isTemplate = true
-                button.image = sym
-            } else {
-                button.title = "RiftShot"
-            }
-            button.toolTip = "RiftShot — Screenshot, Annotate & Stitch"
+            button.image = AppIcons.menuBarIcon()
         }
+        statusItem = item
+        rebuildStatusBarMenu()
+    }
+
+    /// Rebuilds the status bar dropdown menu to reflect active localized strings and shortcut badges.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called on launch and whenever language or shortcuts change.
+    private func rebuildStatusBarMenu() {
+        guard let item = statusItem else { return }
+        let mgr = AppStateManager.shared
+        let capShort = mgr.shortcutDisplay("capture_area")
+        let stitchShort = mgr.shortcutDisplay("capture_to_stitch")
+
+        item.button?.toolTip = L.tr(
+            "app.tray_tooltip",
+            ["capture": capShort, "stitch": stitchShort]
+        )
 
         let menu = NSMenu()
         let captureItem = NSMenuItem(
-            title: "Capture Area (⌥⌘A)",
+            title: L.tr("menu.capture_area", ["shortcut": capShort]),
             action: #selector(startCaptureArea),
             keyEquivalent: ""
         )
@@ -116,7 +142,7 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(captureItem)
 
         let stitchCaptureItem = NSMenuItem(
-            title: "Capture & Add to Stitcher (⌥⌘S)",
+            title: L.tr("menu.capture_stitch", ["shortcut": stitchShort]),
             action: #selector(startCaptureToStitch),
             keyEquivalent: ""
         )
@@ -126,7 +152,7 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
 
         let openStitchItem = NSMenuItem(
-            title: "Open Multi-Image Stitcher...",
+            title: L.tr("menu.open_stitcher"),
             action: #selector(openStitchPanel),
             keyEquivalent: ""
         )
@@ -134,7 +160,7 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(openStitchItem)
 
         let openFileItem = NSMenuItem(
-            title: "Open Image in Editor...",
+            title: L.tr("menu.open_editor"),
             action: #selector(openImageInEditor),
             keyEquivalent: ""
         )
@@ -143,8 +169,36 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
 
         menu.addItem(.separator())
 
+        let settingsItem = NSMenuItem(
+            title: L.tr("menu.settings_shortcuts"),
+            action: #selector(openSettingsWindow),
+            keyEquivalent: ","
+        )
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+
+        // Dynamic Language submenu populated from all compiled-in locales
+        let langSubmenu = NSMenu()
+        for loc in mgr.availableLocales {
+            let label = loc.native_name == loc.english_name
+                ? loc.native_name
+                : "\(loc.native_name) (\(loc.english_name))"
+            let langEntry = NSMenuItem(
+                title: label,
+                action: #selector(selectLanguageFromMenu(_:)),
+                keyEquivalent: ""
+            )
+            langEntry.target = self
+            langEntry.representedObject = loc.code
+            langEntry.state = (loc.code == mgr.currentLanguage) ? .on : .off
+            langSubmenu.addItem(langEntry)
+        }
+        let langParentItem = NSMenuItem(title: L.tr("menu.language"), action: nil, keyEquivalent: "")
+        langParentItem.submenu = langSubmenu
+        menu.addItem(langParentItem)
+
         let permItem = NSMenuItem(
-            title: "Check Screen Recording Permission...",
+            title: L.tr("menu.check_permission"),
             action: #selector(checkPermissionMenuAction),
             keyEquivalent: ""
         )
@@ -152,7 +206,7 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(permItem)
 
         let aboutItem = NSMenuItem(
-            title: "About RiftShot (Core v\(CoreBridge.version()))",
+            title: L.tr("menu.about"),
             action: #selector(showAbout),
             keyEquivalent: ""
         )
@@ -162,7 +216,7 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(
-            title: "Quit RiftShot",
+            title: L.tr("menu.quit"),
             action: #selector(quitApp),
             keyEquivalent: "q"
         )
@@ -170,22 +224,22 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(quitItem)
 
         item.menu = menu
-        statusItem = item
     }
 
-    /// Registers global hotkeys (`Option+Command+A` and `Option+Command+S`) via Carbon, reporting any conflicts gracefully.
+    /// Installs the Carbon hotkey event handler once for the application lifetime.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Called from `applicationDidFinishLaunching(_:)`.
-    private func registerGlobalHotKeys() {
+    /// - Example: `installCarbonEventHandlerIfNeeded()`
+    private func installCarbonEventHandlerIfNeeded() {
+        guard eventHandlerRef == nil else { return }
         var eventSpec = EventTypeSpec(
             eventClass: OSType(kEventClassKeyboard),
             eventKind: UInt32(kEventHotKeyPressed)
         )
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
-        let installStatus = InstallEventHandler(
+        _ = InstallEventHandler(
             GetApplicationEventTarget(),
             carbonHotKeyHandler,
             1,
@@ -193,22 +247,47 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
             selfPtr,
             &eventHandlerRef
         )
-        guard installStatus == noErr else { return }
+    }
+
+    /// Unregisters all currently active Carbon global hotkeys.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `unregisterGlobalHotKeys()`
+    private func unregisterGlobalHotKeys() {
+        for ref in hotKeyRefs {
+            UnregisterEventHotKey(ref)
+        }
+        hotKeyRefs.removeAll()
+    }
+
+    /// Registers global hotkeys from `AppStateManager.shared.snapshot`, replacing any prior registrations.
+    ///
+    /// - Parameters:
+    ///   - showConflictAlert: Whether to display a modal warning if another process holds a shortcut.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `registerGlobalHotKeys(showConflictAlert: true)`
+    private func registerGlobalHotKeys(showConflictAlert: Bool) {
+        unregisterGlobalHotKeys()
+        guard eventHandlerRef != nil else { return }
 
         let sig: OSType = 0x5246_5348 // 'RFSH'
-        let modifiers = UInt32(optionKey | cmdKey)
-        let bindings: [(GlobalHotKeyID, UInt32, String)] = [
-            (.captureArea, UInt32(kVK_ANSI_A), "⌥⌘A"),
-            (.captureToStitch, UInt32(kVK_ANSI_S), "⌥⌘S"),
+        let resolved = AppStateManager.shared.snapshot.resolved
+        let specs: [(GlobalHotKeyID, String)] = [
+            (.captureArea, "capture_area"),
+            (.captureToStitch, "capture_to_stitch"),
         ]
 
         var conflicts: [String] = []
-        for (hkID, keyCode, label) in bindings {
+        for (hkID, key) in specs {
+            guard let binding = resolved[key] else { continue }
             var ref: EventHotKeyRef?
             let idStruct = EventHotKeyID(signature: sig, id: hkID.rawValue)
             let status = RegisterEventHotKey(
-                keyCode,
-                modifiers,
+                binding.carbon_keycode,
+                binding.carbon_modifiers,
                 idStruct,
                 GetApplicationEventTarget(),
                 0,
@@ -217,17 +296,19 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
             if status == noErr, let validRef = ref {
                 hotKeyRefs.append(validRef)
             } else {
-                conflicts.append(label)
+                conflicts.append(binding.display)
             }
         }
 
-        if !conflicts.isEmpty {
+        if showConflictAlert && !conflicts.isEmpty {
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = "Global Hotkey Conflict"
-            alert.informativeText =
-                "Could not register shortcut(s): \(conflicts.joined(separator: ", ")). "
-                + "You can still trigger capture from the RiftShot menu bar icon."
+            alert.icon = AppIcons.applicationIcon()
+            alert.messageText = L.tr("hotkey.conflict_title")
+            alert.informativeText = L.tr(
+                "hotkey.conflict_body",
+                ["shortcuts": conflicts.joined(separator: ", ")]
+            )
             alert.runModal()
         }
     }
@@ -250,12 +331,43 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Switches active UI language from the Menu Bar Language submenu.
+    ///
+    /// - Parameters:
+    ///   - sender: Clicked `NSMenuItem` whose `representedObject` holds the locale code.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to Language submenu items.
+    @objc private func selectLanguageFromMenu(_ sender: NSMenuItem) {
+        guard let code = sender.representedObject as? String else { return }
+        try? AppStateManager.shared.setLanguage(code)
+    }
+
+    /// Opens the Settings & Shortcuts window.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to Settings & Shortcuts menu item.
+    @objc private func openSettingsWindow() {
+        if settingsController == nil {
+            settingsController = SettingsWindowController { [weak self] in
+                self?.registerGlobalHotKeys(showConflictAlert: true)
+                self?.rebuildStatusBarMenu()
+            }
+        }
+        settingsController?.reloadFromCurrentState()
+        NSApp.activate(ignoringOtherApps: true)
+        settingsController?.showWindow(nil)
+        settingsController?.window?.makeKeyAndOrderFront(nil)
+    }
+
     /// Begins a multi-display rectangular capture session with default action `.edit`.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Triggered by menu bar or `⌥⌘A`.
+    /// - Example: Triggered by menu bar or global capture shortcut.
     @objc private func startCaptureArea() {
         startCapture(defaultAction: .edit)
     }
@@ -265,7 +377,7 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Triggered by menu bar or `⌥⌘S`.
+    /// - Example: Triggered by menu bar or global stitch shortcut.
     @objc private func startCaptureToStitch() {
         startCapture(defaultAction: .addToStitch)
     }
@@ -353,7 +465,7 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
             let editor = try EditorWindowController(image: image) { [weak self] annotated in
                 guard let self else { return }
                 let stitcher = self.ensureStitchController()
-                stitcher.appendImage(annotated, label: "Annotated")
+                stitcher.appendImage(annotated, label: L.tr("editor.annotated_label"))
                 NSApp.activate(ignoringOtherApps: true)
                 stitcher.showWindow(nil)
                 stitcher.window?.makeKeyAndOrderFront(nil)
@@ -430,8 +542,9 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
             if granted {
                 let alert = NSAlert()
                 alert.alertStyle = .informational
-                alert.messageText = "Screen Recording Permission Granted"
-                alert.informativeText = "RiftShot is authorized to capture your displays via ScreenCaptureKit."
+                alert.icon = AppIcons.applicationIcon()
+                alert.messageText = L.tr("perm.granted_title")
+                alert.informativeText = L.tr("perm.granted_body")
                 alert.runModal()
             } else {
                 MacScreenCapture.presentPermissionGuide()
@@ -439,21 +552,20 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Displays an About dialog showing the linked `riftshot-core` version and architecture summary.
+    /// Presents the clean About window (Software Name, Version, Slogan, Author, Repository).
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Wired to menu bar item.
+    /// - Example: Wired to About menu item.
     @objc private func showAbout() {
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-        alert.messageText = "RiftShot"
-        alert.informativeText =
-            "Version \(CoreBridge.version())\n"
-            + "Thin native macOS shell (AppKit / ScreenCaptureKit) + shared pure-Rust riftshot-core.\n"
-            + "Shortcuts: ⌥⌘A Capture Area · ⌥⌘S Capture to Stitcher"
-        alert.runModal()
+        if aboutController == nil {
+            aboutController = AboutWindowController()
+        }
+        aboutController?.refreshLocalizedStrings()
+        NSApp.activate(ignoringOtherApps: true)
+        aboutController?.showWindow(nil)
+        aboutController?.window?.makeKeyAndOrderFront(nil)
     }
 
     /// Terminates the macOS RiftShot application.

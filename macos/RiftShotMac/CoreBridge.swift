@@ -422,7 +422,7 @@ public enum CoreBridge {
     /// - Returns: Copied Swift `Data` payload.
     /// - Throws: `CoreBridgeError` if `result.code != 0`.
     /// - Example: `let bytes = try CoreBridge.consumeResult(raw)`
-    fileprivate static func consumeResult(_ result: RiftShotResult) throws -> Data {
+    static func consumeResult(_ result: RiftShotResult) throws -> Data {
         defer { riftshot_free_result(result) }
         if result.code != 0 {
             let msg = result.error_message.map { String(cString: $0) } ?? "unknown core error"
@@ -465,7 +465,7 @@ public enum CoreBridge {
     /// - Returns: UTF-8 JSON string.
     /// - Throws: `CoreBridgeError` if encoding fails.
     /// - Example: `let json = try CoreBridge.encodeJSON(opts)`
-    fileprivate static func encodeJSON<T: Encodable>(_ value: T) throws -> String {
+    static func encodeJSON<T: Encodable>(_ value: T) throws -> String {
         do {
             let data = try JSONEncoder().encode(value)
             guard let str = String(data: data, encoding: .utf8) else {
@@ -487,7 +487,7 @@ public enum CoreBridge {
     /// - Returns: Decoded value.
     /// - Throws: `CoreBridgeError` if decoding fails.
     /// - Example: `let plan = try CoreBridge.decodeJSON(StitchPlanDTO.self, from: data)`
-    fileprivate static func decodeJSON<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+    static func decodeJSON<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
         do {
             return try JSONDecoder().decode(type, from: data)
         } catch {

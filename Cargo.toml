@@ -12,11 +12,12 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 rust-version = "1.85"
+authors = ["cSan"]
 license = "BSD-3-Clause"
-repository = "https://github.com/cSan/RiftShot"
+repository = "https://github.com/cyhfvg/RiftShot"
 description = "Cross-platform screenshot, FastStone-style annotation, and multi-image stitching tool"
 
 [workspace.dependencies]

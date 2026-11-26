@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Shared pure-Rust image capture math, FastStone-style annotation, stitching, and codec core library for RiftShot"
+build = "build.rs"
 
 [lib]
 name = "riftshot_core"

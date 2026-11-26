@@ -183,6 +183,7 @@ private final class OverlayView: NSView {
     private var cursorPoint: NSPoint = .zero
     private var spacePressed: Bool = false
     private var lastPanPoint: NSPoint?
+    private var copiedHexFeedback: String?
     private var trackingArea: NSTrackingArea?
 
     private let actionBarContainer = NSVisualEffectView()
@@ -292,11 +293,11 @@ private final class OverlayView: NSView {
         actionBar.translatesAutoresizingMaskIntoConstraints = false
 
         let items: [(String, String, OverlayConfirmAction?, Selector, Bool)] = [
-            ("Edit", "pencil.tip.crop.circle", .edit, #selector(handleEditAction), false),
-            ("Copy", "doc.on.doc", .copy, #selector(handleCopyAction), false),
-            ("Stitch+", "rectangle.stack.badge.plus", .addToStitch, #selector(handleStitchAction), false),
-            ("Save", "square.and.arrow.down", .save, #selector(handleSaveAction), false),
-            ("Cancel", "xmark", nil, #selector(handleCancelAction), true),
+            (L.tr("overlay.edit"), "pencil.tip.crop.circle", .edit, #selector(handleEditAction), false),
+            (L.tr("overlay.copy"), "doc.on.doc", .copy, #selector(handleCopyAction), false),
+            (L.tr("overlay.stitch_add"), "rectangle.stack.badge.plus", .addToStitch, #selector(handleStitchAction), false),
+            (L.tr("overlay.save"), "square.and.arrow.down", .save, #selector(handleSaveAction), false),
+            (L.tr("overlay.cancel"), "xmark", nil, #selector(handleCancelAction), true),
         ]
 
         for (index, item) in items.enumerated() {
@@ -540,6 +541,8 @@ private final class OverlayView: NSView {
         swatchPath.stroke()
 
         let hex = String(format: "#%02X%02X%02X", centerColor.r, centerColor.g, centerColor.b)
+        let copyBadge = AppStateManager.shared.shortcutDisplay("overlay_copy_color")
+        let topLine = copiedHexFeedback ?? "\(hex) [\(copyBadge)]"
         let rgb = "RGB(\(centerColor.r),\(centerColor.g),\(centerColor.b))"
         let hexAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .semibold),
@@ -549,7 +552,7 @@ private final class OverlayView: NSView {
             .font: NSFont.monospacedSystemFont(ofSize: 9.5, weight: .regular),
             .foregroundColor: NSColor(srgbRed: 0.34, green: 0.37, blue: 0.42, alpha: 1.0),
         ]
-        ("\(hex) [C]" as NSString).draw(at: NSPoint(x: lx + 23, y: ly + gridH + 5), withAttributes: hexAttrs)
+        (topLine as NSString).draw(at: NSPoint(x: lx + 23, y: ly + gridH + 5), withAttributes: hexAttrs)
         (rgb as NSString).draw(at: NSPoint(x: lx + 8, y: ly + gridH + 23), withAttributes: rgbAttrs)
     }
 
@@ -774,12 +777,15 @@ private final class OverlayView: NSView {
         case 126: // Up arrow
             nudgeSelection(dx: 0, dy: -logicalStep)
         default:
-            if event.charactersIgnoringModifiers?.lowercased() == "c" {
+            if AppStateManager.shared.matchesShortcut("overlay_copy_color", event: event) {
                 let scale = display.geometry.scale_factor
                 let pxX = Int((Double(cursorPoint.x) * scale).rounded())
                 let pxY = Int((Double(cursorPoint.y) * scale).rounded())
                 let c = pixelAt(x: pxX, y: pxY)
-                MacScreenCapture.copyTextToPasteboard(String(format: "#%02X%02X%02X", c.r, c.g, c.b))
+                let hex = String(format: "#%02X%02X%02X", c.r, c.g, c.b)
+                MacScreenCapture.copyTextToPasteboard(hex)
+                copiedHexFeedback = L.tr("overlay.copied_color", ["hex": hex])
+                needsDisplay = true
             }
         }
     }

@@ -1,0 +1,581 @@
+//! Annotation validation, translation, handle resizing, and top-most hit-testing math.
+
+use crate::capture_math::ResizeHandle;
+use crate::error::{CoreError, CoreResult};
+use crate::text_render::{dist_point_to_segment, measure_text};
+
+use super::raster::sdf_rounded_rect;
+use super::{AnnotationKind, Point2D};
+
+/// Validates geometry and parameter invariants on an [`AnnotationKind`].
+///
+/// # Arguments
+/// * `kind` - Candidate annotation primitive.
+///
+/// # Returns
+/// * `CoreResult<()>` - `Ok(())` when all fields are valid and finite.
+///
+/// # Errors / Exceptions
+/// * Returns [`CoreError::InvalidAnnotation`] when coordinates are non-finite, dimensions are negative,
+///   stroke widths are negative, or polyline point lists are empty.
+///
+/// # Examples
+/// ```ignore
+/// validate_annotation(&kind)?;
+/// ```
+pub(super) fn validate_annotation(kind: &AnnotationKind) -> CoreResult<()> {
+    let invalid = |msg: &str| CoreError::InvalidAnnotation {
+        reason: msg.to_string(),
+    };
+    match kind {
+        AnnotationKind::Rect {
+            x,
+            y,
+            width,
+            height,
+            stroke_width,
+            corner_radius,
+            ..
+        } => {
+            if ![*x, *y, *width, *height, *stroke_width, *corner_radius]
+                .into_iter()
+                .all(f32::is_finite)
+            {
+                return Err(invalid("rect coordinates must be finite"));
+            }
+            if *width < 0.0 || *height < 0.0 || *stroke_width < 0.0 || *corner_radius < 0.0 {
+                return Err(invalid(
+                    "rect size, stroke_width, and corner_radius must be >= 0",
+                ));
+            }
+        }
+        AnnotationKind::Ellipse {
+            x,
+            y,
+            width,
+            height,
+            stroke_width,
+            ..
+        } => {
+            if ![*x, *y, *width, *height, *stroke_width]
+                .into_iter()
+                .all(f32::is_finite)
+            {
+                return Err(invalid("ellipse coordinates must be finite"));
+            }
+            if *width < 0.0 || *height < 0.0 || *stroke_width < 0.0 {
+                return Err(invalid("ellipse dimensions and stroke_width must be >= 0"));
+            }
+        }
+        AnnotationKind::Line {
+            start,
+            end,
+            stroke_width,
+            ..
+        } => {
+            if ![start.x, start.y, end.x, end.y, *stroke_width]
+                .into_iter()
+                .all(f32::is_finite)
+                || *stroke_width <= 0.0
+            {
+                return Err(invalid(
+                    "line endpoints must be finite and stroke_width > 0",
+                ));
+            }
+        }
+        AnnotationKind::Arrow {
+            start,
+            end,
+            stroke_width,
+            head_length,
+            head_width,
+            ..
+        } => {
+            if ![
+                start.x,
+                start.y,
+                end.x,
+                end.y,
+                *stroke_width,
+                *head_length,
+                *head_width,
+            ]
+            .into_iter()
+            .all(f32::is_finite)
+                || *stroke_width <= 0.0
+                || *head_length <= 0.0
+                || *head_width <= 0.0
+            {
+                return Err(invalid("arrow dimensions must be finite and positive"));
+            }
+        }
+        AnnotationKind::Highlighter {
+            points,
+            stroke_width,
+            ..
+        } => {
+            if points.is_empty()
+                || !stroke_width.is_finite()
+                || *stroke_width <= 0.0
+                || !points.iter().all(|p| p.x.is_finite() && p.y.is_finite())
+            {
+                return Err(invalid(
+                    "highlighter requires non-empty finite points and stroke_width > 0",
+                ));
+            }
+        }
+        AnnotationKind::StepNumber {
+            center,
+            radius,
+            font_size,
+            ..
+        } => {
+            if ![center.x, center.y, *radius, *font_size]
+                .into_iter()
+                .all(f32::is_finite)
+                || *radius <= 0.0
+                || *font_size <= 0.0
+            {
+                return Err(invalid(
+                    "step number center, radius, and font_size must be finite and positive",
+                ));
+            }
+        }
+        AnnotationKind::Text {
+            x,
+            y,
+            font_size,
+            padding,
+            corner_radius,
+            raster_bitmap,
+            ..
+        } => {
+            if ![*x, *y, *font_size, *padding, *corner_radius]
+                .into_iter()
+                .all(f32::is_finite)
+                || *font_size <= 0.0
+                || *padding < 0.0
+                || *corner_radius < 0.0
+            {
+                return Err(invalid("text parameters must be finite and valid"));
+            }
+            if let Some(bmp) = raster_bitmap {
+                let expected = (bmp.width as usize)
+                    .checked_mul(bmp.height as usize)
+                    .and_then(|v| v.checked_mul(4));
+                if expected != Some(bmp.rgba.len()) {
+                    return Err(invalid(
+                        "text raster_bitmap byte length does not match width*height*4",
+                    ));
+                }
+            }
+        }
+        AnnotationKind::MosaicRect {
+            x,
+            y,
+            width,
+            height,
+            block_size,
+        } => {
+            if ![*x, *y, *width, *height].into_iter().all(f32::is_finite)
+                || *width <= 0.0
+                || *height <= 0.0
+                || *block_size < 2
+            {
+                return Err(invalid(
+                    "mosaic_rect requires positive dimensions and block_size >= 2",
+                ));
+            }
+        }
+        AnnotationKind::MosaicBrush {
+            points,
+            radius,
+            block_size,
+        } => {
+            if points.is_empty()
+                || !radius.is_finite()
+                || *radius <= 0.0
+                || *block_size < 2
+                || !points.iter().all(|p| p.x.is_finite() && p.y.is_finite())
+            {
+                return Err(invalid(
+                    "mosaic_brush requires non-empty points, radius > 0, block_size >= 2",
+                ));
+            }
+        }
+        AnnotationKind::BlurRect {
+            x,
+            y,
+            width,
+            height,
+            radius,
+        } => {
+            if ![*x, *y, *width, *height].into_iter().all(f32::is_finite)
+                || *width <= 0.0
+                || *height <= 0.0
+                || *radius == 0
+            {
+                return Err(invalid(
+                    "blur_rect requires positive dimensions and radius >= 1",
+                ));
+            }
+        }
+        AnnotationKind::BlurBrush {
+            points,
+            brush_radius,
+            blur_radius,
+        } => {
+            if points.is_empty()
+                || !brush_radius.is_finite()
+                || *brush_radius <= 0.0
+                || *blur_radius == 0
+                || !points.iter().all(|p| p.x.is_finite() && p.y.is_finite())
+            {
+                return Err(invalid(
+                    "blur_brush requires non-empty points, brush_radius > 0, blur_radius >= 1",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Translates any [`AnnotationKind`] in place by `(dx, dy)` pixels.
+///
+/// # Arguments
+/// * `kind` - Annotation primitive to translate.
+/// * `dx` - Horizontal offset in pixels.
+/// * `dy` - Vertical offset in pixels.
+///
+/// # Returns
+/// * `()` - Mutates coordinates in place.
+///
+/// # Errors / Exceptions
+/// * None. Infallible arithmetic.
+///
+/// # Examples
+/// ```ignore
+/// translate_kind(&mut item.kind, 10.0, -5.0);
+/// ```
+pub(super) fn translate_kind(kind: &mut AnnotationKind, dx: f32, dy: f32) {
+    match kind {
+        AnnotationKind::Rect { x, y, .. }
+        | AnnotationKind::Ellipse { x, y, .. }
+        | AnnotationKind::Text { x, y, .. }
+        | AnnotationKind::MosaicRect { x, y, .. }
+        | AnnotationKind::BlurRect { x, y, .. } => {
+            *x += dx;
+            *y += dy;
+        }
+        AnnotationKind::Line { start, end, .. } | AnnotationKind::Arrow { start, end, .. } => {
+            start.x += dx;
+            start.y += dy;
+            end.x += dx;
+            end.y += dy;
+        }
+        AnnotationKind::StepNumber { center, .. } => {
+            center.x += dx;
+            center.y += dy;
+        }
+        AnnotationKind::Highlighter { points, .. }
+        | AnnotationKind::MosaicBrush { points, .. }
+        | AnnotationKind::BlurBrush { points, .. } => {
+            for p in points {
+                p.x += dx;
+                p.y += dy;
+            }
+        }
+    }
+}
+
+/// Resizes an [`AnnotationKind`] or adjusts line/arrow endpoints based on a [`ResizeHandle`].
+///
+/// # Arguments
+/// * `kind` - Annotation primitive to resize.
+/// * `handle` - Active corner/edge handle.
+/// * `dx` - Horizontal drag delta in pixels.
+/// * `dy` - Vertical drag delta in pixels.
+///
+/// # Returns
+/// * `()` - Mutates geometry in place.
+///
+/// # Errors / Exceptions
+/// * None. Keeps bounding box dimensions `>= 2.0`.
+///
+/// # Examples
+/// ```ignore
+/// resize_kind(&mut item.kind, ResizeHandle::BottomRight, 12.0, 8.0);
+/// ```
+pub(super) fn resize_kind(kind: &mut AnnotationKind, handle: ResizeHandle, dx: f32, dy: f32) {
+    let apply_box = |x: &mut f32, y: &mut f32, w: &mut f32, h: &mut f32| {
+        let mut left = *x;
+        let mut top = *y;
+        let mut right = *x + *w;
+        let mut bottom = *y + *h;
+        match handle {
+            ResizeHandle::TopLeft => {
+                left += dx;
+                top += dy;
+            }
+            ResizeHandle::Top => top += dy,
+            ResizeHandle::TopRight => {
+                right += dx;
+                top += dy;
+            }
+            ResizeHandle::Right => right += dx,
+            ResizeHandle::BottomRight => {
+                right += dx;
+                bottom += dy;
+            }
+            ResizeHandle::Bottom => bottom += dy,
+            ResizeHandle::BottomLeft => {
+                left += dx;
+                bottom += dy;
+            }
+            ResizeHandle::Left => left += dx,
+            ResizeHandle::Move | ResizeHandle::None => {}
+        }
+        *x = left.min(right);
+        *y = top.min(bottom);
+        *w = (right - left).abs().max(2.0);
+        *h = (bottom - top).abs().max(2.0);
+    };
+
+    match kind {
+        AnnotationKind::Rect {
+            x,
+            y,
+            width,
+            height,
+            ..
+        }
+        | AnnotationKind::Ellipse {
+            x,
+            y,
+            width,
+            height,
+            ..
+        }
+        | AnnotationKind::MosaicRect {
+            x,
+            y,
+            width,
+            height,
+            ..
+        }
+        | AnnotationKind::BlurRect {
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => apply_box(x, y, width, height),
+        AnnotationKind::Line { start, end, .. } | AnnotationKind::Arrow { start, end, .. } => {
+            match handle {
+                ResizeHandle::TopLeft | ResizeHandle::Left | ResizeHandle::Top => {
+                    start.x += dx;
+                    start.y += dy;
+                }
+                ResizeHandle::BottomRight
+                | ResizeHandle::Right
+                | ResizeHandle::Bottom
+                | ResizeHandle::TopRight
+                | ResizeHandle::BottomLeft => {
+                    end.x += dx;
+                    end.y += dy;
+                }
+                ResizeHandle::Move | ResizeHandle::None => {}
+            }
+        }
+        AnnotationKind::StepNumber {
+            radius, font_size, ..
+        } => {
+            let delta = (dx + dy) * 0.5;
+            let new_r = (*radius + delta).clamp(8.0, 96.0);
+            let ratio = new_r / (*radius).max(1.0);
+            *radius = new_r;
+            *font_size = (*font_size * ratio).clamp(8.0, 96.0);
+        }
+        AnnotationKind::Text { font_size, .. } => {
+            *font_size = (*font_size + dy * 0.5).clamp(8.0, 144.0);
+        }
+        AnnotationKind::Highlighter { .. }
+        | AnnotationKind::MosaicBrush { .. }
+        | AnnotationKind::BlurBrush { .. } => {
+            translate_kind(kind, dx, dy);
+        }
+    }
+}
+
+/// Tests whether pixel point `(px, py)` hits a specific [`AnnotationKind`] within `tolerance`.
+///
+/// # Arguments
+/// * `kind` - Annotation primitive to test.
+/// * `px` - Query X coordinate.
+/// * `py` - Query Y coordinate.
+/// * `tol` - Additional hit tolerance in pixels.
+///
+/// # Returns
+/// * `bool` - `true` when the point hits the primitive's stroke, fill, or bounds.
+///
+/// # Errors / Exceptions
+/// * None. Infallible geometry test.
+///
+/// # Examples
+/// ```ignore
+/// let hit = hit_test_kind(&item.kind, 20.0, 20.0, 4.0);
+/// ```
+pub(super) fn hit_test_kind(kind: &AnnotationKind, px: f32, py: f32, tol: f32) -> bool {
+    match kind {
+        AnnotationKind::Rect {
+            x,
+            y,
+            width,
+            height,
+            stroke_width,
+            fill_color,
+            corner_radius,
+            ..
+        } => {
+            let sd = sdf_rounded_rect(px, py, *x, *y, *width, *height, *corner_radius);
+            if fill_color.is_some() {
+                sd <= *stroke_width * 0.5 + tol
+            } else {
+                sd.abs() <= *stroke_width * 0.5 + tol
+            }
+        }
+        AnnotationKind::Ellipse {
+            x,
+            y,
+            width,
+            height,
+            stroke_width,
+            fill_color,
+            ..
+        } => {
+            let rx = (*width * 0.5).max(0.5);
+            let ry = (*height * 0.5).max(0.5);
+            let cx = *x + rx;
+            let cy = *y + ry;
+            let nx = (px - cx) / rx;
+            let ny = (py - cy) / ry;
+            let dist = (nx * nx + ny * ny).sqrt();
+            let avg_r = (rx + ry) * 0.5;
+            let approx_px_dist = (dist - 1.0) * avg_r;
+            if fill_color.is_some() {
+                approx_px_dist <= *stroke_width * 0.5 + tol
+            } else {
+                approx_px_dist.abs() <= *stroke_width * 0.5 + tol
+            }
+        }
+        AnnotationKind::Line {
+            start,
+            end,
+            stroke_width,
+            ..
+        } => {
+            dist_point_to_segment(px, py, start.x, start.y, end.x, end.y)
+                <= *stroke_width * 0.5 + tol
+        }
+        AnnotationKind::Arrow {
+            start,
+            end,
+            stroke_width,
+            head_width,
+            ..
+        } => {
+            let shaft = dist_point_to_segment(px, py, start.x, start.y, end.x, end.y)
+                <= *stroke_width * 0.5 + tol;
+            let tip =
+                ((px - end.x).powi(2) + (py - end.y).powi(2)).sqrt() <= *head_width * 0.6 + tol;
+            shaft || tip
+        }
+        AnnotationKind::Highlighter {
+            points,
+            stroke_width,
+            ..
+        } => polyline_distance(points, px, py) <= *stroke_width * 0.5 + tol,
+        AnnotationKind::StepNumber { center, radius, .. } => {
+            ((px - center.x).powi(2) + (py - center.y).powi(2)).sqrt() <= *radius + tol
+        }
+        AnnotationKind::Text {
+            x,
+            y,
+            text,
+            font_size,
+            padding,
+            raster_bitmap,
+            ..
+        } => {
+            let (tw, th) = if let Some(bmp) = raster_bitmap {
+                (bmp.width as f32, bmp.height as f32)
+            } else {
+                measure_text(text, *font_size)
+            };
+            let bx = *x - *padding;
+            let by = *y - *padding;
+            let bw = tw + *padding * 2.0;
+            let bh = th + *padding * 2.0;
+            px >= bx - tol && px <= bx + bw + tol && py >= by - tol && py <= by + bh + tol
+        }
+        AnnotationKind::MosaicRect {
+            x,
+            y,
+            width,
+            height,
+            ..
+        }
+        | AnnotationKind::BlurRect {
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => {
+            px >= *x - tol && px <= *x + *width + tol && py >= *y - tol && py <= *y + *height + tol
+        }
+        AnnotationKind::MosaicBrush { points, radius, .. } => {
+            polyline_distance(points, px, py) <= *radius + tol
+        }
+        AnnotationKind::BlurBrush {
+            points,
+            brush_radius,
+            ..
+        } => polyline_distance(points, px, py) <= *brush_radius + tol,
+    }
+}
+
+/// Computes minimum Euclidean distance from `(px, py)` to a polyline.
+///
+/// # Arguments
+/// * `points` - Ordered polyline vertices.
+/// * `px` - Query X coordinate.
+/// * `py` - Query Y coordinate.
+///
+/// # Returns
+/// * `f32` - Minimum distance in pixels (`f32::MAX` if `points` is empty).
+///
+/// # Errors / Exceptions
+/// * None. Handles single-point polylines cleanly.
+///
+/// # Examples
+/// ```ignore
+/// let d = polyline_distance(&pts, 10.0, 10.0);
+/// ```
+pub(super) fn polyline_distance(points: &[Point2D], px: f32, py: f32) -> f32 {
+    if points.is_empty() {
+        return f32::MAX;
+    }
+    if points.len() == 1 {
+        let p = points[0];
+        return ((px - p.x).powi(2) + (py - p.y).powi(2)).sqrt();
+    }
+    let mut best = f32::MAX;
+    for pair in points.windows(2) {
+        let d = dist_point_to_segment(px, py, pair[0].x, pair[0].y, pair[1].x, pair[1].y);
+        if d < best {
+            best = d;
+        }
+    }
+    best
+}

@@ -1,0 +1,11 @@
+{
+  "code": "ko",
+  "native_name": "한국어",
+  "english_name": "Korean",
+  "strings": {
+    "app.name": "RiftShot",
+    "app.slogan": "Native cross-platform screenshot, annotation, and image stitching tool.",
+    "menu.capture_area": "Capture Area ({shortcut})",
+    "menu.quit": "Quit RiftShot"
+  }
+}

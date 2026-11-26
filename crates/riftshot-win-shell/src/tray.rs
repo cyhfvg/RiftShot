@@ -1,5 +1,6 @@
-//! Windows persistent system tray, global hotkey configuration, and single-loop Win32 window coordinator.
+//! Windows persistent system tray, customizable global hotkeys, dynamic `i18n` menu, and single-loop Win32 coordinator.
 
+use riftshot_core::settings::ShortcutBindings;
 use serde::{Deserialize, Serialize};
 
 /// Tray menu action identifiers shared across tests and the Win32 tray window procedure.
@@ -20,8 +21,10 @@ pub enum TrayCommand {
     OpenStitcher = 1006,
     /// Open an existing PNG/JPEG/WebP file directly in the annotation editor.
     OpenImageInEditor = 1007,
-    /// Display the About `RiftShot` dialog.
+    /// Display the About `RiftShot` window.
     About = 1008,
+    /// Open the Settings & Shortcuts window.
+    SettingsShortcuts = 1009,
     /// Terminate `RiftShot` cleanly.
     Quit = 1099,
 }
@@ -31,7 +34,7 @@ pub enum TrayCommand {
 pub struct HotkeyBinding {
     /// Win32 hotkey identifier.
     pub id: i32,
-    /// Win32 modifier bitmask (`MOD_ALT`, `MOD_CONTROL`, `MOD_SHIFT`, `MOD_NOREPEAT`).
+    /// Win32 modifier bitmask (`MOD_ALT`, `MOD_CONTROL`, `MOD_SHIFT`, `MOD_WIN`, `MOD_NOREPEAT`).
     pub modifiers: u32,
     /// Win32 virtual key code (e.g. `0x41` for `'A'`, `0x53` for `'S'`).
     pub virtual_key: u32,
@@ -74,36 +77,106 @@ pub const fn default_hotkey_bindings() -> [HotkeyBinding; 2] {
     ]
 }
 
-/// Native Win32 system tray icon, popup menu, global hotkeys, and modeless window coordinator.
+/// Converts [`ShortcutBindings`] into the pair of Win32 [`HotkeyBinding`] descriptors (`id = 1` capture, `id = 2` stitch).
+///
+/// # Arguments
+/// * `shortcuts` - Active user or default shortcut bindings.
+///
+/// # Returns
+/// * `[HotkeyBinding; 2]` - Win32 `RegisterHotKey` descriptors.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::settings::{PlatformKind, ShortcutBindings};
+/// use riftshot_win_shell::tray::{default_hotkey_bindings, hotkey_bindings_from_shortcuts};
+///
+/// let sc = ShortcutBindings::default_for_platform(PlatformKind::Windows);
+/// assert_eq!(hotkey_bindings_from_shortcuts(&sc), default_hotkey_bindings());
+/// ```
+#[must_use]
+pub const fn hotkey_bindings_from_shortcuts(shortcuts: &ShortcutBindings) -> [HotkeyBinding; 2] {
+    let (m1, vk1) = shortcuts.capture_area.to_win32_hotkey();
+    let (m2, vk2) = shortcuts.capture_to_stitch.to_win32_hotkey();
+    [
+        HotkeyBinding {
+            id: 1,
+            modifiers: m1,
+            virtual_key: vk1,
+        },
+        HotkeyBinding {
+            id: 2,
+            modifiers: m2,
+            virtual_key: vk2,
+        },
+    ]
+}
+
+/// Escapes literal `&` characters as `&&` so Win32 `AppendMenuW(MF_STRING)` does not consume them as mnemonics.
+///
+/// # Arguments
+/// * `label` - Raw localized menu item string.
+///
+/// # Returns
+/// * `String` - Menu-safe string with `&` doubled.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```
+/// use riftshot_win_shell::tray::escape_win32_menu_amp;
+///
+/// assert_eq!(escape_win32_menu_amp("Settings & Shortcuts..."), "Settings && Shortcuts...");
+/// ```
+#[must_use]
+pub fn escape_win32_menu_amp(label: &str) -> String {
+    label.replace('&', "&&")
+}
+
+/// Native Win32 system tray icon, popup menu, customizable global hotkeys, and modeless window coordinator.
 #[cfg(windows)]
 pub mod win32 {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::mem::size_of;
     use std::ptr;
     use std::time::Duration;
 
     use anyhow::{Result, anyhow};
+    use riftshot_core::i18n::available_locales;
     use riftshot_core::image_buf::RgbaImage;
+    use riftshot_core::settings::{PlatformKind, ShortcutAction};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
     use windows_sys::Win32::Graphics::Dwm::DwmFlush;
     use windows_sys::Win32::System::Console::FreeConsole;
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey};
     use windows_sys::Win32::UI::Shell::{
-        NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
+        NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+        Shell_NotifyIconW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-        DispatchMessageW, GetCursorPos, GetMessageW, IDI_APPLICATION, LoadIconW, MF_SEPARATOR,
+        DispatchMessageW, GetCursorPos, GetMessageW, IsWindow, MF_CHECKED, MF_POPUP, MF_SEPARATOR,
         MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
         TPM_BOTTOMALIGN, TPM_LEFTALIGN, TrackPopupMenu, TranslateMessage, WM_APP, WM_COMMAND,
-        WM_DESTROY, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+        WM_DESTROY, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_SYSKEYDOWN,
+        WNDCLASSW,
     };
 
-    use super::{TrayCommand, default_hotkey_bindings};
-    use crate::editor::win32::{
-        close_all_editor_windows, open_editor_window, try_dispatch_editor_shortcut,
+    use super::{TrayCommand, escape_win32_menu_amp, hotkey_bindings_from_shortcuts};
+    use crate::dialogs::win32::{
+        destroy_about_window, destroy_settings_window, refresh_about_if_open,
+        refresh_settings_if_open, show_about_window, show_settings_window,
+        try_dispatch_settings_recorder,
     };
+    use crate::editor::win32::{
+        close_all_editor_windows, open_editor_window, refresh_all_editors_i18n,
+        try_dispatch_editor_shortcut,
+    };
+    use crate::icons::win32::{destroy_cached_icons, get_or_create_hicon};
     use crate::overlay::WinOverlayAction;
     use crate::overlay::win32::{dismiss_active_overlay, start_selection_overlay};
     use crate::screen::to_wide_null;
@@ -111,17 +184,23 @@ pub mod win32 {
         copy_image_to_clipboard, enable_per_monitor_dpi_aware_v2, open_images_dialog,
         save_image_dialog,
     };
+    use crate::state::{
+        current_settings, current_shortcuts, shortcut_badge, switch_language, wtr, wtr_args,
+    };
     use crate::stitcher::win32::{
         append_image_and_show, clear_stitch_queue, destroy_stitcher_window,
-        export_stitch_queue_direct, hide_stitcher_for_capture, show_stitcher_window,
-        stitch_queue_len,
+        export_stitch_queue_direct, hide_stitcher_for_capture, refresh_stitcher_i18n,
+        show_stitcher_window, stitch_queue_len,
     };
-    use crate::ui::gdi::{show_error_box, show_info_box};
+    use crate::ui::gdi::{get_window_dpi, show_error_box, show_info_box};
+    use crate::ui::scale_for_dpi;
 
     const WM_TRAY_ICON: u32 = WM_APP + 1;
+    const ID_LANG_BASE: u16 = 1300;
 
     thread_local! {
         static TRAY_HWND: Cell<HWND> = const { Cell::new(ptr::null_mut()) };
+        static REGISTERED_HOTKEYS: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
     }
 
     /// Returns the live hidden tray coordinator window handle on the UI thread.
@@ -130,7 +209,7 @@ pub mod win32 {
     /// * None.
     ///
     /// # Returns
-    /// * `HWND` - Coordinator window handle (or null before startup).
+    /// * `HWND` - Hidden tray window handle (or null when inactive).
     ///
     /// # Errors / Exceptions
     /// * None.
@@ -143,8 +222,186 @@ pub mod win32 {
         TRAY_HWND.with(Cell::get)
     }
 
-    /// Runs the persistent Windows `RiftShot` thin shell (Per-Monitor DPI v2, system tray, global hotkeys,
-    /// overlay, `FastStone`-style editor, and persistent Multi-Image Stitcher on one unified event loop).
+    /// Formats the localized tray tooltip string with the currently bound global shortcuts.
+    ///
+    /// # Arguments
+    /// * None.
+    ///
+    /// # Returns
+    /// * `String` - Localized tray hover tooltip text.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let tip = format_tray_tooltip();
+    /// ```
+    fn format_tray_tooltip() -> String {
+        wtr_args(
+            "app.tray_tooltip",
+            &[
+                ("capture", &shortcut_badge(ShortcutAction::CaptureArea)),
+                ("stitch", &shortcut_badge(ShortcutAction::CaptureToStitch)),
+            ],
+        )
+    }
+
+    /// Populates a `NOTIFYICONDATAW` descriptor for `hwnd` with the embedded `RiftShot` icon and localized tooltip.
+    ///
+    /// # Arguments
+    /// * `hwnd` - Hidden tray message window handle.
+    ///
+    /// # Returns
+    /// * `NOTIFYICONDATAW` - Ready shell tray icon descriptor.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let nid = build_notify_icon_data(hwnd);
+    /// ```
+    fn build_notify_icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
+        // SAFETY: `NOTIFYICONDATAW` is a plain C struct valid when zero-initialized.
+        let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
+        nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
+        nid.hWnd = hwnd;
+        nid.uID = 1;
+        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        nid.uCallbackMessage = WM_TRAY_ICON;
+        // SAFETY: Querying effective DPI for crisp tray icon sizing (`16`–`32` px).
+        let dpi = unsafe { get_window_dpi(hwnd) };
+        let icon_px = scale_for_dpi(16, dpi).clamp(16, 64) as u32;
+        nid.hIcon = get_or_create_hicon(icon_px);
+        let tip = to_wide_null(&format_tray_tooltip());
+        let copy_len = tip.len().min(nid.szTip.len() - 1);
+        nid.szTip[..copy_len].copy_from_slice(&tip[..copy_len]);
+        nid
+    }
+
+    /// Unregisters all currently registered global hotkeys on `hwnd`.
+    ///
+    /// # Arguments
+    /// * `hwnd` - Hidden tray message window handle.
+    ///
+    /// # Returns
+    /// * `()` - Calls `UnregisterHotKey` for each previously bound ID.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// unregister_global_hotkeys(hwnd);
+    /// ```
+    fn unregister_global_hotkeys(hwnd: HWND) {
+        let ids: Vec<i32> = REGISTERED_HOTKEYS.with(|slot| slot.borrow_mut().drain(..).collect());
+        if !hwnd.is_null() {
+            for id in ids {
+                // SAFETY: Unregistering previously registered hotkey ID on `hwnd`.
+                unsafe {
+                    UnregisterHotKey(hwnd, id);
+                }
+            }
+        }
+    }
+
+    /// Re-registers the two customizable global hotkeys (`CaptureArea` & `CaptureToStitch`) on `hwnd`.
+    ///
+    /// When `report_conflicts` is `true` (e.g. user clicked **Save & Apply** in Settings), displays a
+    /// localized informational notice if another application already holds a chosen hotkey.
+    ///
+    /// # Arguments
+    /// * `hwnd` - Hidden tray message window handle.
+    /// * `report_conflicts` - Whether to display an info dialog if `RegisterHotKey` reports a conflict.
+    ///
+    /// # Returns
+    /// * `()` - Updates active OS global hotkeys.
+    ///
+    /// # Errors / Exceptions
+    /// * OS hotkey conflicts are logged via `tracing::warn!` and optionally surfaced via `show_info_box`.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// rebind_global_hotkeys(hwnd, true);
+    /// ```
+    fn rebind_global_hotkeys(hwnd: HWND, report_conflicts: bool) {
+        if hwnd.is_null() {
+            return;
+        }
+        unregister_global_hotkeys(hwnd);
+        let shortcuts = current_shortcuts();
+        let bindings = hotkey_bindings_from_shortcuts(&shortcuts);
+        let mut registered = Vec::with_capacity(bindings.len());
+        let mut failed_badges = Vec::new();
+
+        for b in bindings {
+            // SAFETY: Valid window handle and hotkey parameters.
+            if unsafe { RegisterHotKey(hwnd, b.id, b.modifiers, b.virtual_key) } != 0 {
+                registered.push(b.id);
+            } else {
+                tracing::warn!(hotkey_id = b.id, "global hotkey registration conflict");
+                let combo = if b.id == 1 {
+                    shortcuts.capture_area
+                } else {
+                    shortcuts.capture_to_stitch
+                };
+                failed_badges.push(combo.display_for_platform(PlatformKind::Windows));
+            }
+        }
+        REGISTERED_HOTKEYS.with(|slot| {
+            *slot.borrow_mut() = registered;
+        });
+
+        if report_conflicts && !failed_badges.is_empty() {
+            let joined = failed_badges.join(", ");
+            let body = wtr_args("hotkey.conflict_body", &[("shortcuts", &joined)]);
+            // SAFETY: `hwnd` is live on the UI thread.
+            unsafe {
+                show_info_box(hwnd, wtr("hotkey.conflict_title"), &body);
+            }
+        }
+    }
+
+    /// Synchronizes tray tooltip, global hotkeys, and all open windows after language or shortcut changes.
+    ///
+    /// # Arguments
+    /// * `rebind_hotkeys` - `true` when shortcut bindings changed and `RegisterHotKey` must be rebound.
+    ///
+    /// # Returns
+    /// * `()` - Propagates updated settings across all Windows shell surfaces.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// notify_settings_updated(true);
+    /// ```
+    pub fn notify_settings_updated(rebind_hotkeys: bool) {
+        let hwnd = tray_owner_hwnd();
+        if !hwnd.is_null() {
+            // SAFETY: Validating live tray coordinator window.
+            if unsafe { IsWindow(hwnd) } != 0 {
+                let nid = build_notify_icon_data(hwnd);
+                // SAFETY: Updating live tray icon tooltip & icon.
+                unsafe {
+                    Shell_NotifyIconW(NIM_MODIFY, &nid);
+                }
+                if rebind_hotkeys {
+                    rebind_global_hotkeys(hwnd, true);
+                }
+            }
+        }
+        refresh_all_editors_i18n();
+        refresh_stitcher_i18n();
+        refresh_about_if_open();
+        refresh_settings_if_open();
+    }
+
+    /// Runs the persistent Windows `RiftShot` thin shell (Per-Monitor DPI v2, embedded app icon, `i18n`,
+    /// customizable global & editor hotkeys, overlay, modern editor, stitcher, About, and Settings).
     ///
     /// Detaches any inherited console window via `FreeConsole` so double-clicking `RiftShot.exe`
     /// in Explorer runs cleanly in the system tray without leaving an empty console window open.
@@ -166,6 +423,7 @@ pub mod win32 {
         // SAFETY: `FreeConsole` is safe to call even if no console is attached (returns 0).
         let _ = unsafe { FreeConsole() };
         let _ = enable_per_monitor_dpi_aware_v2();
+        let _ = current_settings();
 
         let class_name = to_wide_null("RiftShotTrayHiddenClass");
         // SAFETY: Null returns current executable module handle.
@@ -208,41 +466,24 @@ pub mod win32 {
         }
         TRAY_HWND.with(|slot| slot.set(hwnd));
 
-        // Register persistent tray icon
-        // SAFETY: `NOTIFYICONDATAW` is a plain C struct valid when zero-initialized.
-        let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
-        nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
-        nid.hWnd = hwnd;
-        nid.uID = 1;
-        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-        nid.uCallbackMessage = WM_TRAY_ICON;
-        // SAFETY: Standard Win32 application icon.
-        nid.hIcon = unsafe { LoadIconW(ptr::null_mut(), IDI_APPLICATION) };
-        let tip = to_wide_null("RiftShot (Ctrl+Alt+A Capture | Ctrl+Alt+S Stitch)");
-        let copy_len = tip.len().min(nid.szTip.len() - 1);
-        nid.szTip[..copy_len].copy_from_slice(&tip[..copy_len]);
+        // Register persistent RiftShot camera tray icon + localized tooltip
+        let nid = build_notify_icon_data(hwnd);
         // SAFETY: `nid` has valid `cbSize` and window handle.
         unsafe { Shell_NotifyIconW(NIM_ADD, &nid) };
 
-        // Register global hotkeys with graceful conflict handling
-        let bindings = default_hotkey_bindings();
-        let mut registered_ids = Vec::new();
-        for b in bindings {
-            // SAFETY: Valid window handle and hotkey id.
-            if unsafe { RegisterHotKey(hwnd, b.id, b.modifiers, b.virtual_key) } != 0 {
-                registered_ids.push(b.id);
-            } else {
-                tracing::warn!(hotkey_id = b.id, "global hotkey registration conflict");
-            }
-        }
+        // Register customizable global hotkeys with graceful conflict handling
+        rebind_global_hotkeys(hwnd, false);
 
         // SAFETY: `MSG` is a plain C struct valid when zero-initialized.
         let mut msg: MSG = unsafe { std::mem::zeroed() };
-        // SAFETY: Main thread message pump driving tray, overlay, editor, and stitcher windows.
+        // SAFETY: Main thread message pump driving tray, overlay, editor, stitcher, About, and Settings windows.
         while unsafe { GetMessageW(&mut msg, ptr::null_mut(), 0, 0) } > 0 {
-            if msg.message == WM_KEYDOWN {
+            if try_dispatch_settings_recorder(msg.hwnd, msg.message, msg.wParam) {
+                continue;
+            }
+            if msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN {
                 // SAFETY: `msg.hwnd` was delivered by `GetMessageW` on this UI thread.
-                if unsafe { try_dispatch_editor_shortcut(msg.hwnd, msg.wParam) } {
+                if unsafe { try_dispatch_editor_shortcut(msg.hwnd, msg.message, msg.wParam) } {
                     continue;
                 }
             }
@@ -256,13 +497,13 @@ pub mod win32 {
         dismiss_active_overlay();
         close_all_editor_windows();
         destroy_stitcher_window();
+        destroy_settings_window();
+        destroy_about_window();
 
-        for id in registered_ids {
-            // SAFETY: Unregistering previously registered hotkey.
-            unsafe { UnregisterHotKey(hwnd, id) };
-        }
+        unregister_global_hotkeys(hwnd);
         // SAFETY: Removing tray icon before exit.
         unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
+        destroy_cached_icons();
         TRAY_HWND.with(|slot| slot.set(ptr::null_mut()));
         Ok(())
     }
@@ -273,7 +514,7 @@ pub mod win32 {
     /// * None.
     ///
     /// # Returns
-    /// * `()` - Synchronizes one compositor frame.
+    /// * `()` - Flushes DWM and sleeps `70ms`.
     ///
     /// # Errors / Exceptions
     /// * None.
@@ -291,15 +532,15 @@ pub mod win32 {
     /// Launches a modeless selection overlay session for `default_action`.
     ///
     /// # Arguments
-    /// * `default_action` - Primary confirm action (`Edit` or `AddToStitch`).
-    /// * `wait_settle` - `true` when invoked from a closing popup menu or hidden Stitcher window.
-    /// * `restore_stitcher_on_cancel` - Whether cancelling should restore the Stitcher window.
+    /// * `default_action` - Primary overlay action (`Edit` or `AddToStitch`).
+    /// * `wait_settle` - Whether to wait for menu/window dismissal before capturing desktop pixels.
+    /// * `restore_stitcher_on_cancel` - Whether cancelling should restore a hidden Stitcher window.
     ///
     /// # Returns
-    /// * `()` - Errors are surfaced via native `MessageBoxW`.
+    /// * `()` - Opens the full-desktop selection overlay.
     ///
     /// # Errors / Exceptions
-    /// * None. Caught and displayed to the user.
+    /// * Capture failures are displayed via `show_error_box`.
     ///
     /// # Examples
     /// ```ignore
@@ -407,7 +648,7 @@ pub mod win32 {
         }
     }
 
-    /// Opens a modeless `FastStone`-style annotation editor window for `image`.
+    /// Opens a modeless modern annotation editor window for `image`.
     ///
     /// # Arguments
     /// * `image` - RGBA8 image to annotate.
@@ -458,22 +699,22 @@ pub mod win32 {
     ///
     /// # Arguments
     /// * `hwnd` - Hidden tray window handle.
-    /// * `msg` - Win32 message ID.
-    /// * `wparam` - First message parameter.
-    /// * `lparam` - Second message parameter.
+    /// * `msg` - Win32 message identifier.
+    /// * `wparam` - Message `WPARAM`.
+    /// * `lparam` - Message `LPARAM`.
     ///
     /// # Returns
-    /// * `LRESULT` - Message processing result.
+    /// * `LRESULT` - Message result code.
     ///
     /// # Safety
-    /// * Called by Win32 message dispatch on the tray thread.
+    /// * Invoked by the Win32 window manager on the UI thread with a valid `hwnd`.
     ///
     /// # Errors / Exceptions
-    /// * None. Unhandled messages forward to `DefWindowProcW`.
+    /// * None.
     ///
     /// # Examples
     /// ```ignore
-    /// // Registered on `WNDCLASSW::lpfnWndProc`.
+    /// wc.lpfnWndProc = Some(tray_wnd_proc);
     /// ```
     unsafe extern "system" fn tray_wnd_proc(
         hwnd: HWND,
@@ -499,6 +740,14 @@ pub mod win32 {
             }
             WM_COMMAND => {
                 let cmd = (wparam & 0xFFFF) as u16;
+                let locales = available_locales();
+                if cmd >= ID_LANG_BASE && usize::from(cmd - ID_LANG_BASE) < locales.len() {
+                    let chosen = &locales[usize::from(cmd - ID_LANG_BASE)];
+                    let _ = switch_language(&chosen.code);
+                    notify_settings_updated(false);
+                    return 0;
+                }
+
                 if cmd == TrayCommand::CaptureArea as u16 {
                     start_capture(WinOverlayAction::Edit, true, false);
                 } else if cmd == TrayCommand::CaptureToStitch as u16 {
@@ -542,17 +791,16 @@ pub mod win32 {
                     }
                 } else if cmd == TrayCommand::ClearStitchQueue as u16 {
                     clear_stitch_queue();
+                } else if cmd == TrayCommand::SettingsShortcuts as u16 {
+                    if let Err(err) = show_settings_window() {
+                        // SAFETY: `hwnd` is live.
+                        unsafe { show_error_box(hwnd, &err.to_string()) };
+                    }
                 } else if cmd == TrayCommand::About as u16 {
-                    let body = format!(
-                        "RiftShot v{}\n\
-                         Thin native Windows shell (Win32 / Per-Monitor DPI v2 / GDI) + shared pure-Rust riftshot-core.\n\n\
-                         Shortcuts:\n\
-                         • Ctrl+Alt+A — Capture Area → Annotation Editor\n\
-                         • Ctrl+Alt+S — Capture & Add to Multi-Image Stitcher",
-                        env!("CARGO_PKG_VERSION")
-                    );
-                    // SAFETY: `hwnd` is the live tray coordinator window.
-                    unsafe { show_info_box(hwnd, "About RiftShot", &body) };
+                    if let Err(err) = show_about_window() {
+                        // SAFETY: `hwnd` is live.
+                        unsafe { show_error_box(hwnd, &err.to_string()) };
+                    }
                 } else if cmd == TrayCommand::Quit as u16 {
                     // SAFETY: Terminates tray window and main message loop.
                     unsafe { DestroyWindow(hwnd) };
@@ -571,36 +819,49 @@ pub mod win32 {
         }
     }
 
-    /// Displays the context menu anchored at the cursor when the user left- or right-clicks the tray icon.
+    /// Displays the localized context menu (including dynamic Language submenu & Settings) at the cursor.
     ///
     /// # Arguments
-    /// * `hwnd` - Owner tray window handle.
+    /// * `hwnd` - Hidden tray coordinator window handle.
     ///
     /// # Returns
-    /// * `()` - Tracks and destroys the temporary popup menu.
+    /// * `()` - Pops up the localized tray `HMENU` and destroys it cleanly afterwards.
     ///
     /// # Errors / Exceptions
-    /// * None. Fails gracefully if menu creation returns null.
+    /// * None.
     ///
     /// # Examples
     /// ```ignore
     /// show_tray_context_menu(hwnd);
     /// ```
     fn show_tray_context_menu(hwnd: HWND) {
-        // SAFETY: Paired with `DestroyMenu` below.
+        // SAFETY: Paired with `DestroyMenu` below (`DestroyMenu` recursively destroys attached submenus).
         let hmenu = unsafe { CreatePopupMenu() };
         if hmenu.is_null() {
             return;
         }
         let queued = stitch_queue_len();
         let open_stitch_lbl = if queued > 0 {
-            format!("Open Multi-Image Stitcher ({queued} images)...")
+            wtr_args(
+                "menu.open_stitcher_count",
+                &[("count", &queued.to_string())],
+            )
         } else {
-            "Open Multi-Image Stitcher...".to_string()
+            wtr("menu.open_stitcher").to_string()
         };
 
+        let cap_lbl = wtr_args(
+            "menu.capture_area",
+            &[("shortcut", &shortcut_badge(ShortcutAction::CaptureArea))],
+        );
+        let cap_stitch_lbl = wtr_args(
+            "menu.capture_stitch",
+            &[("shortcut", &shortcut_badge(ShortcutAction::CaptureToStitch))],
+        );
+
         let add_item = |id: TrayCommand, label: &str| {
-            let wide = to_wide_null(label);
+            let escaped = escape_win32_menu_amp(label);
+            let wide = to_wide_null(&escaped);
             // SAFETY: Valid `hmenu` and NUL-terminated UTF-16 label.
             unsafe { AppendMenuW(hmenu, MF_STRING, usize::from(id as u16), wide.as_ptr()) };
         };
@@ -609,22 +870,58 @@ pub mod win32 {
             unsafe { AppendMenuW(hmenu, MF_SEPARATOR, 0, ptr::null()) };
         };
 
-        add_item(TrayCommand::CaptureArea, "Capture Area (Ctrl+Alt+A)");
-        add_item(
-            TrayCommand::CaptureToStitch,
-            "Capture && Add to Stitcher (Ctrl+Alt+S)",
-        );
+        add_item(TrayCommand::CaptureArea, &cap_lbl);
+        add_item(TrayCommand::CaptureToStitch, &cap_stitch_lbl);
         add_sep();
         add_item(TrayCommand::OpenStitcher, &open_stitch_lbl);
-        add_item(TrayCommand::OpenImageInEditor, "Open Image in Editor...");
+        add_item(TrayCommand::OpenImageInEditor, wtr("menu.open_editor"));
         add_item(
             TrayCommand::ImportToStitchQueue,
-            "Import Images to Stitcher...",
+            wtr("menu.import_to_stitcher"),
         );
         add_sep();
-        add_item(TrayCommand::About, "About RiftShot");
+        add_item(
+            TrayCommand::SettingsShortcuts,
+            wtr("menu.settings_shortcuts"),
+        );
+
+        // Dynamic Language submenu populated from all compiled-in `i18n` bundles
+        // SAFETY: Creating submenu attached to `hmenu` (freed automatically when `DestroyMenu(hmenu)` runs).
+        let lang_menu = unsafe { CreatePopupMenu() };
+        if !lang_menu.is_null() {
+            let active_lang = current_settings().language;
+            for (idx, loc) in available_locales().iter().enumerate() {
+                let item_lbl = if loc.native_name == loc.english_name {
+                    loc.native_name.clone()
+                } else {
+                    format!("{} ({})", loc.native_name, loc.english_name)
+                };
+                let wide_item = to_wide_null(&escape_win32_menu_amp(&item_lbl));
+                let flags = MF_STRING
+                    | if loc.code == active_lang {
+                        MF_CHECKED
+                    } else {
+                        0
+                    };
+                let cmd_id = usize::from(ID_LANG_BASE) + idx;
+                // SAFETY: Valid `lang_menu` and NUL-terminated UTF-16 string.
+                unsafe { AppendMenuW(lang_menu, flags, cmd_id, wide_item.as_ptr()) };
+            }
+            let wide_lang_title = to_wide_null(&escape_win32_menu_amp(wtr("menu.language")));
+            // SAFETY: Attaching `lang_menu` popup submenu to `hmenu`.
+            unsafe {
+                AppendMenuW(
+                    hmenu,
+                    MF_POPUP,
+                    lang_menu as usize,
+                    wide_lang_title.as_ptr(),
+                );
+            }
+        }
+
+        add_item(TrayCommand::About, wtr("menu.about"));
         add_sep();
-        add_item(TrayCommand::Quit, "Quit RiftShot");
+        add_item(TrayCommand::Quit, wtr("menu.quit"));
 
         let mut pt = POINT { x: 0, y: 0 };
         // SAFETY: Standard Win32 tray menu sequence with `WM_NULL` post to ensure clean dismiss.

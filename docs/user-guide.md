@@ -4,7 +4,7 @@
 
 ### macOS (Apple Silicon, macOS 14+)
 
-Release asset: `RiftShot-vX.Y.Z-aarch64-apple-darwin.tar.gz` (contains `RiftShot.app`).
+Release asset: `RiftShot-vX.Y.Z-aarch64-apple-darwin.tar.gz` (contains `RiftShot.app` with bundled `AppIcon.icns`).
 
 ```bash
 tar -xzf RiftShot-vX.Y.Z-aarch64-apple-darwin.tar.gz
@@ -22,7 +22,7 @@ open /Applications/RiftShot.app
 
 ### Windows (x64)
 
-Release asset: `RiftShot-vX.Y.Z-x86_64-pc-windows-msvc.zip` (portable single-file `RiftShot.exe`).
+Release asset: `RiftShot-vX.Y.Z-x86_64-pc-windows-msvc.zip` (portable single-file `RiftShot.exe` with embedded multi-DPI application icon).
 
 1. Unzip to any directory (e.g. `C:\Tools\RiftShot`). No installer or external DLLs are needed.
 2. Double-click `RiftShot.exe` to start in the Windows system tray (console detaches automatically).
@@ -36,21 +36,41 @@ Run the single-file `RiftShot` binary with no arguments (or `RiftShot gui`):
 ./RiftShot
 ```
 
-- **macOS**: Resides in the top menu bar (`camera.viewfinder` icon). Screen Recording access is validated live via `ScreenCaptureKit` when capturing:
-  - **Launched from a terminal** (`./target/release/RiftShot`): macOS TCC attributes Screen Recording permission to the **parent terminal app** (Terminal / iTerm2 / Ghostty / Warp / VS Code), not the bare CLI binary. Grant Screen Recording permission to that terminal app (then quit and reopen the terminal).
-  - **Launched as a standalone app** (`./scripts/build_macos_app.sh && open dist/RiftShot.app`): RiftShot runs as its own TCC responsible app (`dev.csan.riftshot`) independent of any terminal. If you rebuild after granting permission, remove the stale entry (`-`) and re-add `dist/RiftShot.app` (`+`) in **System Settings → Privacy & Security → Screen Recording**.
-- **Windows**: Resides in the Windows notification area (system tray) with Per-Monitor DPI Aware v2 enabled.
+- **macOS**: Resides in the top menu bar with the embedded RiftShot icon. Screen Recording access is validated live via `ScreenCaptureKit` when capturing:
+  - **Launched from a terminal** (`./target/release/RiftShot`): macOS TCC attributes Screen Recording permission to the **parent terminal app** (Terminal / iTerm2 / Ghostty / Warp / VS Code). Grant Screen Recording permission to that terminal app, or launch `dist/RiftShot.app` via `./scripts/build_macos_app.sh && open dist/RiftShot.app` so RiftShot runs under its own TCC bundle (`dev.csan.riftshot`).
+- **Windows**: Resides in the Windows notification area (system tray) with the embedded RiftShot icon and Per-Monitor DPI Aware v2 enabled.
 
-## 3. Global Shortcuts
+## 3. Multi-Language Support (`i18n`)
 
-| Action | macOS Shortcut | Windows Shortcut |
-| :--- | :--- | :--- |
-| Capture Rectangular Area (→ Editor) | `⌥⌘A` (`Option+Command+A`) | `Ctrl+Alt+A` |
-| Capture & Add to Stitcher Queue | `⌥⌘S` (`Option+Command+S`) | `Ctrl+Alt+S` |
+RiftShot defaults to **English (`en`)** and ships with 4 built-in languages:
+- **English (`en`)** — Default
+- **简体中文 (`zh-CN`)** — Simplified Chinese
+- **繁體中文 (`zh-TW`)** — Traditional Chinese
+- **日本語 (`ja`)** — Japanese
 
-If another application already holds a shortcut, RiftShot warns gracefully and remains fully usable via its tray menu.
+Switch languages live at any time without restarting:
+- **Menu Bar / System Tray**: Open the **Language** submenu and select a language.
+- **Settings & Shortcuts Window**: Choose a language from the **Interface Language** dropdown. All open Editor, Stitcher, About, Settings, and menu labels refresh immediately and persist to `settings.json`.
 
-## 4. Rectangular Selection Overlay Controls
+## 4. Default & Customizable Keyboard Shortcuts
+
+Open **Settings & Shortcuts...** from the macOS menu bar or Windows tray menu, click any shortcut pill, and press your desired key combination (`Esc` cancels recording; **Reset to Defaults** restores factory bindings).
+
+| Action | Default macOS | Default Windows | Scope |
+| :--- | :--- | :--- | :--- |
+| Capture Area (→ Editor) | `⌥⌘A` | `Ctrl+Alt+A` | Global |
+| Capture & Add to Stitcher | `⌥⌘S` | `Ctrl+Alt+S` | Global |
+| Undo | `⌘Z` | `Ctrl+Z` | Editor |
+| Redo | `⇧⌘Z` | `Ctrl+Y` (also `Ctrl+Shift+Z`) | Editor |
+| Copy Annotated Image | `⌘C` | `Ctrl+C` | Editor |
+| Save Annotated Image | `⌘S` | `Ctrl+S` | Editor |
+| Send to Stitcher | `⌘T` | `Ctrl+T` | Editor |
+| Delete Selected Annotation | `⌫` (`Backspace`) | `Delete` | Editor |
+| Copy Hovered Pixel `#RRGGBB` | `C` | `C` | Capture Overlay |
+
+- Global shortcuts require at least one modifier (`Ctrl`, `Alt`/`Option`, `Shift`, `Cmd`/`Win`) unless bound to `F1`–`F12`, and are rebound live with the OS as soon as you click **Save & Apply**.
+
+## 5. Rectangular Selection Overlay Controls
 
 | Input | Behavior |
 | :--- | :--- |
@@ -60,34 +80,45 @@ If another application already holds a shortcut, RiftShot warns gracefully and r
 | **Hold `Space` + Move Mouse** | Pan selection smoothly while preserving exact size |
 | **Arrow Keys (`↑ ↓ ← →`)** | Fine-tune selection by **`1` physical pixel** |
 | **`Shift` + Arrow Keys** | Fine-tune selection by `10` physical pixels |
-| **`C`** | Copy hovered pixel's `#RRGGBB` color code from the magnifier loupe |
+| **`C` (customizable)** | Copy hovered pixel's `#RRGGBB` color code from the `9×9` magnifier loupe |
 | **`Enter` or Double-Click** | Confirm selection using the active mode (Edit / Add to Stitch) |
 | **`Esc` (or Right-Click on Windows)** | Cancel capture |
 | **Floating Action Toolbar** | Quick actions below/above selection: **Edit**, **Copy**, **Stitch+**, **Save**, **Cancel** |
 
-## 5. FastStone Capture-Style Annotation Editor
+## 6. Modern macOS-Aligned Annotation Editor (macOS & Windows)
 
-Supported primitives:
-- **Select**: Click any annotation to select, drag to move, press `Delete`/`Backspace` to remove, use **Front** / **Back** to adjust Z-order.
-- **Shapes**: Rectangle, Rounded Rectangle, Ellipse, Line, Directional Arrow.
-- **Highlighter**: Semi-transparent fluorescent pen preserving dark text legibility.
-- **Step Numbers (`1, 2, 3...`)**: Click anywhere to drop auto-incrementing numbered badges.
-- **Text**: Add single- or multi-line callouts with customizable font size, color, and optional rounded background box (supports CJK/Unicode burn-in via native CoreText on macOS and native GDI on Windows).
-- **Redaction (Burn-In)**: Mosaic Rect, Mosaic Brush, Blur Rect, Blur Brush — irreversibly burned into output pixels when copied or saved.
-- **Toolbar & Style Controls**: Clickable 13-tool top bar (`Select`, `Rect`, `Round`, `Ellipse`, `Line`, `Arrow`, `High`, `1,2,3`, `Text`, `Mosaic`, `M-Brush`, `Blur`, `B-Brush`), native color picker, stroke/font size selector (`2px`–`22px`), scrollable canvas with live dashed rubber-band preview, and bottom action/status bar.
-- **History**: Bounded 50-step Undo (`⌘Z` / `Ctrl+Z`) and Redo (`⇧⌘Z` / `Ctrl+Y` or `Ctrl+Shift+Z`).
-- **Output**: Copy to clipboard (`⌘C` / `Ctrl+C`), Save as **PNG / JPEG / WebP** (`⌘S` / `Ctrl+S`), or **Send to Stitcher** (button or `Ctrl+T` on Windows) to append and open the Multi-Image Stitcher panel.
+- **Design Alignment**: Both macOS and Windows present a sleek modern toolbar with recessed segmented 13-tool capsules, a circular color swatch pill, a rounded popover size selector (`2px`–`22px`), a `#1E2127` dark studio canvas with live dashed rubber-band previews, and a clean bottom action/status bar.
+- **13 Tools**: `Select`, `Rect`, `Round`, `Ellipse`, `Line`, `Arrow`, `Highlighter`, `Step Number (1,2,3)`, `Text` (with CJK/Unicode burn-in via CoreText / Win32 GDI), `Mosaic Rect`, `Mosaic Brush`, `Blur Rect`, and `Blur Brush` (redactions burn irreversibly into exported pixels).
+- **History & Export**: 50-step Undo/Redo, Z-order (**Front** / **Back**), **Copy**, **Send to Stitcher**, and **Save...** (`PNG` / `JPEG` / `WebP`).
 
-## 6. FastStone Capture-Style Multi-Image Stitcher
+## 7. Modern Multi-Image Stitcher (macOS & Windows)
 
-- **Persistent Interactive Panel (macOS & Windows)**: Opens automatically after **Capture & Add to Stitcher** (`⌥⌘S` / `Ctrl+Alt+S`), clicking **Stitch+** on the overlay toolbar, clicking **Send to Stitch** in the editor, or choosing **Open Multi-Image Stitcher...** from the tray/menu bar.
-- **Queue Management**: Add continuous captures (`Capture+` — automatically hides the Stitcher window while capturing on Windows), import external PNG/JPEG/WebP files, reorder via **Up**/**Down** (or drag-and-drop on macOS), delete, or clear.
-- **Layout Controls**: Vertical or Horizontal direction; Start / Center / End alignment; Gap (`px`); Padding (`px`); Background (White, Dark Gray, Transparent, or Custom color picker); Cross-axis resize strategy (`Original`, `Match Max`, `Match Min`, `Match First`).
-- **Live Preview & OOM Memory Protection**: Output dimensions, estimated raw RGBA footprint, and proportionally fitted preview update live before allocating oversized canvases. Oversized layouts are intercepted with a clear red warning banner. Export directly via **Copy**, **Open in Editor**, or **Save...**.
+- **Elevated Card Sidebar + Studio Preview**: Left sidebar features elevated rounded **Queue** and **Parameters** cards; right pane features a live dimension/memory summary bar, a dark `#1E2127` studio preview canvas (with checkerboard transparency visualization), and rounded **Refresh** / **Copy** / **Open in Editor** / **Save...** pills.
+- **Queue Management**: Continuous `Capture+` (temporarily hides the Stitcher window while capturing), multi-file import, **pointer drag-and-drop row reordering** (plus **Up** / **Down** buttons), remove, and clear.
+- **Modern Popover & Stepper Controls**: Direction (`Vertical` / `Horizontal`), Alignment (`Start` / `Center` / `End`), Cross-Axis Resize (`Original` / `Match Max` / `Match Min` / `Match First`), `[ - | px | + ]` steppers for `Gap` and `Padding` (click the center readout to type exact pixel values), Background preset + custom color swatch, and pre-allocation **OOM memory guard**.
 
-## 7. Headless CLI Reference
+## 8. About RiftShot
+
+Choosing **About RiftShot** from the menu bar / system tray (or running `RiftShot about`) displays the application icon and strictly the 5 core project fields:
+- **Software Name**: `RiftShot`
+- **Version**: `0.1.3`
+- **Slogan**: Localized one-sentence slogan
+- **Author**: `cSan`
+- **Repository**: Clickable link to `https://github.com/cyhfvg/RiftShot`
+
+## 9. Headless CLI Reference
 
 ```bash
+# Display About metadata (localized)
+RiftShot about --lang zh-CN
+
+# Inspect or update language & keyboard shortcuts from the CLI
+RiftShot settings --list-languages
+RiftShot settings
+RiftShot settings --set-language ja
+RiftShot settings --set-shortcut capture-area="Ctrl+Shift+A" --set-shortcut editor-copy="Ctrl+C"
+RiftShot settings --reset
+
 # Inspect image format and dimensions as JSON
 RiftShot info --input screenshot.png
 

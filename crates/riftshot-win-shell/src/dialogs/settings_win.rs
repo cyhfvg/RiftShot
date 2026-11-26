@@ -1,0 +1,707 @@
+//! Modern Windows Settings & Shortcuts window (`i18n` selector + click-to-record shortcut pills).
+
+use std::cell::RefCell;
+use std::ptr;
+
+use anyhow::{Result, anyhow};
+use riftshot_core::i18n::available_locales;
+use riftshot_core::settings::{AppSettings, KeyCombo, PlatformKind, ShortcutAction};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::{
+    BeginPaint, DeleteObject, EndPaint, HFONT, InvalidateRect, PAINTSTRUCT,
+};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU, VK_RETURN, VK_RWIN, VK_SHIFT,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, IDC_ARROW, IsIconic, IsWindow,
+    LoadCursorW, RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow, SetWindowTextW,
+    ShowWindow, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SYSKEYDOWN, WNDCLASSW, WS_CAPTION, WS_OVERLAPPED,
+    WS_SYSMENU,
+};
+
+use super::settings_paint::paint_settings_frame;
+use crate::icons::win32::apply_window_icons;
+use crate::modern_ui::ModernPalette;
+use crate::modern_ui::win32::{
+    WM_MOUSELEAVE_MSG, apply_modern_window_chrome, set_interactive_cursor,
+    show_modern_dropdown_menu, track_mouse_leave,
+};
+use crate::screen::to_wide_null;
+use crate::state::{apply_and_save_settings, current_settings, switch_language, wtr};
+use crate::ui::gdi::{center_window_on_cursor_monitor, create_ui_font, get_window_dpi};
+use crate::ui::{UiRect, scale_for_dpi};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SettingsHitTarget {
+    LanguageDropdown,
+    ShortcutPill(ShortcutAction),
+    ResetDefaults,
+    Cancel,
+    SaveApply,
+}
+
+pub(super) struct SettingsWindowState {
+    pub(super) hwnd: HWND,
+    pub(super) dpi: u32,
+    pub(super) draft: AppSettings,
+    pub(super) recording: Option<ShortcutAction>,
+    pub(super) error_msg: Option<String>,
+    pub(super) hovered: Option<SettingsHitTarget>,
+    pub(super) pressed: Option<SettingsHitTarget>,
+    pub(super) dropdown_open: bool,
+    pub(super) sec_font: HFONT,
+    pub(super) body_font: HFONT,
+    pub(super) mono_font: HFONT,
+    pub(super) lang_pill_rect: UiRect,
+    pub(super) shortcut_rects: Vec<(ShortcutAction, UiRect)>,
+    pub(super) reset_rect: UiRect,
+    pub(super) cancel_rect: UiRect,
+    pub(super) save_rect: UiRect,
+}
+
+thread_local! {
+    static SETTINGS_WIN: RefCell<Option<SettingsWindowState>> = const { RefCell::new(None) };
+}
+
+/// Opens or focuses the modern Settings & Shortcuts window.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `Result<()>` - `Ok(())` once visible and focused.
+///
+/// # Errors / Exceptions
+/// * Returns an error if Win32 window creation fails.
+///
+/// # Examples
+/// ```ignore
+/// show_settings_window()?;
+/// ```
+pub fn show_settings_window() -> Result<()> {
+    let existing = SETTINGS_WIN.with(|slot| slot.borrow().as_ref().map(|s| s.hwnd));
+    if let Some(hwnd) = existing {
+        // SAFETY: Validating live handle.
+        if unsafe { IsWindow(hwnd) } != 0 {
+            SETTINGS_WIN.with(|slot| {
+                if let Some(s) = slot.borrow_mut().as_mut() {
+                    s.draft = current_settings();
+                    s.recording = None;
+                    s.error_msg = None;
+                }
+            });
+            refresh_settings_if_open();
+            // SAFETY: Showing and focusing existing Settings window.
+            unsafe {
+                if IsIconic(hwnd) != 0 {
+                    ShowWindow(hwnd, SW_RESTORE);
+                } else {
+                    ShowWindow(hwnd, SW_SHOW);
+                }
+                SetForegroundWindow(hwnd);
+                SetFocus(hwnd);
+            }
+            return Ok(());
+        }
+    }
+
+    // SAFETY: Current module handle.
+    let hinstance = unsafe { GetModuleHandleW(ptr::null()) };
+    let cls = to_wide_null("RiftShotModernSettingsClass");
+    let wc = WNDCLASSW {
+        style: 0,
+        lpfnWndProc: Some(settings_wnd_proc),
+        cbClsExtra: 0,
+        cbWndExtra: 0,
+        hInstance: hinstance,
+        hIcon: ptr::null_mut(),
+        // SAFETY: Standard arrow cursor.
+        hCursor: unsafe { LoadCursorW(ptr::null_mut(), IDC_ARROW) },
+        hbrBackground: ptr::null_mut(),
+        lpszMenuName: ptr::null(),
+        lpszClassName: cls.as_ptr(),
+    };
+    // SAFETY: Valid `WNDCLASSW`.
+    unsafe { RegisterClassW(&wc) };
+
+    let title = to_wide_null(wtr("settings.window_title"));
+    // SAFETY: Creating Settings & Shortcuts window.
+    let hwnd = unsafe {
+        CreateWindowExW(
+            0,
+            cls.as_ptr(),
+            title.as_ptr(),
+            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
+            100,
+            100,
+            560,
+            570,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            hinstance,
+            ptr::null(),
+        )
+    };
+    if hwnd.is_null() {
+        return Err(anyhow!("CreateWindowExW failed for Settings window"));
+    }
+
+    // SAFETY: Querying DPI, attaching icons, rounding corners, and centering.
+    let dpi = unsafe { get_window_dpi(hwnd) };
+    let win_w = scale_for_dpi(560, dpi);
+    let win_h = scale_for_dpi(584, dpi);
+    // SAFETY: `hwnd` is a newly created valid window handle on this UI thread.
+    unsafe {
+        apply_window_icons(hwnd, dpi);
+        apply_modern_window_chrome(hwnd, false, Some(ModernPalette::WINDOW_BG));
+        center_window_on_cursor_monitor(hwnd, win_w, win_h);
+    }
+
+    let sec_font = create_ui_font(scale_for_dpi(14, dpi), true, false);
+    let body_font = create_ui_font(scale_for_dpi(13, dpi), false, false);
+    let mono_font = create_ui_font(scale_for_dpi(13, dpi), true, true);
+
+    SETTINGS_WIN.with(|slot| {
+        *slot.borrow_mut() = Some(SettingsWindowState {
+            hwnd,
+            dpi,
+            draft: current_settings(),
+            recording: None,
+            error_msg: None,
+            hovered: None,
+            pressed: None,
+            dropdown_open: false,
+            sec_font,
+            body_font,
+            mono_font,
+            lang_pill_rect: UiRect::default(),
+            shortcut_rects: Vec::new(),
+            reset_rect: UiRect::default(),
+            cancel_rect: UiRect::default(),
+            save_rect: UiRect::default(),
+        });
+    });
+
+    // SAFETY: Showing and focusing Settings window.
+    unsafe {
+        ShowWindow(hwnd, SW_SHOW);
+        SetForegroundWindow(hwnd);
+        SetFocus(hwnd);
+    }
+    Ok(())
+}
+
+/// Returns whether `hwnd` is the open Settings window currently recording a shortcut keystroke.
+///
+/// Used by the central message loop so recorded keystrokes (`WM_KEYDOWN` / `WM_SYSKEYDOWN`)
+/// always reach `settings_wnd_proc` directly.
+///
+/// # Arguments
+/// * `msg_hwnd` - Target window handle from `MSG::hwnd`.
+/// * `msg` - Win32 message ID.
+/// * `wparam` - Virtual key code.
+///
+/// # Returns
+/// * `bool` - `true` when consumed by active shortcut recording.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// if try_dispatch_settings_recorder(msg.hwnd, msg.message, msg.wParam) { continue; }
+/// ```
+pub fn try_dispatch_settings_recorder(msg_hwnd: HWND, msg: u32, wparam: WPARAM) -> bool {
+    if msg != WM_KEYDOWN && msg != WM_SYSKEYDOWN {
+        return false;
+    }
+    let target_hwnd = SETTINGS_WIN.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|s| s.hwnd == msg_hwnd && s.recording.is_some())
+            .map(|s| s.hwnd)
+    });
+    if let Some(h) = target_hwnd {
+        handle_settings_key(h, wparam);
+        true
+    } else {
+        false
+    }
+}
+
+/// Refreshes the Settings window title and repaints all localized controls if open.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `()` - Updates title and invalidates window.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// refresh_settings_if_open();
+/// ```
+pub fn refresh_settings_if_open() {
+    let hwnd = SETTINGS_WIN.with(|slot| slot.borrow().as_ref().map(|s| s.hwnd));
+    if let Some(h) = hwnd {
+        // SAFETY: Updating title and repainting live window.
+        unsafe {
+            if IsWindow(h) != 0 {
+                let t = to_wide_null(wtr("settings.window_title"));
+                SetWindowTextW(h, t.as_ptr());
+                InvalidateRect(h, ptr::null(), 0);
+            }
+        }
+    }
+}
+
+/// Destroys the Settings window and releases its GDI fonts during shutdown.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `()` - Cleans up HWND and fonts.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// destroy_settings_window();
+/// ```
+pub fn destroy_settings_window() {
+    let state = SETTINGS_WIN.with(|slot| slot.borrow_mut().take());
+    if let Some(s) = state {
+        // SAFETY: Destroying owned window and GDI fonts.
+        unsafe {
+            if IsWindow(s.hwnd) != 0 {
+                DestroyWindow(s.hwnd);
+            }
+            for f in [s.sec_font, s.body_font, s.mono_font] {
+                if !f.is_null() {
+                    DeleteObject(f);
+                }
+            }
+        }
+    }
+}
+
+/// Hit-tests interactive pills inside `SettingsWindowState`.
+///
+/// # Arguments
+/// * `s` - Active settings window geometry and state.
+/// * `mx` - Pointer X in client coordinates.
+/// * `my` - Pointer Y in client coordinates.
+///
+/// # Returns
+/// * `Option<SettingsHitTarget>` - Hovered interactive control, if any.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let hit = hit_test_settings(&state, mx, my);
+/// ```
+fn hit_test_settings(s: &SettingsWindowState, mx: i32, my: i32) -> Option<SettingsHitTarget> {
+    if s.lang_pill_rect.contains(mx, my) {
+        return Some(SettingsHitTarget::LanguageDropdown);
+    }
+    for &(action, rc) in &s.shortcut_rects {
+        if rc.contains(mx, my) {
+            return Some(SettingsHitTarget::ShortcutPill(action));
+        }
+    }
+    if s.reset_rect.contains(mx, my) {
+        return Some(SettingsHitTarget::ResetDefaults);
+    }
+    if s.cancel_rect.contains(mx, my) {
+        return Some(SettingsHitTarget::Cancel);
+    }
+    if s.save_rect.contains(mx, my) {
+        return Some(SettingsHitTarget::SaveApply);
+    }
+    None
+}
+
+/// Processes key presses inside the Settings & Shortcuts window (recording or `Esc`/`Enter`).
+///
+/// # Arguments
+/// * `hwnd` - Settings window handle.
+/// * `wparam` - Virtual-key code from `WM_KEYDOWN` / `WM_SYSKEYDOWN`.
+///
+/// # Returns
+/// * `()` - Records shortcut, cancels recording, or commits/hides the dialog.
+///
+/// # Errors / Exceptions
+/// * Validation errors are captured into `SettingsWindowState::error_msg` and displayed inline.
+///
+/// # Examples
+/// ```ignore
+/// handle_settings_key(hwnd, wparam);
+/// ```
+fn handle_settings_key(hwnd: HWND, wparam: WPARAM) {
+    let vk = wparam as u16;
+    let rec_action = SETTINGS_WIN.with(|slot| slot.borrow().as_ref().and_then(|s| s.recording));
+
+    if let Some(action) = rec_action {
+        if vk == VK_ESCAPE {
+            SETTINGS_WIN.with(|slot| {
+                if let Some(s) = slot.borrow_mut().as_mut() {
+                    s.recording = None;
+                    s.error_msg = None;
+                }
+            });
+            // SAFETY: Repainting cancelled recording state.
+            unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+            return;
+        }
+
+        // Ignore standalone modifier key-down events while waiting for the trigger key
+        if matches!(vk, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5) {
+            return;
+        }
+
+        // SAFETY: `GetKeyState` has no preconditions.
+        let (ctrl, alt, shift, win) = unsafe {
+            let c = (GetKeyState(i32::from(VK_CONTROL)) as u16 & 0x8000) != 0;
+            let a = (GetKeyState(i32::from(VK_MENU)) as u16 & 0x8000) != 0;
+            let sh = (GetKeyState(i32::from(VK_SHIFT)) as u16 & 0x8000) != 0;
+            let lw = (GetKeyState(i32::from(VK_LWIN)) as u16 & 0x8000) != 0;
+            let rw = (GetKeyState(i32::from(VK_RWIN)) as u16 & 0x8000) != 0;
+            (c, a, sh, lw || rw)
+        };
+
+        SETTINGS_WIN.with(|slot| {
+            let mut guard = slot.borrow_mut();
+            let Some(s) = guard.as_mut() else {
+                return;
+            };
+            let Some(combo) = KeyCombo::from_win32_vk(vk, ctrl, alt, shift, win) else {
+                s.error_msg = Some(riftshot_core::i18n::builtin_catalog().translate_args(
+                    &s.draft.language,
+                    "settings.err.reserved",
+                    &[("combo", &format!("0x{vk:02X}"))],
+                ));
+                return;
+            };
+            match s.draft.shortcuts.try_set_validated(
+                action,
+                combo,
+                PlatformKind::Windows,
+                &s.draft.language,
+            ) {
+                Ok(()) => {
+                    s.recording = None;
+                    s.error_msg = None;
+                }
+                Err(err) => {
+                    let msg = match err {
+                        riftshot_core::error::CoreError::InvalidArgument { detail } => detail,
+                        other => other.to_string(),
+                    };
+                    s.error_msg = Some(msg);
+                }
+            }
+        });
+        // SAFETY: Repainting updated shortcut pill / validation error.
+        unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+        return;
+    }
+
+    if vk == VK_ESCAPE {
+        // SAFETY: Hiding Settings window on `Esc`.
+        unsafe { ShowWindow(hwnd, SW_HIDE) };
+    } else if vk == VK_RETURN {
+        commit_settings_save(hwnd);
+    }
+}
+
+/// Saves draft settings, refreshes global hotkeys & all open windows, and hides the Settings window.
+///
+/// # Arguments
+/// * `hwnd` - Settings window handle.
+///
+/// # Returns
+/// * `()` - Persists validated settings to disk and hides `hwnd`, or displays inline error text.
+///
+/// # Errors / Exceptions
+/// * Persistence/validation failures are surfaced inside the window's inline error banner.
+///
+/// # Examples
+/// ```ignore
+/// commit_settings_save(hwnd);
+/// ```
+fn commit_settings_save(hwnd: HWND) {
+    let draft_opt = SETTINGS_WIN.with(|slot| slot.borrow().as_ref().map(|s| s.draft.clone()));
+    let Some(draft) = draft_opt else {
+        return;
+    };
+    match apply_and_save_settings(draft) {
+        Ok(_) => {
+            crate::tray::win32::notify_settings_updated(true);
+            // SAFETY: Hiding Settings window on clean save.
+            unsafe { ShowWindow(hwnd, SW_HIDE) };
+        }
+        Err(err) => {
+            SETTINGS_WIN.with(|slot| {
+                if let Some(s) = slot.borrow_mut().as_mut() {
+                    s.error_msg = Some(err.to_string());
+                }
+            });
+            // SAFETY: Repainting validation error banner.
+            unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+        }
+    }
+}
+
+/// Win32 window procedure for the modern Settings & Shortcuts window.
+///
+/// # Arguments
+/// * `hwnd` - Settings window handle.
+/// * `msg` - Win32 message identifier.
+/// * `wparam` - Message `WPARAM`.
+/// * `lparam` - Message `LPARAM`.
+///
+/// # Returns
+/// * `LRESULT` - Message result code.
+///
+/// # Safety
+/// * Invoked by the Win32 window manager on the UI thread with a valid `hwnd`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// wc.lpfnWndProc = Some(settings_wnd_proc);
+/// ```
+unsafe extern "system" fn settings_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let mx = (lparam & 0xFFFF) as i16 as i32;
+    let my = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+
+    match msg {
+        WM_ERASEBKGND => 1,
+        WM_SETCURSOR => {
+            let on_hit = SETTINGS_WIN
+                .with(|slot| slot.borrow().as_ref().is_some_and(|s| s.hovered.is_some()));
+            // SAFETY: Updating pointer cursor.
+            unsafe { set_interactive_cursor(on_hit) };
+            1
+        }
+        WM_MOUSEMOVE => {
+            // SAFETY: Arming `WM_MOUSELEAVE`.
+            unsafe { track_mouse_leave(hwnd) };
+            let changed = SETTINGS_WIN.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                let Some(s) = guard.as_mut() else {
+                    return false;
+                };
+                let hit = hit_test_settings(s, mx, my);
+                if s.hovered != hit {
+                    s.hovered = hit;
+                    true
+                } else {
+                    false
+                }
+            });
+            if changed {
+                // SAFETY: Repainting hover state.
+                unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+            }
+            0
+        }
+        WM_MOUSELEAVE_MSG => {
+            let changed = SETTINGS_WIN.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                if let Some(s) = guard.as_mut()
+                    && (s.hovered.is_some() || s.pressed.is_some())
+                {
+                    s.hovered = None;
+                    s.pressed = None;
+                    return true;
+                }
+                false
+            });
+            if changed {
+                // SAFETY: Repainting.
+                unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+            }
+            0
+        }
+        WM_LBUTTONDOWN => {
+            // SAFETY: Keeping keyboard focus on `hwnd` for shortcut recording.
+            unsafe { SetFocus(hwnd) };
+            let changed = SETTINGS_WIN.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                let Some(s) = guard.as_mut() else {
+                    return false;
+                };
+                s.pressed = hit_test_settings(s, mx, my);
+                s.pressed.is_some()
+            });
+            if changed {
+                // SAFETY: Repainting press state.
+                unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+            }
+            0
+        }
+        WM_LBUTTONUP => {
+            let clicked = SETTINGS_WIN.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                let s = guard.as_mut()?;
+                let p = s.pressed.take()?;
+                let h = hit_test_settings(s, mx, my);
+                (h == Some(p)).then_some(p)
+            });
+            // SAFETY: Repainting release.
+            unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+
+            match clicked {
+                Some(SettingsHitTarget::LanguageDropdown) => {
+                    let popup_ctx = SETTINGS_WIN.with(|slot| {
+                        let mut guard = slot.borrow_mut();
+                        let s = guard.as_mut()?;
+                        s.recording = None;
+                        s.dropdown_open = true;
+                        Some((s.lang_pill_rect, s.draft.language.clone(), s.dpi))
+                    });
+                    // SAFETY: Repainting active dropdown border.
+                    unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+                    if let Some((pill_rc, cur_lang, dpi)) = popup_ctx {
+                        let locales = available_locales();
+                        let labels: Vec<String> = locales
+                            .iter()
+                            .map(|l| {
+                                if l.native_name == l.english_name {
+                                    l.native_name.clone()
+                                } else {
+                                    format!("{} ({})", l.native_name, l.english_name)
+                                }
+                            })
+                            .collect();
+                        let cur_idx = locales.iter().position(|l| l.code == cur_lang).unwrap_or(0);
+                        // SAFETY: Showing modern popover menu on `hwnd`.
+                        let chosen = unsafe {
+                            show_modern_dropdown_menu(hwnd, pill_rc, &labels, cur_idx, dpi)
+                        };
+                        SETTINGS_WIN.with(|slot| {
+                            if let Some(s) = slot.borrow_mut().as_mut() {
+                                s.dropdown_open = false;
+                                if let Some(idx) = chosen
+                                    && let Some(loc) = locales.get(idx)
+                                {
+                                    let applied = switch_language(&loc.code);
+                                    s.draft.language = applied;
+                                    s.error_msg = None;
+                                }
+                            }
+                        });
+                        if chosen.is_some() {
+                            crate::tray::win32::notify_settings_updated(false);
+                        }
+                        // SAFETY: Repainting Settings window.
+                        unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+                    }
+                }
+                Some(SettingsHitTarget::ShortcutPill(action)) => {
+                    SETTINGS_WIN.with(|slot| {
+                        if let Some(s) = slot.borrow_mut().as_mut() {
+                            s.recording = if s.recording == Some(action) {
+                                None
+                            } else {
+                                Some(action)
+                            };
+                            s.error_msg = None;
+                        }
+                    });
+                    // SAFETY: Repainting recording pill highlight.
+                    unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+                }
+                Some(SettingsHitTarget::ResetDefaults) => {
+                    SETTINGS_WIN.with(|slot| {
+                        if let Some(s) = slot.borrow_mut().as_mut() {
+                            s.draft = AppSettings::default_for_platform(PlatformKind::Windows);
+                            s.recording = None;
+                            s.error_msg = None;
+                        }
+                    });
+                    // SAFETY: Repainting draft reset state (applied on Save & Apply).
+                    unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+                }
+                Some(SettingsHitTarget::Cancel) => {
+                    SETTINGS_WIN.with(|slot| {
+                        if let Some(s) = slot.borrow_mut().as_mut() {
+                            s.recording = None;
+                        }
+                    });
+                    // SAFETY: Hiding Settings window.
+                    unsafe { ShowWindow(hwnd, SW_HIDE) };
+                }
+                Some(SettingsHitTarget::SaveApply) => {
+                    commit_settings_save(hwnd);
+                }
+                None => {}
+            }
+            0
+        }
+        WM_KEYDOWN | WM_SYSKEYDOWN => {
+            handle_settings_key(hwnd, wparam);
+            0
+        }
+        WM_CLOSE => {
+            SETTINGS_WIN.with(|slot| {
+                if let Some(s) = slot.borrow_mut().as_mut() {
+                    s.recording = None;
+                }
+            });
+            // SAFETY: Hiding reusable Settings window.
+            unsafe { ShowWindow(hwnd, SW_HIDE) };
+            0
+        }
+        WM_PAINT => {
+            // SAFETY: `PAINTSTRUCT` is valid when zero-initialized.
+            let mut ps: PAINTSTRUCT = unsafe { std::mem::zeroed() };
+            // SAFETY: Paired with `EndPaint`.
+            let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
+            let mut rc = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            // SAFETY: Querying client bounds.
+            unsafe { GetClientRect(hwnd, &mut rc) };
+            let cw = (rc.right - rc.left).max(1);
+            let ch = (rc.bottom - rc.top).max(1);
+
+            SETTINGS_WIN.with(|slot| {
+                if let Some(s) = slot.borrow_mut().as_mut() {
+                    // SAFETY: `hdc` and `s` GDI fonts are live for the duration of `WM_PAINT`.
+                    unsafe { paint_settings_frame(hdc, s, cw, ch) };
+                }
+            });
+
+            // SAFETY: Completing paint cycle.
+            unsafe { EndPaint(hwnd, &ps) };
+            0
+        }
+        WM_DESTROY => 0,
+        _ => {
+            // SAFETY: Default handler.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+    }
+}

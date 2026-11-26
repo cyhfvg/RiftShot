@@ -7,7 +7,9 @@ use clap::{Parser, Subcommand, ValueEnum};
 use riftshot_core::annotate::{AnnotationItem, render_annotations};
 use riftshot_core::capture_math::{DisplayGeometry, LogicalRect, crop_display_rgba};
 use riftshot_core::codec::{EncodeOptions, ImageFormat, decode_image, detect_format, encode_image};
+use riftshot_core::i18n::{available_locales, builtin_catalog};
 use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+use riftshot_core::settings::{AboutMetadata, AppSettings, KeyCombo, PlatformKind, ShortcutAction};
 use riftshot_core::stitch::{
     DEFAULT_STITCH_MAX_BYTES, DEFAULT_STITCH_MAX_DIMENSION, DEFAULT_STITCH_MAX_PIXELS,
     ResizeStrategy, StitchAlignment, StitchConfig, StitchDirection, StitchMemoryLimits,
@@ -147,6 +149,29 @@ pub enum Commands {
         /// Input image path.
         #[arg(short, long)]
         input: PathBuf,
+    },
+
+    /// Print concise About metadata (name, version, localized slogan, author, repository) as JSON.
+    About {
+        /// Optional locale code (`en`, `zh-CN`, `zh-TW`, `ja`); defaults to configured or `"en"`.
+        #[arg(long)]
+        lang: Option<String>,
+    },
+
+    /// Inspect or update language (`i18n`) and customizable keyboard shortcut settings.
+    Settings {
+        /// List all compiled-in `i18n` locales and exit.
+        #[arg(long)]
+        list_languages: bool,
+        /// Set active UI language (`en`, `zh-CN`, `zh-TW`, `ja`, ...).
+        #[arg(long)]
+        set_language: Option<String>,
+        /// Bind a shortcut action (`<action>=<combo>`, e.g. `capture_area=Ctrl+Shift+A`).
+        #[arg(long)]
+        set_shortcut: Vec<String>,
+        /// Reset language (`en`) and all shortcuts to platform defaults.
+        #[arg(long)]
+        reset: bool,
     },
 }
 
@@ -304,6 +329,59 @@ pub fn execute(cli: Cli) -> Result<()> {
                 core_version: env!("CARGO_PKG_VERSION"),
             };
             println!("{}", serde_json::to_string_pretty(&info)?);
+            Ok(())
+        }
+        Some(Commands::About { lang }) => {
+            let platform = PlatformKind::current();
+            let cfg = AppSettings::load_or_default(platform);
+            let locale = lang.as_deref().unwrap_or(&cfg.language);
+            let meta = AboutMetadata::localized(locale);
+            println!("{}", serde_json::to_string_pretty(&meta)?);
+            Ok(())
+        }
+        Some(Commands::Settings {
+            list_languages,
+            set_language,
+            set_shortcut,
+            reset,
+        }) => {
+            if list_languages {
+                println!("{}", serde_json::to_string_pretty(available_locales())?);
+                return Ok(());
+            }
+            let platform = PlatformKind::current();
+            let mut cfg = if reset {
+                AppSettings::default_for_platform(platform)
+            } else {
+                AppSettings::load_or_default(platform)
+            };
+            let mut mutated = reset;
+            if let Some(lang) = set_language {
+                cfg.language = builtin_catalog().normalize_locale(&lang).to_string();
+                mutated = true;
+            }
+            for assignment in &set_shortcut {
+                let (act_raw, combo_raw) = assignment.split_once('=').ok_or_else(|| {
+                    anyhow!(
+                        "invalid --set-shortcut '{assignment}'; expected <action>=<combo> (e.g. capture_area=Ctrl+Shift+A)"
+                    )
+                })?;
+                let normalized_act = act_raw.trim().to_ascii_lowercase().replace('-', "_");
+                let quoted = format!("{normalized_act:?}");
+                let action: ShortcutAction = serde_json::from_str(&quoted)
+                    .with_context(|| format!("unknown shortcut action '{}'", act_raw.trim()))?;
+                let combo: KeyCombo = combo_raw
+                    .trim()
+                    .parse()
+                    .with_context(|| format!("invalid key combo '{}'", combo_raw.trim()))?;
+                cfg.shortcuts
+                    .try_set_validated(action, combo, platform, &cfg.language)?;
+                mutated = true;
+            }
+            if mutated {
+                cfg.save(platform).context("failed to save settings")?;
+            }
+            println!("{}", serde_json::to_string_pretty(&cfg)?);
             Ok(())
         }
     }

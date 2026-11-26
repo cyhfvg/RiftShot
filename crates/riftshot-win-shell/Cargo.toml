@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Thin native Windows shell (Win32 / Per-Monitor DPI v2 / GDI capture / tray / overlay / editor / stitcher) for RiftShot"
+build = "build.rs"
 
 [lib]
 name = "riftshot_win_shell"

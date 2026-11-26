@@ -69,7 +69,7 @@ jobs:
           ASSET_BASENAME="${BINARY_NAME}-${TAG_NAME}-${TARGET}"
           rm -rf dist
           mkdir -p dist
-          cp README.md README.zh-CN.md LICENSE dist/
+          cp README.md README.zh-CN.md README.zh-TW.md README.ja.md LICENSE dist/
 
           if [ "${TARGET}" = "aarch64-apple-darwin" ]; then
             BUNDLE="dist/${BINARY_NAME}.app"
@@ -77,22 +77,23 @@ jobs:
             cp "target/${TARGET}/release/${BINARY_NAME}" "${BUNDLE}/Contents/MacOS/${BINARY_NAME}"
             chmod +x "${BUNDLE}/Contents/MacOS/${BINARY_NAME}"
             cp macos/RiftShotMac/Info.plist "${BUNDLE}/Contents/Info.plist"
+            cp resources/macOS/AppIcon.icns "${BUNDLE}/Contents/Resources/AppIcon.icns"
             /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${BUNDLE}/Contents/Info.plist"
             codesign --force --deep --sign - --identifier "dev.csan.riftshot" "${BUNDLE}"
 
             tar -C dist -czf "${ASSET_BASENAME}.tar.gz" \
-              "${BINARY_NAME}.app" README.md README.zh-CN.md LICENSE
+              "${BINARY_NAME}.app" README.md README.zh-CN.md README.zh-TW.md README.ja.md LICENSE
           else
             cp "target/${TARGET}/release/${BINARY_NAME}${ASSET_SUFFIX}" "dist/${BINARY_NAME}${ASSET_SUFFIX}"
             if command -v zip >/dev/null 2>&1; then
               (
                 cd dist
                 zip -9 "../${ASSET_BASENAME}.zip" \
-                  "${BINARY_NAME}${ASSET_SUFFIX}" README.md README.zh-CN.md LICENSE
+                  "${BINARY_NAME}${ASSET_SUFFIX}" README.md README.zh-CN.md README.zh-TW.md README.ja.md LICENSE
               )
             else
               tar -C dist -a -cf "${ASSET_BASENAME}.zip" \
-                "${BINARY_NAME}${ASSET_SUFFIX}" README.md README.zh-CN.md LICENSE
+                "${BINARY_NAME}${ASSET_SUFFIX}" README.md README.zh-CN.md README.zh-TW.md README.ja.md LICENSE
             fi
           fi
 

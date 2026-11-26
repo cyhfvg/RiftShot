@@ -67,6 +67,9 @@ main() {
     # Dereference symlinks (e.g. mbx-managed target/release/RiftShot) into a real standalone binary inside the bundle.
     cp -L "${bin_path}" "${BUNDLE_DIR}/Contents/MacOS/${BIN_NAME}"
     cp "${PROJECT_ROOT}/macos/RiftShotMac/Info.plist" "${BUNDLE_DIR}/Contents/Info.plist"
+    if [[ -f "${PROJECT_ROOT}/resources/macOS/AppIcon.icns" ]]; then
+        cp "${PROJECT_ROOT}/resources/macOS/AppIcon.icns" "${BUNDLE_DIR}/Contents/Resources/AppIcon.icns"
+    fi
 
     if command -v codesign >/dev/null 2>&1; then
         codesign --force --deep --sign - --identifier "dev.csan.riftshot" "${BUNDLE_DIR}"

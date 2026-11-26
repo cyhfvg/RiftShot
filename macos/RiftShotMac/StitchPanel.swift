@@ -16,9 +16,24 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     private let onRequestCapture: () -> Void
     private let onOpenInEditor: (CoreImageData) -> Void
 
+    private let queueTitleLabel = NSTextField(labelWithString: "")
     private let tableView = NSTableView()
     private let previewView = NSImageView()
-    private let summaryLabel = NSTextField(labelWithString: "Queue is empty. Add captures or import images.")
+    private let summaryLabel = NSTextField(labelWithString: "")
+
+    private let btnCaptureAdd = NSButton()
+    private let btnImport = NSButton()
+    private let btnClear = NSButton()
+    private let btnUp = NSButton()
+    private let btnDown = NSButton()
+    private let btnRemove = NSButton()
+
+    private let dirLabel = NSTextField(labelWithString: "")
+    private let alignLabel = NSTextField(labelWithString: "")
+    private let resizeLabel = NSTextField(labelWithString: "")
+    private let gapLabel = NSTextField(labelWithString: "")
+    private let padLabel = NSTextField(labelWithString: "")
+    private let bgLabel = NSTextField(labelWithString: "")
 
     private let directionPopup = NSPopUpButton()
     private let alignmentPopup = NSPopUpButton()
@@ -28,13 +43,18 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     private let bgPopup = NSPopUpButton()
     private let customBgWell = NSColorWell()
 
+    private let btnRefresh = NSButton()
+    private let btnCopy = NSButton()
+    private let btnOpenEditor = NSButton()
+    private let btnSave = NSButton()
+
     private var lastRendered: CoreImageData?
     private let dragPasteboardType = NSPasteboard.PasteboardType("com.riftshot.stitch.row")
 
     /// Creates a new multi-image stitcher panel window controller.
     ///
     /// - Parameters:
-    ///   - onRequestCapture: Triggered when the user clicks "Capture & Add".
+    ///   - onRequestCapture: Triggered when the user clicks "Capture+".
     ///   - onOpenInEditor: Triggered when the user sends a stitched result into the annotation editor.
     /// - Returns: Initialized `StitchWindowController`.
     /// - Throws: Never.
@@ -52,11 +72,23 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
             backing: .buffered,
             defer: false
         )
-        win.title = "RiftShot Multi-Image Stitcher"
         win.center()
         win.isReleasedWhenClosed = false
         super.init(window: win)
         setupUI(in: win)
+        refreshLocalizedStrings()
+        refreshEstimateAndPreview()
+
+        NotificationCenter.default.addObserver(
+            forName: .riftShotSettingsChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshLocalizedStrings()
+                self?.refreshEstimateAndPreview()
+            }
+        }
     }
 
     @available(*, unavailable)
@@ -68,12 +100,12 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     ///
     /// - Parameters:
     ///   - image: RGBA8 image to append.
-    ///   - label: Optional label; defaults to `"Image #N"`.
+    ///   - label: Optional label; defaults to localized `"Capture #N"`.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: `stitcher.appendImage(img, label: "Step 1")`
     public func appendImage(_ image: CoreImageData, label: String? = nil) {
-        let name = label ?? "Capture #\(entries.count + 1)"
+        let name = label ?? L.tr("stitch.capture_item", ["index": "\(entries.count + 1)"])
         entries.append(StitchQueueEntry(label: name, image: image))
         tableView.reloadData()
         refreshEstimateAndPreview()
@@ -90,7 +122,6 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         let root = NSView(frame: win.contentView?.bounds ?? .zero)
         root.autoresizingMask = [.width, .height]
 
-        // Left sidebar: queue list + reorder buttons + stitch parameters
         let leftPane = NSStackView()
         leftPane.orientation = .vertical
         leftPane.alignment = .leading
@@ -98,12 +129,10 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         leftPane.edgeInsets = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
         leftPane.translatesAutoresizingMaskIntoConstraints = false
 
-        let queueTitle = NSTextField(labelWithString: "Image Queue (drag rows or use Up/Down)")
-        queueTitle.font = NSFont.boldSystemFont(ofSize: 12)
-        leftPane.addArrangedSubview(queueTitle)
+        queueTitleLabel.font = NSFont.boldSystemFont(ofSize: 12)
+        leftPane.addArrangedSubview(queueTitleLabel)
 
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("item"))
-        col.title = "Queued Images"
         col.width = 250
         tableView.addTableColumn(col)
         tableView.headerView = nil
@@ -115,45 +144,32 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         tableScroll.documentView = tableView
         tableScroll.hasVerticalScroller = true
         tableScroll.translatesAutoresizingMaskIntoConstraints = false
-        tableScroll.widthAnchor.constraint(equalToConstant: 270).isActive = true
+        tableScroll.widthAnchor.constraint(equalToConstant: 278).isActive = true
         tableScroll.heightAnchor.constraint(equalToConstant: 230).isActive = true
         leftPane.addArrangedSubview(tableScroll)
 
-        // Queue control row 1
-        let addRow = NSStackView(views: [
-            makeButton("Capture+", action: #selector(requestCapture)),
-            makeButton("Import...", action: #selector(importFiles)),
-            makeButton("Clear", action: #selector(clearQueue)),
-        ])
+        configureButton(btnCaptureAdd, action: #selector(requestCapture))
+        configureButton(btnImport, action: #selector(importFiles))
+        configureButton(btnClear, action: #selector(clearQueue))
+        let addRow = NSStackView(views: [btnCaptureAdd, btnImport, btnClear])
         addRow.orientation = .horizontal
         addRow.spacing = 6
         leftPane.addArrangedSubview(addRow)
 
-        // Queue control row 2
-        let orderRow = NSStackView(views: [
-            makeButton("Up", action: #selector(moveSelectedUp)),
-            makeButton("Down", action: #selector(moveSelectedDown)),
-            makeButton("Remove", action: #selector(removeSelected)),
-        ])
+        configureButton(btnUp, action: #selector(moveSelectedUp))
+        configureButton(btnDown, action: #selector(moveSelectedDown))
+        configureButton(btnRemove, action: #selector(removeSelected))
+        let orderRow = NSStackView(views: [btnUp, btnDown, btnRemove])
         orderRow.orientation = .horizontal
         orderRow.spacing = 6
         leftPane.addArrangedSubview(orderRow)
 
-        // Parameters grid
-        directionPopup.addItems(withTitles: ["Vertical", "Horizontal"])
         directionPopup.target = self
         directionPopup.action = #selector(configChanged)
-
-        alignmentPopup.addItems(withTitles: ["Start (Left/Top)", "Center", "End (Right/Bottom)"])
-        alignmentPopup.selectItem(at: 1)
         alignmentPopup.target = self
         alignmentPopup.action = #selector(configChanged)
-
-        resizePopup.addItems(withTitles: ["Original Size", "Match Max", "Match Min", "Match First"])
         resizePopup.target = self
         resizePopup.action = #selector(configChanged)
-
-        bgPopup.addItems(withTitles: ["White", "Dark Gray", "Transparent", "Custom"])
         bgPopup.target = self
         bgPopup.action = #selector(configChanged)
 
@@ -167,18 +183,19 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         paddingField.target = self
         paddingField.action = #selector(configChanged)
 
-        leftPane.addArrangedSubview(makeParamRow("Direction:", directionPopup))
-        leftPane.addArrangedSubview(makeParamRow("Alignment:", alignmentPopup))
-        leftPane.addArrangedSubview(makeParamRow("Resize:", resizePopup))
-        leftPane.addArrangedSubview(makeParamRow("Gap (px):", gapField))
-        leftPane.addArrangedSubview(makeParamRow("Padding (px):", paddingField))
+        leftPane.addArrangedSubview(makeParamRow(dirLabel, directionPopup))
+        leftPane.addArrangedSubview(makeParamRow(alignLabel, alignmentPopup))
+        leftPane.addArrangedSubview(makeParamRow(resizeLabel, resizePopup))
+        leftPane.addArrangedSubview(makeParamRow(gapLabel, gapField))
+        leftPane.addArrangedSubview(makeParamRow(padLabel, paddingField))
 
-        let bgRow = NSStackView(views: [NSTextField(labelWithString: "Background:"), bgPopup, customBgWell])
+        bgLabel.widthAnchor.constraint(equalToConstant: 92).isActive = true
+        bgPopup.widthAnchor.constraint(equalToConstant: 132).isActive = true
+        let bgRow = NSStackView(views: [bgLabel, bgPopup, customBgWell])
         bgRow.orientation = .horizontal
         bgRow.spacing = 6
         leftPane.addArrangedSubview(bgRow)
 
-        // Right pane: summary/safety banner + preview + export actions
         let rightPane = NSStackView()
         rightPane.orientation = .vertical
         rightPane.spacing = 8
@@ -198,12 +215,17 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         previewView.translatesAutoresizingMaskIntoConstraints = false
         rightPane.addArrangedSubview(previewView)
 
+        configureButton(btnRefresh, action: #selector(configChanged))
+        configureButton(btnCopy, action: #selector(copyStitched))
+        configureButton(btnOpenEditor, action: #selector(editStitched))
+        configureButton(btnSave, action: #selector(saveStitched))
+
         let exportRow = NSStackView(views: [
-            makeButton("Refresh Preview", action: #selector(configChanged)),
+            btnRefresh,
             NSView(),
-            makeButton("Copy", action: #selector(copyStitched)),
-            makeButton("Open in Editor", action: #selector(editStitched)),
-            makeButton("Save...", action: #selector(saveStitched)),
+            btnCopy,
+            btnOpenEditor,
+            btnSave,
         ])
         exportRow.orientation = .horizontal
         exportRow.spacing = 8
@@ -216,7 +238,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
             leftPane.topAnchor.constraint(equalTo: root.topAnchor),
             leftPane.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             leftPane.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            leftPane.widthAnchor.constraint(equalToConstant: 292),
+            leftPane.widthAnchor.constraint(equalToConstant: 300),
 
             rightPane.topAnchor.constraint(equalTo: root.topAnchor),
             rightPane.leadingAnchor.constraint(equalTo: leftPane.trailingAnchor),
@@ -230,33 +252,103 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         win.contentView = root
     }
 
-    /// Creates a compact rounded button bound to `self`.
+    /// Updates all window titles, labels, buttons, and dropdown choices for the active language while preserving selections.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `refreshLocalizedStrings()`
+    private func refreshLocalizedStrings() {
+        window?.title = L.tr("stitch.window_title")
+        queueTitleLabel.stringValue = L.tr("stitch.queue_title")
+        btnCaptureAdd.title = L.tr("stitch.btn.capture_add")
+        btnImport.title = L.tr("stitch.btn.import")
+        btnClear.title = L.tr("stitch.btn.clear")
+        btnUp.title = L.tr("stitch.btn.up")
+        btnDown.title = L.tr("stitch.btn.down")
+        btnRemove.title = L.tr("stitch.btn.remove")
+
+        dirLabel.stringValue = "\(L.tr("stitch.param.direction")):"
+        alignLabel.stringValue = "\(L.tr("stitch.param.alignment")):"
+        resizeLabel.stringValue = "\(L.tr("stitch.param.resize")):"
+        gapLabel.stringValue = "\(L.tr("stitch.param.gap")):"
+        padLabel.stringValue = "\(L.tr("stitch.param.padding")):"
+        bgLabel.stringValue = "\(L.tr("stitch.param.background")):"
+
+        repopulatePopup(directionPopup, titles: [
+            L.tr("stitch.dir.vertical"),
+            L.tr("stitch.dir.horizontal"),
+        ], defaultIndex: 0)
+
+        repopulatePopup(alignmentPopup, titles: [
+            L.tr("stitch.align.start"),
+            L.tr("stitch.align.center"),
+            L.tr("stitch.align.end"),
+        ], defaultIndex: 1)
+
+        repopulatePopup(resizePopup, titles: [
+            L.tr("stitch.resize.none"),
+            L.tr("stitch.resize.match_max"),
+            L.tr("stitch.resize.match_min"),
+            L.tr("stitch.resize.match_first"),
+        ], defaultIndex: 0)
+
+        repopulatePopup(bgPopup, titles: [
+            L.tr("stitch.bg.white"),
+            L.tr("stitch.bg.dark_gray"),
+            L.tr("stitch.bg.transparent"),
+            L.tr("stitch.bg.custom"),
+        ], defaultIndex: 0)
+
+        btnRefresh.title = L.tr("stitch.btn.refresh")
+        btnCopy.title = L.tr("stitch.btn.copy")
+        btnOpenEditor.title = L.tr("stitch.btn.open_editor")
+        btnSave.title = L.tr("stitch.btn.save")
+    }
+
+    /// Replaces `popup` item titles while preserving the active index (or selecting `defaultIndex` on first load).
     ///
     /// - Parameters:
-    ///   - title: Button label.
-    ///   - action: Target selector.
-    /// - Returns: Configured `NSButton`.
+    ///   - popup: Target `NSPopUpButton`.
+    ///   - titles: Localized item labels.
+    ///   - defaultIndex: Initial index when `popup` was empty.
+    /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: `let b = makeButton("Copy", action: #selector(copyStitched))`
-    private func makeButton(_ title: String, action: Selector) -> NSButton {
-        let btn = NSButton(title: title, target: self, action: action)
+    /// - Example: `repopulatePopup(directionPopup, titles: [...], defaultIndex: 0)`
+    private func repopulatePopup(_ popup: NSPopUpButton, titles: [String], defaultIndex: Int) {
+        let prev = popup.numberOfItems > 0 ? popup.indexOfSelectedItem : defaultIndex
+        popup.removeAllItems()
+        popup.addItems(withTitles: titles)
+        let clamped = max(0, min(titles.count - 1, prev))
+        popup.selectItem(at: clamped)
+    }
+
+    /// Configures a compact rounded `NSButton` bound to `self`.
+    ///
+    /// - Parameters:
+    ///   - btn: Button instance.
+    ///   - action: Target selector.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `configureButton(btnCopy, action: #selector(copyStitched))`
+    private func configureButton(_ btn: NSButton, action: Selector) {
+        btn.target = self
+        btn.action = action
         btn.bezelStyle = .rounded
         btn.controlSize = .small
-        return btn
     }
 
     /// Creates a labeled horizontal parameter row.
     ///
     /// - Parameters:
-    ///   - title: Parameter label text.
+    ///   - label: Parameter label field.
     ///   - control: Control view placed to the right of the label.
     /// - Returns: Horizontal `NSStackView`.
     /// - Throws: Never.
-    /// - Example: `makeParamRow("Gap (px):", gapField)`
-    private func makeParamRow(_ title: String, _ control: NSView) -> NSStackView {
-        let label = NSTextField(labelWithString: title)
-        label.widthAnchor.constraint(equalToConstant: 86).isActive = true
-        control.widthAnchor.constraint(equalToConstant: 170).isActive = true
+    /// - Example: `makeParamRow(gapLabel, gapField)`
+    private func makeParamRow(_ label: NSTextField, _ control: NSView) -> NSStackView {
+        label.widthAnchor.constraint(equalToConstant: 92).isActive = true
+        control.widthAnchor.constraint(equalToConstant: 174).isActive = true
         let row = NSStackView(views: [label, control])
         row.orientation = .horizontal
         row.spacing = 6
@@ -321,7 +413,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
             lastRendered = nil
             previewView.image = nil
             summaryLabel.textColor = .secondaryLabelColor
-            summaryLabel.stringValue = "Queue is empty. Add captures or import images."
+            summaryLabel.stringValue = L.tr("stitch.summary.empty")
             return
         }
 
@@ -329,14 +421,16 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         let dims = entries.map { ($0.image.width, $0.image.height) }
         do {
             let plan = try CoreBridge.stitchEstimate(dimensions: dims, config: cfg)
-            let mb = Double(plan.estimated_bytes) / (1024.0 * 1024.0)
+            let mb = String(format: "%.2f", Double(plan.estimated_bytes) / (1024.0 * 1024.0))
             summaryLabel.textColor = .labelColor
-            summaryLabel.stringValue = String(
-                format: "Output: %u × %u px (~%.2f MiB, %d images)",
-                plan.output_width,
-                plan.output_height,
-                mb,
-                entries.count
+            summaryLabel.stringValue = L.tr(
+                "stitch.summary.output",
+                [
+                    "width": "\(plan.output_width)",
+                    "height": "\(plan.output_height)",
+                    "mb": mb,
+                    "count": "\(entries.count)",
+                ]
             )
             let rendered = try CoreBridge.stitch(images: entries.map(\.image), config: cfg)
             lastRendered = rendered
@@ -345,7 +439,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
             lastRendered = nil
             previewView.image = nil
             summaryLabel.textColor = .systemRed
-            summaryLabel.stringValue = "Blocked by safety limit: \(error.localizedDescription)"
+            summaryLabel.stringValue = L.tr("stitch.summary.blocked", ["error": error.localizedDescription])
         }
     }
 
@@ -450,7 +544,10 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         guard let img = lastRendered else { return }
         do {
             try MacScreenCapture.copyImageToPasteboard(img)
-            summaryLabel.stringValue = "Copied stitched image (\(img.width) × \(img.height) px) to clipboard"
+            summaryLabel.stringValue = L.tr(
+                "stitch.summary.copied",
+                ["width": "\(img.width)", "height": "\(img.height)"]
+            )
         } catch {
             NSAlert(error: error).runModal()
         }
@@ -477,7 +574,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         guard let img = lastRendered else { return }
         do {
             if let url = try MacScreenCapture.saveImageInteractive(img, defaultName: "RiftShot-Stitched", parentWindow: window) {
-                summaryLabel.stringValue = "Saved stitched image to \(url.lastPathComponent)"
+                summaryLabel.stringValue = L.tr("stitch.summary.saved", ["file": url.lastPathComponent])
             }
         } catch {
             NSAlert(error: error).runModal()

@@ -1,7 +1,7 @@
 # RiftShot Core C ABI & JSON Protocol Specification
 
 Header file: [`crates/riftshot-core/include/riftshot_core.h`](../crates/riftshot-core/include/riftshot_core.h)  
-Rust implementation: [`crates/riftshot-core/src/ffi.rs`](../crates/riftshot-core/src/ffi.rs)  
+Rust implementation: [`crates/riftshot-core/src/ffi/`](../crates/riftshot-core/src/ffi/)  
 Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreBridge.swift)
 
 ## 1. Cross-Layer Memory Ownership Rules
@@ -35,7 +35,7 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 | `12` | `StitchMemoryLimitExceeded` | Estimated output exceeded dimension, pixel, or memory safety guard |
 | `13` | `UnsupportedFormat` | Format name or magic bytes unrecognized |
 | `14` | `CodecError` | PNG / JPEG / WebP encoding or decoding error |
-| `15` | `InvalidArgument` | Generic invalid input parameter |
+| `15` | `InvalidArgument` | Generic invalid input parameter (including shortcut validation conflicts) |
 | `99` | `InternalPanic` | Unexpected panic caught at the FFI boundary |
 
 ## 3. Exported C ABI Functions
@@ -76,6 +76,16 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 - `RiftShotImageResult riftshot_stitch_rgba(const RiftShotRgbaSlice *images_ptr, size_t count, const char *config_json)`
 - `RiftShotImageResult riftshot_stitch_encoded(const RiftShotByteSlice *buffers_ptr, size_t count, const char *config_json)`
 
+### Internationalization (`i18n`), Embedded Icons, About & Settings
+- `RiftShotResult riftshot_i18n_locales_json(void)` — Returns JSON array of all compiled-in `LocaleDescriptor` objects (`code`, `native_name`, `english_name`, with `"en"` first).
+- `RiftShotResult riftshot_i18n_bundle_json(const char *locale_code)` — Updates the active core locale and returns the resolved `TranslationBundle` JSON (`code`, `native_name`, `english_name`, `strings`) merged over the `"en"` fallback catalog.
+- `RiftShotResult riftshot_about_metadata_json(const char *locale_code)` — Returns `AboutMetadata` JSON containing strictly the 5 required fields (`name`, `version`, `slogan`, `author`, `repository`).
+- `RiftShotResult riftshot_app_icon_png(uint32_t target_px)` — Returns raw embedded macOS PNG icon bytes for the nearest resolution `>= target_px` (`16`, `32`, `64`, `128`, `256`, `512`).
+- `RiftShotResult riftshot_settings_load_json(const char *platform)` — Loads persisted `AppSettings` from disk (or platform defaults with `"en"` language for `"macos"` / `"windows"` / `"other"`) and returns an enriched `FfiSettingsSnapshot` JSON (`settings` + `resolved` shortcut descriptors).
+- `RiftShotResult riftshot_settings_default_json(const char *platform)` — Returns factory-default `AppSettings` + `resolved` shortcut descriptors as `FfiSettingsSnapshot` JSON for `platform`.
+- `RiftShotResult riftshot_settings_save_json(const char *platform, const char *settings_json)` — Validates and persists `AppSettings` atomically for `platform`, returning the normalized `FfiSettingsSnapshot` JSON.
+- `RiftShotResult riftshot_settings_set_shortcut_macos_json(const char *settings_json, const char *action_name, uint16_t key_code, uint16_t carbon_modifiers)` — Validates a recorded macOS `NSEvent.keyCode` (`kVK_*`) + Carbon modifier bitmask against `settings_json` and returns updated `FfiSettingsSnapshot` JSON without writing to disk yet (or a localized error message on `FfiErrorCode::InvalidArgument`).
+
 ## 4. JSON Payload Schemas
 
 ### `DisplayGeometry` & `LogicalRect`
@@ -94,6 +104,45 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
   "y": 50.0,
   "width": 400.0,
   "height": 300.0
+}
+```
+
+### `AboutMetadata`
+```json
+{
+  "name": "RiftShot",
+  "version": "0.1.3",
+  "slogan": "Capture, annotate, and stitch screenshots with native speed.",
+  "author": "cSan",
+  "repository": "https://github.com/cyhfvg/RiftShot"
+}
+```
+
+### `AppSettings` & `FfiSettingsSnapshot`
+`AppSettings` persisted on disk (and accepted by `riftshot_settings_save_json` / `riftshot_settings_set_shortcut_macos_json`):
+```json
+{
+  "language": "en",
+  "shortcuts": {
+    "capture_area": { "modifiers": { "ctrl": false, "alt": true, "shift": false, "meta": true }, "key": "A" },
+    "capture_to_stitch": { "modifiers": { "ctrl": false, "alt": true, "shift": false, "meta": true }, "key": "S" },
+    "editor_undo": { "modifiers": { "ctrl": false, "alt": false, "shift": false, "meta": true }, "key": "Z" },
+    "editor_redo": { "modifiers": { "ctrl": false, "alt": false, "shift": true, "meta": true }, "key": "Z" },
+    "editor_copy": { "modifiers": { "ctrl": false, "alt": false, "shift": false, "meta": true }, "key": "C" },
+    "editor_save": { "modifiers": { "ctrl": false, "alt": false, "shift": false, "meta": true }, "key": "S" },
+    "editor_send_to_stitch": { "modifiers": { "ctrl": false, "alt": false, "shift": false, "meta": true }, "key": "T" },
+    "editor_delete": { "modifiers": { "ctrl": false, "alt": false, "shift": false, "meta": false }, "key": "Backspace" },
+    "overlay_copy_color": { "modifiers": { "ctrl": false, "alt": false, "shift": false, "meta": false }, "key": "C" }
+  }
+}
+```
+The `riftshot_settings_*_json` exports wrap `AppSettings` in an `FfiSettingsSnapshot` object alongside precomputed platform display badges and macOS Carbon keybindings:
+```json
+{
+  "settings": { "...": "AppSettings" },
+  "resolved": {
+    "capture_area": { "display": "⌥⌘A", "carbon_modifiers": 2304, "carbon_keycode": 0 }
+  }
 }
 ```
 

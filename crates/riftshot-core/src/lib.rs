@@ -12,7 +12,10 @@ pub mod capture_math;
 pub mod codec;
 pub mod error;
 pub mod ffi;
+pub mod i18n;
+pub mod icons;
 pub mod image_buf;
+pub mod settings;
 pub mod stitch;
 pub mod text_render;
 
@@ -28,7 +31,18 @@ pub use capture_math::{
 };
 pub use codec::{EncodeOptions, ImageFormat, decode_image, detect_format, encode_image};
 pub use error::{CoreError, CoreResult, FfiErrorCode};
+pub use i18n::{
+    DEFAULT_LOCALE_CODE, I18nCatalog, LocaleDescriptor, TranslationBundle, available_locales,
+    builtin_catalog, current_locale, format_placeholders, set_locale, tr, tr_args,
+};
+pub use icons::{
+    MACOS_ICON_SIZES, WINDOWS_ICON_SIZES, decode_windows_icon, macos_icon_png, windows_icon_png,
+};
 pub use image_buf::{RgbaColor, RgbaImage, checked_rgba_len};
+pub use settings::{
+    APP_AUTHOR, APP_NAME, APP_REPOSITORY, APP_VERSION, AboutMetadata, AppSettings, KeyCombo,
+    PlatformKind, ShortcutAction, ShortcutBindings, ShortcutKey, ShortcutModifiers,
+};
 pub use stitch::{
     DEFAULT_STITCH_MAX_BYTES, DEFAULT_STITCH_MAX_DIMENSION, DEFAULT_STITCH_MAX_PIXELS,
     ResizeStrategy, StitchAlignment, StitchConfig, StitchDirection, StitchMemoryLimits,

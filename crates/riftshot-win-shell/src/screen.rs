@@ -757,6 +757,7 @@ pub mod win32 {
             .encode_utf16()
             .collect();
         let def_ext = to_wide_null("png");
+        let dlg_title = to_wide_null(crate::state::wtr("dialog.save_title"));
 
         // SAFETY: `OPENFILENAMEW` is a plain C struct valid when zero-initialized.
         let mut ofn: OPENFILENAMEW = unsafe { std::mem::zeroed() };
@@ -766,6 +767,7 @@ pub mod win32 {
         ofn.nFilterIndex = 1;
         ofn.lpstrFile = file_buf.as_mut_ptr();
         ofn.nMaxFile = file_buf.len() as u32;
+        ofn.lpstrTitle = dlg_title.as_ptr();
         ofn.lpstrDefExt = def_ext.as_ptr();
         ofn.Flags = OFN_OVERWRITEPROMPT | OFN_EXPLORER | OFN_NOCHANGEDIR;
 
@@ -825,6 +827,11 @@ pub mod win32 {
         let filter: Vec<u16> = "Images (*.png;*.jpg;*.jpeg;*.webp)\0*.png;*.jpg;*.jpeg;*.webp\0\0"
             .encode_utf16()
             .collect();
+        let dlg_title = to_wide_null(crate::state::wtr(if multi_select {
+            "dialog.open_stitch_title"
+        } else {
+            "dialog.open_editor_title"
+        }));
 
         // SAFETY: `OPENFILENAMEW` is a plain C struct valid when zero-initialized.
         let mut ofn: OPENFILENAMEW = unsafe { std::mem::zeroed() };
@@ -833,6 +840,7 @@ pub mod win32 {
         ofn.lpstrFilter = filter.as_ptr();
         ofn.lpstrFile = file_buf.as_mut_ptr();
         ofn.nMaxFile = file_buf.len() as u32;
+        ofn.lpstrTitle = dlg_title.as_ptr();
         ofn.Flags = OFN_FILEMUSTEXIST
             | OFN_EXPLORER
             | OFN_NOCHANGEDIR

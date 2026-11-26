@@ -1,0 +1,89 @@
+# RiftShot
+
+[English](./README.md) | [简体中文](./README.zh-CN.md) | [繁體中文](./README.zh-TW.md) | [日本語](./README.ja.md)
+
+**鮮明にキャプチャ、素早く注釈、軽快に画像結合。**
+
+**RiftShot** は、**薄型ネイティブシェル（macOS / Windows）** と **共有純 Rust コアライブラリ（`riftshot-core`）** で構築された、単一バイナリ・クロスプラットフォーム対応の軽量スクリーンショット、FastStone Capture スタイルの注釈エディタ、および複数画像結合ツールです。
+
+## 主な特徴
+
+- **単一ファイルバイナリ・マルチサイズアイコン内蔵・外部動的ライブラリゼロ**：
+  - Electron やブラウザエンジン、外部の `libwebp` / `libjpeg` / `OpenSSL` などの `.dylib` / `.dll` に一切依存しません。
+  - macOS（`AppIcon.icns`、`16`〜`1024` px）および Windows（`app_icon.ico`、`16`〜`256` px）のマルチ DPI アイコンをバイナリに直接埋め込み、`.exe` / `.app`、メニューバー / システムトレイ、ウィンドウタイトルバー、「RiftShot について」ダイアログに自動反映します。
+- **多言語対応（`i18n`、デフォルト英語）とコンパイル時拡張予約機構**：
+  - **English（`en`、デフォルト）**、**简体中文（`zh-CN`）**、**繁體中文（`zh-TW`）**、**日本語（`ja`）** の 4 言語を標準内蔵し、再起動なしで即座に切り替え可能です。
+  - `crates/riftshot-core/build.rs` による自動検出と `RIFTSHOT_EXTRA_LOCALES_DIR` 予約機構（未翻訳キーは自動的に `en` へフォールバック）により、`resources/i18n/<code.json>` を追加して再ビルドするだけで新しい言語を拡張できます。
+- **カスタマイズ可能なキーボードショートカット**：
+  - macOS / Windows 両対応のクリック録音式「設定とショートカット」ウィンドウ（および `RiftShot settings` CLI）を搭載。グローバルキャプチャ、注釈エディタ操作、カラーコードコピーのショートカットを競合チェック付きで自在に変更・即時反映できます。
+- **マルチモニター & 高 DPI 対応の高精度矩形キャプチャ**：
+  - macOS Retina（`2x`/`3x`）および Windows Per-Monitor DPI v2（`125%`/`150%`/`175%`）で座標ずれやぼやけを防ぎます。
+  - 8 方向リサイズハンドル、矢印キー `1px`（`Shift+矢印` `10px`）微調整、`Space` 移動、選択範囲下のフローティングツールバー（`編集` / `コピー` / `結合+` / `保存` / `キャンセル`）、`9×9` 拡大ルーペ、`#RRGGBB` カラーピッカーを備えています。
+- **macOS と統一されたモダンな注釈エディタ & 画像結合ウィンドウ**：
+  - Windows 版のエディタと画像結合 UI を macOS 版と揃えたモダンデザインに刷新（サブピクセル SDF アンチエイリアス角丸カード、13 ツールのセグメントカプセル、カラースウォッチピル、ポップオーバードロップダウン、`[ - | px | + ]` ステッパー、ドラッグ＆ドロップ並び替えキュー、`#1E2127` ダークスタジオキャンバス）。
+  - 13 種類の注釈ツール（選択、矩形、角丸矩形、楕円、直線、矢印、蛍光ペン、連番バッジ、日本語/CJK 対応テキスト、不可逆焼き込みモザイク/ぼかし）、最大 50 段階の元に戻す/やり直し、**事前 OOM メモリ保護**付きの縦・横画像結合を搭載。
+- **純 Rust コーデック & ヘッドレス CLI**：
+  - 純 Rust 製の PNG、Baseline JPEG、可逆 WebP（`VP8L`）エンコーダ/デコーダを内蔵し、GUI と CLI（`crop`、`annotate`、`stitch`、`convert`、`info`、`about`、`settings`）の両方で利用可能です。
+
+## クイックスタート
+
+### GitHub Releases からインストール
+
+- **macOS（Apple Silicon、macOS 14 以降）**：
+  ```bash
+  tar -xzf RiftShot-vX.Y.Z-aarch64-apple-darwin.tar.gz
+  mv RiftShot.app /Applications/
+  xattr -dr com.apple.quarantine /Applications/RiftShot.app
+  open /Applications/RiftShot.app
+  ```
+- **Windows（x64）**：
+  1. `RiftShot-vX.Y.Z-x86_64-pc-windows-msvc.zip` を任意のフォルダに展開します（単一ファイル `RiftShot.exe`、外部 DLL 不要）。
+  2. `RiftShot.exe` をダブルクリックするとシステムトレイに常駐します。
+
+### ソースからビルド
+
+```bash
+# 単一ファイルのリリースバイナリをビルド
+scripts/local_build.sh --release
+
+# ネイティブ常駐アプリを起動（macOS メニューバー / Windows システムトレイ）
+./target/release/RiftShot
+
+# macOS .app バンドルを生成して起動（AppIcon.icns 同梱）
+scripts/build_macos_app.sh && open dist/RiftShot.app
+```
+
+### デフォルトショートカット（「設定とショートカット」で変更可能）
+
+| 操作 | デフォルト macOS | デフォルト Windows |
+| :--- | :--- | :--- |
+| 範囲キャプチャ → エディタを開く | `⌥⌘A` | `Ctrl+Alt+A` |
+| 範囲キャプチャ → 結合キューに追加 | `⌥⌘S` | `Ctrl+Alt+S` |
+| エディタ：元に戻す / やり直す | `⌘Z` / `⇧⌘Z` | `Ctrl+Z` / `Ctrl+Y` |
+| エディタ：コピー / 保存 / 結合へ送る | `⌘C` / `⌘S` / `⌘T` | `Ctrl+C` / `Ctrl+S` / `Ctrl+T` |
+| 選択オーバーレイ：`#RRGGBB` 色コピー | `C` | `C` |
+
+### CLI 使用例
+
+```bash
+./target/release/RiftShot about --lang ja
+./target/release/RiftShot settings --list-languages
+./target/release/RiftShot settings --set-language ja --set-shortcut capture-area="Ctrl+Shift+A"
+./target/release/RiftShot stitch --inputs shot1.png shot2.png --direction vertical --gap 10 --padding 16 --output stitched.png
+```
+
+## ドキュメント
+
+詳細なドキュメント一覧は [`docs/index.md`](./docs/index.md) を参照してください：
+
+- [アーキテクチャとレイヤー境界仕様](./docs/architecture.md)
+- [C ABI および JSON プロトコル仕様](./docs/ffi-abi.md)
+- [ユーザーガイド](./docs/user-guide.md)
+- [開発・ビルドガイド](./docs/development.md)
+- [`i18n` 新規言語追加ガイド](./resources/i18n/README.md)
+
+## RiftShot について & ライセンス
+
+- **作者**：`cSan`
+- **リポジトリ**：<https://github.com/cyhfvg/RiftShot>
+- **ライセンス**：[BSD 3-Clause License](./LICENSE)
