@@ -34,6 +34,7 @@ public final class MultiDisplayOverlayController {
     private let defaultAction: OverlayConfirmAction
     private let onComplete: (CoreImageData, OverlayConfirmAction) -> Void
     private let onCancel: () -> Void
+    private var settingsObserver: NSObjectProtocol?
 
     /// Creates a multi-monitor overlay controller for the captured display snapshots.
     ///
@@ -56,9 +57,14 @@ public final class MultiDisplayOverlayController {
         self.onCancel = onCancel
 
         for disp in displays {
+            var createdWin: OverlayWindow?
             let win = OverlayWindow(
                 display: disp,
                 defaultAction: defaultAction,
+                onSelectionBegan: { [weak self] in
+                    guard let self, let active = createdWin else { return }
+                    self.clearSelections(except: active)
+                },
                 onConfirm: { [weak self] cropped, action in
                     self?.dismissAll()
                     self?.onComplete(cropped, action)
@@ -68,7 +74,18 @@ public final class MultiDisplayOverlayController {
                     self?.onCancel()
                 }
             )
+            createdWin = win
             windows.append(win)
+        }
+
+        settingsObserver = NotificationCenter.default.addObserver(
+            forName: .riftShotSettingsChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshLocalizedStrings()
+            }
         }
     }
 
@@ -91,18 +108,47 @@ public final class MultiDisplayOverlayController {
         (activeWin ?? windows.first)?.makeKeyAndOrderFront(nil)
     }
 
-    /// Closes and releases all active overlay windows.
+    /// Closes and releases all active overlay windows and detaches settings observers.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: `overlayController.dismissAll()`
     public func dismissAll() {
+        if let obs = settingsObserver {
+            NotificationCenter.default.removeObserver(obs)
+            settingsObserver = nil
+        }
         for win in windows {
             win.orderOut(nil)
             win.close()
         }
         windows.removeAll()
+    }
+
+    /// Clears any prior selection and floating toolbar on monitors other than `activeWindow`.
+    ///
+    /// - Parameters:
+    ///   - activeWindow: Monitor window where the user just started interacting.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `clearSelections(except: win)`
+    private func clearSelections(except activeWindow: OverlayWindow) {
+        for win in windows where win !== activeWindow {
+            win.clearSelection()
+        }
+    }
+
+    /// Refreshes localized captions across all active display overlay windows.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `refreshLocalizedStrings()`
+    private func refreshLocalizedStrings() {
+        for win in windows {
+            win.refreshLocalizedStrings()
+        }
     }
 }
 
@@ -116,14 +162,16 @@ public final class OverlayWindow: NSWindow {
     /// - Parameters:
     ///   - display: Captured display snapshot and DPI metadata.
     ///   - defaultAction: Default confirm action for `Enter` / double-click.
+    ///   - onSelectionBegan: Invoked when the user begins interacting on this display.
     ///   - onConfirm: Invoked with cropped image and action when confirmed.
-    ///   - onCancel: Invoked when cancelled via `Esc`.
+    ///   - onCancel: Invoked when cancelled via `Esc` or Cancel button.
     /// - Returns: Configured `OverlayWindow`.
     /// - Throws: Never.
-    /// - Example: `let win = OverlayWindow(display: d, defaultAction: .edit, onConfirm: ..., onCancel: ...)`
+    /// - Example: `let win = OverlayWindow(display: d, defaultAction: .edit, onSelectionBegan: {}, onConfirm: ..., onCancel: ...)`
     public init(
         display: CapturedDisplay,
         defaultAction: OverlayConfirmAction,
+        onSelectionBegan: @escaping () -> Void = {},
         onConfirm: @escaping (CoreImageData, OverlayConfirmAction) -> Void,
         onCancel: @escaping () -> Void
     ) {
@@ -131,6 +179,7 @@ public final class OverlayWindow: NSWindow {
             frame: NSRect(origin: .zero, size: display.appKitFrame.size),
             display: display,
             defaultAction: defaultAction,
+            onSelectionBegan: onSelectionBegan,
             onConfirm: onConfirm,
             onCancel: onCancel
         )
@@ -166,14 +215,35 @@ public final class OverlayWindow: NSWindow {
     /// - Throws: Never.
     /// - Example: Queried automatically by AppKit.
     public override var canBecomeMain: Bool { true }
+
+    /// Clears any active selection and hides the floating toolbar on this display window.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `win.clearSelection()`
+    public func clearSelection() {
+        overlayView.clearSelection()
+    }
+
+    /// Refreshes localized strings in the floating action bar and overlay view.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `win.refreshLocalizedStrings()`
+    public func refreshLocalizedStrings() {
+        overlayView.refreshLocalizedStrings()
+    }
 }
 
 /// Interactive canvas rendering the frozen display screenshot, dimmed mask, selection handles,
-/// pixel dimension badge, magnifier loupe, color picker, and floating action bar.
+/// pixel dimension badge, magnifier loupe, color picker, and post-selection floating action bar.
 @MainActor
 private final class OverlayView: NSView {
     private let display: CapturedDisplay
     private let defaultAction: OverlayConfirmAction
+    private let onSelectionBegan: () -> Void
     private let onConfirm: (CoreImageData, OverlayConfirmAction) -> Void
     private let onCancel: () -> Void
 
@@ -186,8 +256,7 @@ private final class OverlayView: NSView {
     private var copiedHexFeedback: String?
     private var trackingArea: NSTrackingArea?
 
-    private let actionBarContainer = NSVisualEffectView()
-    private let actionBar = NSStackView()
+    private var actionBar: OverlayActionBarView!
     private let handleSize: CGFloat = 8.0
 
     /// Creates an interactive `OverlayView` for a single monitor snapshot.
@@ -196,6 +265,7 @@ private final class OverlayView: NSView {
     ///   - frame: Local view bounds matching the monitor logical size.
     ///   - display: Captured display data.
     ///   - defaultAction: Default confirm action.
+    ///   - onSelectionBegan: Callback clearing selections on sibling monitors.
     ///   - onConfirm: Completion callback.
     ///   - onCancel: Cancellation callback.
     /// - Returns: Initialized `OverlayView`.
@@ -205,11 +275,13 @@ private final class OverlayView: NSView {
         frame: NSRect,
         display: CapturedDisplay,
         defaultAction: OverlayConfirmAction,
+        onSelectionBegan: @escaping () -> Void,
         onConfirm: @escaping (CoreImageData, OverlayConfirmAction) -> Void,
         onCancel: @escaping () -> Void
     ) {
         self.display = display
         self.defaultAction = defaultAction
+        self.onSelectionBegan = onSelectionBegan
         self.onConfirm = onConfirm
         self.onCancel = onCancel
         super.init(frame: frame)
@@ -237,6 +309,15 @@ private final class OverlayView: NSView {
     /// - Example: Queried automatically by AppKit.
     override var acceptsFirstResponder: Bool { true }
 
+    /// Starts selection drag immediately on the first click even on non-key secondary monitor windows.
+    ///
+    /// - Parameters:
+    ///   - event: Incoming mouse-down event.
+    /// - Returns: Always `true`.
+    /// - Throws: Never.
+    /// - Example: Queried automatically by AppKit.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     /// Configures tracking areas to receive live mouse movement for the magnifier loupe and color readout.
     ///
     /// - Parameters: None.
@@ -258,101 +339,91 @@ private final class OverlayView: NSView {
         trackingArea = area
     }
 
-    /// Builds a bright, frosted macOS-native floating action toolbar positioned beneath the active selection.
+    /// Clears any active selection on this monitor and hides the floating action toolbar.
     ///
-    /// Uses a translucent light frosted surface with crisp border, soft elevation shadow, SF Symbols,
-    /// hover states, and an accent highlight on the active default confirm action.
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `overlayView.clearSelection()`
+    func clearSelection() {
+        guard hasSelection || !actionBar.isHidden else { return }
+        hasSelection = false
+        selection = .zero
+        dragMode = .none
+        spacePressed = false
+        lastPanPoint = nil
+        actionBar.isHidden = true
+        needsDisplay = true
+    }
+
+    /// Refreshes localized captions on the floating toolbar and repositions it if currently visible.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `overlayView.refreshLocalizedStrings()`
+    func refreshLocalizedStrings() {
+        actionBar.refreshLocalizedStrings()
+        updateActionBarPosition()
+        needsDisplay = true
+    }
+
+    /// Instantiates the post-selection frosted floating action toolbar (`OverlayActionBarView`).
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Called from `init`.
     private func setupActionBar() {
-        actionBarContainer.material = .popover
-        actionBarContainer.blendingMode = .withinWindow
-        actionBarContainer.state = .active
-        actionBarContainer.appearance = NSAppearance(named: .aqua)
-        actionBarContainer.wantsLayer = true
-        actionBarContainer.layer?.cornerRadius = 10
-        actionBarContainer.layer?.masksToBounds = false
-        actionBarContainer.layer?.backgroundColor = NSColor(
-            srgbRed: 0.97, green: 0.98, blue: 0.99, alpha: 0.93
-        ).cgColor
-        actionBarContainer.layer?.borderWidth = 1.0
-        actionBarContainer.layer?.borderColor = NSColor(white: 1.0, alpha: 0.75).cgColor
-        actionBarContainer.layer?.shadowColor = NSColor.black.cgColor
-        actionBarContainer.layer?.shadowOpacity = 0.24
-        actionBarContainer.layer?.shadowRadius = 10
-        actionBarContainer.layer?.shadowOffset = NSSize(width: 0, height: -3)
-        actionBarContainer.isHidden = true
-
-        actionBar.orientation = .horizontal
-        actionBar.alignment = .centerY
-        actionBar.spacing = 4
-        actionBar.edgeInsets = NSEdgeInsets(top: 5, left: 6, bottom: 5, right: 6)
-        actionBar.translatesAutoresizingMaskIntoConstraints = false
-
-        let items: [(String, String, OverlayConfirmAction?, Selector, Bool)] = [
-            (L.tr("overlay.edit"), "pencil.tip.crop.circle", .edit, #selector(handleEditAction), false),
-            (L.tr("overlay.copy"), "doc.on.doc", .copy, #selector(handleCopyAction), false),
-            (L.tr("overlay.stitch_add"), "rectangle.stack.badge.plus", .addToStitch, #selector(handleStitchAction), false),
-            (L.tr("overlay.save"), "square.and.arrow.down", .save, #selector(handleSaveAction), false),
-            (L.tr("overlay.cancel"), "xmark", nil, #selector(handleCancelAction), true),
-        ]
-
-        for (index, item) in items.enumerated() {
-            if index == items.count - 1 {
-                let divider = NSView()
-                divider.wantsLayer = true
-                divider.layer?.backgroundColor = NSColor(white: 0.0, alpha: 0.12).cgColor
-                divider.translatesAutoresizingMaskIntoConstraints = false
-                divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
-                divider.heightAnchor.constraint(equalToConstant: 18).isActive = true
-                actionBar.addArrangedSubview(divider)
+        let handlers = OverlayActionBarHandlers(
+            onConfirm: { [weak self] action in
+                self?.confirmSelection(action: action)
+            },
+            onCancel: { [weak self] in
+                self?.onCancel()
             }
-            let isPrimary = item.2 == defaultAction
-            let btn = OverlayToolbarButton(
-                title: item.0,
-                symbolName: item.1,
-                isPrimary: isPrimary,
-                isDestructive: item.4,
-                target: self,
-                action: item.3
-            )
-            actionBar.addArrangedSubview(btn)
-        }
-
-        actionBarContainer.addSubview(actionBar)
-        NSLayoutConstraint.activate([
-            actionBar.topAnchor.constraint(equalTo: actionBarContainer.topAnchor),
-            actionBar.bottomAnchor.constraint(equalTo: actionBarContainer.bottomAnchor),
-            actionBar.leadingAnchor.constraint(equalTo: actionBarContainer.leadingAnchor),
-            actionBar.trailingAnchor.constraint(equalTo: actionBarContainer.trailingAnchor),
-        ])
-        addSubview(actionBarContainer)
+        )
+        let bar = OverlayActionBarView(defaultAction: defaultAction, handlers: handlers)
+        self.actionBar = bar
+        addSubview(bar)
     }
 
-    /// Repositions the floating action toolbar cleanly below (or above) the active selection rectangle.
+    /// Returns whether an interactive selection drag (`.creating`, `.moving`, `.resizing`) or Spacebar pan is active.
+    ///
+    /// While `true`, the floating action toolbar stays hidden so it never obstructs dragging.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `true` during active pointer drag or Spacebar panning.
+    /// - Throws: Never.
+    /// - Example: `if isSelectionGestureActive { ... }`
+    private var isSelectionGestureActive: Bool {
+        if spacePressed {
+            return true
+        }
+        if case .none = dragMode {
+            return false
+        }
+        return true
+    }
+
+    /// Shows and positions the floating action toolbar strictly after selection finishes, or hides it during drags.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Called whenever `selection` changes.
+    /// - Example: `updateActionBarPosition()`
     private func updateActionBarPosition() {
-        guard hasSelection, selection.width >= 4, selection.height >= 4 else {
-            actionBarContainer.isHidden = true
+        guard hasSelection,
+              !isSelectionGestureActive,
+              selection.width >= 4,
+              selection.height >= 4
+        else {
+            actionBar.isHidden = true
             return
         }
-        let fit = actionBar.fittingSize
-        let barSize = NSSize(width: max(360, fit.width), height: max(36, fit.height))
-        var bx = selection.maxX - barSize.width
-        bx = max(8, min(bounds.width - barSize.width - 8, bx))
-        var by = selection.maxY + 10
-        if by + barSize.height > bounds.height - 8 {
-            by = max(8, selection.minY - barSize.height - 10)
-        }
-        actionBarContainer.frame = NSRect(origin: NSPoint(x: bx, y: by), size: barSize)
-        actionBarContainer.isHidden = false
+        actionBar.frame = actionBar.computeFrame(forSelection: selection, inBounds: bounds)
+        actionBar.isHidden = false
+        window?.invalidateCursorRects(for: actionBar)
     }
 
     /// Draws the full-display capture, darkened overlay outside selection, border, 8 handles,
@@ -406,14 +477,15 @@ private final class OverlayView: NSView {
             drawDimensionBadge()
         }
 
-        let hoveringActionBar = !actionBarContainer.isHidden
-            && actionBarContainer.frame.insetBy(dx: -8, dy: -8).contains(cursorPoint)
+        let hoveringActionBar = !actionBar.isHidden
+            && actionBar.frame.insetBy(dx: -8, dy: -8).contains(cursorPoint)
         if !hoveringActionBar {
             drawMagnifierLoupe(in: ctx)
         }
     }
 
-    /// Draws the physical pixel size pill (`W × H px`) above the selection rectangle in matching frosted styling.
+    /// Draws the physical pixel size pill (`W × H px`) above the selection rectangle in matching frosted styling,
+    /// shifting cleanly inside top-left if the floating toolbar flipped above a narrow bottom-edge selection.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -432,8 +504,13 @@ private final class OverlayView: NSView {
         let pillW = size.width + 16
         let pillH = size.height + 8
         let px = max(8, min(bounds.width - pillW - 8, selection.minX))
-        let py = selection.minY >= pillH + 10 ? selection.minY - pillH - 8 : selection.minY + 8
-        let pill = NSRect(x: px, y: py, width: pillW, height: pillH)
+        var py = selection.minY >= pillH + 10 ? selection.minY - pillH - 8 : selection.minY + 8
+        var pill = NSRect(x: px, y: py, width: pillW, height: pillH)
+
+        if !actionBar.isHidden && pill.intersects(actionBar.frame.insetBy(dx: -6, dy: -4)) {
+            py = min(bounds.height - pillH - 8, max(8, selection.minY + 8))
+            pill = NSRect(x: px, y: py, width: pillW, height: pillH)
+        }
 
         let path = NSBezierPath(roundedRect: pill, xRadius: 6, yRadius: 6)
         NSColor(srgbRed: 0.97, green: 0.98, blue: 0.99, alpha: 0.94).setFill()
@@ -642,7 +719,8 @@ private final class OverlayView: NSView {
         needsDisplay = true
     }
 
-    /// Starts creating, resizing, or moving a selection rectangle; double-click inside selection confirms immediately.
+    /// Starts creating, resizing, or moving a selection rectangle while hiding the action bar until drag ends;
+    /// double-clicking inside an active selection confirms immediately.
     ///
     /// - Parameters:
     ///   - event: AppKit mouse-down event.
@@ -650,8 +728,17 @@ private final class OverlayView: NSView {
     /// - Throws: Never.
     /// - Example: Delivered automatically by AppKit.
     override func mouseDown(with event: NSEvent) {
+        window?.makeKeyAndOrderFront(nil)
+        window?.makeFirstResponder(self)
+        onSelectionBegan()
+
         let pt = convert(event.locationInWindow, from: nil)
         cursorPoint = pt
+        copiedHexFeedback = nil
+
+        if !actionBar.isHidden && actionBar.frame.contains(pt) {
+            return
+        }
 
         if hasSelection && event.clickCount == 2 && selection.contains(pt) {
             confirmSelection(action: defaultAction)
@@ -660,21 +747,25 @@ private final class OverlayView: NSView {
 
         if hasSelection, let handle = hitTestHandle(at: pt) {
             dragMode = .resizing(handle: handle, startMouse: pt, initialRect: selection)
+            updateActionBarPosition()
+            needsDisplay = true
             return
         }
         if hasSelection && selection.contains(pt) {
             dragMode = .moving(startMouse: pt, initialRect: selection)
+            updateActionBarPosition()
+            needsDisplay = true
             return
         }
 
         hasSelection = true
         selection = NSRect(origin: pt, size: .zero)
         dragMode = .creating(origin: pt)
-        actionBarContainer.isHidden = true
+        updateActionBarPosition()
         needsDisplay = true
     }
 
-    /// Updates selection bounds smoothly during pointer drag in any direction.
+    /// Updates selection bounds smoothly during pointer drag while keeping the floating action bar hidden.
     ///
     /// - Parameters:
     ///   - event: AppKit mouse-dragged event.
@@ -734,7 +825,7 @@ private final class OverlayView: NSView {
         needsDisplay = true
     }
 
-    /// Finalizes the active drag operation and shows the floating action toolbar.
+    /// Finalizes the active drag operation and reveals the floating action toolbar beneath the completed selection.
     ///
     /// - Parameters:
     ///   - event: AppKit mouse-up event.
@@ -742,7 +833,19 @@ private final class OverlayView: NSView {
     /// - Throws: Never.
     /// - Example: Delivered automatically by AppKit.
     override func mouseUp(with event: NSEvent) {
+        let wasCreating: Bool
+        if case .creating = dragMode {
+            wasCreating = true
+        } else {
+            wasCreating = false
+        }
         dragMode = .none
+
+        if wasCreating && (selection.width < 2 || selection.height < 2) {
+            hasSelection = false
+            selection = .zero
+        }
+
         updateActionBarPosition()
         needsDisplay = true
     }
@@ -766,8 +869,12 @@ private final class OverlayView: NSView {
                 confirmSelection(action: defaultAction)
             }
         case 49: // Spacebar pan
-            spacePressed = true
-            lastPanPoint = cursorPoint
+            if !spacePressed {
+                spacePressed = true
+                lastPanPoint = cursorPoint
+                updateActionBarPosition()
+                needsDisplay = true
+            }
         case 123: // Left arrow
             nudgeSelection(dx: -logicalStep, dy: 0)
         case 124: // Right arrow
@@ -790,7 +897,7 @@ private final class OverlayView: NSView {
         }
     }
 
-    /// Releases Spacebar pan mode when the space key is lifted.
+    /// Releases Spacebar pan mode and restores the floating action bar when the space key is lifted.
     ///
     /// - Parameters:
     ///   - event: AppKit key-up event.
@@ -801,6 +908,8 @@ private final class OverlayView: NSView {
         if event.keyCode == 49 {
             spacePressed = false
             lastPanPoint = nil
+            updateActionBarPosition()
+            needsDisplay = true
         }
     }
 
@@ -846,203 +955,5 @@ private final class OverlayView: NSView {
             let alert = NSAlert(error: error)
             alert.runModal()
         }
-    }
-
-    /// Action handler for the Edit button.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Triggered by floating action toolbar.
-    @objc private func handleEditAction() { confirmSelection(action: .edit) }
-
-    /// Action handler for the Copy button.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Triggered by floating action toolbar.
-    @objc private func handleCopyAction() { confirmSelection(action: .copy) }
-
-    /// Action handler for the Stitch+ button.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Triggered by floating action toolbar.
-    @objc private func handleStitchAction() { confirmSelection(action: .addToStitch) }
-
-    /// Action handler for the Save button.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Triggered by floating action toolbar.
-    @objc private func handleSaveAction() { confirmSelection(action: .save) }
-
-    /// Action handler for the Cancel button.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Triggered by floating action toolbar.
-    @objc private func handleCancelAction() { onCancel() }
-}
-
-/// Custom flat-pill button with SF Symbol icon, clean hover fill, and accent styling for the overlay HUD toolbar.
-@MainActor
-private final class OverlayToolbarButton: NSButton {
-    private let isPrimary: Bool
-    private let isDestructive: Bool
-    private var isHovered: Bool = false
-    private var hoverTrackingArea: NSTrackingArea?
-
-    /// Creates a styled floating toolbar action button with an SF Symbol icon and text label.
-    ///
-    /// - Parameters:
-    ///   - title: Visible action label.
-    ///   - symbolName: macOS SF Symbol name.
-    ///   - isPrimary: Highlights the button with system blue accent styling when `true`.
-    ///   - isDestructive: Uses subtle red hover styling for Cancel when `true`.
-    ///   - target: Action target object.
-    ///   - action: Target selector.
-    /// - Returns: Configured `OverlayToolbarButton`.
-    /// - Throws: Never.
-    /// - Example: `OverlayToolbarButton(title: "Edit", symbolName: "pencil", isPrimary: true, isDestructive: false, target: self, action: #selector(handleEditAction))`
-    init(
-        title: String,
-        symbolName: String,
-        isPrimary: Bool,
-        isDestructive: Bool,
-        target: AnyObject?,
-        action: Selector?
-    ) {
-        self.isPrimary = isPrimary
-        self.isDestructive = isDestructive
-        super.init(frame: .zero)
-        self.target = target
-        self.action = action
-        self.isBordered = false
-        self.wantsLayer = true
-        self.layer?.cornerRadius = 7
-        self.imagePosition = .imageLeading
-        self.font = NSFont.systemFont(ofSize: 12, weight: isPrimary ? .semibold : .medium)
-
-        if let sym = NSImage(systemSymbolName: symbolName, accessibilityDescription: title) {
-            let cfg = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
-            self.image = sym.withSymbolConfiguration(cfg)
-        }
-
-        let fgColor: NSColor = isPrimary
-            ? .white
-            : NSColor(srgbRed: 0.14, green: 0.16, blue: 0.20, alpha: 1.0)
-        self.contentTintColor = fgColor
-        self.attributedTitle = NSAttributedString(
-            string: " \(title)",
-            attributes: [
-                .font: self.font ?? NSFont.systemFont(ofSize: 12, weight: .medium),
-                .foregroundColor: fgColor,
-            ]
-        )
-
-        self.translatesAutoresizingMaskIntoConstraints = false
-        self.heightAnchor.constraint(equalToConstant: 26).isActive = true
-        updateVisualState()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        nil
-    }
-
-    /// Adds comfortable horizontal pill padding around the icon and text label.
-    ///
-    /// - Parameters: None.
-    /// - Returns: Padded intrinsic content size.
-    /// - Throws: Never.
-    /// - Example: Queried automatically by Auto Layout.
-    override var intrinsicContentSize: NSSize {
-        let base = super.intrinsicContentSize
-        return NSSize(width: base.width + 16, height: 26)
-    }
-
-    /// Registers mouse hover tracking for smooth pill feedback.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Invoked automatically by AppKit.
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let area = hoverTrackingArea {
-            removeTrackingArea(area)
-        }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        hoverTrackingArea = area
-    }
-
-    /// Activates hovered pill background when pointer enters the button.
-    ///
-    /// - Parameters:
-    ///   - event: AppKit mouse-entered event.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Delivered automatically by AppKit.
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        updateVisualState()
-    }
-
-    /// Restores resting pill background when pointer exits the button.
-    ///
-    /// - Parameters:
-    ///   - event: AppKit mouse-exited event.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Delivered automatically by AppKit.
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        updateVisualState()
-    }
-
-    /// Updates background fill color for primary, destructive, hovered, and resting states.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Called on hover enter/exit and initialization.
-    private func updateVisualState() {
-        let bg: NSColor
-        if isPrimary {
-            bg = isHovered
-                ? NSColor(srgbRed: 0.04, green: 0.44, blue: 0.92, alpha: 1.0)
-                : NSColor(srgbRed: 0.08, green: 0.50, blue: 0.98, alpha: 1.0)
-        } else if isDestructive {
-            bg = isHovered
-                ? NSColor(srgbRed: 0.92, green: 0.24, blue: 0.22, alpha: 0.16)
-                : .clear
-            let fg: NSColor = isHovered
-                ? NSColor(srgbRed: 0.80, green: 0.14, blue: 0.14, alpha: 1.0)
-                : NSColor(srgbRed: 0.32, green: 0.34, blue: 0.38, alpha: 1.0)
-            contentTintColor = fg
-            attributedTitle = NSAttributedString(
-                string: attributedTitle.string,
-                attributes: [
-                    .font: font ?? NSFont.systemFont(ofSize: 12, weight: .medium),
-                    .foregroundColor: fg,
-                ]
-            )
-        } else {
-            bg = isHovered
-                ? NSColor(srgbRed: 0.0, green: 0.0, blue: 0.0, alpha: 0.08)
-                : .clear
-        }
-        layer?.backgroundColor = bg.cgColor
     }
 }

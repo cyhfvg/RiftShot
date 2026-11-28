@@ -12,6 +12,7 @@ const MACOS_SWIFT_SOURCES: &[&str] = &[
     "CoreBridge.swift",
     "AppLocalization.swift",
     "ScreenCapture.swift",
+    "OverlayToolbar.swift",
     "OverlayWindow.swift",
     "EditorView.swift",
     "StitchPanel.swift",

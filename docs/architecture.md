@@ -22,6 +22,7 @@ RiftShot adopts a **"Thin Native Shell + Shared Pure-Rust Core Library"** archit
 |   - Carbon customizable hotkeys       |   | - RegisterHotKey customizable hotkeys |
 |   - Live i18n (`AppLocalization`)     |   | - Live i18n (`state::wtr`)            |
 |   - Multi-screen overlay & loupe      |   | - Overlay, floating bar & 9×9 loupe   |
+|   - Post-selection floating toolbar   |   | - Post-selection floating toolbar     |
 |   - 13-tool editor & stitcher panel   |   | - macOS-aligned SDF `modern_ui` cards |
 |   - About & Settings/Shortcuts UI     |   | - Modern Editor, Stitcher, About, Cfg |
 +-------------------+-------------------+   +-------------------+-------------------+

@@ -83,7 +83,7 @@ Open **Settings & Shortcuts...** from the macOS menu bar or Windows tray menu, c
 | **`C` (customizable)** | Copy hovered pixel's `#RRGGBB` color code from the `9×9` magnifier loupe |
 | **`Enter` or Double-Click** | Confirm selection using the active mode (Edit / Add to Stitch) |
 | **`Esc` (or Right-Click on Windows)** | Cancel capture |
-| **Floating Action Toolbar** | Quick actions below/above selection: **Edit**, **Copy**, **Stitch+**, **Save**, **Cancel** |
+| **Floating Action Toolbar** | Appears cleanly after selection/drag ends (hidden while dragging or panning), right-aligned below/above selection: **Edit**, **Copy**, **Stitch+**, **Save**, **Cancel** |
 
 ## 6. Modern macOS-Aligned Annotation Editor (macOS & Windows)
 
