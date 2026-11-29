@@ -3,7 +3,7 @@
 use crate::image_buf::{RgbaColor, RgbaImage};
 use crate::text_render::{dist_point_to_segment, draw_centered_text, draw_text, measure_text};
 
-use super::geometry::polyline_distance;
+use super::geometry::{arrow_head_corners, polyline_distance, sdf_triangle};
 use super::{AnnotationKind, Point2D};
 
 /// Rasterizes a single [`AnnotationKind`] onto `canvas`.
@@ -449,26 +449,17 @@ fn draw_arrow(
     head_length: f32,
     head_width: f32,
 ) {
+    let Some((left, right, actual_head_len)) =
+        arrow_head_corners(start, end, head_length, head_width)
+    else {
+        draw_segment(canvas, start, end, color, stroke_width);
+        return;
+    };
     let dx = end.x - start.x;
     let dy = end.y - start.y;
     let len = (dx * dx + dy * dy).sqrt();
-    if len < 1e-3 {
-        draw_segment(canvas, start, end, color, stroke_width);
-        return;
-    }
-
     let ux = dx / len;
     let uy = dy / len;
-    let px_n = -uy;
-    let py_n = ux;
-
-    let actual_head_len = head_length.min(len * 0.85);
-    let base_x = end.x - ux * actual_head_len;
-    let base_y = end.y - uy * actual_head_len;
-    let half_hw = head_width * 0.5;
-
-    let left = Point2D::new(base_x + px_n * half_hw, base_y + py_n * half_hw);
-    let right = Point2D::new(base_x - px_n * half_hw, base_y - py_n * half_hw);
     let shaft_end = Point2D::new(
         end.x - ux * (actual_head_len * 0.72),
         end.y - uy * (actual_head_len * 0.72),
@@ -499,39 +490,6 @@ fn draw_arrow(
             }
         }
     }
-}
-
-/// Computes exact signed distance from `(px, py)` to triangle `(a, b, c)` (`< 0` inside).
-///
-/// # Arguments
-/// * `px` - Query X coordinate.
-/// * `py` - Query Y coordinate.
-/// * `a` - First triangle vertex.
-/// * `b` - Second triangle vertex.
-/// * `c` - Third triangle vertex.
-///
-/// # Returns
-/// * `f32` - Signed distance to triangle boundary.
-///
-/// # Errors / Exceptions
-/// * None. Infallible SDF math.
-///
-/// # Examples
-/// ```ignore
-/// let sd = sdf_triangle(10.0, 10.0, a, b, c);
-/// ```
-fn sdf_triangle(px: f32, py: f32, a: Point2D, b: Point2D, c: Point2D) -> f32 {
-    let d0 = dist_point_to_segment(px, py, a.x, a.y, b.x, b.y);
-    let d1 = dist_point_to_segment(px, py, b.x, b.y, c.x, c.y);
-    let d2 = dist_point_to_segment(px, py, c.x, c.y, a.x, a.y);
-    let dist = d0.min(d1).min(d2);
-
-    let cross = |u: Point2D, v: Point2D| (px - u.x) * (v.y - u.y) - (py - u.y) * (v.x - u.x);
-    let c0 = cross(a, b);
-    let c1 = cross(b, c);
-    let c2 = cross(c, a);
-    let inside = (c0 >= 0.0 && c1 >= 0.0 && c2 >= 0.0) || (c0 <= 0.0 && c1 <= 0.0 && c2 <= 0.0);
-    if inside { -dist } else { dist }
 }
 
 /// Draws a fluorescent highlighter stroke along `points` without double-darkening overlapping segments.
@@ -827,8 +785,7 @@ fn apply_blur_rect(canvas: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, radiu
         let src_off = ry * rw * 4;
         let dst_off = (y0 as usize + ry) * dst_stride + x0 as usize * 4;
         let row_bytes = rw * 4;
-        dst[dst_off..dst_off + row_bytes]
-            .copy_from_slice(&src_bytes[src_off..src_off + row_bytes]);
+        dst[dst_off..dst_off + row_bytes].copy_from_slice(&src_bytes[src_off..src_off + row_bytes]);
     }
 }
 
@@ -932,8 +889,7 @@ fn box_blur_region(
         let src_off = (y0 as usize + ry) * src_stride + x0 as usize * 4;
         let dst_off = ry * rw * 4;
         let row_bytes = rw * 4;
-        cur[dst_off..dst_off + row_bytes]
-            .copy_from_slice(&src[src_off..src_off + row_bytes]);
+        cur[dst_off..dst_off + row_bytes].copy_from_slice(&src[src_off..src_off + row_bytes]);
     }
 
     let mut tmp = vec![0u8; cur.len()];

@@ -481,14 +481,15 @@ pub(super) fn hit_test_kind(kind: &AnnotationKind, px: f32, py: f32, tol: f32) -
             start,
             end,
             stroke_width,
+            head_length,
             head_width,
             ..
         } => {
             let shaft = dist_point_to_segment(px, py, start.x, start.y, end.x, end.y)
                 <= *stroke_width * 0.5 + tol;
-            let tip =
-                ((px - end.x).powi(2) + (py - end.y).powi(2)).sqrt() <= *head_width * 0.6 + tol;
-            shaft || tip
+            let head = arrow_head_corners(*start, *end, *head_length, *head_width)
+                .is_some_and(|(left, right, _)| sdf_triangle(px, py, *end, left, right) <= tol);
+            shaft || head
         }
         AnnotationKind::Highlighter {
             points,
@@ -543,6 +544,82 @@ pub(super) fn hit_test_kind(kind: &AnnotationKind, px: f32, py: f32, tol: f32) -
             ..
         } => polyline_distance(points, px, py) <= *brush_radius + tol,
     }
+}
+
+/// Returns the arrowhead base corners and the length actually used along the shaft.
+///
+/// # Arguments
+/// * `start` - Shaft start.
+/// * `end` - Arrow tip.
+/// * `head_length` - Requested arrowhead length along the shaft.
+/// * `head_width` - Arrowhead base width perpendicular to the shaft.
+///
+/// # Returns
+/// * `Option<(Point2D, Point2D, f32)>` - Left corner, right corner, and clamped head length.
+///   `None` when the shaft is shorter than `0.001` px.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let (left, right, len) = arrow_head_corners(start, end, 18.0, 14.0).unwrap();
+/// ```
+pub(super) fn arrow_head_corners(
+    start: Point2D,
+    end: Point2D,
+    head_length: f32,
+    head_width: f32,
+) -> Option<(Point2D, Point2D, f32)> {
+    let dx = end.x - start.x;
+    let dy = end.y - start.y;
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 1e-3 {
+        return None;
+    }
+    let ux = dx / len;
+    let uy = dy / len;
+    let px_n = -uy;
+    let py_n = ux;
+    let actual_head_len = head_length.min(len * 0.85);
+    let base_x = end.x - ux * actual_head_len;
+    let base_y = end.y - uy * actual_head_len;
+    let half_hw = head_width * 0.5;
+    let left = Point2D::new(base_x + px_n * half_hw, base_y + py_n * half_hw);
+    let right = Point2D::new(base_x - px_n * half_hw, base_y - py_n * half_hw);
+    Some((left, right, actual_head_len))
+}
+
+/// Computes the signed distance from `(px, py)` to triangle `(a, b, c)` (`< 0` inside).
+///
+/// # Arguments
+/// * `px` - Query X coordinate.
+/// * `py` - Query Y coordinate.
+/// * `a` - First triangle vertex.
+/// * `b` - Second triangle vertex.
+/// * `c` - Third triangle vertex.
+///
+/// # Returns
+/// * `f32` - Signed distance to the triangle boundary.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let sd = sdf_triangle(10.0, 10.0, a, b, c);
+/// ```
+pub(super) fn sdf_triangle(px: f32, py: f32, a: Point2D, b: Point2D, c: Point2D) -> f32 {
+    let d0 = dist_point_to_segment(px, py, a.x, a.y, b.x, b.y);
+    let d1 = dist_point_to_segment(px, py, b.x, b.y, c.x, c.y);
+    let d2 = dist_point_to_segment(px, py, c.x, c.y, a.x, a.y);
+    let dist = d0.min(d1).min(d2);
+    let cross = |u: Point2D, v: Point2D| (px - u.x) * (v.y - u.y) - (py - u.y) * (v.x - u.x);
+    let c0 = cross(a, b);
+    let c1 = cross(b, c);
+    let c2 = cross(c, a);
+    let inside = (c0 >= 0.0 && c1 >= 0.0 && c2 >= 0.0) || (c0 <= 0.0 && c1 <= 0.0 && c2 <= 0.0);
+    if inside { -dist } else { dist }
 }
 
 /// Computes minimum Euclidean distance from `(px, py)` to a polyline.
