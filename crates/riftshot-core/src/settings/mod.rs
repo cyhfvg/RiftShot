@@ -695,6 +695,19 @@ mod tests {
     }
 
     #[test]
+    fn unmodified_delete_and_backspace_conflict_as_editor_shortcuts() {
+        let mut bindings = ShortcutBindings::default_for_platform(PlatformKind::Windows);
+        bindings.editor_copy = "Backspace".parse().expect("backspace");
+        assert!(
+            bindings.validate(PlatformKind::Windows, "en").is_err(),
+            "Backspace aliases the default Delete binding"
+        );
+
+        bindings.editor_copy = "Ctrl+Backspace".parse().expect("modified");
+        assert!(bindings.validate(PlatformKind::Windows, "en").is_ok());
+    }
+
+    #[test]
     fn settings_persist_and_reload_with_english_default() {
         let tmp_file = env::temp_dir().join(format!(
             "riftshot_settings_test_{}.json",

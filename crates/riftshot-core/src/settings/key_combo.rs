@@ -254,6 +254,39 @@ impl KeyCombo {
         Some(Self { modifiers, key })
     }
 
+    /// Returns whether `self` and `other` respond to the same physical key press.
+    ///
+    /// Unmodified `Delete` and `Backspace` are one trigger, so a binding of either key
+    /// collides with a binding of the other.
+    ///
+    /// # Arguments
+    /// * `self` - First shortcut.
+    /// * `other` - Second shortcut.
+    ///
+    /// # Returns
+    /// * `bool` - `true` when both shortcuts would match the same Win32 key-down.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::settings::{KeyCombo, ShortcutKey, ShortcutModifiers};
+    ///
+    /// let none = ShortcutModifiers::new(false, false, false, false);
+    /// let delete = KeyCombo::new(none, ShortcutKey::Delete);
+    /// let backspace = KeyCombo::new(none, ShortcutKey::Backspace);
+    /// assert!(delete.triggers_same_key(backspace));
+    /// ```
+    #[must_use]
+    pub fn triggers_same_key(self, other: Self) -> bool {
+        self == other
+            || (!self.modifiers.any()
+                && !other.modifiers.any()
+                && matches!(self.key, ShortcutKey::Delete | ShortcutKey::Backspace)
+                && matches!(other.key, ShortcutKey::Delete | ShortcutKey::Backspace))
+    }
+
     /// Tests whether a Win32 key-down event matches this [`KeyCombo`].
     ///
     /// For convenience when deleting annotations, if this shortcut has no modifiers and is bound to
@@ -293,17 +326,7 @@ impl KeyCombo {
         let Some(pressed) = Self::from_win32_vk(vk, ctrl, alt, shift, win) else {
             return false;
         };
-        if pressed == self {
-            return true;
-        }
-        if !self.modifiers.any()
-            && !pressed.modifiers.any()
-            && matches!(self.key, ShortcutKey::Delete | ShortcutKey::Backspace)
-            && matches!(pressed.key, ShortcutKey::Delete | ShortcutKey::Backspace)
-        {
-            return true;
-        }
-        false
+        self.triggers_same_key(pressed)
     }
 }
 
@@ -671,7 +694,7 @@ impl ShortcutBindings {
         for (i, &act_a) in editor_actions.iter().enumerate() {
             let combo_a = self.get(act_a);
             for &act_b in &editor_actions[..i] {
-                if combo_a == self.get(act_b) {
+                if combo_a.triggers_same_key(self.get(act_b)) {
                     let combo_str = combo_a.display_for_platform(platform);
                     let action_lbl = cat.translate(locale, act_b.i18n_key());
                     return Err(CoreError::InvalidArgument {
