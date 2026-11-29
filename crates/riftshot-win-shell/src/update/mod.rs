@@ -362,8 +362,9 @@ fn sibling_with_suffix(parent: &Path, exe_name: &std::ffi::OsStr, suffix: &str) 
 /// * `Result<PathBuf>` - Path to the displaced backup file (`<exe>.update-backup.<pid>`).
 ///
 /// # Errors / Exceptions
-/// * Returns an error (after cleaning up staging files and rolling back if needed) when
-///   `new_exe_bytes` is empty, the directory is not writable, or renaming fails.
+/// * Returns an error when `new_exe_bytes` is empty, the directory is not writable, or renaming fails.
+/// * If the staged executable cannot replace the target, the previous executable is restored.
+///   A failed restore names the backup path and does not claim the rollback succeeded.
 ///
 /// # Examples
 /// ```ignore
@@ -420,12 +421,52 @@ pub fn atomic_replace_executable(
     }
 
     if let Err(err) = rename_with_retry(&staged_exe, target_exe) {
-        let _ = rename_with_retry(&backup_exe, target_exe);
-        let _ = std::fs::remove_file(&staged_exe);
-        return Err(err).context("failed to install updated executable; rolled back cleanly");
+        return Err(install_failure_after_backup(
+            &backup_exe,
+            target_exe,
+            &staged_exe,
+            err,
+        ));
     }
 
     Ok(backup_exe)
+}
+
+/// Restores `backup_exe` after the staged executable failed to take the target name.
+///
+/// # Arguments
+/// * `backup_exe` - Displaced previous executable.
+/// * `target_exe` - Installed executable path that should hold the previous bytes again.
+/// * `staged_exe` - Staged file to delete after the restore attempt.
+/// * `install_err` - Error from renaming the staged executable onto `target_exe`.
+///
+/// # Returns
+/// * `anyhow::Error` - Install failure. The message says the rollback succeeded only when the backup rename did.
+///
+/// # Errors / Exceptions
+/// * Always returns an error. The returned error is the original install failure plus restore context.
+///
+/// # Examples
+/// ```ignore
+/// return Err(install_failure_after_backup(&backup, target, &staged, err));
+/// ```
+fn install_failure_after_backup(
+    backup_exe: &Path,
+    target_exe: &Path,
+    staged_exe: &Path,
+    install_err: std::io::Error,
+) -> anyhow::Error {
+    let restore_err = rename_with_retry(backup_exe, target_exe).err();
+    let _ = std::fs::remove_file(staged_exe);
+    let install_err = anyhow::Error::from(install_err);
+    match restore_err {
+        None => install_err.context("failed to install updated executable; rolled back cleanly"),
+        Some(restore_err) => install_err.context(format!(
+            "failed to install updated executable, and restoring '{}' from '{}' also failed: {restore_err}",
+            target_exe.display(),
+            backup_exe.display()
+        )),
+    }
 }
 
 /// Removes stale `<exe_name>.update-backup.*` and `<exe_name>.update-new.*` files from `dir`.
@@ -619,5 +660,43 @@ mod tests {
         assert!(remaining.is_empty());
         assert!(!backup.exists());
         assert!(target.exists());
+    }
+
+    #[test]
+    fn failed_install_restore_reports_a_missing_backup() {
+        let dir = tempdir().expect("tempdir");
+        let target = dir.path().join("RiftShot.exe");
+        let backup = dir.path().join("RiftShot.exe.update-backup.7");
+        let staged = dir.path().join("RiftShot.exe.update-new.7");
+        std::fs::write(&staged, b"MZ-staged").expect("stage");
+        let err = install_failure_after_backup(
+            &backup,
+            &target,
+            &staged,
+            std::io::Error::other("staged rename failed"),
+        );
+        let message = format!("{err:#}");
+        assert!(message.contains("also failed"), "{message}");
+        assert!(message.contains(&backup.display().to_string()), "{message}");
+        assert!(!message.contains("rolled back cleanly"), "{message}");
+        assert!(!target.exists());
+        assert!(!staged.exists());
+
+        std::fs::write(&backup, b"MZ-old").expect("backup");
+        std::fs::write(&staged, b"MZ-staged").expect("stage again");
+        let restored = install_failure_after_backup(
+            &backup,
+            &target,
+            &staged,
+            std::io::Error::other("staged rename failed"),
+        );
+        let restored_message = format!("{restored:#}");
+        assert!(
+            restored_message.contains("rolled back cleanly"),
+            "{restored_message}"
+        );
+        assert_eq!(std::fs::read(&target).expect("restored"), b"MZ-old");
+        assert!(!backup.exists());
+        assert!(!staged.exists());
     }
 }
