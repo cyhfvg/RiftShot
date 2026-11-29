@@ -418,6 +418,36 @@ mod tests {
     }
 
     #[test]
+    fn drag_gesture_collapses_to_one_undo_step() {
+        let base = RgbaImage::filled(80, 80, RgbaColor::white()).expect("valid");
+        let mut session = AnnotationSession::new(base, 50);
+        let id = session
+            .add_item(AnnotationKind::Rect {
+                x: 10.0,
+                y: 10.0,
+                width: 20.0,
+                height: 20.0,
+                stroke_color: RgbaColor::black(),
+                stroke_width: 2.0,
+                fill_color: None,
+                corner_radius: 0.0,
+            })
+            .expect("add");
+        session.begin_gesture();
+        session.move_item(id, 3.0, 0.0).expect("move");
+        session.move_item(id, 4.0, 1.0).expect("move");
+        session.move_item(id, 0.0, 0.0).expect("zero");
+        session.end_gesture();
+        assert_eq!(session.snapshot().undo_count, 2);
+        assert!(session.undo());
+        match &session.items()[0].kind {
+            AnnotationKind::Rect { x, y, .. } => assert_eq!((*x, *y), (10.0, 10.0)),
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_eq!(session.snapshot().undo_count, 1);
+    }
+
+    #[test]
     fn mosaic_and_blur_burn_irreversibly_into_output_pixels() {
         // Checkerboard high-contrast secret pattern
         let mut base = RgbaImage::filled(32, 32, RgbaColor::black()).expect("valid");

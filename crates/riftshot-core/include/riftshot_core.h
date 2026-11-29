@@ -160,6 +160,12 @@ RiftShotResult riftshot_session_move(
     float dy
 );
 
+/** Opens a pointer-drag undo group. Moves inside the group share one undo step. */
+RiftShotResult riftshot_session_begin_gesture(RiftShotSessionHandle *handle);
+
+/** Closes the pointer-drag undo group opened by riftshot_session_begin_gesture. */
+RiftShotResult riftshot_session_end_gesture(RiftShotSessionHandle *handle);
+
 /** Resizes an annotation (or moves line/arrow endpoints) by handle JSON and (dx, dy). */
 RiftShotResult riftshot_session_resize(
     RiftShotSessionHandle *handle,

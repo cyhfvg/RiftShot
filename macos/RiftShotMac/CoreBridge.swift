@@ -778,6 +778,28 @@ public final class AnnotationSessionBridge {
         _ = try CoreBridge.consumeResult(riftshot_session_move(h, id, dx, dy))
     }
 
+    /// Opens a pointer-drag undo group so later moves share one undo step.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: `CoreBridgeError` if the session is closed.
+    /// - Example: `try session.beginGesture()`
+    public func beginGesture() throws {
+        guard let h = handle else { throw CoreBridgeError(code: 1, message: "session destroyed") }
+        _ = try CoreBridge.consumeResult(riftshot_session_begin_gesture(h))
+    }
+
+    /// Closes the pointer-drag undo group opened by `beginGesture()`.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: `CoreBridgeError` if the session is closed.
+    /// - Example: `try session.endGesture()`
+    public func endGesture() throws {
+        guard let h = handle else { throw CoreBridgeError(code: 1, message: "session destroyed") }
+        _ = try CoreBridge.consumeResult(riftshot_session_end_gesture(h))
+    }
+
     /// Resizes an annotation (or drags line/arrow endpoints) using a named resize handle.
     ///
     /// - Parameters:

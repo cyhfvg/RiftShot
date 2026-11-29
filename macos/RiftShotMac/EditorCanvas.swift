@@ -267,6 +267,8 @@ final class EditorCanvasView: NSView {
     var onToolGestureFinished: (([CGPoint]) -> Void)?
     var onSelectHitTest: ((CGPoint) -> Bool)?
     var onMoveSelected: ((CGFloat, CGFloat) -> Void)?
+    var onBeginSelectionDrag: (() -> Void)?
+    var onEndSelectionDrag: (() -> Void)?
     var onUndoShortcut: (() -> Void)?
     var onRedoShortcut: (() -> Void)?
     var onDeleteShortcut: (() -> Void)?
@@ -434,6 +436,9 @@ final class EditorCanvasView: NSView {
         if activeTool == .select {
             draggingSelection = onSelectHitTest?(rawPt) ?? false
             lastSelectDragPt = rawPt
+            if draggingSelection {
+                onBeginSelectionDrag?()
+            }
             return
         }
         guard rawPt.x >= -12, rawPt.x <= imageSize.width + 12,
@@ -486,6 +491,9 @@ final class EditorCanvasView: NSView {
     /// - Example: Delivered automatically by AppKit.
     override func mouseUp(with event: NSEvent) {
         if activeTool == .select {
+            if draggingSelection {
+                onEndSelectionDrag?()
+            }
             draggingSelection = false
             return
         }

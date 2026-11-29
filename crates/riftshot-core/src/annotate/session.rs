@@ -19,6 +19,10 @@ pub struct AnnotationSession {
     next_step_number: u32,
     undo_stack: VecDeque<Vec<AnnotationItem>>,
     redo_stack: VecDeque<Vec<AnnotationItem>>,
+    /// When true, the next move or resize records one undo snapshot and later ones do not.
+    gesture_open: bool,
+    /// True after the open gesture has already recorded its undo snapshot.
+    gesture_recorded: bool,
     max_history: usize,
 }
 
@@ -54,6 +58,8 @@ impl AnnotationSession {
             next_step_number: 1,
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
+            gesture_open: false,
+            gesture_recorded: false,
             max_history: if max_history == 0 {
                 DEFAULT_MAX_HISTORY
             } else {
@@ -254,6 +260,7 @@ impl AnnotationSession {
             }
         }
         validate_annotation(&kind)?;
+        self.end_gesture();
         self.push_undo_snapshot();
         let id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);
@@ -297,6 +304,7 @@ impl AnnotationSession {
     pub fn update_item(&mut self, id: u64, kind: AnnotationKind) -> CoreResult<()> {
         validate_annotation(&kind)?;
         let idx = self.find_index(id)?;
+        self.end_gesture();
         self.push_undo_snapshot();
         self.items[idx].kind = kind;
         Ok(())
@@ -329,13 +337,17 @@ impl AnnotationSession {
     /// ```
     pub fn delete_item(&mut self, id: u64) -> CoreResult<AnnotationItem> {
         let idx = self.find_index(id)?;
+        self.end_gesture();
         self.push_undo_snapshot();
         let removed = self.items.remove(idx);
         self.recompute_next_step_number();
         Ok(removed)
     }
 
-    /// Translates an annotation by `(dx, dy)` pixels, recording an undo point.
+    /// Translates an annotation by `(dx, dy)` pixels.
+    ///
+    /// A zero delta is ignored and does not record history. While a gesture opened by
+    /// [`Self::begin_gesture`] is active, every nonzero move shares one undo snapshot.
     ///
     /// # Arguments
     /// * `&mut self` - Mutable editing session.
@@ -344,7 +356,7 @@ impl AnnotationSession {
     /// * `dy` - Vertical translation in pixels.
     ///
     /// # Returns
-    /// * `CoreResult<()>` - `Ok(())` when moved.
+    /// * `CoreResult<()>` - `Ok(())` when moved or when the delta is zero.
     ///
     /// # Errors / Exceptions
     /// * Returns [`CoreError::AnnotationNotFound`] if `id` does not exist.
@@ -360,7 +372,11 @@ impl AnnotationSession {
     ///     x: 10.0, y: 20.0, width: 30.0, height: 40.0,
     ///     stroke_color: RgbaColor::black(), stroke_width: 2.0, fill_color: None, corner_radius: 0.0,
     /// }).unwrap();
+    /// session.begin_gesture();
     /// session.move_item(id, 5.0, -5.0).unwrap();
+    /// session.move_item(id, 1.0, 0.0).unwrap();
+    /// session.end_gesture();
+    /// assert_eq!(session.snapshot().undo_count, 2);
     /// ```
     pub fn move_item(&mut self, id: u64, dx: f32, dy: f32) -> CoreResult<()> {
         if !dx.is_finite() || !dy.is_finite() {
@@ -369,9 +385,71 @@ impl AnnotationSession {
             });
         }
         let idx = self.find_index(id)?;
-        self.push_undo_snapshot();
+        if dx == 0.0 && dy == 0.0 {
+            return Ok(());
+        }
+        self.record_gesture_mutation();
         translate_kind(&mut self.items[idx].kind, dx, dy);
         Ok(())
+    }
+
+    /// Opens a pointer-drag undo group.
+    ///
+    /// The first nonzero [`Self::move_item`] or [`Self::resize_item`] inside the group records
+    /// one snapshot. Later changes in the same group do not. Calling this again starts a new
+    /// group so a missed [`Self::end_gesture`] cannot merge two drags.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable editing session.
+    ///
+    /// # Returns
+    /// * `()` - Gesture flags updated in place.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Infallible state transition.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession};
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    ///
+    /// let mut session = AnnotationSession::new(RgbaImage::filled(40, 40, RgbaColor::white()).unwrap(), 50);
+    /// let id = session.add_item(AnnotationKind::BlurRect {
+    ///     x: 1.0, y: 1.0, width: 10.0, height: 10.0, radius: 4,
+    /// }).unwrap();
+    /// session.begin_gesture();
+    /// session.move_item(id, 2.0, 0.0).unwrap();
+    /// session.end_gesture();
+    /// ```
+    pub fn begin_gesture(&mut self) {
+        self.gesture_open = true;
+        self.gesture_recorded = false;
+    }
+
+    /// Closes the pointer-drag undo group opened by [`Self::begin_gesture`].
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable editing session.
+    ///
+    /// # Returns
+    /// * `()` - Gesture flags cleared.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Infallible state transition.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::annotate::AnnotationSession;
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    ///
+    /// let mut session = AnnotationSession::new(RgbaImage::filled(40, 40, RgbaColor::white()).unwrap(), 50);
+    /// session.begin_gesture();
+    /// session.end_gesture();
+    /// assert!(!session.can_undo());
+    /// ```
+    pub fn end_gesture(&mut self) {
+        self.gesture_open = false;
+        self.gesture_recorded = false;
     }
 
     /// Resizes an annotation (or moves an endpoint for lines/arrows) using a [`ResizeHandle`], recording an undo point.
@@ -416,7 +494,10 @@ impl AnnotationSession {
             });
         }
         let idx = self.find_index(id)?;
-        self.push_undo_snapshot();
+        if dx == 0.0 && dy == 0.0 {
+            return Ok(());
+        }
+        self.record_gesture_mutation();
         if handle == ResizeHandle::Move {
             translate_kind(&mut self.items[idx].kind, dx, dy);
             return Ok(());
@@ -462,6 +543,7 @@ impl AnnotationSession {
         if target == idx {
             return Ok(());
         }
+        self.end_gesture();
         self.push_undo_snapshot();
         let item = self.items.remove(idx);
         self.items.insert(target, item);
@@ -529,6 +611,7 @@ impl AnnotationSession {
     /// assert!(session.items().is_empty());
     /// ```
     pub fn undo(&mut self) -> bool {
+        self.end_gesture();
         let Some(previous) = self.undo_stack.pop_back() else {
             return false;
         };
@@ -564,6 +647,7 @@ impl AnnotationSession {
     /// assert_eq!(session.items().len(), 1);
     /// ```
     pub fn redo(&mut self) -> bool {
+        self.end_gesture();
         let Some(next) = self.redo_stack.pop_back() else {
             return false;
         };
@@ -611,6 +695,32 @@ impl AnnotationSession {
             rasterize_kind(&mut canvas, &item.kind);
         }
         canvas
+    }
+
+    /// Records one undo snapshot for a pointer gesture, or one snapshot per call when no gesture is open.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable editing session.
+    ///
+    /// # Returns
+    /// * `()` - Updates history queues in place.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Infallible history recording.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// self.record_gesture_mutation();
+    /// ```
+    fn record_gesture_mutation(&mut self) {
+        if self.gesture_open {
+            if !self.gesture_recorded {
+                self.push_undo_snapshot();
+                self.gesture_recorded = true;
+            }
+        } else {
+            self.push_undo_snapshot();
+        }
     }
 
     /// Saves a snapshot of `self.items` onto the bounded undo stack and clears the redo stack.

@@ -581,6 +581,58 @@ impl WinEditorController {
         Ok(true)
     }
 
+    /// Opens a pointer-drag undo group for the active annotation session.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable controller.
+    ///
+    /// # Returns
+    /// * `()` - The session records one undo step for the following moves.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Infallible state transition.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::annotate::Point2D;
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_win_shell::editor::{WinEditorController, WinEditorTool};
+    ///
+    /// let mut ctrl = WinEditorController::new(RgbaImage::filled(80, 80, RgbaColor::white()).unwrap());
+    /// ctrl.set_tool(WinEditorTool::Rect);
+    /// ctrl.commit_drag(Point2D::new(10.0, 10.0), Point2D::new(40.0, 40.0), None).unwrap();
+    /// ctrl.begin_move_gesture();
+    /// let _ = ctrl.move_selected(2.0, 0.0);
+    /// ctrl.end_move_gesture();
+    /// ```
+    pub fn begin_move_gesture(&mut self) {
+        self.session.begin_gesture();
+    }
+
+    /// Closes the pointer-drag undo group opened by [`Self::begin_move_gesture`].
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable controller.
+    ///
+    /// # Returns
+    /// * `()` - Later edits record their own undo steps.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Infallible state transition.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_win_shell::editor::WinEditorController;
+    ///
+    /// let mut ctrl = WinEditorController::new(RgbaImage::filled(80, 80, RgbaColor::white()).unwrap());
+    /// ctrl.begin_move_gesture();
+    /// ctrl.end_move_gesture();
+    /// ```
+    pub fn end_move_gesture(&mut self) {
+        self.session.end_gesture();
+    }
+
     /// Commits a two-point pointer drag gesture `(start -> end)` according to the currently selected tool.
     ///
     /// # Arguments

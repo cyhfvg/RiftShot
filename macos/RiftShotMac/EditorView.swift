@@ -630,6 +630,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         canvasView.onMoveSelected = { [weak self] dx, dy in
             self?.handleMoveSelected(dx: dx, dy: dy)
         }
+        canvasView.onBeginSelectionDrag = { [weak self] in
+            self?.beginSelectionDrag()
+        }
+        canvasView.onEndSelectionDrag = { [weak self] in
+            self?.endSelectionDrag()
+        }
         canvasView.onUndoShortcut = { [weak self] in self?.performUndo() }
         canvasView.onRedoShortcut = { [weak self] in self?.performRedo() }
         canvasView.onDeleteShortcut = { [weak self] in self?.deleteSelected() }
@@ -1072,6 +1078,36 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         do {
             try tab.session.move(id: id, dx: Float(dx), dy: Float(dy))
             refreshRenderedImage()
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    /// Opens one undo group for the selection drag that is about to start.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never. A closed session is reported with an alert.
+    /// - Example: Called from `EditorCanvasView.mouseDown`.
+    private func beginSelectionDrag() {
+        guard let tab = activeTab else { return }
+        do {
+            try tab.session.beginGesture()
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    /// Closes the undo group opened for the current selection drag.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never. A closed session is reported with an alert.
+    /// - Example: Called from `EditorCanvasView.mouseUp`.
+    private func endSelectionDrag() {
+        guard let tab = activeTab else { return }
+        do {
+            try tab.session.endGesture()
         } catch {
             NSAlert(error: error).runModal()
         }

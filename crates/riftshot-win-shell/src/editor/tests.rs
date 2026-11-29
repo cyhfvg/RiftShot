@@ -73,6 +73,28 @@ fn win_editor_supports_all_13_tools_and_brush_polylines() {
 }
 
 #[test]
+fn selection_drag_undoes_as_one_step() {
+    let base = RgbaImage::filled(160, 80, RgbaColor::white()).expect("valid");
+    let mut editor = WinEditorController::new(base);
+    editor.set_tool(WinEditorTool::StepNumber);
+    editor
+        .commit_drag(Point2D::new(40.0, 40.0), Point2D::new(40.0, 40.0), None)
+        .expect("commit")
+        .expect("id");
+    assert!(editor.select_at(40.0, 40.0).is_some());
+    editor.begin_move_gesture();
+    assert!(editor.move_selected(20.0, 0.0).expect("move"));
+    assert!(editor.move_selected(20.0, 0.0).expect("move"));
+    editor.end_move_gesture();
+    assert!(editor.select_at(40.0, 40.0).is_none());
+    assert!(editor.undo());
+    assert!(
+        editor.select_at(40.0, 40.0).is_some(),
+        "one undo must restore the pre-drag step badge"
+    );
+}
+
+#[test]
 fn text_font_family_and_size_are_independent_of_stroke_and_restyle_selected_text() {
     let base = RgbaImage::filled(200, 120, RgbaColor::white()).expect("valid");
     let mut editor = WinEditorController::new(base);

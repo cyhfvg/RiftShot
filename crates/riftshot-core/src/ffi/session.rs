@@ -279,6 +279,66 @@ pub unsafe extern "C" fn riftshot_session_move(
     })
 }
 
+/// Opens a pointer-drag undo group on an active session.
+///
+/// # Arguments
+/// * `handle` - Mutable session handle.
+///
+/// # Returns
+/// * [`RiftShotResult`] - Empty buffer with `code == 0` on success.
+///
+/// # Safety
+/// * `handle` must be a live handle with exclusive access.
+///
+/// # Errors / Exceptions
+/// * Returns non-zero `code` on a null handle.
+///
+/// # Examples
+/// ```ignore
+/// let res = unsafe { riftshot_session_begin_gesture(handle) };
+/// ```
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn riftshot_session_begin_gesture(
+    handle: *mut RiftShotSessionHandle,
+) -> RiftShotResult {
+    ffi_guard_result(|| {
+        // SAFETY: Caller guarantees exclusive valid session pointer.
+        let session = unsafe { session_mut(handle) }?;
+        session.begin_gesture();
+        Ok(Vec::new())
+    })
+}
+
+/// Closes the pointer-drag undo group on an active session.
+///
+/// # Arguments
+/// * `handle` - Mutable session handle.
+///
+/// # Returns
+/// * [`RiftShotResult`] - Empty buffer with `code == 0` on success.
+///
+/// # Safety
+/// * `handle` must be a live handle with exclusive access.
+///
+/// # Errors / Exceptions
+/// * Returns non-zero `code` on a null handle.
+///
+/// # Examples
+/// ```ignore
+/// let res = unsafe { riftshot_session_end_gesture(handle) };
+/// ```
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn riftshot_session_end_gesture(
+    handle: *mut RiftShotSessionHandle,
+) -> RiftShotResult {
+    ffi_guard_result(|| {
+        // SAFETY: Caller guarantees exclusive valid session pointer.
+        let session = unsafe { session_mut(handle) }?;
+        session.end_gesture();
+        Ok(Vec::new())
+    })
+}
+
 /// Resizes an annotation (or moves line/arrow endpoints) using a JSON-named [`ResizeHandle`].
 ///
 /// # Arguments

@@ -272,6 +272,9 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         let sel_text_style = tab.ctrl.selected_text_style();
                         ed.dragging_selection = hit.is_some();
                         ed.last_select_pt = pt;
+                        if hit.is_some() {
+                            tab.ctrl.begin_move_gesture();
+                        }
                         let mut toolbar_dirty = false;
                         if let Some((_, fam, sz, col)) = sel_text_style {
                             ed.font_family_idx = font_family_index_for(fam.as_deref());
@@ -467,6 +470,9 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
                 if ed.dragging_selection {
                     ed.dragging_selection = false;
+                    if let Some(tab) = ed.workspace.active_tab_mut() {
+                        tab.ctrl.end_move_gesture();
+                    }
                     return None;
                 }
                 if ed.stroke_points.is_empty() {

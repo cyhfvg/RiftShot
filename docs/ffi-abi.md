@@ -62,6 +62,8 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 - `RiftShotResult riftshot_session_update_json(RiftShotSessionHandle *handle, uint64_t id, const char *kind_json)`
 - `RiftShotResult riftshot_session_delete(RiftShotSessionHandle *handle, uint64_t id)`
 - `RiftShotResult riftshot_session_move(RiftShotSessionHandle *handle, uint64_t id, float dx, float dy)`
+- `RiftShotResult riftshot_session_begin_gesture(RiftShotSessionHandle *handle)` — Opens a pointer-drag undo group. Moves and resizes inside the group share one undo step.
+- `RiftShotResult riftshot_session_end_gesture(RiftShotSessionHandle *handle)` — Closes the pointer-drag undo group.
 - `RiftShotResult riftshot_session_resize(RiftShotSessionHandle *handle, uint64_t id, const char *handle_json, float dx, float dy)`
 - `RiftShotResult riftshot_session_reorder(RiftShotSessionHandle *handle, uint64_t id, const char *op_json)`
 - `RiftShotResult riftshot_session_hit_test(const RiftShotSessionHandle *handle, float x, float y, float tolerance)`
