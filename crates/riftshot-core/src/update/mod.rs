@@ -484,7 +484,7 @@ pub fn latest_release_api_url() -> String {
     DEFAULT_LATEST_RELEASE_API_URL.to_string()
 }
 
-/// Validates that a download or web URL uses `https://` (or `http://127.0.0.1` / `http://localhost` for local tests).
+/// Validates that a download or web URL uses `https://` without userinfo, or plain `http://` only for the hosts `127.0.0.1` and `localhost`.
 ///
 /// # Arguments
 /// * `url` - Candidate URL string.
@@ -505,9 +505,71 @@ pub fn latest_release_api_url() -> String {
 #[must_use]
 pub fn is_safe_update_url(url: &str) -> bool {
     let trimmed = url.trim();
-    trimmed.starts_with("https://")
-        || trimmed.starts_with("http://127.0.0.1")
-        || trimmed.starts_with("http://localhost")
+    https_url_without_userinfo(trimmed)
+        || loopback_http_url(trimmed, "127.0.0.1")
+        || loopback_http_url(trimmed, "localhost")
+}
+
+/// Returns whether `url` is `https://` with a non-empty authority and no userinfo.
+///
+/// # Arguments
+/// * `url` - Trimmed candidate URL.
+///
+/// # Returns
+/// * `bool` - `true` when the scheme is HTTPS and the authority contains no `@`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// assert!(https_url_without_userinfo("https://github.com/a.zip"));
+/// ```
+fn https_url_without_userinfo(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    !authority.is_empty() && !authority.contains('@')
+}
+
+/// Returns whether `url` is `http://{host}` with an optional numeric port and nothing else in the authority.
+///
+/// # Arguments
+/// * `url` - Trimmed candidate URL.
+/// * `host` - Exact loopback host (`127.0.0.1` or `localhost`).
+///
+/// # Returns
+/// * `bool` - `true` only when the host ends at the end of the URL, a port, or a path delimiter.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// assert!(loopback_http_url("http://127.0.0.1:8080/a", "127.0.0.1"));
+/// assert!(!loopback_http_url("http://127.0.0.1.evil.example/a", "127.0.0.1"));
+/// ```
+fn loopback_http_url(url: &str, host: &str) -> bool {
+    let Some(rest) = url
+        .strip_prefix("http://")
+        .and_then(|value| value.strip_prefix(host))
+    else {
+        return false;
+    };
+    let rest = if let Some(after_colon) = rest.strip_prefix(':') {
+        let port_len = after_colon
+            .bytes()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        if port_len == 0 || port_len > 5 {
+            return false;
+        }
+        &after_colon[port_len..]
+    } else {
+        rest
+    };
+    rest.is_empty() || matches!(rest.as_bytes().first(), Some(b'/' | b'?' | b'#'))
 }
 
 /// Evaluates a GitHub Releases API JSON payload against `current_version` and `target`.
@@ -628,6 +690,22 @@ mod tests {
         );
     }
 
+    #[test]
+    fn safe_update_url_rejects_lookalike_loopback_hosts() {
+        assert!(is_safe_update_url("http://127.0.0.1:8080/latest.json"));
+        assert!(is_safe_update_url("http://localhost/file.zip"));
+        assert!(is_safe_update_url(
+            "https://github.com/cyhfvg/RiftShot/releases/download/v0.1.6/a.zip"
+        ));
+        assert!(!is_safe_update_url("http://127.0.0.1.evil.example/a.zip"));
+        assert!(!is_safe_update_url("http://localhost.evil.example/a.zip"));
+        assert!(!is_safe_update_url("http://127.0.0.1@evil.example/a.zip"));
+        assert!(!is_safe_update_url("http://evil.example@127.0.0.1/a.zip"));
+        assert!(!is_safe_update_url("https://user@github.com/a.zip"));
+        assert!(!is_safe_update_url(
+            "http://127.0.0.1:80@evil.example/a.zip"
+        ));
+    }
     #[test]
     fn sha256_manifest_verification_accepts_valid_and_rejects_tampered() {
         let payload = b"RiftShot verified archive payload";
