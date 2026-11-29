@@ -702,4 +702,47 @@ mod tests {
         assert_eq!(hi_px.g, 255);
         assert!(hi_px.b < 150);
     }
+
+    #[test]
+    fn resizing_raster_text_drops_the_stale_bitmap() {
+        let base = RgbaImage::filled(80, 80, RgbaColor::white()).expect("valid");
+        let mut session = AnnotationSession::new(base, 50);
+        let id = session
+            .add_item(AnnotationKind::Text {
+                x: 10.0,
+                y: 10.0,
+                text: "A".to_string(),
+                font_family: None,
+                font_size: 16.0,
+                text_color: RgbaColor::black(),
+                background_color: None,
+                padding: 0.0,
+                corner_radius: 0.0,
+                raster_bitmap: Some(RasterTextBitmap {
+                    width: 8,
+                    height: 8,
+                    rgba: vec![255, 0, 0, 255].repeat(64),
+                }),
+            })
+            .expect("text");
+        session
+            .resize_item(
+                id,
+                crate::capture_math::ResizeHandle::BottomRight,
+                0.0,
+                40.0,
+            )
+            .expect("resize");
+        match &session.items()[0].kind {
+            AnnotationKind::Text {
+                font_size,
+                raster_bitmap,
+                ..
+            } => {
+                assert!(*font_size > 16.0);
+                assert!(raster_bitmap.is_none());
+            }
+            other => panic!("expected text, got {other:?}"),
+        }
+    }
 }

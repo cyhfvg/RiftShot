@@ -396,8 +396,16 @@ pub(super) fn resize_kind(kind: &mut AnnotationKind, handle: ResizeHandle, dx: f
             *radius = new_r;
             *font_size = (*font_size * ratio).clamp(8.0, 96.0);
         }
-        AnnotationKind::Text { font_size, .. } => {
-            *font_size = (*font_size + dy * 0.5).clamp(8.0, 144.0);
+        AnnotationKind::Text {
+            font_size,
+            raster_bitmap,
+            ..
+        } => {
+            let next = (*font_size + dy * 0.5).clamp(8.0, 144.0);
+            if (next - *font_size).abs() > 0.01 {
+                *raster_bitmap = None;
+            }
+            *font_size = next;
         }
         AnnotationKind::Highlighter { .. }
         | AnnotationKind::MosaicBrush { .. }
