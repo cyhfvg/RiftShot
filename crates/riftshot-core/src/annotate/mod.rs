@@ -783,4 +783,21 @@ mod tests {
         assert_eq!(rendered.pixel(0, 0), Some(RgbaColor::rgb(255, 0, 0)));
         assert_eq!(rendered.pixel(2, 0), Some(RgbaColor::white()));
     }
+
+    #[test]
+    fn blur_brush_samples_past_the_stroke_edge() {
+        let mut base = RgbaImage::filled(20, 8, RgbaColor::white()).expect("base");
+        assert!(base.set_pixel(0, 4, RgbaColor::black()));
+        let mut session = AnnotationSession::new(base, 50);
+        session
+            .add_item(AnnotationKind::BlurBrush {
+                points: vec![Point2D::new(10.0, 4.0)],
+                brush_radius: 2.0,
+                blur_radius: 8,
+            })
+            .expect("brush");
+        let rendered = session.render_composited();
+        let edge = rendered.pixel(8, 4).expect("edge");
+        assert!(edge.r < 255, "stroke edge stayed fully white: {edge:?}");
+    }
 }

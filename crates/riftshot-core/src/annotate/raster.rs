@@ -655,7 +655,7 @@ fn apply_blur_rect(canvas: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, radiu
 /// * `blur_radius` - Blur kernel radius in pixels (`1..=64`).
 ///
 /// # Returns
-/// * `()` - Overwrites pixels inside the brush mask with blurred pixels.
+/// * `()` - Overwrites brush pixels with a blur sampled `blur_radius` past the stroke.
 ///
 /// # Errors / Exceptions
 /// * None. Out-of-bounds pixels are clipped.
@@ -690,13 +690,24 @@ fn apply_blur_brush(
         return;
     }
 
-    let blurred = box_blur_region(canvas, x0, y0, x1, y1, blur_radius);
+    let sample_x0 = x0.saturating_sub(blur_radius);
+    let sample_y0 = y0.saturating_sub(blur_radius);
+    let sample_x1 = x1.saturating_add(blur_radius).min(canvas.width());
+    let sample_y1 = y1.saturating_add(blur_radius).min(canvas.height());
+    let blurred = box_blur_region(
+        canvas,
+        sample_x0,
+        sample_y0,
+        sample_x1,
+        sample_y1,
+        blur_radius,
+    );
     for py in y0..y1 {
         let fy = py as f32 + 0.5;
         for px in x0..x1 {
             let fx = px as f32 + 0.5;
             if polyline_distance(points, fx, fy) <= brush_radius {
-                if let Some(c) = blurred.pixel(px - x0, py - y0) {
+                if let Some(c) = blurred.pixel(px - sample_x0, py - sample_y0) {
                     let _ = canvas.set_pixel(px, py, c);
                 }
             }
