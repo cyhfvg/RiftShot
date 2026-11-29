@@ -3,6 +3,7 @@ name = "riftshot"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+authors.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "RiftShot unified single-file cross-platform screenshot, annotation, and stitching application"

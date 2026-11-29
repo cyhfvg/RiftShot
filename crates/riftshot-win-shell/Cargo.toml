@@ -3,6 +3,7 @@ name = "riftshot-win-shell"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+authors.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Thin native Windows shell (Win32 / Per-Monitor DPI v2 / GDI capture / tray / overlay / editor / stitcher) for RiftShot"

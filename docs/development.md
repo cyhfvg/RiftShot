@@ -5,7 +5,7 @@
 - **Rust**: 1.85+ (Edition 2024) with `rustfmt` and `clippy`.
 - **macOS** (for native AppKit/ScreenCaptureKit thin shell): macOS 14+ with Apple Command Line Tools (`swiftc`, `xcrun`, `ar`; full Xcode is **not** required).
 - **Windows** (for native Win32 thin shell): MSVC toolchain (`x86_64-pc-windows-msvc`).
-- **Linux**: Builds and tests `riftshot-core`, cross-platform `riftshot-win-shell` logic, and the `RiftShot` CLI cleanly.
+- **CI Matrix**: GitHub Actions CI (`.github/workflows/ci.yml`) runs formatting, strict Clippy, tests, and builds on `macos-latest` and `windows-latest` matching the supported desktop targets.
 
 ## 2. Everyday Development Workflow
 

@@ -13,9 +13,11 @@ use riftshot_core::update::{
     UpdateCheckResult, UpdateTarget, evaluate_github_release_json, is_safe_update_url,
     latest_release_api_url,
 };
+#[cfg(any(target_os = "macos", windows))]
 use serde::Serialize;
 
 /// JSON summary printed by `RiftShot update --apply` once an upgrade has been installed or staged.
+#[cfg(any(target_os = "macos", windows))]
 #[derive(Debug, Serialize)]
 struct AppliedUpdateOutput {
     applied: bool,
