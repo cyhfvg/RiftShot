@@ -113,16 +113,30 @@ jobs:
               "${BINARY_NAME}.app" README.md README.zh-CN.md README.zh-TW.md README.ja.md LICENSE
           else
             cp "target/${TARGET}/release/${BINARY_NAME}${ASSET_SUFFIX}" "dist/${BINARY_NAME}${ASSET_SUFFIX}"
-            if command -v zip >/dev/null 2>&1; then
-              (
-                cd dist
-                zip -9 "../${ASSET_BASENAME}.zip" \
-                  "${BINARY_NAME}${ASSET_SUFFIX}" README.md README.zh-CN.md README.zh-TW.md README.ja.md LICENSE
-              )
+            if command -v pwsh >/dev/null 2>&1; then
+              PS_BIN="pwsh"
             else
-              tar -C dist -a -cf "${ASSET_BASENAME}.zip" \
-                "${BINARY_NAME}${ASSET_SUFFIX}" README.md README.zh-CN.md README.zh-TW.md README.ja.md LICENSE
+              PS_BIN="powershell.exe"
             fi
+            # Use native Windows .NET ZipArchive via PowerShell Compress-Archive.
+            # Git Bash's GNU `tar -a` does not support `.zip` and silently emits a POSIX `.tar`
+            # file with a `.zip` extension that Windows Explorer cannot open.
+            (
+              cd dist
+              "${PS_BIN}" -NoProfile -NonInteractive -Command \
+                "Compress-Archive -LiteralPath @('${BINARY_NAME}${ASSET_SUFFIX}','README.md','README.zh-CN.md','README.zh-TW.md','README.ja.md','LICENSE') -DestinationPath '../${ASSET_BASENAME}.zip' -CompressionLevel Optimal -Force"
+            )
+            # Verify genuine PKZIP header (PK\x03\x04) and native Windows Expand-Archive compatibility.
+            MAGIC_HEX="$(od -An -tx1 -N4 "${ASSET_BASENAME}.zip" | tr -d ' \r\n')"
+            if [ "${MAGIC_HEX}" != "504b0304" ]; then
+              echo "ERROR: ${ASSET_BASENAME}.zip is not a valid PKZIP archive (magic=${MAGIC_HEX})" >&2
+              exit 1
+            fi
+            rm -rf dist-verify
+            "${PS_BIN}" -NoProfile -NonInteractive -Command \
+              "Expand-Archive -LiteralPath './${ASSET_BASENAME}.zip' -DestinationPath './dist-verify' -Force"
+            test -s "dist-verify/${BINARY_NAME}${ASSET_SUFFIX}"
+            rm -rf dist-verify
           fi
 
           ls -la "${ASSET_BASENAME}.${ARCHIVE_EXT}"
@@ -183,6 +197,10 @@ jobs:
           find release-assets -type f \( -name '*.tar.gz' -o -name '*.zip' \) -print0 |
             sort -z |
             while IFS= read -r -d '' asset; do
+              case "${asset}" in
+                *.zip) unzip -tqq "${asset}" ;;
+                *.tar.gz) tar -tzf "${asset}" >/dev/null ;;
+              esac
               checksum="$(sha256sum "${asset}" | awk '{print $1}')"
               printf '%s  %s\n' "${checksum}" "$(basename "${asset}")"
             done > release-assets/SHA256SUMS.txt
