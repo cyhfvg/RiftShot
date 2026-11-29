@@ -27,7 +27,7 @@ final class EditorTabItem {
     }
 }
 
-/// Pure-black (`#000000` `surface-black`) `global-nav` horizontal tab strip (`44px` height, `rounded.none`)
+/// Light Parchment (`#f5f5f7`) horizontal panel tab strip (`44px` height, `1px #e0e0e0` bottom hairline)
 /// pinned to the top edge of the single macOS Editor window.
 @MainActor
 final class EditorTabBarView: NSView {
@@ -37,7 +37,7 @@ final class EditorTabBarView: NSView {
     private let scrollView = NSScrollView()
     private let stackView = NSStackView()
 
-    /// Initializes the `global-nav` pure-black tab bar with horizontal overflow scrolling.
+    /// Initializes the light Parchment tab bar with horizontal overflow scrolling.
     ///
     /// - Parameters:
     ///   - frameRect: Initial frame rectangle.
@@ -91,7 +91,7 @@ final class EditorTabBarView: NSView {
         }
     }
 
-    /// Configures the pure-black (`#000000`) `global-nav` strip at exact `44px` height.
+    /// Configures the light Parchment (`#f5f5f7`) tab strip at exact `44px` height with a `1px #e0e0e0` bottom hairline.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -99,7 +99,7 @@ final class EditorTabBarView: NSView {
     /// - Example: Called from `init(frame:)`.
     private func setupView() {
         wantsLayer = true
-        layer?.backgroundColor = DesignColors.surfaceBlack.cgColor
+        layer?.backgroundColor = DesignColors.canvasParchment.cgColor
 
         stackView.orientation = .horizontal
         stackView.alignment = .centerY
@@ -114,7 +114,10 @@ final class EditorTabBarView: NSView {
         scrollView.hasVerticalScroller = false
         scrollView.documentView = stackView
 
+        let bottomHairline = AppleHairlineView(color: DesignColors.hairline)
+
         addSubview(scrollView)
+        addSubview(bottomHairline)
 
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 44),
@@ -122,14 +125,19 @@ final class EditorTabBarView: NSView {
             scrollView.topAnchor.constraint(equalTo: topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: bottomHairline.topAnchor),
 
             stackView.heightAnchor.constraint(equalTo: scrollView.heightAnchor),
+
+            bottomHairline.leadingAnchor.constraint(equalTo: leadingAnchor),
+            bottomHairline.trailingAnchor.constraint(equalTo: trailingAnchor),
+            bottomHairline.bottomAnchor.constraint(equalTo: bottomAnchor),
+            bottomHairline.heightAnchor.constraint(equalToConstant: 1),
         ])
     }
 }
 
-/// Full-pill clickable tab inside the `#000000` `EditorTabBarView` (`#0066cc` active / `#272729` inactive).
+/// Full-pill clickable tab inside the light Parchment `EditorTabBarView` (`#0066cc` active / `#ffffff` + `1px #e0e0e0` inactive).
 @MainActor
 private final class EditorTabPillView: NSView {
     private let tabID: UUID
@@ -166,10 +174,12 @@ private final class EditorTabPillView: NSView {
 
         let pillH: CGFloat = 28.0
         layer?.cornerRadius = DesignRadius.pillRadius(forHeight: pillH)
-        layer?.backgroundColor = (isSelected ? DesignColors.primary : DesignColors.surfaceTile1).cgColor
+        layer?.backgroundColor = (isSelected ? DesignColors.primary : DesignColors.canvas).cgColor
+        layer?.borderWidth = isSelected ? 0.0 : 1.0
+        layer?.borderColor = isSelected ? nil : DesignColors.hairline.cgColor
 
         let titleStyle: DesignTextStyle = isSelected ? .navLinkStrong : .navLink
-        let fgColor: NSColor = isSelected ? DesignColors.onPrimary : DesignColors.bodyMuted
+        let fgColor: NSColor = isSelected ? DesignColors.onPrimary : DesignColors.inkMuted80
         let titleBtn = NSButton()
         titleBtn.isBordered = false
         titleBtn.target = self
@@ -184,7 +194,7 @@ private final class EditorTabPillView: NSView {
         closeBtn.action = #selector(closeClicked)
         closeBtn.attributedTitle = DesignTextStyle.navLinkStrong.attributed(
             "×",
-            color: isSelected ? DesignColors.onPrimary.withAlphaComponent(0.9) : DesignColors.bodyMuted
+            color: isSelected ? DesignColors.onPrimary.withAlphaComponent(0.9) : DesignColors.inkMuted48
         )
         closeBtn.translatesAutoresizingMaskIntoConstraints = false
 
@@ -243,9 +253,9 @@ private final class EditorTabPillView: NSView {
     }
 }
 
-/// Interactive flipped `NSView` rendering the screenshot artifact on a `#272729` (`surface-tile-1`) museum gallery
-/// pedestal with the ONE signature `DESIGN.md` product drop-shadow (`rgba(0,0,0,0.22) 3px 5px 30px`) and
-/// `#2997ff` (`primary-on-dark`) rubber-band gesture preview.
+/// Interactive flipped `NSView` rendering the screenshot artifact on a soft `#e8e8ed` (`canvas-studio-light`)
+/// studio mat with the ONE signature `DESIGN.md` product drop-shadow (`rgba(0,0,0,0.22) 3px 5px 30px`) and
+/// `#0066cc` (`primary`) rubber-band gesture preview.
 @MainActor
 final class EditorCanvasView: NSView {
     /// Generous gallery whitespace pedestal framing the screenshot so the product shadow breathes cleanly.
@@ -328,8 +338,8 @@ final class EditorCanvasView: NSView {
     /// - Example: Queried automatically by AppKit.
     override var acceptsFirstResponder: Bool { true }
 
-    /// Draws the `#272729` dark gallery background, signature product drop-shadow under the screenshot,
-    /// crisp composited bitmap, and `#2997ff` live rubber-band gesture preview.
+    /// Draws the soft `#e8e8ed` light gray canvas background, signature product drop-shadow under the screenshot,
+    /// crisp composited bitmap, and `#0066cc` live rubber-band gesture preview.
     ///
     /// - Parameters:
     ///   - dirtyRect: Redraw rectangle.
@@ -337,7 +347,7 @@ final class EditorCanvasView: NSView {
     /// - Throws: Never.
     /// - Example: Invoked automatically by AppKit.
     override func draw(_ dirtyRect: NSRect) {
-        DesignColors.surfaceTile1.setFill()
+        DesignColors.canvasStudioLight.setFill()
         dirtyRect.fill()
 
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
@@ -348,7 +358,7 @@ final class EditorCanvasView: NSView {
             // Single signature `DESIGN.md` product drop-shadow (`rgba(0,0,0,0.22) 3px 5px 30px`)
             ctx.saveGState()
             DesignShadow.applyProductShadow(in: ctx, isFlipped: true)
-            ctx.setFillColor(DesignColors.surfaceTile3.cgColor)
+            ctx.setFillColor(DesignColors.canvas.cgColor)
             ctx.fill(imgRect)
             ctx.restoreGState()
 
@@ -360,7 +370,7 @@ final class EditorCanvasView: NSView {
         }
 
         if strokePoints.count >= 2, let first = strokePoints.first, let last = strokePoints.last {
-            DesignColors.primaryOnDark.setStroke()
+            DesignColors.primary.setStroke()
             let path = NSBezierPath()
             path.lineWidth = 1.5
             let dash: [CGFloat] = [5, 3]

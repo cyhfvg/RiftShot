@@ -216,7 +216,7 @@ pub fn show_update_window() -> Result<()> {
     // SAFETY: `hwnd` is a newly created valid window on this UI thread.
     unsafe {
         apply_window_icons(hwnd, dpi);
-        apply_modern_window_chrome(hwnd, false, Some(DesignTokens::SURFACE_TILE_1));
+        apply_modern_window_chrome(hwnd, false, Some(DesignTokens::CANVAS_PARCHMENT));
         center_window_on_cursor_monitor(hwnd, win_w, win_h);
     }
 

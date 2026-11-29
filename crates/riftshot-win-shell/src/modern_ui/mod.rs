@@ -50,6 +50,8 @@ impl DesignTokens {
     pub const CANVAS: RgbaColor = RgbaColor::rgb(0xFF, 0xFF, 0xFF);
     /// Parchment (`#f5f5f7`) — signature Apple off-white for alternating light tiles and utility views.
     pub const CANVAS_PARCHMENT: RgbaColor = RgbaColor::rgb(0xF5, 0xF5, 0xF7);
+    /// Soft Studio Light Gray (`#e8e8ed`) — gentle neutral light canvas for the image editing area.
+    pub const CANVAS_STUDIO_LIGHT: RgbaColor = RgbaColor::rgb(0xE8, 0xE8, 0xED);
     /// Frosted Parchment (`rgba(245, 245, 247, 0.80)`) for floating bars over imagery.
     pub const CANVAS_PARCHMENT_FROSTED: RgbaColor = RgbaColor::new(0xF5, 0xF5, 0xF7, 204);
     /// Pearl Button (`#fafafc`) — near-white secondary capsule surface distinct against Parchment.

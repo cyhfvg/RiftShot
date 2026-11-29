@@ -561,11 +561,11 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 ))
             });
 
-            // SAFETY: Double-buffered `#272729` gallery canvas with THE single signature `DESIGN.md` product drop-shadow.
+            // SAFETY: Double-buffered `#e8e8ed` soft light gray canvas with THE single signature `DESIGN.md` product drop-shadow.
             if let Some(mut dib) = unsafe { OffscreenDib::create(hdc, cw, ch) } {
                 {
                     let mut surf = dib.surface();
-                    surf.clear(DesignTokens::SURFACE_TILE_1);
+                    surf.clear(DesignTokens::CANVAS_STUDIO_LIGHT);
                     if let Some((iw, ih, dpi, _, _, _, ref vp)) = paint_data {
                         surf.draw_product_shadow(
                             UiRect::new(vp.origin_x, vp.origin_y, iw, ih),
@@ -607,11 +607,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                             && let (Some(&first), Some(&last)) =
                                 (preview_pts.first(), preview_pts.last())
                         {
-                            let pen = CreatePen(
-                                PS_DASH,
-                                1,
-                                rgb_to_colorref(DesignTokens::PRIMARY_ON_DARK),
-                            );
+                            let pen = CreatePen(PS_DASH, 1, rgb_to_colorref(DesignTokens::PRIMARY));
                             let old_pen = SelectObject(mem_dc, pen);
                             let old_brush = SelectObject(mem_dc, GetStockObject(NULL_BRUSH));
                             SetBkMode(mem_dc, TRANSPARENT as i32);

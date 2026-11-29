@@ -277,17 +277,20 @@ pub unsafe fn draw_left_label(hdc: HDC, rect: UiRect, text: &str, font: HFONT, c
     }
 }
 
-/// Applies Windows 11 DWM rounded corners (`DWMWCP_ROUND`) and light caption color to `hwnd`.
+/// Applies theme-independent light Win32 DWM chrome (forced non-dark titlebar, Windows 11 rounded corners,
+/// light caption/text/border colors) to `hwnd` so window frames never follow Windows Dark Mode or accent colors.
 ///
-/// Safely no-ops on Windows 10 where attributes `33`/`35` return an unsupported `HRESULT`.
+/// Forces `DWMWA_USE_IMMERSIVE_DARK_MODE` (`20`, with Windows 10 `19` fallback) to `FALSE` across Windows 10
+/// and Windows 11, and sets `DWMWA_WINDOW_CORNER_PREFERENCE` (`33`), `DWMWA_BORDER_COLOR` (`34`),
+/// `DWMWA_CAPTION_COLOR` (`35`), and `DWMWA_TEXT_COLOR` (`36`) on Windows 11 (safely no-oping on Windows 10).
 ///
 /// # Arguments
 /// * `hwnd` - Target window handle.
 /// * `small_corners` - `true` for popup menus (`DWMWCP_ROUNDSMALL = 3`), `false` for windows (`DWMWCP_ROUND = 2`).
-/// * `caption_color` - Optional titlebar caption `RgbaColor` (`DWMWA_CAPTION_COLOR = 35`).
+/// * `caption_color` - Optional light titlebar caption `RgbaColor` (`DWMWA_CAPTION_COLOR = 35`).
 ///
 /// # Returns
-/// * `()` - Configures DWM window chrome.
+/// * `()` - Configures theme-independent light DWM window chrome.
 ///
 /// # Safety
 /// * `hwnd` must be null or a valid live Win32 `HWND`.
@@ -307,11 +310,31 @@ pub unsafe fn apply_modern_window_chrome(
     if hwnd.is_null() {
         return;
     }
+    const DWMWA_USE_IMMERSIVE_DARK_MODE_PRE_20H1: u32 = 19;
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
     const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWA_BORDER_COLOR: u32 = 34;
     const DWMWA_CAPTION_COLOR: u32 = 35;
+    const DWMWA_TEXT_COLOR: u32 = 36;
+
+    let use_dark_mode: i32 = 0; // FALSE: always force light titlebar chrome regardless of Windows theme
     let pref: u32 = if small_corners { 3 } else { 2 };
-    // SAFETY: Passing valid `u32` attribute buffer to `DwmSetWindowAttribute`.
+    // SAFETY: Passing valid `i32`/`u32` attribute buffers to `DwmSetWindowAttribute`.
     unsafe {
+        if DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            ptr::from_ref(&use_dark_mode).cast(),
+            size_of::<i32>() as u32,
+        ) < 0
+        {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE_PRE_20H1,
+                ptr::from_ref(&use_dark_mode).cast(),
+                size_of::<i32>() as u32,
+            );
+        }
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_WINDOW_CORNER_PREFERENCE,
@@ -319,11 +342,25 @@ pub unsafe fn apply_modern_window_chrome(
             size_of::<u32>() as u32,
         );
         if let Some(cap) = caption_color {
-            let cref: u32 = rgb_to_colorref(cap);
+            let cap_cref: u32 = rgb_to_colorref(cap);
+            let txt_cref: u32 = rgb_to_colorref(DesignTokens::INK);
+            let border_cref: u32 = rgb_to_colorref(DesignTokens::HAIRLINE);
             let _ = DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_CAPTION_COLOR,
-                ptr::from_ref(&cref).cast(),
+                ptr::from_ref(&cap_cref).cast(),
+                size_of::<u32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_TEXT_COLOR,
+                ptr::from_ref(&txt_cref).cast(),
+                size_of::<u32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                ptr::from_ref(&border_cref).cast(),
                 size_of::<u32>() as u32,
             );
         }

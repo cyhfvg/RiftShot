@@ -49,6 +49,8 @@ public enum DesignColors {
     public static let canvas = srgb(0xFF, 0xFF, 0xFF)
     /// Parchment (`#f5f5f7`) — signature Apple off-white for alternating light tiles, utility pages, and footers.
     public static let canvasParchment = srgb(0xF5, 0xF5, 0xF7)
+    /// Soft Studio Light Gray (`#e8e8ed`) — gentle neutral light canvas for the image editing area.
+    public static let canvasStudioLight = srgb(0xE8, 0xE8, 0xED)
     /// Parchment at 80% opacity (`rgba(245, 245, 247, 0.80)`) for frosted sub-nav and floating sticky bars.
     public static let canvasParchmentFrosted = srgb(0xF5, 0xF5, 0xF7, alpha: 0.80)
     /// Pearl Button (`#fafafc`) — near-white secondary capsule fill distinct against Parchment.

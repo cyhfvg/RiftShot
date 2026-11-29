@@ -1,4 +1,4 @@
-//! Flicker-free `OffscreenDib` + `AaSurface` renderer for the `DESIGN.md` Editor `global-nav` tab bar, Parchment `sub-nav`, and bottom bar.
+//! Flicker-free `OffscreenDib` + `AaSurface` renderer for the light Parchment Editor tab strip, `sub-nav`, and bottom bar.
 
 use riftshot_core::image_buf::RgbaColor;
 use windows_sys::Win32::Graphics::Gdi::HDC;
@@ -15,7 +15,7 @@ use crate::state::{
 use crate::ui::gdi::draw_centered_label;
 use crate::ui::{UiRect, scale_for_dpi};
 
-/// Renders the `#000000` `global-nav` tab strip, `#f5f5f7` Parchment `sub-nav` tool/style bar, and bottom action bar onto `hdc`.
+/// Renders the `#f5f5f7` Parchment panel tab strip, tool/style `sub-nav` bar, and bottom action bar onto `hdc`.
 ///
 /// # Arguments
 /// * `hdc` - Active paint DC for the top-level Editor window.
@@ -72,25 +72,35 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
         let mut surf = dib.surface();
         surf.clear(DesignTokens::CANVAS_PARCHMENT);
 
-        // 1. Canonical `#000000` (`global-nav`) Panel Tab Strip
-        surf.fill_rect(g.tab_bar, DesignTokens::SURFACE_BLACK);
+        // 1. Light `#f5f5f7` Parchment Panel Tab Strip with `1px #e0e0e0` bottom hairline
+        surf.fill_rect(g.tab_bar, DesignTokens::CANVAS_PARCHMENT);
+        surf.fill_rect(
+            UiRect::new(0, (g.tab_bar.bottom() - 1).max(0), g.tab_bar.width, 1),
+            DesignTokens::HAIRLINE,
+        );
 
+        let bw = scale_for_dpi(1, dpi).max(1) as f32;
         for (idx, &(tab_rc, close_rc)) in g.tab_pills.iter().enumerate() {
             let is_active = idx == active_tab_idx;
             let is_close_prs = ed.pressed == Some(EditorHitTarget::TabClose(idx));
             let pill_r = DesignRadius::pill_radius(tab_rc.height);
-            let bg = if is_active {
-                DesignTokens::PRIMARY
+            let (bg, border) = if is_active {
+                (DesignTokens::PRIMARY, None)
             } else {
-                DesignTokens::SURFACE_TILE_1
+                (DesignTokens::CANVAS, Some((DesignTokens::HAIRLINE, bw)))
             };
-            surf.draw_rounded_rect(tab_rc, pill_r, bg, None);
+            surf.draw_rounded_rect(tab_rc, pill_r, bg, border);
 
             if is_close_prs {
+                let close_prs_bg = if is_active {
+                    RgbaColor::new(0xFF, 0xFF, 0xFF, 56)
+                } else {
+                    DesignTokens::DIVIDER_SOFT
+                };
                 surf.draw_rounded_rect(
                     close_rc,
                     DesignRadius::pill_radius(close_rc.height),
-                    DesignTokens::SURFACE_TILE_2,
+                    close_prs_bg,
                     None,
                 );
             }
@@ -227,10 +237,10 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
                 (close_rc.x - tab_rc.x - scale_for_dpi(14, dpi)).max(12),
                 tab_rc.height,
             );
-            let fg = if is_active {
-                DesignTokens::ON_PRIMARY
+            let (title_fg, close_fg) = if is_active {
+                (DesignTokens::ON_PRIMARY, DesignTokens::ON_PRIMARY)
             } else {
-                DesignTokens::BODY_MUTED
+                (DesignTokens::INK_MUTED_80, DesignTokens::INK_MUTED_48)
             };
             draw_left_label(
                 dc,
@@ -241,9 +251,9 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
                 } else {
                     ed.status_font
                 },
-                fg,
+                title_fg,
             );
-            draw_centered_label(dc, close_rc, "×", ed.status_font, fg);
+            draw_centered_label(dc, close_rc, "×", ed.status_font, close_fg);
         }
 
         for (tool, rc, selected, fg) in tool_fgs {

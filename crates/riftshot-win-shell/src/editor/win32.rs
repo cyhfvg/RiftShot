@@ -376,7 +376,7 @@ pub fn open_editor_window(image: RgbaImage, title: Option<String>) -> Result<()>
     // SAFETY: `hwnd` is a newly created valid window handle on this UI thread.
     unsafe {
         apply_window_icons(hwnd, dpi);
-        apply_modern_window_chrome(hwnd, true, Some(DesignTokens::SURFACE_BLACK));
+        apply_modern_window_chrome(hwnd, false, Some(DesignTokens::CANVAS_PARCHMENT));
         center_window_on_cursor_monitor(hwnd, win_w, win_h);
     }
 

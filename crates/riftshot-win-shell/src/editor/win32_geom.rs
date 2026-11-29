@@ -39,7 +39,7 @@ pub(super) enum EditorHitTarget {
     Save,
 }
 
-/// Computed `DESIGN.md` geometry for the Editor window's `global-nav` tab strip, Parchment `sub-nav` toolbar, canvas, and bottom bar.
+/// Computed `DESIGN.md` geometry for the Editor window's light Parchment tab strip, `sub-nav` toolbar, canvas, and bottom bar.
 #[derive(Clone, Default)]
 pub(super) struct ModernEditorGeometry {
     pub(super) tab_bar: UiRect,
@@ -217,7 +217,7 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
     let row_step = scale_for_dpi(36, dpi);
     let max_x = (cw - pad).max(pad + 80);
 
-    // 1. Canonical `44px` `#000000` `global-nav` panel tab strip at top of single Editor window
+    // 1. Light `#f5f5f7` Parchment `44px` panel tab strip at top of single Editor window
     let tab_bar_h = scale_for_dpi(44, dpi);
     let tab_bar = UiRect::new(0, 0, cw, tab_bar_h);
     let mut tab_pills = Vec::with_capacity(tab_count);

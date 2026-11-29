@@ -43,8 +43,8 @@ public enum EditorTool: String, CaseIterable, Sendable {
 }
 
 /// Shared single-window, multi-tab annotation editor adhering to `DESIGN.md`:
-/// pure-black `global-nav` tab strip (`#000000`, `44px`) → Parchment `sub-nav` (`#f5f5f7`) hosting
-/// `configurator-option-chip` tool/style selectors → dark-gallery `#272729` stage with signature
+/// light Parchment tab strip (`#f5f5f7`, `44px`, `1px #e0e0e0` bottom hairline) → Parchment `sub-nav` (`#f5f5f7`)
+/// hosting `configurator-option-chip` tool/style selectors → soft light gray `#e8e8ed` stage with signature
 /// product drop-shadow → Parchment `floating-sticky-bar` footer with Action Blue primary Save pill.
 @MainActor
 public final class EditorWindowController: NSWindowController, NSWindowDelegate {
@@ -256,7 +256,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         return tabs.first
     }
 
-    /// Builds the `global-nav` black tab bar, Parchment `sub-nav` tool/style surface, `#272729` gallery canvas,
+    /// Builds the light Parchment tab bar, Parchment `sub-nav` tool/style surface, `#e8e8ed` soft light gray canvas,
     /// and Parchment `floating-sticky-bar` bottom action bar.
     ///
     /// - Parameters:
@@ -394,14 +394,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             styleBar.bottomAnchor.constraint(equalTo: subNavTile.bottomAnchor),
         ])
 
-        // Center Gallery Tile (`product-tile-dark`: `#272729`)
+        // Center Soft Light Gray Studio Canvas (`#e8e8ed`)
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
         scrollView.drawsBackground = true
-        scrollView.backgroundColor = DesignColors.surfaceTile1
+        scrollView.backgroundColor = DesignColors.canvasStudioLight
         scrollView.documentView = canvasView
 
         // Bottom Bar (`floating-sticky-bar`: `#f5f5f7` + 1px `#e0e0e0` top hairline)
