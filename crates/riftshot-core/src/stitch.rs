@@ -314,12 +314,20 @@ pub fn plan_stitch(dimensions: &[(u32, u32)], config: &StitchConfig) -> CoreResu
         }
     }
 
-    let total_w = content_w.saturating_add(pad.saturating_mul(2));
-    let total_h = content_h.saturating_add(pad.saturating_mul(2));
-    let pixels = total_w.saturating_mul(total_h);
-    let bytes = pixels.saturating_mul(4);
-
     let max_dim = config.limits.max_width.min(config.limits.max_height);
+    let overflow = || CoreError::StitchMemoryLimitExceeded {
+        estimated_width: u32::MAX,
+        estimated_height: u32::MAX,
+        estimated_bytes: u64::MAX,
+        max_bytes: config.limits.max_bytes,
+        max_dimension: max_dim,
+    };
+    let pad2 = pad.checked_mul(2).ok_or_else(overflow)?;
+    let total_w = content_w.checked_add(pad2).ok_or_else(overflow)?;
+    let total_h = content_h.checked_add(pad2).ok_or_else(overflow)?;
+    let pixels = total_w.checked_mul(total_h).ok_or_else(overflow)?;
+    let bytes = pixels.checked_mul(4).ok_or_else(overflow)?;
+
     if total_w > u64::from(config.limits.max_width)
         || total_h > u64::from(config.limits.max_height)
         || pixels > config.limits.max_pixels
@@ -922,5 +930,19 @@ mod tests {
         assert_eq!(stitched.pixel(207, 50), Some(RgbaColor::dark_gray()));
         // Second image starts at (215, 5)
         assert_eq!(stitched.pixel(215, 5), Some(RgbaColor::rgb(0, 255, 0)));
+    }
+    #[test]
+    fn pixel_product_overflow_is_rejected_even_when_limits_are_unbounded() {
+        let cfg = StitchConfig {
+            limits: StitchMemoryLimits {
+                max_width: u32::MAX,
+                max_height: u32::MAX,
+                max_pixels: u64::MAX,
+                max_bytes: u64::MAX,
+            },
+            ..StitchConfig::default()
+        };
+        let err = plan_stitch(&[(1 << 31, 1 << 31)], &cfg).expect_err("overflow");
+        assert!(matches!(err, CoreError::StitchMemoryLimitExceeded { .. }));
     }
 }
