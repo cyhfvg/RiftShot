@@ -307,11 +307,20 @@ impl<'a> JpegBitReader<'a> {
     fn align_and_skip_rst(&mut self) {
         self.bit_count = 0;
         self.bit_buf = 0;
-        while self.pos + 1 < self.data.len()
-            && self.data[self.pos] == 0xFF
-            && (0xD0..=0xD7).contains(&self.data[self.pos + 1])
-        {
-            self.pos += 2;
+        while self.pos < self.data.len() && self.data[self.pos] == 0xFF {
+            if self.pos + 1 >= self.data.len() {
+                break;
+            }
+            let marker = self.data[self.pos + 1];
+            if marker == 0xFF {
+                self.pos += 1;
+                continue;
+            }
+            if (0xD0..=0xD7).contains(&marker) {
+                self.pos += 2;
+                continue;
+            }
+            break;
         }
     }
 
@@ -350,9 +359,7 @@ impl<'a> JpegBitReader<'a> {
             self.pos += 1;
             Ok(0xFF)
         } else {
-            // Rewind before marker (for example EOI) and pad with zero byte
-            self.pos = self.pos.saturating_sub(1);
-            Ok(0x00)
+            Err(jpeg_err("unexpected marker in entropy stream"))
         }
     }
 }
@@ -860,5 +867,24 @@ fn extend_sign(v: u16, bits: u8) -> i32 {
         val - ((1i32 << bits) - 1)
     } else {
         val
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stray_marker_is_not_decoded_as_zero_bytes() {
+        let mut reader = JpegBitReader::new(&[0xFF, 0xD9], 0);
+        assert!(reader.next_entropy_byte().is_err());
+    }
+
+    #[test]
+    fn restart_marker_fill_bytes_are_skipped() {
+        let mut reader = JpegBitReader::new(&[0xFF, 0xFF, 0xD0, 0x12], 0);
+        reader.align_and_skip_rst();
+        assert_eq!(reader.pos, 3);
+        assert_eq!(reader.next_entropy_byte().expect("entropy"), 0x12);
     }
 }
