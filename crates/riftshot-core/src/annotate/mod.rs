@@ -745,4 +745,41 @@ mod tests {
             other => panic!("expected text, got {other:?}"),
         }
     }
+
+    #[test]
+    fn raster_text_dragged_off_the_left_edge_is_clipped() {
+        let base = RgbaImage::filled(8, 8, RgbaColor::white()).expect("valid");
+        let mut session = AnnotationSession::new(base, 50);
+        let mut rgba = Vec::with_capacity(64);
+        for _row in 0..4 {
+            for col in 0..4 {
+                if col < 2 {
+                    rgba.extend_from_slice(&[0, 0, 255, 255]);
+                } else {
+                    rgba.extend_from_slice(&[255, 0, 0, 255]);
+                }
+            }
+        }
+        session
+            .add_item(AnnotationKind::Text {
+                x: -2.0,
+                y: 0.0,
+                text: "A".to_string(),
+                font_family: None,
+                font_size: 16.0,
+                text_color: RgbaColor::black(),
+                background_color: None,
+                padding: 0.0,
+                corner_radius: 0.0,
+                raster_bitmap: Some(RasterTextBitmap {
+                    width: 4,
+                    height: 4,
+                    rgba,
+                }),
+            })
+            .expect("text");
+        let rendered = session.render_composited();
+        assert_eq!(rendered.pixel(0, 0), Some(RgbaColor::rgb(255, 0, 0)));
+        assert_eq!(rendered.pixel(2, 0), Some(RgbaColor::white()));
+    }
 }

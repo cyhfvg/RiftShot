@@ -153,9 +153,9 @@ pub(super) fn rasterize_kind(canvas: &mut RgbaImage, kind: &AnnotationKind) {
             }
             if let Some(bmp) = raster_bitmap {
                 if let Ok(overlay) = RgbaImage::new(bmp.width, bmp.height, bmp.rgba.clone()) {
-                    let dx = x.round().max(0.0) as u32;
-                    let dy = y.round().max(0.0) as u32;
-                    canvas.blit_over(&overlay, dx, dy);
+                    let origin_x = x.round() as i32;
+                    let origin_y = y.round() as i32;
+                    blit_clipped(canvas, &overlay, origin_x, origin_y);
                 }
             } else {
                 draw_text(canvas, *x, *y, text, *font_size, *text_color);
@@ -949,4 +949,49 @@ fn box_blur_region(
     }
 
     RgbaImage::new(rw as u32, rh as u32, cur).unwrap_or_else(|_| source.clone())
+}
+
+/// Blits `src` onto `canvas` at a signed origin, clipping the source to the visible canvas.
+///
+/// # Arguments
+/// * `canvas` - Destination image.
+/// * `src` - Source image. Opaque pixels replace; partial alpha blends.
+/// * `origin_x` - Destination X of `src`'s left edge. Negative values clip `src`.
+/// * `origin_y` - Destination Y of `src`'s top edge. Negative values clip `src`.
+///
+/// # Returns
+/// * `()` - Writes the overlapping pixels.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// blit_clipped(canvas, &overlay, -2, 0);
+/// ```
+fn blit_clipped(canvas: &mut RgbaImage, src: &RgbaImage, origin_x: i32, origin_y: i32) {
+    let src_x0 = (-origin_x).max(0) as u32;
+    let src_y0 = (-origin_y).max(0) as u32;
+    if src_x0 >= src.width() || src_y0 >= src.height() {
+        return;
+    }
+    let dst_x = origin_x.max(0) as u32;
+    let dst_y = origin_y.max(0) as u32;
+    if dst_x >= canvas.width() || dst_y >= canvas.height() {
+        return;
+    }
+    let copy_w = (src.width() - src_x0).min(canvas.width() - dst_x);
+    let copy_h = (src.height() - src_y0).min(canvas.height() - dst_y);
+    for row in 0..copy_h {
+        for col in 0..copy_w {
+            let Some(color) = src.pixel(src_x0 + col, src_y0 + row) else {
+                continue;
+            };
+            if color.a == 255 {
+                let _ = canvas.set_pixel(dst_x + col, dst_y + row, color);
+            } else if color.a > 0 {
+                canvas.blend_pixel_coverage((dst_x + col) as i32, (dst_y + row) as i32, color, 1.0);
+            }
+        }
+    }
 }
