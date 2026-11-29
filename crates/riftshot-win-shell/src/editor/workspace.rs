@@ -1,0 +1,617 @@
+//! Single-window multi-tab workspace managing multiple open screenshots inside one Editor window.
+
+use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+
+use super::{WinEditorController, WinEditorTool};
+
+/// Single panel tab entry inside [`WinEditorWorkspace`].
+#[derive(Debug)]
+pub struct WinEditorTab {
+    /// Stable monotonic tab identifier.
+    pub id: u64,
+    /// Display caption shown in the panel tab strip (e.g. `"Capture #1"` or filename).
+    pub title: String,
+    /// Independent annotation editing controller with its own 50-step Undo/Redo history.
+    pub ctrl: WinEditorController,
+    /// Saved horizontal canvas scroll offset for this tab.
+    pub scroll_x: i32,
+    /// Saved vertical canvas scroll offset for this tab.
+    pub scroll_y: i32,
+}
+
+/// Multi-panel tab manager backing the single shared Windows Editor window.
+///
+/// Synchronizes active tool, color, stroke thickness, font family, and font size across panel
+/// tabs while preserving independent annotation sessions, Undo/Redo stacks, and scroll offsets per tab.
+#[derive(Debug)]
+pub struct WinEditorWorkspace {
+    tabs: Vec<WinEditorTab>,
+    active_index: usize,
+    next_tab_id: u64,
+    capture_seq: u32,
+    tool: WinEditorTool,
+    color: RgbaColor,
+    stroke_width: f32,
+    font_family: Option<String>,
+    font_size: f32,
+}
+
+impl Default for WinEditorWorkspace {
+    /// Creates an empty [`WinEditorWorkspace`] with default Arrow tool and red ink styling.
+    ///
+    /// # Arguments
+    /// * None.
+    ///
+    /// # Returns
+    /// * [`Self`] - Empty multi-tab editor workspace.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// let ws = WinEditorWorkspace::default();
+    /// assert!(ws.tabs().is_empty());
+    /// assert!(!ws.can_stitch_tabs());
+    /// ```
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WinEditorWorkspace {
+    /// Creates a new empty [`WinEditorWorkspace`].
+    ///
+    /// # Arguments
+    /// * None.
+    ///
+    /// # Returns
+    /// * [`Self`] - Empty workspace with default tool & style settings.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// let ws = WinEditorWorkspace::new();
+    /// assert_eq!(ws.tabs().len(), 0);
+    /// ```
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            tabs: Vec::new(),
+            active_index: 0,
+            next_tab_id: 1,
+            capture_seq: 0,
+            tool: WinEditorTool::Arrow,
+            color: RgbaColor::rgb(235, 55, 50),
+            stroke_width: 3.0,
+            font_family: None,
+            font_size: 20.0,
+        }
+    }
+
+    /// Appends `image` as a new panel tab inside the single Editor window and activates it.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable workspace.
+    /// * `image` - Captured, imported, or stitched RGBA8 bitmap.
+    /// * `title` - Optional explicit tab title (defaults to localized `"Capture #N"`).
+    ///
+    /// # Returns
+    /// * `usize` - Zero-based index of the newly opened active tab.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// let mut ws = WinEditorWorkspace::new();
+    /// let i0 = ws.open_tab(RgbaImage::filled(80, 60, RgbaColor::white()).unwrap(), None);
+    /// let i1 = ws.open_tab(RgbaImage::filled(100, 50, RgbaColor::black()).unwrap(), Some("Shot B".into()));
+    /// assert_eq!((i0, i1), (0, 1));
+    /// assert!(ws.can_stitch_tabs());
+    /// ```
+    pub fn open_tab(&mut self, image: RgbaImage, title: Option<String>) -> usize {
+        let mut ctrl = WinEditorController::new(image);
+        ctrl.set_tool(self.tool);
+        ctrl.set_color(self.color);
+        ctrl.set_stroke_width(self.stroke_width);
+        ctrl.set_font_family(self.font_family.clone());
+        ctrl.set_font_size(self.font_size);
+
+        let resolved_title = title
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| {
+                self.capture_seq = self.capture_seq.saturating_add(1);
+                crate::state::wtr_args(
+                    "editor.tab_capture",
+                    &[("index", &self.capture_seq.to_string())],
+                )
+            });
+
+        let id = self.next_tab_id;
+        self.next_tab_id = self.next_tab_id.saturating_add(1);
+        self.tabs.push(WinEditorTab {
+            id,
+            title: resolved_title,
+            ctrl,
+            scroll_x: 0,
+            scroll_y: 0,
+        });
+        self.active_index = self.tabs.len() - 1;
+        self.active_index
+    }
+
+    /// Borrows all open panel tabs in display order.
+    ///
+    /// # Arguments
+    /// * `&self` - Workspace reference.
+    ///
+    /// # Returns
+    /// * `&[WinEditorTab]` - Slice of open tabs.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// assert!(WinEditorWorkspace::new().tabs().is_empty());
+    /// ```
+    #[must_use]
+    pub fn tabs(&self) -> &[WinEditorTab] {
+        &self.tabs
+    }
+
+    /// Returns the zero-based index of the currently active panel tab.
+    ///
+    /// # Arguments
+    /// * `&self` - Workspace reference.
+    ///
+    /// # Returns
+    /// * `usize` - Active tab index (`0` when empty).
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// assert_eq!(WinEditorWorkspace::new().active_index(), 0);
+    /// ```
+    #[must_use]
+    pub const fn active_index(&self) -> usize {
+        self.active_index
+    }
+
+    /// Borrows the currently active panel tab, if any.
+    ///
+    /// # Arguments
+    /// * `&self` - Workspace reference.
+    ///
+    /// # Returns
+    /// * `Option<&WinEditorTab>` - Active tab reference.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// assert!(WinEditorWorkspace::new().active_tab().is_none());
+    /// ```
+    #[must_use]
+    pub fn active_tab(&self) -> Option<&WinEditorTab> {
+        self.tabs.get(self.active_index)
+    }
+
+    /// Mutably borrows the currently active panel tab, if any.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable workspace.
+    ///
+    /// # Returns
+    /// * `Option<&mut WinEditorTab>` - Mutable active tab reference.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// assert!(WinEditorWorkspace::new().active_tab_mut().is_none());
+    /// ```
+    pub fn active_tab_mut(&mut self) -> Option<&mut WinEditorTab> {
+        self.tabs.get_mut(self.active_index)
+    }
+
+    /// Switches active focus to the panel tab at `index` and synchronizes shared tool/style settings.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable workspace.
+    /// * `index` - Target zero-based tab index.
+    ///
+    /// # Returns
+    /// * `bool` - `true` if `index` was valid and activated.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Out-of-bounds indices safely return `false`.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// let mut ws = WinEditorWorkspace::new();
+    /// ws.open_tab(RgbaImage::filled(10, 10, RgbaColor::white()).unwrap(), Some("A".into()));
+    /// ws.open_tab(RgbaImage::filled(20, 20, RgbaColor::black()).unwrap(), Some("B".into()));
+    /// assert!(ws.select_tab(0));
+    /// assert_eq!(ws.active_index(), 0);
+    /// ```
+    pub fn select_tab(&mut self, index: usize) -> bool {
+        if index >= self.tabs.len() {
+            return false;
+        }
+        self.active_index = index;
+        self.sync_active_tab_styles();
+        true
+    }
+
+    /// Closes the panel tab at `index` and adjusts active selection to an adjacent tab.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable workspace.
+    /// * `index` - Zero-based tab index to remove.
+    ///
+    /// # Returns
+    /// * `bool` - `true` if at least one tab remains open; `false` when the workspace is now empty.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Out-of-bounds indices leave tabs unchanged.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// let mut ws = WinEditorWorkspace::new();
+    /// ws.open_tab(RgbaImage::filled(10, 10, RgbaColor::white()).unwrap(), None);
+    /// ws.open_tab(RgbaImage::filled(10, 10, RgbaColor::black()).unwrap(), None);
+    /// assert!(ws.close_tab(1));
+    /// assert!(!ws.close_tab(0));
+    /// ```
+    pub fn close_tab(&mut self, index: usize) -> bool {
+        if index >= self.tabs.len() {
+            return !self.tabs.is_empty();
+        }
+        self.tabs.remove(index);
+        if self.tabs.is_empty() {
+            self.active_index = 0;
+            self.capture_seq = 0;
+            return false;
+        }
+        if self.active_index >= self.tabs.len() {
+            self.active_index = self.tabs.len() - 1;
+        } else if index < self.active_index {
+            self.active_index -= 1;
+        }
+        self.sync_active_tab_styles();
+        true
+    }
+
+    /// Returns whether the Editor's multi-tab Stitcher action is enabled (`tabs.len() >= 2`).
+    ///
+    /// # Arguments
+    /// * `&self` - Workspace reference.
+    ///
+    /// # Returns
+    /// * `bool` - `true` when two or more panel tabs are open.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// let mut ws = WinEditorWorkspace::new();
+    /// ws.open_tab(RgbaImage::filled(10, 10, RgbaColor::white()).unwrap(), None);
+    /// assert!(!ws.can_stitch_tabs());
+    /// ws.open_tab(RgbaImage::filled(10, 10, RgbaColor::black()).unwrap(), None);
+    /// assert!(ws.can_stitch_tabs());
+    /// ```
+    #[must_use]
+    pub fn can_stitch_tabs(&self) -> bool {
+        self.tabs.len() >= 2
+    }
+
+    /// Renders the composited (annotated) image for every open panel tab in tab order for direct stitching.
+    ///
+    /// # Arguments
+    /// * `&self` - Workspace reference.
+    ///
+    /// # Returns
+    /// * `Vec<(String, RgbaImage)>` - Ordered `(tab_title, composited_image)` entries.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// let mut ws = WinEditorWorkspace::new();
+    /// ws.open_tab(RgbaImage::filled(20, 10, RgbaColor::white()).unwrap(), Some("One".into()));
+    /// ws.open_tab(RgbaImage::filled(20, 15, RgbaColor::black()).unwrap(), Some("Two".into()));
+    /// let all = ws.render_all_tabs();
+    /// assert_eq!(all.len(), 2);
+    /// assert_eq!(all[0].0, "One");
+    /// ```
+    #[must_use]
+    pub fn render_all_tabs(&self) -> Vec<(String, RgbaImage)> {
+        self.tabs
+            .iter()
+            .map(|tab| (tab.title.clone(), tab.ctrl.render()))
+            .collect()
+    }
+
+    /// Updates the shared active tool and applies it to the current tab.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable workspace.
+    /// * `tool` - Newly selected [`WinEditorTool`].
+    ///
+    /// # Returns
+    /// * `()` - Synchronizes tool state.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::editor::{WinEditorTool, WinEditorWorkspace};
+    ///
+    /// let mut ws = WinEditorWorkspace::new();
+    /// ws.set_tool(WinEditorTool::Text);
+    /// assert_eq!(ws.tool(), WinEditorTool::Text);
+    /// ```
+    pub fn set_tool(&mut self, tool: WinEditorTool) {
+        self.tool = tool;
+        self.sync_active_tab_styles();
+    }
+
+    /// Returns the workspace's active [`WinEditorTool`].
+    ///
+    /// # Arguments
+    /// * `&self` - Workspace reference.
+    ///
+    /// # Returns
+    /// * [`WinEditorTool`] - Active tool.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::editor::{WinEditorTool, WinEditorWorkspace};
+    ///
+    /// assert_eq!(WinEditorWorkspace::new().tool(), WinEditorTool::Arrow);
+    /// ```
+    #[must_use]
+    pub const fn tool(&self) -> WinEditorTool {
+        self.tool
+    }
+
+    /// Updates the shared ink color and applies it to the active tab.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable workspace.
+    /// * `color` - New RGBA color.
+    ///
+    /// # Returns
+    /// * `()` - Synchronizes color state.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::image_buf::RgbaColor;
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// let mut ws = WinEditorWorkspace::new();
+    /// ws.set_color(RgbaColor::rgb(10, 132, 255));
+    /// assert_eq!(ws.color(), RgbaColor::rgb(10, 132, 255));
+    /// ```
+    pub fn set_color(&mut self, color: RgbaColor) {
+        self.color = color;
+        self.sync_active_tab_styles();
+    }
+
+    /// Returns the workspace's active ink color.
+    ///
+    /// # Arguments
+    /// * `&self` - Workspace reference.
+    ///
+    /// # Returns
+    /// * [`RgbaColor`] - Active RGBA color.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// assert_eq!(WinEditorWorkspace::new().color().r, 235);
+    /// ```
+    #[must_use]
+    pub const fn color(&self) -> RgbaColor {
+        self.color
+    }
+
+    /// Updates the shared stroke thickness and applies it to the active tab.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable workspace.
+    /// * `stroke_width` - Stroke width in pixels (`1.0..=64.0`).
+    ///
+    /// # Returns
+    /// * `()` - Synchronizes stroke width.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// let mut ws = WinEditorWorkspace::new();
+    /// ws.set_stroke_width(8.0);
+    /// ```
+    pub fn set_stroke_width(&mut self, stroke_width: f32) {
+        self.stroke_width = stroke_width.clamp(1.0, 64.0);
+        self.sync_active_tab_styles();
+    }
+
+    /// Updates the shared text font family and applies it to the active tab.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable workspace.
+    /// * `font_family` - Optional font family name (`None` selects System Default).
+    ///
+    /// # Returns
+    /// * `()` - Synchronizes font family.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// let mut ws = WinEditorWorkspace::new();
+    /// ws.set_font_family(Some("Consolas".to_string()));
+    /// assert_eq!(ws.font_family(), Some("Consolas"));
+    /// ```
+    pub fn set_font_family(&mut self, font_family: Option<String>) {
+        self.font_family = font_family
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        self.sync_active_tab_styles();
+    }
+
+    /// Returns the workspace's active text font family (`None` for System Default).
+    ///
+    /// # Arguments
+    /// * `&self` - Workspace reference.
+    ///
+    /// # Returns
+    /// * `Option<&str>` - Selected font family name.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// assert_eq!(WinEditorWorkspace::new().font_family(), None);
+    /// ```
+    #[must_use]
+    pub fn font_family(&self) -> Option<&str> {
+        self.font_family.as_deref()
+    }
+
+    /// Updates the shared text font size (independent of stroke width) and applies it to the active tab.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable workspace.
+    /// * `font_size` - Character size in pixels (`8.0..=200.0`).
+    ///
+    /// # Returns
+    /// * `()` - Synchronizes font size.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// let mut ws = WinEditorWorkspace::new();
+    /// ws.set_font_size(32.0);
+    /// assert_eq!(ws.font_size(), 32.0);
+    /// ```
+    pub fn set_font_size(&mut self, font_size: f32) {
+        self.font_size = font_size.clamp(8.0, 200.0);
+        self.sync_active_tab_styles();
+    }
+
+    /// Returns the workspace's active text font size in pixels.
+    ///
+    /// # Arguments
+    /// * `&self` - Workspace reference.
+    ///
+    /// # Returns
+    /// * `f32` - Active font size.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// assert_eq!(WinEditorWorkspace::new().font_size(), 20.0);
+    /// ```
+    #[must_use]
+    pub const fn font_size(&self) -> f32 {
+        self.font_size
+    }
+
+    /// Propagates workspace-wide tool and style settings into the active tab's [`WinEditorController`].
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable workspace.
+    ///
+    /// # Returns
+    /// * `()` - Updates active tab controller fields if a tab exists.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// self.sync_active_tab_styles();
+    /// ```
+    fn sync_active_tab_styles(&mut self) {
+        let tool = self.tool;
+        let color = self.color;
+        let stroke = self.stroke_width;
+        let fam = self.font_family.clone();
+        let fsize = self.font_size;
+        if let Some(tab) = self.tabs.get_mut(self.active_index) {
+            tab.ctrl.set_tool(tool);
+            tab.ctrl.set_color(color);
+            tab.ctrl.set_stroke_width(stroke);
+            tab.ctrl.set_font_family(fam);
+            tab.ctrl.set_font_size(fsize);
+        }
+    }
+}

@@ -1,6 +1,6 @@
-//! Unit tests for `WinEditorController` and responsive `EditorLayout`.
+//! Unit tests for `WinEditorController`, `WinEditorWorkspace`, and responsive `EditorLayout`.
 
-use crate::editor::{WinEditorController, WinEditorTool};
+use crate::editor::{WinEditorController, WinEditorTool, WinEditorWorkspace};
 use crate::stitcher::WinStitchController;
 use crate::ui::EditorLayout;
 use riftshot_core::annotate::Point2D;
@@ -33,7 +33,10 @@ fn win_editor_supports_all_13_tools_and_brush_polylines() {
     assert_eq!(WinEditorTool::all().len(), 13);
     let base = RgbaImage::filled(160, 120, RgbaColor::white()).expect("valid");
     let mut editor = WinEditorController::new(base);
-    editor.set_stroke_and_font_size(5.0, 22.0);
+    editor.set_stroke_width(5.0);
+    editor.set_font_size(22.0);
+    assert_eq!(editor.stroke_width(), 5.0);
+    assert_eq!(editor.font_size(), 22.0);
 
     editor.set_tool(WinEditorTool::MosaicBrush);
     let mb_id = editor
@@ -60,12 +63,118 @@ fn win_editor_supports_all_13_tools_and_brush_polylines() {
     assert_eq!(bb_id, Some(2));
 
     editor.set_tool(WinEditorTool::Text);
+    editor.set_font_family(Some("Consolas".to_string()));
     let txt_id = editor
         .commit_stroke(&[Point2D::new(20.0, 70.0)], Some("Hello".to_string()), None)
         .expect("text");
     assert_eq!(txt_id, Some(3));
     assert!(editor.select_at(25.0, 75.0).is_some());
     assert!(editor.move_selected(5.0, 5.0).expect("move"));
+}
+
+#[test]
+fn text_font_family_and_size_are_independent_of_stroke_and_restyle_selected_text() {
+    let base = RgbaImage::filled(200, 120, RgbaColor::white()).expect("valid");
+    let mut editor = WinEditorController::new(base);
+    editor.set_stroke_width(14.0);
+    editor.set_font_family(Some("Georgia".to_string()));
+    editor.set_font_size(32.0);
+    assert_eq!(editor.stroke_width(), 14.0);
+    assert_eq!(editor.font_family(), Some("Georgia"));
+    assert_eq!(editor.font_size(), 32.0);
+
+    editor.set_tool(WinEditorTool::Text);
+    editor
+        .commit_stroke(
+            &[Point2D::new(24.0, 24.0)],
+            Some("Headline".to_string()),
+            None,
+        )
+        .expect("commit text");
+    let (txt, fam, size, col) = editor.selected_text_style().expect("selected text");
+    assert_eq!(txt, "Headline");
+    assert_eq!(fam.as_deref(), Some("Georgia"));
+    assert_eq!(size, 32.0);
+    assert_eq!(col, RgbaColor::rgb(235, 55, 50));
+
+    // Restyle selected Text annotation live and verify Undo/Redo restores prior style
+    editor.set_font_family(Some("Consolas".to_string()));
+    editor.set_font_size(48.0);
+    editor.set_color(RgbaColor::rgb(10, 132, 255));
+    assert!(editor.apply_style_to_selected_text(None).expect("restyle"));
+    let (_, fam2, size2, col2) = editor.selected_text_style().expect("updated text");
+    assert_eq!(fam2.as_deref(), Some("Consolas"));
+    assert_eq!(size2, 48.0);
+    assert_eq!(col2, RgbaColor::rgb(10, 132, 255));
+
+    assert!(editor.undo());
+    let (_, fam_undo, size_undo, _) = editor.selected_text_style().expect("undone text");
+    assert_eq!(fam_undo.as_deref(), Some("Georgia"));
+    assert_eq!(size_undo, 32.0);
+}
+
+#[test]
+fn multi_tab_editor_workspace_isolates_history_and_exports_tabs_for_stitching() {
+    crate::state::switch_language("en");
+    let mut ws = WinEditorWorkspace::new();
+    assert!(!ws.can_stitch_tabs());
+
+    let idx0 = ws.open_tab(
+        RgbaImage::filled(100, 60, RgbaColor::white()).expect("img0"),
+        Some("Shot A".to_string()),
+    );
+    assert_eq!(idx0, 0);
+    assert!(!ws.can_stitch_tabs());
+
+    // Add an annotation to Tab 0
+    ws.set_tool(WinEditorTool::StepNumber);
+    ws.active_tab_mut()
+        .expect("tab0")
+        .ctrl
+        .commit_drag(Point2D::new(30.0, 30.0), Point2D::new(30.0, 30.0), None)
+        .expect("step");
+
+    // Open Tab 1 -> Stitch Tabs becomes enabled (>= 2 tabs)
+    let idx1 = ws.open_tab(
+        RgbaImage::filled(100, 80, RgbaColor::rgb(240, 244, 248)).expect("img1"),
+        Some("Shot B".to_string()),
+    );
+    assert_eq!(idx1, 1);
+    assert!(ws.can_stitch_tabs());
+    assert_eq!(ws.active_index(), 1);
+    // Active tool/style propagated to new tab while Tab 1's own Undo stack is empty
+    assert_eq!(
+        ws.active_tab().expect("tab1").ctrl.tool(),
+        WinEditorTool::StepNumber
+    );
+    assert!(!ws.active_tab_mut().expect("tab1").ctrl.undo());
+
+    // Render all tabs preserves tab order, titles, and dimensions
+    let rendered = ws.render_all_tabs();
+    assert_eq!(rendered.len(), 2);
+    assert_eq!(rendered[0].0, "Shot A");
+    assert_eq!((rendered[0].1.width(), rendered[0].1.height()), (100, 60));
+    assert_eq!(rendered[1].0, "Shot B");
+    assert_eq!((rendered[1].1.width(), rendered[1].1.height()), (100, 80));
+
+    // Verify rendered tabs stitch cleanly end-to-end
+    let mut stitch = WinStitchController::new();
+    for (label, img) in rendered {
+        stitch.push_labeled(img, Some(label));
+    }
+    let stitched = stitch.render().expect("stitch");
+    assert_eq!((stitched.width(), stitched.height()), (100, 140));
+
+    // Switch back to Tab 0 and undo only Tab 0
+    assert!(ws.select_tab(0));
+    assert!(ws.active_tab_mut().expect("tab0").ctrl.undo());
+
+    // Closing tabs disables Stitch Tabs below 2 and reports empty on last tab
+    assert!(ws.close_tab(0));
+    assert!(!ws.can_stitch_tabs());
+    assert_eq!(ws.tabs().len(), 1);
+    assert!(!ws.close_tab(0));
+    assert!(ws.tabs().is_empty());
 }
 
 #[test]

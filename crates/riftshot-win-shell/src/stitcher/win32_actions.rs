@@ -5,9 +5,12 @@ use std::ptr;
 use anyhow::Result;
 use riftshot_core::image_buf::{RgbaColor, RgbaImage};
 use riftshot_core::stitch::{ResizeStrategy, StitchAlignment, StitchDirection};
-use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows_sys::Win32::Foundation::{HWND, POINT};
+use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, ScreenToClient};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    SetFocus, VK_BACK, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 use super::win32::{
     DARK_GRAY_BG, STITCHER, clear_stitch_queue, ensure_selected_row_visible,
@@ -18,6 +21,7 @@ use crate::modern_ui::win32::show_modern_dropdown_menu;
 use crate::screen::win32::{copy_image_to_clipboard, open_images_dialog, save_image_dialog};
 use crate::state::{wtr, wtr_args};
 use crate::ui::gdi::{choose_color_dialog, show_error_box};
+use crate::ui::scale_for_dpi;
 
 /// Commits any active numeric keyboard edit buffer (`focused_stepper`) into `StitchConfig`.
 ///
@@ -449,6 +453,44 @@ pub(super) fn execute_stitch_target(hwnd: HWND, target: StitchHitTarget) {
         StitchHitTarget::BgColorSwatch => {
             choose_stitch_bg_color(hwnd);
         }
+        StitchHitTarget::ZoomOut => {
+            apply_preview_zoom_factor(hwnd, 0.8);
+        }
+        StitchHitTarget::ZoomIn => {
+            apply_preview_zoom_factor(hwnd, 1.25);
+        }
+        StitchHitTarget::ZoomFit => {
+            let changed = STITCHER.with(|slot| {
+                let mut rt = slot.borrow_mut();
+                if rt.preview_bgra.is_none() {
+                    return false;
+                }
+                rt.preview_zoom.zoom_to_fit();
+                true
+            });
+            if changed {
+                // SAFETY: Repainting fitted thumbnail preview and zoom bar.
+                unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+            }
+        }
+        StitchHitTarget::ZoomActual => {
+            let changed = STITCHER.with(|slot| {
+                let mut rt = slot.borrow_mut();
+                let Some((iw, ih, _)) = rt.preview_bgra.as_ref() else {
+                    return false;
+                };
+                let (iw, ih) = (*iw, *ih);
+                let card = rt.geom.preview_card;
+                let pad = scale_for_dpi(16, rt.dpi);
+                rt.preview_zoom.zoom_to_actual();
+                rt.preview_zoom.clamp_pan(card, iw, ih, pad);
+                true
+            });
+            if changed {
+                // SAFETY: Repainting 100% actual-size preview and zoom bar.
+                unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+            }
+        }
         StitchHitTarget::RefreshPreview => {
             refresh_estimate_and_preview();
         }
@@ -485,7 +527,10 @@ pub(super) fn execute_stitch_target(hwnd: HWND, target: StitchHitTarget) {
         },
         StitchHitTarget::OpenInEditor => match current_or_render_stitched() {
             Ok(img) => {
-                crate::tray::win32::open_editor_from_coordinator(img);
+                crate::tray::win32::open_editor_from_coordinator(
+                    img,
+                    Some(wtr("editor.tab_stitched").to_string()),
+                );
             }
             Err(err) => {
                 // SAFETY: `hwnd` is live.
@@ -519,5 +564,190 @@ pub(super) fn execute_stitch_target(hwnd: HWND, target: StitchHitTarget) {
                 unsafe { show_error_box(hwnd, &err.to_string()) };
             }
         },
+    }
+}
+
+/// Applies a multiplicative zoom `factor` to the Stitcher thumbnail preview without altering full-res exports.
+///
+/// # Arguments
+/// * `hwnd` - Live Stitcher window handle.
+/// * `factor` - Positive zoom multiplier (`> 1.0` zooms in, `< 1.0` zooms out).
+///
+/// # Returns
+/// * `()` - Updates `preview_zoom` and schedules a repaint when an image is present.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// apply_preview_zoom_factor(hwnd, 1.25);
+/// ```
+fn apply_preview_zoom_factor(hwnd: HWND, factor: f64) {
+    let changed = STITCHER.with(|slot| {
+        let mut rt = slot.borrow_mut();
+        let Some((iw, ih, _)) = rt.preview_bgra.as_ref() else {
+            return false;
+        };
+        let (iw, ih) = (*iw, *ih);
+        let card = rt.geom.preview_card;
+        let pad = scale_for_dpi(16, rt.dpi);
+        rt.preview_zoom.zoom_by(factor, card, iw, ih, pad);
+        true
+    });
+    if changed {
+        // SAFETY: Repainting zoomed thumbnail preview and readout.
+        unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+    }
+}
+
+/// Handles `WM_MOUSEWHEEL` inside the Stitcher window: zooms the preview when the pointer is over
+/// `preview_card`, otherwise scrolls the image queue list.
+///
+/// # Arguments
+/// * `hwnd` - Live Stitcher window handle.
+/// * `delta` - Signed wheel delta from `WM_MOUSEWHEEL` high word.
+///
+/// # Returns
+/// * `()` - Zooms preview or scrolls queue well and repaints when changed.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// handle_stitch_mouse_wheel(hwnd, delta);
+/// ```
+pub(super) fn handle_stitch_mouse_wheel(hwnd: HWND, delta: i16) {
+    let mut pt = POINT { x: 0, y: 0 };
+    // SAFETY: Reading cursor screen position and converting into `hwnd` client coordinates.
+    unsafe {
+        GetCursorPos(&mut pt);
+        ScreenToClient(hwnd, &mut pt);
+    }
+
+    let over_preview = STITCHER.with(|slot| {
+        let rt = slot.borrow();
+        rt.preview_bgra.is_some() && rt.geom.preview_card.contains(pt.x, pt.y)
+    });
+    if over_preview {
+        let steps = (f64::from(delta) / 120.0).clamp(-4.0, 4.0);
+        if steps.abs() > 0.01 {
+            let factor = 1.2_f64.powf(steps);
+            apply_preview_zoom_factor(hwnd, factor);
+        }
+        return;
+    }
+
+    let scrolled = STITCHER.with(|slot| {
+        let mut rt = slot.borrow_mut();
+        let total_h = (rt.ctrl.queue().len() as i32) * rt.geom.row_h;
+        let max_scroll = (total_h - rt.geom.queue_well.height).max(0);
+        if max_scroll <= 0 {
+            return false;
+        }
+        let step = -(i32::from(delta) / 120) * (rt.geom.row_h * 2);
+        let next = (rt.queue_scroll_y + step).clamp(0, max_scroll);
+        if next != rt.queue_scroll_y {
+            rt.queue_scroll_y = next;
+            true
+        } else {
+            false
+        }
+    });
+    if scrolled {
+        // SAFETY: Repainting scrolled queue well.
+        unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+    }
+}
+
+/// Handles `WM_KEYDOWN` in the Stitcher window for focused numeric steppers, queue navigation, and preview zoom keys.
+///
+/// # Arguments
+/// * `hwnd` - Live Stitcher window handle.
+/// * `vk` - Virtual key code from `WM_KEYDOWN`.
+///
+/// # Returns
+/// * `()` - Mutates focused stepper, queue selection, or preview zoom and repaints.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// handle_stitch_keydown(hwnd, wparam as u16);
+/// ```
+pub(super) fn handle_stitch_keydown(hwnd: HWND, vk: u16) {
+    let stepper = STITCHER.with(|slot| slot.borrow().focused_stepper);
+    if let Some(field) = stepper {
+        if vk == VK_RETURN {
+            commit_focused_stepper_buffer();
+            // SAFETY: Repainting committed stepper.
+            unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+        } else if vk == VK_ESCAPE {
+            STITCHER.with(|slot| {
+                let mut rt = slot.borrow_mut();
+                rt.focused_stepper = None;
+                rt.stepper_edit_buf.clear();
+            });
+            // SAFETY: Repainting cancelled stepper edit.
+            unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+        } else if vk == VK_BACK {
+            STITCHER.with(|slot| {
+                slot.borrow_mut().stepper_edit_buf.pop();
+            });
+            // SAFETY: Repainting updated digit buffer.
+            unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+        } else if vk == VK_UP {
+            step_numeric_field(field, 2);
+        } else if vk == VK_DOWN {
+            step_numeric_field(field, -2);
+        }
+        return;
+    }
+
+    if vk == VK_DELETE || vk == VK_BACK {
+        execute_stitch_target(hwnd, StitchHitTarget::Remove);
+    } else if vk == VK_UP {
+        let changed = STITCHER.with(|slot| {
+            let mut rt = slot.borrow_mut();
+            if let Some(sel) = rt.selected_idx
+                && sel > 0
+            {
+                rt.selected_idx = Some(sel - 1);
+                return true;
+            }
+            false
+        });
+        if changed {
+            ensure_selected_row_visible();
+            // SAFETY: Repainting selection change.
+            unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+        }
+    } else if vk == VK_DOWN {
+        let changed = STITCHER.with(|slot| {
+            let mut rt = slot.borrow_mut();
+            let qlen = rt.ctrl.queue().len();
+            if let Some(sel) = rt.selected_idx
+                && sel + 1 < qlen
+            {
+                rt.selected_idx = Some(sel + 1);
+                return true;
+            }
+            false
+        });
+        if changed {
+            ensure_selected_row_visible();
+            // SAFETY: Repainting selection change.
+            unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+        }
+    } else if vk == 0xBB || vk == 0x6B {
+        execute_stitch_target(hwnd, StitchHitTarget::ZoomIn);
+    } else if vk == 0xBD || vk == 0x6D {
+        execute_stitch_target(hwnd, StitchHitTarget::ZoomOut);
+    } else if vk == 0x30 || vk == 0x60 {
+        execute_stitch_target(hwnd, StitchHitTarget::ZoomFit);
+    } else if vk == 0x31 || vk == 0x61 {
+        execute_stitch_target(hwnd, StitchHitTarget::ZoomActual);
     }
 }

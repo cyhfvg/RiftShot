@@ -1,4 +1,4 @@
-//! Scrollable dark-studio annotation canvas child window procedure, rubber-band preview, and CJK text burn-in.
+//! Scrollable dark-studio annotation canvas child window procedure, rubber-band preview, and system-font text burn-in.
 
 use std::mem::size_of;
 use std::ptr;
@@ -23,7 +23,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::WinEditorTool;
-use super::win32::{CANVAS_TO_EDITOR, EDITORS, show_error_box};
+use super::win32::{EDITOR, font_family_index_for, font_size_index_for, show_error_box};
 use super::win32_actions::{handle_editor_keydown, refresh_editor_canvas, set_editor_status};
 use super::win32_geom::sync_canvas_scrollbars;
 use crate::modern_ui::ModernPalette;
@@ -32,7 +32,7 @@ use crate::state::{wtr, wtr_args};
 use crate::ui::gdi::{draw_stroked_rect, prompt_text_dialog, rasterize_text_gdi};
 use crate::ui::{CanvasViewport, UiRect, rgb_to_colorref, scale_for_dpi};
 
-/// Computes the active [`CanvasViewport`] for `canvas_hwnd` belonging to `editor_hwnd`.
+/// Computes the active [`CanvasViewport`] for `canvas_hwnd` belonging to the single Editor window.
 ///
 /// # Arguments
 /// * `editor_hwnd` - Owning top-level Editor window handle.
@@ -59,24 +59,25 @@ fn current_canvas_viewport(editor_hwnd: HWND, canvas_hwnd: HWND) -> Option<Canva
     unsafe { GetClientRect(canvas_hwnd, &mut rc) };
     let cw = (rc.right - rc.left).max(1);
     let ch = (rc.bottom - rc.top).max(1);
-    EDITORS.with(|slot| {
-        let map = slot.borrow();
-        let ed = map.get(&(editor_hwnd as isize))?;
-        let (iw, ih) = ed.ctrl.image_dimensions();
+    EDITOR.with(|slot| {
+        let guard = slot.borrow();
+        let ed = guard.as_ref().filter(|e| e.hwnd == editor_hwnd)?;
+        let tab = ed.workspace.active_tab()?;
+        let (iw, ih) = tab.ctrl.image_dimensions();
         let pad = scale_for_dpi(20, ed.dpi);
         Some(CanvasViewport::compute(
             cw,
             ch,
             iw as i32,
             ih as i32,
-            ed.scroll_x,
-            ed.scroll_y,
+            tab.scroll_x,
+            tab.scroll_y,
             pad,
         ))
     })
 }
 
-/// Applies a scrollbar step (`WM_HSCROLL` or `WM_VSCROLL`) to the editor canvas.
+/// Applies a scrollbar step (`WM_HSCROLL` or `WM_VSCROLL`) to the active tab's canvas viewport.
 ///
 /// # Arguments
 /// * `editor_hwnd` - Owning top-level Editor window handle.
@@ -85,7 +86,7 @@ fn current_canvas_viewport(editor_hwnd: HWND, canvas_hwnd: HWND) -> Option<Canva
 /// * `wparam` - Scrollbar action `WPARAM`.
 ///
 /// # Returns
-/// * `()` - Clamps scroll offset, updates thumb position, and repaints the canvas.
+/// * `()` - Clamps scroll offset on the active tab, updates thumb position, and repaints the canvas.
 ///
 /// # Errors / Exceptions
 /// * None.
@@ -128,12 +129,15 @@ fn handle_canvas_scroll(editor_hwnd: HWND, canvas_hwnd: HWND, vertical: bool, wp
     } else {
         new_pos.clamp(0, vp.max_scroll_x)
     };
-    EDITORS.with(|slot| {
-        if let Some(ed) = slot.borrow_mut().get_mut(&(editor_hwnd as isize)) {
+    EDITOR.with(|slot| {
+        if let Some(ed) = slot.borrow_mut().as_mut()
+            && ed.hwnd == editor_hwnd
+            && let Some(tab) = ed.workspace.active_tab_mut()
+        {
             if vertical {
-                ed.scroll_y = clamped;
+                tab.scroll_y = clamped;
             } else {
-                ed.scroll_x = clamped;
+                tab.scroll_x = clamped;
             }
         }
     });
@@ -174,13 +178,15 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    let Some(editor_key) =
-        CANVAS_TO_EDITOR.with(|slot| slot.borrow().get(&(hwnd as isize)).copied())
-    else {
+    let Some(editor_hwnd) = EDITOR.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|ed| ed.canvas_hwnd == hwnd)
+            .map(|ed| ed.hwnd)
+    }) else {
         // SAFETY: Default handler before registration completes or after removal.
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     };
-    let editor_hwnd = editor_key as HWND;
     let low_x = (lparam & 0xFFFF) as i16 as i32;
     let low_y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
 
@@ -205,10 +211,13 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 } else {
                     (vp.scroll_x, (vp.scroll_y + step).clamp(0, vp.max_scroll_y))
                 };
-                EDITORS.with(|slot| {
-                    if let Some(ed) = slot.borrow_mut().get_mut(&editor_key) {
-                        ed.scroll_x = new_sx;
-                        ed.scroll_y = new_sy;
+                EDITOR.with(|slot| {
+                    if let Some(ed) = slot.borrow_mut().as_mut()
+                        && ed.hwnd == editor_hwnd
+                        && let Some(tab) = ed.workspace.active_tab_mut()
+                    {
+                        tab.scroll_x = new_sx;
+                        tab.scroll_y = new_sy;
                     }
                 });
                 sync_canvas_scrollbars(editor_hwnd);
@@ -229,38 +238,62 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             enum DownAction {
                 None,
                 CaptureDrag,
-                SelectStatus(String),
+                SelectStatus {
+                    status: String,
+                    toolbar_dirty: bool,
+                },
                 PromptText {
+                    font_family: Option<String>,
                     font_size: f32,
                     color: RgbaColor,
                     dpi: u32,
                 },
             }
 
-            let action = EDITORS.with(|slot| {
-                let mut map = slot.borrow_mut();
-                let Some(ed) = map.get_mut(&editor_key) else {
+            let action = EDITOR.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                let Some(ed) = guard.as_mut().filter(|e| e.hwnd == editor_hwnd) else {
                     return DownAction::None;
                 };
-                let (iw, ih) = ed.ctrl.image_dimensions();
+                let tool = ed.workspace.tool();
+                let Some(tab) = ed.workspace.active_tab_mut() else {
+                    return DownAction::None;
+                };
+                let (iw, ih) = tab.ctrl.image_dimensions();
                 let clamped_pt = Point2D::new(
                     ix.clamp(0.0, (iw as f32 - 1.0).max(0.0)),
                     iy.clamp(0.0, (ih as f32 - 1.0).max(0.0)),
                 );
                 let near_image =
                     ix >= -12.0 && ix <= iw as f32 + 12.0 && iy >= -12.0 && iy <= ih as f32 + 12.0;
-                match ed.ctrl.tool() {
+                match tool {
                     WinEditorTool::Select => {
-                        let hit = ed.ctrl.select_at(ix, iy);
+                        let hit = tab.ctrl.select_at(ix, iy);
+                        let sel_text_style = tab.ctrl.selected_text_style();
                         ed.dragging_selection = hit.is_some();
                         ed.last_select_pt = pt;
+                        let mut toolbar_dirty = false;
+                        if let Some((_, fam, sz, col)) = sel_text_style {
+                            ed.font_family_idx = font_family_index_for(fam.as_deref());
+                            ed.font_size_idx = font_size_index_for(sz);
+                            ed.workspace.set_font_family(fam);
+                            ed.workspace.set_font_size(sz);
+                            ed.workspace.set_color(col);
+                            toolbar_dirty = true;
+                        }
                         if let Some(id) = hit {
-                            DownAction::SelectStatus(wtr_args(
-                                "editor.status.selected",
-                                &[("id", &id.to_string())],
-                            ))
+                            DownAction::SelectStatus {
+                                status: wtr_args(
+                                    "editor.status.selected",
+                                    &[("id", &id.to_string())],
+                                ),
+                                toolbar_dirty,
+                            }
                         } else {
-                            DownAction::SelectStatus(wtr("editor.status.none_selected").to_string())
+                            DownAction::SelectStatus {
+                                status: wtr("editor.status.none_selected").to_string(),
+                                toolbar_dirty,
+                            }
                         }
                     }
                     WinEditorTool::Text => {
@@ -268,8 +301,9 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                             return DownAction::None;
                         }
                         DownAction::PromptText {
-                            font_size: ed.ctrl.font_size(),
-                            color: ed.ctrl.color(),
+                            font_family: ed.workspace.font_family().map(str::to_string),
+                            font_size: ed.workspace.font_size(),
+                            color: ed.workspace.color(),
                             dpi: ed.dpi,
                         }
                     }
@@ -292,36 +326,47 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         InvalidateRect(hwnd, ptr::null(), 0);
                     }
                 }
-                DownAction::SelectStatus(status) => {
-                    let dragging = EDITORS.with(|slot| {
+                DownAction::SelectStatus {
+                    status,
+                    toolbar_dirty,
+                } => {
+                    let dragging = EDITOR.with(|slot| {
                         slot.borrow()
-                            .get(&editor_key)
+                            .as_ref()
+                            .filter(|e| e.hwnd == editor_hwnd)
                             .is_some_and(|ed| ed.dragging_selection)
                     });
                     if dragging {
                         // SAFETY: Capturing pointer while dragging selected annotation.
                         unsafe { SetCapture(hwnd) };
                     }
+                    if toolbar_dirty {
+                        // SAFETY: Repainting synced font family/size/color controls on toolbar.
+                        unsafe { InvalidateRect(editor_hwnd, ptr::null(), 0) };
+                    }
                     set_editor_status(editor_hwnd, status);
                 }
                 DownAction::PromptText {
+                    font_family,
                     font_size,
                     color,
                     dpi,
                 } => {
                     // SAFETY: `editor_hwnd` is the live parent editor window; no `RefCell` borrow held.
                     if let Some(entered) = unsafe { prompt_text_dialog(editor_hwnd, dpi) } {
-                        let bmp = rasterize_text_gdi(&entered, font_size, color);
-                        let commit_res = EDITORS.with(|slot| {
-                            let mut map = slot.borrow_mut();
-                            let ed = map.get_mut(&editor_key)?;
-                            let (iw, ih) = ed.ctrl.image_dimensions();
+                        let bmp =
+                            rasterize_text_gdi(&entered, font_family.as_deref(), font_size, color);
+                        let commit_res = EDITOR.with(|slot| {
+                            let mut guard = slot.borrow_mut();
+                            let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
+                            let tab = ed.workspace.active_tab_mut()?;
+                            let (iw, ih) = tab.ctrl.image_dimensions();
                             let anchor = Point2D::new(
                                 ix.clamp(0.0, (iw as f32 - 1.0).max(0.0)),
                                 iy.clamp(0.0, (ih as f32 - 1.0).max(0.0)),
                             );
-                            let res = ed.ctrl.commit_stroke(&[anchor], Some(entered), bmp);
-                            let next_step = ed.ctrl.next_step_number();
+                            let res = tab.ctrl.commit_stroke(&[anchor], Some(entered), bmp);
+                            let next_step = tab.ctrl.next_step_number();
                             Some((res, next_step))
                         });
                         if let Some((res, next_step)) = commit_res {
@@ -356,27 +401,34 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             let (ix, iy) = vp.screen_to_image(low_x, low_y);
             let pt = Point2D::new(ix, iy);
 
-            let (moved_sel, active_preview) = EDITORS.with(|slot| {
-                let mut map = slot.borrow_mut();
-                let Some(ed) = map.get_mut(&editor_key) else {
+            let (moved_sel, active_preview) = EDITOR.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                let Some(ed) = guard.as_mut().filter(|e| e.hwnd == editor_hwnd) else {
                     return (false, false);
                 };
+                let active_tool = ed.workspace.tool();
                 if ed.dragging_selection {
                     let dx = pt.x - ed.last_select_pt.x;
                     let dy = pt.y - ed.last_select_pt.y;
                     ed.last_select_pt = pt;
-                    let moved = ed.ctrl.move_selected(dx, dy).unwrap_or(false);
+                    let moved = ed
+                        .workspace
+                        .active_tab_mut()
+                        .is_some_and(|tab| tab.ctrl.move_selected(dx, dy).unwrap_or(false));
                     return (moved, false);
                 }
                 if ed.stroke_points.is_empty() {
                     return (false, false);
                 }
-                let (iw, ih) = ed.ctrl.image_dimensions();
+                let Some((iw, ih)) = ed.workspace.active_tab().map(|t| t.ctrl.image_dimensions())
+                else {
+                    return (false, false);
+                };
                 let clamped_pt = Point2D::new(
                     ix.clamp(0.0, (iw as f32 - 1.0).max(0.0)),
                     iy.clamp(0.0, (ih as f32 - 1.0).max(0.0)),
                 );
-                if ed.ctrl.tool().is_freehand() {
+                if active_tool.is_freehand() {
                     let should_push = ed.stroke_points.last().is_none_or(|prev| {
                         let dx = clamped_pt.x - prev.x;
                         let dy = clamped_pt.y - prev.y;
@@ -410,9 +462,9 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             };
             let (ix, iy) = vp.screen_to_image(low_x, low_y);
 
-            let commit = EDITORS.with(|slot| {
-                let mut map = slot.borrow_mut();
-                let ed = map.get_mut(&editor_key)?;
+            let commit = EDITOR.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
                 if ed.dragging_selection {
                     ed.dragging_selection = false;
                     return None;
@@ -420,21 +472,23 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 if ed.stroke_points.is_empty() {
                     return None;
                 }
-                let (iw, ih) = ed.ctrl.image_dimensions();
+                let active_tool = ed.workspace.tool();
+                let mut pts = std::mem::take(&mut ed.stroke_points);
+                let tab = ed.workspace.active_tab_mut()?;
+                let (iw, ih) = tab.ctrl.image_dimensions();
                 let clamped_end = Point2D::new(
                     ix.clamp(0.0, (iw as f32 - 1.0).max(0.0)),
                     iy.clamp(0.0, (ih as f32 - 1.0).max(0.0)),
                 );
-                let mut pts = std::mem::take(&mut ed.stroke_points);
-                if ed.ctrl.tool().is_freehand() {
+                if active_tool.is_freehand() {
                     pts.push(clamped_end);
                 } else if pts.len() >= 2 {
                     pts[1] = clamped_end;
                 } else {
                     pts.push(clamped_end);
                 }
-                let res = ed.ctrl.commit_stroke(&pts, None, None);
-                let next_step = ed.ctrl.next_step_number();
+                let res = tab.ctrl.commit_stroke(&pts, None, None);
+                let next_step = tab.ctrl.next_step_number();
                 Some((res, next_step))
             });
 
@@ -481,18 +535,19 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             let cw = (rc.right - rc.left).max(1);
             let ch = (rc.bottom - rc.top).max(1);
 
-            let paint_data = EDITORS.with(|slot| {
-                let map = slot.borrow();
-                let ed = map.get(&editor_key)?;
-                let (iw, ih) = ed.ctrl.image_dimensions();
+            let paint_data = EDITOR.with(|slot| {
+                let guard = slot.borrow();
+                let ed = guard.as_ref().filter(|e| e.hwnd == editor_hwnd)?;
+                let tab = ed.workspace.active_tab()?;
+                let (iw, ih) = tab.ctrl.image_dimensions();
                 let pad = scale_for_dpi(20, ed.dpi);
                 let vp = CanvasViewport::compute(
                     cw,
                     ch,
                     iw as i32,
                     ih as i32,
-                    ed.scroll_x,
-                    ed.scroll_y,
+                    tab.scroll_x,
+                    tab.scroll_y,
                     pad,
                 );
                 Some((
@@ -500,7 +555,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     ih as i32,
                     ed.rendered_bgra.clone(),
                     ed.stroke_points.clone(),
-                    ed.ctrl.tool(),
+                    ed.workspace.tool(),
                     vp,
                 ))
             });

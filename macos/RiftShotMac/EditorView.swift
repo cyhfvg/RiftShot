@@ -42,23 +42,44 @@ public enum EditorTool: String, CaseIterable, Sendable {
     }
 }
 
-/// FastStone Capture-style lightweight annotation editor window backed by `AnnotationSessionBridge`.
+/// Shared single-window, multi-tab FastStone Capture-style annotation editor backed by `AnnotationSessionBridge`.
+///
+/// Manages multiple open screenshots as independent panel tabs inside one window instance, provides
+/// dedicated font family and font size controls for Text annotations (including live re-styling of
+/// selected text callouts), and offers a `Stitch Tabs` button enabled whenever 2+ tabs are open.
 @MainActor
-public final class EditorWindowController: NSWindowController {
-    private let session: AnnotationSessionBridge
-    private let onSendToStitch: (CoreImageData) -> Void
+public final class EditorWindowController: NSWindowController, NSWindowDelegate, NSComboBoxDelegate {
+    private static let strokePresets: [Float] = [2, 3, 5, 8, 14, 22]
+    private static let fontSizePresets: [Int] = [12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64, 72]
+
+    private let onSendToStitch: (CoreImageData, String) -> Void
+    private let onStitchAllTabs: ([(label: String, image: CoreImageData)]) -> Void
+
+    private var tabs: [EditorTabItem] = []
+    private var activeTabID: UUID?
+    private var captureSequence: Int = 0
+    private var installedFontFamilies: [String] = []
+    private var suppressStyleCallbacks: Bool = false
 
     private var activeTool: EditorTool = .arrow
     private var activeColor: NSColor = NSColor(srgbRed: 0.92, green: 0.22, blue: 0.21, alpha: 1.0)
     private var strokeSize: Float = 3.0
+    private var activeFontFamily: String?
     private var fontSize: Float = 20.0
-    private var selectedAnnotationID: UInt64?
 
-    private let canvasView: EditorCanvasView
+    private let tabBar = EditorTabBarView()
+    private let scrollView = NSScrollView()
+    private let canvasView = EditorCanvasView(imageWidth: 640, imageHeight: 400)
     private let statusLabel = NSTextField(labelWithString: "")
-    private let colorWell = NSColorWell()
-    private let sizePopup = NSPopUpButton()
+
     private var toolButtons: [EditorTool: NSButton] = [:]
+    private let colorWell = NSColorWell()
+    private let strokeLabel = NSTextField(labelWithString: "")
+    private let strokePopup = NSPopUpButton()
+    private let fontLabel = NSTextField(labelWithString: "")
+    private let fontFamilyPopup = NSPopUpButton()
+    private let fontSizeLabel = NSTextField(labelWithString: "")
+    private let fontSizeCombo = NSComboBox()
 
     private let undoBtn = NSButton()
     private let redoBtn = NSButton()
@@ -67,38 +88,40 @@ public final class EditorWindowController: NSWindowController {
     private let backBtn = NSButton()
     private let copyBtn = NSButton()
     private let stitchBtn = NSButton()
+    private let stitchTabsBtn = NSButton()
     private let saveBtn = NSButton()
 
-    /// Creates an editor window around `image` and connects output actions to the app coordinator.
+    /// Creates the single shared multi-tab editor window controller.
     ///
     /// - Parameters:
-    ///   - image: Initial RGBA8 screenshot to annotate.
-    ///   - onSendToStitch: Callback forwarding the composited image into the multi-image stitcher.
+    ///   - onSendToStitch: Callback appending the active tab's composited image into the stitcher queue.
+    ///   - onStitchAllTabs: Callback replacing the stitcher queue with all open editor tabs and opening Stitcher.
     /// - Returns: Initialized `EditorWindowController`.
-    /// - Throws: `CoreBridgeError` if the underlying Rust editing session fails to initialize.
-    /// - Example: `let editor = try EditorWindowController(image: img, onSendToStitch: { ... })`
-    public init(image: CoreImageData, onSendToStitch: @escaping (CoreImageData) -> Void) throws {
-        self.session = try AnnotationSessionBridge(baseImage: image, maxHistory: 50)
+    /// - Throws: Never.
+    /// - Example: `let editor = EditorWindowController(onSendToStitch: { ... }, onStitchAllTabs: { ... })`
+    public init(
+        onSendToStitch: @escaping (CoreImageData, String) -> Void,
+        onStitchAllTabs: @escaping ([(label: String, image: CoreImageData)]) -> Void
+    ) {
         self.onSendToStitch = onSendToStitch
-        self.canvasView = EditorCanvasView(imageWidth: Int(image.width), imageHeight: Int(image.height))
+        self.onStitchAllTabs = onStitchAllTabs
+        self.installedFontFamilies = MacScreenCapture.availableFontFamilies()
 
-        let screenSize = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1280, height: 800)
-        let winW = max(920, min(screenSize.width - 80, CGFloat(image.width) + 48))
-        let winH = max(560, min(screenSize.height - 80, CGFloat(image.height) + 128))
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: winW, height: winH),
+            contentRect: NSRect(x: 0, y: 0, width: 1020, height: 660),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
+        win.minSize = NSSize(width: 860, height: 520)
         win.center()
         win.isReleasedWhenClosed = false
 
         super.init(window: win)
+        win.delegate = self
         setupUI(in: win)
-        wireCanvasCallbacks()
+        wireCallbacks()
         refreshLocalizedStrings()
-        refreshRenderedImage()
 
         NotificationCenter.default.addObserver(
             forName: .riftShotSettingsChanged,
@@ -116,7 +139,118 @@ public final class EditorWindowController: NSWindowController {
         nil
     }
 
-    /// Builds the top annotation toolbar, scrollable canvas container, and bottom action/status bar.
+    /// Returns whether at least one panel tab is currently open in the editor window.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `true` if `tabs` is non-empty.
+    /// - Throws: Never.
+    /// - Example: `if editor.hasOpenTabs { ... }`
+    public var hasOpenTabs: Bool {
+        !tabs.isEmpty
+    }
+
+    /// Returns the number of currently open panel tabs in the single Editor window.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Open tab count.
+    /// - Throws: Never.
+    /// - Example: `if editor.tabCount > 1 { ... }`
+    public var tabCount: Int {
+        tabs.count
+    }
+
+    /// Closes the currently active panel tab (or the Editor window if it is the last open tab).
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `editor.closeActiveTab()`
+    public func closeActiveTab() {
+        if let id = activeTab?.id {
+            closeTab(id: id)
+        } else {
+            window?.performClose(nil)
+        }
+    }
+
+    /// Appends a screenshot or loaded image as a new panel tab inside the single Editor window and activates it.
+    ///
+    /// - Parameters:
+    ///   - image: RGBA8 image to edit.
+    ///   - title: Optional display title; defaults to localized `"Capture #N"`.
+    /// - Returns: None.
+    /// - Throws: `CoreBridgeError` if the underlying Rust editing session fails to initialize.
+    /// - Example: `try editor.addTab(image: cropped, title: nil)`
+    public func addTab(image: CoreImageData, title: String? = nil) throws {
+        let session = try AnnotationSessionBridge(baseImage: image, maxHistory: 50)
+        let tabTitle: String
+        if let explicit = title?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+            tabTitle = explicit
+        } else {
+            captureSequence += 1
+            tabTitle = L.tr("editor.tab_capture", ["index": "\(captureSequence)"])
+        }
+
+        let isFirstTab = tabs.isEmpty
+        saveCurrentTabScrollOrigin()
+
+        let item = EditorTabItem(title: tabTitle, session: session)
+        tabs.append(item)
+        activeTabID = item.id
+
+        if isFirstTab, let win = window {
+            let screenSize = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1280, height: 800)
+            let winW = max(960, min(screenSize.width - 80, CGFloat(image.width) + 64))
+            let winH = max(580, min(screenSize.height - 80, CGFloat(image.height) + 204))
+            win.setContentSize(NSSize(width: winW, height: winH))
+            win.center()
+        }
+
+        reloadActiveTabCanvas(reRender: true)
+        tabBar.reload(tabs: tabs, activeTabID: activeTabID)
+        updateWindowTitleAndStitchTabsState()
+
+        if tabs.count > 1 {
+            statusLabel.stringValue = L.tr(
+                "editor.status.tab_added",
+                ["title": tabTitle, "count": "\(tabs.count)"]
+            )
+        } else {
+            refreshReadyStatusLabel()
+        }
+        window?.makeFirstResponder(canvasView)
+    }
+
+    /// Clears open tabs when the user closes the Editor window so sessions are released cleanly.
+    ///
+    /// - Parameters:
+    ///   - notification: AppKit window close notification.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit via `NSWindowDelegate`.
+    public func windowWillClose(_ notification: Notification) {
+        tabs.removeAll()
+        activeTabID = nil
+        captureSequence = 0
+        canvasView.setImage(nil, width: 1, height: 1)
+        tabBar.reload(tabs: [], activeTabID: nil)
+        updateWindowTitleAndStitchTabsState()
+    }
+
+    /// Returns the currently active `EditorTabItem`, if any.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Active `EditorTabItem`, or `nil` if no tabs are open.
+    /// - Throws: Never.
+    /// - Example: `guard let tab = activeTab else { return }`
+    private var activeTab: EditorTabItem? {
+        if let id = activeTabID, let found = tabs.first(where: { $0.id == id }) {
+            return found
+        }
+        return tabs.first
+    }
+
+    /// Builds the panel tab bar, 13-tool bar, dedicated stroke/font style bar, scrollable canvas, and bottom action bar.
     ///
     /// - Parameters:
     ///   - win: Target `NSWindow`.
@@ -127,11 +261,14 @@ public final class EditorWindowController: NSWindowController {
         let root = NSView(frame: win.contentView?.bounds ?? .zero)
         root.autoresizingMask = [.width, .height]
 
-        let toolbar = NSStackView()
-        toolbar.orientation = .horizontal
-        toolbar.spacing = 4
-        toolbar.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
-        toolbar.translatesAutoresizingMaskIntoConstraints = false
+        tabBar.translatesAutoresizingMaskIntoConstraints = false
+
+        let toolBar = NSStackView()
+        toolBar.orientation = .horizontal
+        toolBar.alignment = .centerY
+        toolBar.spacing = 4
+        toolBar.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 4, right: 8)
+        toolBar.translatesAutoresizingMaskIntoConstraints = false
 
         for tool in EditorTool.allCases {
             let btn = NSButton(title: L.tr(tool.i18nKey), target: self, action: #selector(selectToolButton(_:)))
@@ -141,34 +278,86 @@ public final class EditorWindowController: NSWindowController {
             btn.state = tool == activeTool ? .on : .off
             btn.identifier = NSUserInterfaceItemIdentifier(tool.rawValue)
             toolButtons[tool] = btn
-            toolbar.addArrangedSubview(btn)
+            toolBar.addArrangedSubview(btn)
         }
+
+        let styleBar = NSStackView()
+        styleBar.orientation = .horizontal
+        styleBar.alignment = .centerY
+        styleBar.spacing = 8
+        styleBar.edgeInsets = NSEdgeInsets(top: 2, left: 10, bottom: 6, right: 10)
+        styleBar.translatesAutoresizingMaskIntoConstraints = false
 
         colorWell.color = activeColor
         colorWell.target = self
         colorWell.action = #selector(colorChanged(_:))
+        colorWell.translatesAutoresizingMaskIntoConstraints = false
         colorWell.widthAnchor.constraint(equalToConstant: 32).isActive = true
-        colorWell.heightAnchor.constraint(equalToConstant: 24).isActive = true
-        toolbar.addArrangedSubview(colorWell)
+        colorWell.heightAnchor.constraint(equalToConstant: 22).isActive = true
 
-        sizePopup.addItems(withTitles: ["2px", "3px", "5px", "8px", "14px", "22px"])
-        sizePopup.selectItem(at: 1)
-        sizePopup.controlSize = .small
-        sizePopup.target = self
-        sizePopup.action = #selector(sizeChanged(_:))
-        toolbar.addArrangedSubview(sizePopup)
+        strokeLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        strokeLabel.textColor = .secondaryLabelColor
+        strokePopup.addItems(withTitles: ["2px", "3px", "5px", "8px", "14px", "22px"])
+        strokePopup.selectItem(at: 1)
+        strokePopup.controlSize = .small
+        strokePopup.target = self
+        strokePopup.action = #selector(strokeSizeChanged(_:))
 
-        let scroll = NSScrollView()
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
-        scroll.drawsBackground = true
-        scroll.backgroundColor = NSColor(white: 0.14, alpha: 1.0)
-        scroll.documentView = canvasView
+        let styleSep = NSBox()
+        styleSep.boxType = .separator
+        styleSep.translatesAutoresizingMaskIntoConstraints = false
+        styleSep.widthAnchor.constraint(equalToConstant: 1).isActive = true
+        styleSep.heightAnchor.constraint(equalToConstant: 18).isActive = true
+
+        fontLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        fontLabel.textColor = .secondaryLabelColor
+
+        fontFamilyPopup.controlSize = .small
+        fontFamilyPopup.target = self
+        fontFamilyPopup.action = #selector(fontFamilyChanged(_:))
+        fontFamilyPopup.translatesAutoresizingMaskIntoConstraints = false
+        fontFamilyPopup.widthAnchor.constraint(equalToConstant: 184).isActive = true
+        populateFontFamilyPopup(fontFamilyPopup, selectedFamily: activeFontFamily)
+
+        fontSizeLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        fontSizeLabel.textColor = .secondaryLabelColor
+
+        fontSizeCombo.controlSize = .small
+        fontSizeCombo.isEditable = true
+        fontSizeCombo.completes = false
+        fontSizeCombo.usesDataSource = false
+        fontSizeCombo.addItems(withObjectValues: Self.fontSizePresets.map { "\($0)" })
+        fontSizeCombo.stringValue = "\(Int(fontSize))"
+        fontSizeCombo.delegate = self
+        fontSizeCombo.target = self
+        fontSizeCombo.action = #selector(fontSizeEdited(_:))
+        fontSizeCombo.translatesAutoresizingMaskIntoConstraints = false
+        fontSizeCombo.widthAnchor.constraint(equalToConstant: 66).isActive = true
+
+        let styleSpacer = NSView()
+        styleSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        styleBar.addArrangedSubview(colorWell)
+        styleBar.addArrangedSubview(strokeLabel)
+        styleBar.addArrangedSubview(strokePopup)
+        styleBar.addArrangedSubview(styleSep)
+        styleBar.addArrangedSubview(fontLabel)
+        styleBar.addArrangedSubview(fontFamilyPopup)
+        styleBar.addArrangedSubview(fontSizeLabel)
+        styleBar.addArrangedSubview(fontSizeCombo)
+        styleBar.addArrangedSubview(styleSpacer)
+
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = true
+        scrollView.drawsBackground = true
+        scrollView.backgroundColor = NSColor(white: 0.14, alpha: 1.0)
+        scrollView.documentView = canvasView
 
         let bottomBar = NSStackView()
         bottomBar.orientation = .horizontal
-        bottomBar.spacing = 8
+        bottomBar.alignment = .centerY
+        bottomBar.spacing = 6
         bottomBar.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
         bottomBar.translatesAutoresizingMaskIntoConstraints = false
 
@@ -186,11 +375,13 @@ public final class EditorWindowController: NSWindowController {
         copyBtn.action = #selector(copyComposited)
         stitchBtn.target = self
         stitchBtn.action = #selector(sendToStitch)
+        stitchTabsBtn.target = self
+        stitchTabsBtn.action = #selector(stitchAllOpenTabs)
         saveBtn.target = self
         saveBtn.action = #selector(saveComposited)
         saveBtn.keyEquivalent = "\r"
 
-        for b in [undoBtn, redoBtn, delBtn, frontBtn, backBtn, copyBtn, stitchBtn, saveBtn] {
+        for b in [undoBtn, redoBtn, delBtn, frontBtn, backBtn, copyBtn, stitchBtn, stitchTabsBtn, saveBtn] {
             b.bezelStyle = .rounded
             b.controlSize = .regular
         }
@@ -198,32 +389,46 @@ public final class EditorWindowController: NSWindowController {
         statusLabel.font = NSFont.systemFont(ofSize: 11)
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let spacer = NSView()
+        let bottomSpacer = NSView()
+        bottomSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
         bottomBar.addArrangedSubview(undoBtn)
         bottomBar.addArrangedSubview(redoBtn)
         bottomBar.addArrangedSubview(delBtn)
         bottomBar.addArrangedSubview(frontBtn)
         bottomBar.addArrangedSubview(backBtn)
         bottomBar.addArrangedSubview(statusLabel)
-        bottomBar.addArrangedSubview(spacer)
+        bottomBar.addArrangedSubview(bottomSpacer)
         bottomBar.addArrangedSubview(copyBtn)
         bottomBar.addArrangedSubview(stitchBtn)
+        bottomBar.addArrangedSubview(stitchTabsBtn)
         bottomBar.addArrangedSubview(saveBtn)
 
-        root.addSubview(toolbar)
-        root.addSubview(scroll)
+        root.addSubview(tabBar)
+        root.addSubview(toolBar)
+        root.addSubview(styleBar)
+        root.addSubview(scrollView)
         root.addSubview(bottomBar)
 
         NSLayoutConstraint.activate([
-            toolbar.topAnchor.constraint(equalTo: root.topAnchor),
-            toolbar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            toolbar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            tabBar.topAnchor.constraint(equalTo: root.topAnchor),
+            tabBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            tabBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
 
-            scroll.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
-            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: bottomBar.topAnchor),
+            toolBar.topAnchor.constraint(equalTo: tabBar.bottomAnchor),
+            toolBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            toolBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+
+            styleBar.topAnchor.constraint(equalTo: toolBar.bottomAnchor),
+            styleBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            styleBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+
+            scrollView.topAnchor.constraint(equalTo: styleBar.bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: bottomBar.topAnchor),
 
             bottomBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             bottomBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -233,20 +438,46 @@ public final class EditorWindowController: NSWindowController {
         win.contentView = root
     }
 
-    /// Updates all window titles, button captions, and status hints to the active language & shortcuts.
+    /// Populates a font family `NSPopUpButton` with localized `"System Default"` followed by installed macOS families.
+    ///
+    /// - Parameters:
+    ///   - popup: Target `NSPopUpButton`.
+    ///   - selectedFamily: Optional currently selected font family name (`nil` selects System Default).
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `populateFontFamilyPopup(fontFamilyPopup, selectedFamily: activeFontFamily)`
+    private func populateFontFamilyPopup(_ popup: NSPopUpButton, selectedFamily: String?) {
+        popup.removeAllItems()
+        popup.addItem(withTitle: L.tr("editor.font_default"))
+        popup.lastItem?.representedObject = ""
+        for fam in installedFontFamilies {
+            popup.addItem(withTitle: fam)
+            popup.lastItem?.representedObject = fam
+        }
+        if let selectedFamily, !selectedFamily.isEmpty,
+           let idx = installedFontFamilies.firstIndex(of: selectedFamily)
+        {
+            popup.selectItem(at: idx + 1)
+        } else {
+            popup.selectItem(at: 0)
+        }
+    }
+
+    /// Updates all window titles, button captions, font labels, and status hints to the active language & shortcuts.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: `refreshLocalizedStrings()`
     private func refreshLocalizedStrings() {
-        window?.title = L.tr(
-            "editor.window_title",
-            ["width": "\(session.width)", "height": "\(session.height)"]
-        )
         for (tool, btn) in toolButtons {
             btn.title = L.tr(tool.i18nKey)
         }
+        strokeLabel.stringValue = "\(L.tr("editor.stroke_size")):"
+        fontLabel.stringValue = "\(L.tr("editor.font_family")):"
+        fontSizeLabel.stringValue = "\(L.tr("editor.font_size")):"
+        populateFontFamilyPopup(fontFamilyPopup, selectedFamily: activeFontFamily)
+
         undoBtn.title = L.tr("editor.undo")
         redoBtn.title = L.tr("editor.redo")
         delBtn.title = L.tr("editor.delete")
@@ -256,6 +487,53 @@ public final class EditorWindowController: NSWindowController {
         stitchBtn.title = L.tr("editor.send_to_stitch")
         saveBtn.title = L.tr("editor.save")
 
+        updateWindowTitleAndStitchTabsState()
+        refreshReadyStatusLabel()
+    }
+
+    /// Refreshes the window caption and updates `stitchTabsBtn` caption and enabled state (`tabs.count >= 2`).
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `updateWindowTitleAndStitchTabsState()`
+    private func updateWindowTitleAndStitchTabsState() {
+        let canStitchTabs = tabs.count >= 2
+        stitchTabsBtn.isEnabled = canStitchTabs
+        stitchTabsBtn.title = canStitchTabs
+            ? L.tr("editor.stitch_tabs_count", ["count": "\(tabs.count)"])
+            : L.tr("editor.stitch_tabs")
+
+        guard let tab = activeTab else {
+            window?.title = L.tr("app.name")
+            return
+        }
+        if tabs.count > 1, let idx = tabs.firstIndex(where: { $0.id == tab.id }) {
+            window?.title = L.tr(
+                "editor.window_title_tabs",
+                [
+                    "title": tab.title,
+                    "width": "\(tab.session.width)",
+                    "height": "\(tab.session.height)",
+                    "index": "\(idx + 1)",
+                    "total": "\(tabs.count)",
+                ]
+            )
+        } else {
+            window?.title = L.tr(
+                "editor.window_title",
+                ["width": "\(tab.session.width)", "height": "\(tab.session.height)"]
+            )
+        }
+    }
+
+    /// Updates `statusLabel` with the localized ready hint showing active tool and Undo/Copy shortcuts.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `refreshReadyStatusLabel()`
+    private func refreshReadyStatusLabel() {
         let undoShort = AppStateManager.shared.shortcutDisplay("editor_undo")
         let copyShort = AppStateManager.shared.shortcutDisplay("editor_copy")
         statusLabel.stringValue = L.tr(
@@ -264,13 +542,19 @@ public final class EditorWindowController: NSWindowController {
         )
     }
 
-    /// Connects canvas gesture callbacks to `AnnotationSessionBridge` operations in `riftshot-core`.
+    /// Connects tab bar and canvas gesture callbacks to `EditorWindowController` handlers.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Called from `init`.
-    private func wireCanvasCallbacks() {
+    private func wireCallbacks() {
+        tabBar.onSelectTab = { [weak self] id in
+            self?.selectTab(id: id)
+        }
+        tabBar.onCloseTab = { [weak self] id in
+            self?.closeTab(id: id)
+        }
         canvasView.onToolGestureFinished = { [weak self] points in
             self?.commitToolGesture(points: points)
         }
@@ -286,17 +570,106 @@ public final class EditorWindowController: NSWindowController {
         canvasView.onCopyShortcut = { [weak self] in self?.copyComposited() }
         canvasView.onSaveShortcut = { [weak self] in self?.saveComposited() }
         canvasView.onSendToStitchShortcut = { [weak self] in self?.sendToStitch() }
+        canvasView.onCloseTabShortcut = { [weak self] in
+            if let id = self?.activeTab?.id {
+                self?.closeTab(id: id)
+            }
+        }
     }
 
-    /// Translates a completed mouse stroke into an `AnnotationKind` JSON payload and commits it to `riftshot-core`.
+    /// Saves the active tab's current scroll origin before switching away to another tab.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `saveCurrentTabScrollOrigin()`
+    private func saveCurrentTabScrollOrigin() {
+        guard let current = activeTab else { return }
+        current.scrollOrigin = scrollView.contentView.bounds.origin
+    }
+
+    /// Switches the active panel tab to `id`, restoring its image buffer and scroll position.
+    ///
+    /// - Parameters:
+    ///   - id: Target tab UUID.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `selectTab(id: tab.id)`
+    private func selectTab(id: UUID) {
+        guard id != activeTabID, tabs.contains(where: { $0.id == id }) else { return }
+        saveCurrentTabScrollOrigin()
+        activeTabID = id
+        reloadActiveTabCanvas(reRender: false)
+        tabBar.reload(tabs: tabs, activeTabID: activeTabID)
+        updateWindowTitleAndStitchTabsState()
+        refreshReadyStatusLabel()
+        window?.makeFirstResponder(canvasView)
+    }
+
+    /// Closes the panel tab identified by `id`; closes the Editor window when the last tab is closed.
+    ///
+    /// - Parameters:
+    ///   - id: Tab UUID to close.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `closeTab(id: tab.id)`
+    private func closeTab(id: UUID) {
+        guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
+        let closingActive = tabs[idx].id == activeTabID
+        tabs.remove(at: idx)
+        if tabs.isEmpty {
+            activeTabID = nil
+            window?.close()
+            return
+        }
+        if closingActive {
+            let nextIdx = min(idx, tabs.count - 1)
+            activeTabID = tabs[nextIdx].id
+            reloadActiveTabCanvas(reRender: false)
+        }
+        tabBar.reload(tabs: tabs, activeTabID: activeTabID)
+        updateWindowTitleAndStitchTabsState()
+        window?.makeFirstResponder(canvasView)
+    }
+
+    /// Re-renders (or restores cached) composited pixels for the active tab onto `canvasView`.
+    ///
+    /// - Parameters:
+    ///   - reRender: `true` to re-render fresh RGBA bytes from `riftshot-core`; `false` reuses cached `CGImage` if present.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `reloadActiveTabCanvas(reRender: true)`
+    private func reloadActiveTabCanvas(reRender: Bool) {
+        guard let tab = activeTab else {
+            canvasView.setImage(nil, width: 1, height: 1)
+            return
+        }
+        if reRender || tab.cachedCGImage == nil {
+            do {
+                let rendered = try tab.session.renderRGBA()
+                tab.cachedCGImage = rendered.toCGImage()
+            } catch {
+                NSAlert(error: error).runModal()
+            }
+        }
+        canvasView.setImage(
+            tab.cachedCGImage,
+            width: Int(tab.session.width),
+            height: Int(tab.session.height)
+        )
+        scrollView.contentView.scroll(to: tab.scrollOrigin)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+    }
+
+    /// Translates a completed mouse stroke into an `AnnotationKind` JSON payload and commits it to the active tab.
     ///
     /// - Parameters:
     ///   - points: Ordered gesture coordinates in image pixels.
     /// - Returns: None.
     /// - Throws: Never; core errors are displayed via `NSAlert`.
-    /// - Example: Invoked when user finishes dragging an arrow or clicking a step badge.
+    /// - Example: Invoked when user finishes dragging an arrow or placing text.
     private func commitToolGesture(points: [CGPoint]) {
-        guard let first = points.first, let last = points.last else { return }
+        guard let tab = activeTab, let first = points.first, let last = points.last else { return }
         let color = RgbaColorDTO.from(nsColor: activeColor)
         let minX = Float(min(first.x, last.x))
         let minY = Float(min(first.y, last.y))
@@ -375,27 +748,14 @@ public final class EditorWindowController: NSWindowController {
                 ])
             case .text:
                 guard let entered = promptForText() else { return }
-                var dict: [String: Any] = [
-                    "type": "text",
-                    "x": Float(first.x),
-                    "y": Float(first.y),
-                    "text": entered,
-                    "font_size": fontSize,
-                    "text_color": colorDict(color),
-                    "background_color": colorDict(RgbaColorDTO(r: 255, g: 252, b: 230, a: 225)),
-                    "padding": Float(6),
-                    "corner_radius": Float(4),
-                ]
-                if !entered.allSatisfy(\.isASCII),
-                   let bmp = MacScreenCapture.rasterizeNativeText(entered, fontSize: CGFloat(fontSize), color: activeColor)
-                {
-                    dict["raster_bitmap"] = [
-                        "width": bmp.width,
-                        "height": bmp.height,
-                        "rgba": bmp.rgba.map { Int($0) },
-                    ]
-                }
-                jsonPayload = try encodeDict(dict)
+                jsonPayload = try buildTextAnnotationJSON(
+                    x: Float(first.x),
+                    y: Float(first.y),
+                    text: entered,
+                    fontFamily: activeFontFamily,
+                    fontSize: fontSize,
+                    color: activeColor
+                )
             case .mosaicRect:
                 guard width >= 4 && height >= 4 else { return }
                 jsonPayload = try encodeDict([
@@ -429,8 +789,8 @@ public final class EditorWindowController: NSWindowController {
             }
 
             if let json = jsonPayload {
-                let added = try session.addAnnotationJSON(json)
-                selectedAnnotationID = added.id
+                let added = try tab.session.addAnnotationJSON(json)
+                tab.selectedAnnotationID = added.id
                 statusLabel.stringValue = L.tr(
                     "editor.status.added",
                     ["id": "\(added.id)", "next": "\(added.next_step_number)"]
@@ -442,7 +802,58 @@ public final class EditorWindowController: NSWindowController {
         }
     }
 
-    /// Performs top-most hit testing via `riftshot-core` when clicking in Select mode.
+    /// Builds a JSON payload for a native-rasterized `AnnotationKind::Text` preserving chosen font family and size.
+    ///
+    /// - Parameters:
+    ///   - x: Anchor X coordinate in pixels.
+    ///   - y: Anchor Y coordinate in pixels.
+    ///   - text: UTF-8 text content.
+    ///   - fontFamily: Optional macOS font family name (`nil` uses system font).
+    ///   - fontSize: Character size in pixels/points.
+    ///   - color: Foreground `NSColor`.
+    /// - Returns: Serialized JSON string ready for `riftshot_session_add_json` / `update_json`.
+    /// - Throws: `CoreBridgeError` if JSON serialization fails.
+    /// - Example: `let json = try buildTextAnnotationJSON(x: 20, y: 20, text: "Hi", fontFamily: "Menlo", fontSize: 24, color: .red)`
+    private func buildTextAnnotationJSON(
+        x: Float,
+        y: Float,
+        text: String,
+        fontFamily: String?,
+        fontSize: Float,
+        color: NSColor
+    ) throws -> String {
+        let dtoColor = RgbaColorDTO.from(nsColor: color)
+        var dict: [String: Any] = [
+            "type": "text",
+            "x": x,
+            "y": y,
+            "text": text,
+            "font_size": fontSize,
+            "text_color": colorDict(dtoColor),
+            "background_color": colorDict(RgbaColorDTO(r: 255, g: 252, b: 230, a: 225)),
+            "padding": Float(6),
+            "corner_radius": Float(4),
+        ]
+        if let fam = fontFamily, !fam.isEmpty {
+            dict["font_family"] = fam
+        }
+        // Always rasterize with native CoreText/AppKit font so chosen font family & size apply to both ASCII and CJK
+        if let bmp = MacScreenCapture.rasterizeNativeText(
+            text,
+            fontFamily: fontFamily,
+            fontSize: CGFloat(fontSize),
+            color: color
+        ) {
+            dict["raster_bitmap"] = [
+                "width": bmp.width,
+                "height": bmp.height,
+                "rgba": bmp.rgba.map { Int($0) },
+            ]
+        }
+        return try encodeDict(dict)
+    }
+
+    /// Performs top-most hit testing via `riftshot-core` when clicking in Select mode and syncs Text style controls.
     ///
     /// - Parameters:
     ///   - pt: Click location in image pixels.
@@ -450,9 +861,11 @@ public final class EditorWindowController: NSWindowController {
     /// - Throws: Never.
     /// - Example: Called by `EditorCanvasView`.
     private func handleSelectHit(at pt: CGPoint) -> Bool {
+        guard let tab = activeTab else { return false }
         do {
-            selectedAnnotationID = try session.hitTest(x: Float(pt.x), y: Float(pt.y), tolerance: 8.0)
-            if let id = selectedAnnotationID {
+            tab.selectedAnnotationID = try tab.session.hitTest(x: Float(pt.x), y: Float(pt.y), tolerance: 8.0)
+            if let id = tab.selectedAnnotationID {
+                syncStyleControlsIfTextSelected(tab: tab, id: id)
                 statusLabel.stringValue = L.tr("editor.status.selected", ["id": "\(id)"])
                 return true
             }
@@ -461,6 +874,101 @@ public final class EditorWindowController: NSWindowController {
         } catch {
             return false
         }
+    }
+
+    /// Inspects `tab.session` snapshot for `id` and syncs toolbar font/size/color controls if it is a Text annotation.
+    ///
+    /// - Parameters:
+    ///   - tab: Active editor tab.
+    ///   - id: Newly selected annotation ID.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called from `handleSelectHit(at:)`.
+    private func syncStyleControlsIfTextSelected(tab: EditorTabItem, id: UInt64) {
+        guard let kind = findAnnotationKindDict(in: tab.session, id: id),
+              (kind["type"] as? String) == "text"
+        else { return }
+
+        suppressStyleCallbacks = true
+        defer { suppressStyleCallbacks = false }
+
+        if let fs = (kind["font_size"] as? NSNumber)?.floatValue {
+            fontSize = max(8.0, min(200.0, fs))
+            fontSizeCombo.stringValue = "\(Int(fontSize.rounded()))"
+        }
+        let fam = kind["font_family"] as? String
+        activeFontFamily = (fam?.isEmpty == false) ? fam : nil
+        populateFontFamilyPopup(fontFamilyPopup, selectedFamily: activeFontFamily)
+
+        if let col = kind["text_color"] as? [String: Any],
+           let r = (col["r"] as? NSNumber)?.doubleValue,
+           let g = (col["g"] as? NSNumber)?.doubleValue,
+           let b = (col["b"] as? NSNumber)?.doubleValue,
+           let a = (col["a"] as? NSNumber)?.doubleValue
+        {
+            let nsCol = NSColor(srgbRed: r / 255.0, green: g / 255.0, blue: b / 255.0, alpha: a / 255.0)
+            activeColor = nsCol
+            colorWell.color = nsCol
+        }
+    }
+
+    /// Re-rasterizes and updates the currently selected Text annotation live when font family, size, or color changes.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called after changing `fontFamilyPopup`, `fontSizeCombo`, or `colorWell`.
+    private func updateSelectedTextAnnotationIfNeeded() {
+        guard !suppressStyleCallbacks,
+              let tab = activeTab,
+              let id = tab.selectedAnnotationID,
+              let kind = findAnnotationKindDict(in: tab.session, id: id),
+              (kind["type"] as? String) == "text",
+              let text = kind["text"] as? String,
+              let x = (kind["x"] as? NSNumber)?.floatValue,
+              let y = (kind["y"] as? NSNumber)?.floatValue
+        else { return }
+
+        do {
+            let updatedJSON = try buildTextAnnotationJSON(
+                x: x,
+                y: y,
+                text: text,
+                fontFamily: activeFontFamily,
+                fontSize: fontSize,
+                color: activeColor
+            )
+            try tab.session.updateAnnotationJSON(id: id, kindJSON: updatedJSON)
+            refreshRenderedImage()
+            let fontName = activeFontFamily ?? L.tr("editor.font_default")
+            statusLabel.stringValue = L.tr(
+                "editor.status.text_updated",
+                ["font": fontName, "size": "\(Int(fontSize.rounded()))"]
+            )
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    /// Finds the JSON dictionary of an annotation item's `kind` inside `session` by `id`.
+    ///
+    /// - Parameters:
+    ///   - session: Target `AnnotationSessionBridge`.
+    ///   - id: Annotation identifier to locate.
+    /// - Returns: Parsed `kind` JSON dictionary, or `nil` if absent.
+    /// - Throws: Never.
+    /// - Example: `let kind = findAnnotationKindDict(in: tab.session, id: 1)`
+    private func findAnnotationKindDict(in session: AnnotationSessionBridge, id: UInt64) -> [String: Any]? {
+        guard let data = try? session.snapshotJSON(),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let items = root["items"] as? [[String: Any]]
+        else { return nil }
+        for item in items {
+            if let itemID = (item["id"] as? NSNumber)?.uint64Value, itemID == id {
+                return item["kind"] as? [String: Any]
+            }
+        }
+        return nil
     }
 
     /// Moves the currently selected annotation by `(dx, dy)` pixels via `riftshot-core`.
@@ -472,16 +980,16 @@ public final class EditorWindowController: NSWindowController {
     /// - Throws: Never.
     /// - Example: Called when dragging a selected annotation.
     private func handleMoveSelected(dx: CGFloat, dy: CGFloat) {
-        guard let id = selectedAnnotationID else { return }
+        guard let tab = activeTab, let id = tab.selectedAnnotationID else { return }
         do {
-            try session.move(id: id, dx: Float(dx), dy: Float(dy))
+            try tab.session.move(id: id, dx: Float(dx), dy: Float(dy))
             refreshRenderedImage()
         } catch {
             NSAlert(error: error).runModal()
         }
     }
 
-    /// Prompts the user for annotation text using a localized modal input dialog.
+    /// Prompts the user for annotation text with synchronized live Font Family & Font Size selectors.
     ///
     /// - Parameters: None.
     /// - Returns: Non-empty entered text string, or `nil` if cancelled.
@@ -492,31 +1000,102 @@ public final class EditorWindowController: NSWindowController {
         alert.icon = AppIcons.applicationIcon()
         alert.messageText = L.tr("editor.text_prompt.title")
         alert.informativeText = L.tr("editor.text_prompt.hint_mac")
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: 84))
+
+        let dlgFontLbl = NSTextField(labelWithString: L.tr("editor.text_prompt.font_label"))
+        dlgFontLbl.font = NSFont.systemFont(ofSize: 12)
+        dlgFontLbl.frame = NSRect(x: 0, y: 58, width: 42, height: 20)
+
+        let dlgFontPopup = NSPopUpButton(frame: NSRect(x: 44, y: 55, width: 196, height: 24), pullsDown: false)
+        dlgFontPopup.controlSize = .small
+        populateFontFamilyPopup(dlgFontPopup, selectedFamily: activeFontFamily)
+
+        let dlgSizeLbl = NSTextField(labelWithString: L.tr("editor.text_prompt.size_label"))
+        dlgSizeLbl.font = NSFont.systemFont(ofSize: 12)
+        dlgSizeLbl.frame = NSRect(x: 248, y: 58, width: 40, height: 20)
+
+        let dlgSizeCombo = NSComboBox(frame: NSRect(x: 290, y: 55, width: 88, height: 24))
+        dlgSizeCombo.controlSize = .small
+        dlgSizeCombo.isEditable = true
+        dlgSizeCombo.addItems(withObjectValues: Self.fontSizePresets.map { "\($0)" })
+        dlgSizeCombo.stringValue = "\(Int(fontSize.rounded()))"
+
+        let field = NSTextField(frame: NSRect(x: 0, y: 4, width: 378, height: 42))
         field.placeholderString = L.tr("editor.text_prompt.placeholder")
-        alert.accessoryView = field
+        field.font = MacScreenCapture.resolveFont(
+            family: activeFontFamily,
+            size: min(26.0, max(12.0, CGFloat(fontSize)))
+        )
+        field.textColor = activeColor
+
+        let liveSync = TextPromptStyleProxy(
+            fontPopup: dlgFontPopup,
+            sizeCombo: dlgSizeCombo,
+            textField: field
+        )
+        dlgFontPopup.target = liveSync
+        dlgFontPopup.action = #selector(TextPromptStyleProxy.styleChanged)
+        dlgSizeCombo.target = liveSync
+        dlgSizeCombo.action = #selector(TextPromptStyleProxy.styleChanged)
+        dlgSizeCombo.delegate = liveSync
+
+        accessory.addSubview(dlgFontLbl)
+        accessory.addSubview(dlgFontPopup)
+        accessory.addSubview(dlgSizeLbl)
+        accessory.addSubview(dlgSizeCombo)
+        accessory.addSubview(field)
+
+        alert.accessoryView = accessory
         alert.addButton(withTitle: L.tr("editor.text_prompt.add"))
         alert.addButton(withTitle: L.tr("editor.text_prompt.cancel"))
         alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+
+        let response = withExtendedLifetime(liveSync) {
+            alert.runModal()
+        }
+        guard response == .alertFirstButtonReturn else { return nil }
+
+        // Sync any font/size adjustments made inside the text prompt back to the toolbar
+        let chosenFam = (dlgFontPopup.selectedItem?.representedObject as? String) ?? ""
+        activeFontFamily = chosenFam.isEmpty ? nil : chosenFam
+        if let parsedSize = parseFontSizeString(dlgSizeCombo.stringValue) {
+            fontSize = parsedSize
+        }
+        suppressStyleCallbacks = true
+        populateFontFamilyPopup(fontFamilyPopup, selectedFamily: activeFontFamily)
+        fontSizeCombo.stringValue = "\(Int(fontSize.rounded()))"
+        suppressStyleCallbacks = false
+
         let trimmed = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    /// Re-renders the composited image from `riftshot-core` and updates `canvasView`.
+    /// Parses a user-entered font size string (such as `"24"` or `"24px"`) clamped to `8...200`.
+    ///
+    /// - Parameters:
+    ///   - raw: Raw text from `NSComboBox`.
+    /// - Returns: Validated float size, or `nil` if unparseable.
+    /// - Throws: Never.
+    /// - Example: `parseFontSizeString("24px")` -> `24.0`
+    private func parseFontSizeString(_ raw: String) -> Float? {
+        let cleaned = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "px", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: "pt", with: "", options: .caseInsensitive)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let val = Float(cleaned), val.isFinite else { return nil }
+        return max(8.0, min(200.0, val))
+    }
+
+    /// Re-renders the active tab's composited image from `riftshot-core` and updates `canvasView`.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Called after every annotation mutation or undo/redo.
     private func refreshRenderedImage() {
-        do {
-            let rendered = try session.renderRGBA()
-            canvasView.displayImage = rendered.toCGImage()
-            canvasView.needsDisplay = true
-        } catch {
-            NSAlert(error: error).runModal()
-        }
+        reloadActiveTabCanvas(reRender: true)
     }
 
     /// Switches the active annotation tool from toolbar buttons.
@@ -534,9 +1113,10 @@ public final class EditorWindowController: NSWindowController {
             btn.state = t == tool ? .on : .off
         }
         statusLabel.stringValue = L.tr("editor.status.tool", ["tool": L.tr(tool.i18nKey)])
+        window?.makeFirstResponder(canvasView)
     }
 
-    /// Updates the active stroke/fill/text color from `colorWell`.
+    /// Updates the active stroke/fill/text color from `colorWell` and live-updates selected Text annotations.
     ///
     /// - Parameters:
     ///   - sender: `NSColorWell` emitting the change.
@@ -545,32 +1125,92 @@ public final class EditorWindowController: NSWindowController {
     /// - Example: Wired to `colorWell`.
     @objc private func colorChanged(_ sender: NSColorWell) {
         activeColor = sender.color
+        updateSelectedTextAnnotationIfNeeded()
     }
 
-    /// Updates stroke thickness and text/step font size from `sizePopup`.
+    /// Updates stroke width independently from `strokePopup` without altering the user's chosen text font size.
     ///
     /// - Parameters:
     ///   - sender: `NSPopUpButton` emitting the change.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Wired to `sizePopup`.
-    @objc private func sizeChanged(_ sender: NSPopUpButton) {
-        let strokes: [Float] = [2, 3, 5, 8, 14, 22]
-        let fonts: [Float] = [14, 18, 22, 28, 36, 48]
-        let idx = max(0, min(strokes.count - 1, sender.indexOfSelectedItem))
-        strokeSize = strokes[idx]
-        fontSize = fonts[idx]
+    /// - Example: Wired to `strokePopup`.
+    @objc private func strokeSizeChanged(_ sender: NSPopUpButton) {
+        let idx = max(0, min(Self.strokePresets.count - 1, sender.indexOfSelectedItem))
+        strokeSize = Self.strokePresets[idx]
+        window?.makeFirstResponder(canvasView)
     }
 
-    /// Undoes the last edit via `riftshot-core`.
+    /// Updates the active Text font family from `fontFamilyPopup` and live-updates selected Text annotations.
+    ///
+    /// - Parameters:
+    ///   - sender: `NSPopUpButton` emitting the font family selection.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to `fontFamilyPopup`.
+    @objc private func fontFamilyChanged(_ sender: NSPopUpButton) {
+        let chosen = (sender.selectedItem?.representedObject as? String) ?? ""
+        activeFontFamily = chosen.isEmpty ? nil : chosen
+        updateSelectedTextAnnotationIfNeeded()
+        window?.makeFirstResponder(canvasView)
+    }
+
+    /// Applies typed or selected font size from `fontSizeCombo` and live-updates selected Text annotations.
+    ///
+    /// - Parameters:
+    ///   - sender: `NSComboBox` emitting the font size edit.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to `fontSizeCombo`.
+    @objc private func fontSizeEdited(_ sender: NSComboBox) {
+        applyFontSizeFromCombo(sender)
+        window?.makeFirstResponder(canvasView)
+    }
+
+    /// Responds immediately when the user picks a preset item from `fontSizeCombo`'s dropdown list.
+    ///
+    /// - Parameters:
+    ///   - notification: Combo box selection notification.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit `NSComboBoxDelegate`.
+    public func comboBoxSelectionDidChange(_ notification: Notification) {
+        guard let combo = notification.object as? NSComboBox, combo === fontSizeCombo else { return }
+        let idx = combo.indexOfSelectedItem
+        if idx >= 0 && idx < Self.fontSizePresets.count {
+            fontSize = Float(Self.fontSizePresets[idx])
+            combo.stringValue = "\(Self.fontSizePresets[idx])"
+            updateSelectedTextAnnotationIfNeeded()
+        }
+    }
+
+    /// Validates and commits the current string in `combo` into `fontSize`.
+    ///
+    /// - Parameters:
+    ///   - combo: Font size combo box.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `applyFontSizeFromCombo(fontSizeCombo)`
+    private func applyFontSizeFromCombo(_ combo: NSComboBox) {
+        if let parsed = parseFontSizeString(combo.stringValue) {
+            fontSize = parsed
+            combo.stringValue = "\(Int(parsed.rounded()))"
+            updateSelectedTextAnnotationIfNeeded()
+        } else {
+            combo.stringValue = "\(Int(fontSize.rounded()))"
+        }
+    }
+
+    /// Undoes the last edit in the active tab via `riftshot-core`.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Undo button or configured Undo shortcut.
     @objc private func performUndo() {
+        guard let tab = activeTab else { return }
         do {
-            let res = try session.undo()
+            let res = try tab.session.undo()
             statusLabel.stringValue = res.changed
                 ? L.tr("editor.status.undo_left", ["count": "\(res.undo_count)"])
                 : L.tr("editor.status.undo_empty")
@@ -580,15 +1220,16 @@ public final class EditorWindowController: NSWindowController {
         }
     }
 
-    /// Redoes the last undone edit via `riftshot-core`.
+    /// Redoes the last undone edit in the active tab via `riftshot-core`.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Redo button or configured Redo shortcut.
     @objc private func performRedo() {
+        guard let tab = activeTab else { return }
         do {
-            let res = try session.redo()
+            let res = try tab.session.redo()
             statusLabel.stringValue = res.changed
                 ? L.tr("editor.status.redo_left", ["count": "\(res.redo_count)"])
                 : L.tr("editor.status.redo_empty")
@@ -598,17 +1239,17 @@ public final class EditorWindowController: NSWindowController {
         }
     }
 
-    /// Deletes the currently selected annotation via `riftshot-core`.
+    /// Deletes the currently selected annotation in the active tab via `riftshot-core`.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Delete button or configured Delete shortcut.
     @objc private func deleteSelected() {
-        guard let id = selectedAnnotationID else { return }
+        guard let tab = activeTab, let id = tab.selectedAnnotationID else { return }
         do {
-            try session.delete(id: id)
-            selectedAnnotationID = nil
+            try tab.session.delete(id: id)
+            tab.selectedAnnotationID = nil
             statusLabel.stringValue = L.tr("editor.status.deleted", ["id": "\(id)"])
             refreshRenderedImage()
         } catch {
@@ -623,8 +1264,8 @@ public final class EditorWindowController: NSWindowController {
     /// - Throws: Never.
     /// - Example: Triggered by Front button.
     @objc private func bringSelectedToFront() {
-        guard let id = selectedAnnotationID else { return }
-        try? session.reorder(id: id, opName: "bring_to_front")
+        guard let tab = activeTab, let id = tab.selectedAnnotationID else { return }
+        try? tab.session.reorder(id: id, opName: "bring_to_front")
         statusLabel.stringValue = L.tr("editor.status.front")
         refreshRenderedImage()
     }
@@ -636,21 +1277,22 @@ public final class EditorWindowController: NSWindowController {
     /// - Throws: Never.
     /// - Example: Triggered by Back button.
     @objc private func sendSelectedToBack() {
-        guard let id = selectedAnnotationID else { return }
-        try? session.reorder(id: id, opName: "send_to_back")
+        guard let tab = activeTab, let id = tab.selectedAnnotationID else { return }
+        try? tab.session.reorder(id: id, opName: "send_to_back")
         statusLabel.stringValue = L.tr("editor.status.back")
         refreshRenderedImage()
     }
 
-    /// Copies the composited (burned-in) image to the macOS clipboard.
+    /// Copies the active tab's composited (burned-in) image to the macOS clipboard.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Copy button or configured Copy shortcut.
     @objc private func copyComposited() {
+        guard let tab = activeTab else { return }
         do {
-            let img = try session.renderRGBA()
+            let img = try tab.session.renderRGBA()
             try MacScreenCapture.copyImageToPasteboard(img)
             statusLabel.stringValue = L.tr("editor.status.copied")
         } catch {
@@ -658,31 +1300,60 @@ public final class EditorWindowController: NSWindowController {
         }
     }
 
-    /// Sends the composited image directly into the multi-image stitcher queue.
+    /// Appends the active tab's composited image to the Multi-Image Stitcher queue.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Send to Stitch button or configured shortcut.
     @objc private func sendToStitch() {
+        guard let tab = activeTab else { return }
         do {
-            let img = try session.renderRGBA()
-            onSendToStitch(img)
+            let img = try tab.session.renderRGBA()
+            onSendToStitch(img, tab.title)
             statusLabel.stringValue = L.tr("editor.status.sent_stitch")
         } catch {
             NSAlert(error: error).runModal()
         }
     }
 
-    /// Saves the composited image as PNG, JPEG, or WebP via `NSSavePanel`.
+    /// Renders all open panel tabs (with annotations burned in) and sends them directly to the Stitcher window.
+    ///
+    /// Enabled only when two or more panel tabs are open in the Editor window.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Triggered by Stitch Tabs button.
+    @objc private func stitchAllOpenTabs() {
+        guard tabs.count >= 2 else { return }
+        do {
+            var rendered: [(label: String, image: CoreImageData)] = []
+            rendered.reserveCapacity(tabs.count)
+            for tab in tabs {
+                let img = try tab.session.renderRGBA()
+                rendered.append((label: tab.title, image: img))
+            }
+            onStitchAllTabs(rendered)
+            statusLabel.stringValue = L.tr(
+                "editor.status.stitched_tabs",
+                ["count": "\(rendered.count)"]
+            )
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    /// Saves the active tab's composited image as PNG, JPEG, or WebP via `NSSavePanel`.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Save button or configured Save shortcut.
     @objc private func saveComposited() {
+        guard let tab = activeTab else { return }
         do {
-            let img = try session.renderRGBA()
+            let img = try tab.session.renderRGBA()
             if let url = try MacScreenCapture.saveImageInteractive(img, defaultName: "RiftShot-Annotated", parentWindow: window) {
                 statusLabel.stringValue = L.tr("editor.status.saved", ["file": url.lastPathComponent])
             }
@@ -718,195 +1389,66 @@ public final class EditorWindowController: NSWindowController {
     }
 }
 
-/// Interactive flipped `NSView` rendering the composited bitmap and live rubber-band gesture preview.
+/// Helper target keeping the modal Text prompt's preview field synchronized with live Font Family & Size changes.
 @MainActor
-private final class EditorCanvasView: NSView {
-    var displayImage: CGImage?
-    var activeTool: EditorTool = .arrow
+private final class TextPromptStyleProxy: NSObject, NSComboBoxDelegate {
+    private unowned let fontPopup: NSPopUpButton
+    private unowned let sizeCombo: NSComboBox
+    private unowned let textField: NSTextField
 
-    var onToolGestureFinished: (([CGPoint]) -> Void)?
-    var onSelectHitTest: ((CGPoint) -> Bool)?
-    var onMoveSelected: ((CGFloat, CGFloat) -> Void)?
-    var onUndoShortcut: (() -> Void)?
-    var onRedoShortcut: (() -> Void)?
-    var onDeleteShortcut: (() -> Void)?
-    var onCopyShortcut: (() -> Void)?
-    var onSaveShortcut: (() -> Void)?
-    var onSendToStitchShortcut: (() -> Void)?
-
-    private var strokePoints: [CGPoint] = []
-    private var draggingSelection: Bool = false
-    private var lastSelectDragPt: CGPoint = .zero
-
-    /// Creates a canvas view sized to the pixel dimensions of the screenshot.
+    /// Creates a style synchronization proxy for the Text annotation prompt sheet.
     ///
     /// - Parameters:
-    ///   - imageWidth: Screenshot width in pixels.
-    ///   - imageHeight: Screenshot height in pixels.
-    /// - Returns: Initialized `EditorCanvasView`.
+    ///   - fontPopup: Prompt font family selector.
+    ///   - sizeCombo: Prompt font size combo box.
+    ///   - textField: Live text entry field whose display font updates automatically.
+    /// - Returns: Initialized `TextPromptStyleProxy`.
     /// - Throws: Never.
-    /// - Example: `EditorCanvasView(imageWidth: 800, imageHeight: 600)`
-    init(imageWidth: Int, imageHeight: Int) {
-        super.init(frame: NSRect(x: 0, y: 0, width: max(1, imageWidth), height: max(1, imageHeight)))
+    /// - Example: `TextPromptStyleProxy(fontPopup: p, sizeCombo: c, textField: f)`
+    init(fontPopup: NSPopUpButton, sizeCombo: NSComboBox, textField: NSTextField) {
+        self.fontPopup = fontPopup
+        self.sizeCombo = sizeCombo
+        self.textField = textField
     }
 
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        nil
-    }
-
-    /// Uses top-left origin coordinates matching `riftshot-core` image pixels.
+    /// Updates `textField.font` immediately whenever the user picks a font family or edits font size.
     ///
     /// - Parameters: None.
-    /// - Returns: Always `true`.
+    /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Queried automatically by AppKit.
-    override var isFlipped: Bool { true }
+    /// - Example: Wired to `fontPopup` and `sizeCombo`.
+    @objc func styleChanged() {
+        applyPreviewFont()
+    }
 
-    /// Accepts customizable keyboard shortcuts.
+    /// Synchronizes live preview font when selecting an item from the prompt's font size dropdown.
+    ///
+    /// - Parameters:
+    ///   - notification: Combo box selection notification.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit `NSComboBoxDelegate`.
+    func comboBoxSelectionDidChange(_ notification: Notification) {
+        if let val = sizeCombo.objectValueOfSelectedItem as? String {
+            sizeCombo.stringValue = val
+        }
+        applyPreviewFont()
+    }
+
+    /// Resolves the chosen font family and clamped preview size and applies it to `textField`.
     ///
     /// - Parameters: None.
-    /// - Returns: Always `true`.
-    /// - Throws: Never.
-    /// - Example: Queried automatically by AppKit.
-    override var acceptsFirstResponder: Bool { true }
-
-    /// Draws the composited image and any in-progress drag preview outline.
-    ///
-    /// - Parameters:
-    ///   - dirtyRect: Redraw rectangle.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Invoked automatically by AppKit.
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        if let cg = displayImage {
-            ctx.saveGState()
-            ctx.translateBy(x: 0, y: bounds.height)
-            ctx.scaleBy(x: 1, y: -1)
-            ctx.draw(cg, in: bounds)
-            ctx.restoreGState()
-        }
-
-        if strokePoints.count >= 2, let first = strokePoints.first, let last = strokePoints.last {
-            NSColor.systemCyan.setStroke()
-            let path = NSBezierPath()
-            path.lineWidth = 1.5
-            let dash: [CGFloat] = [5, 3]
-            path.setLineDash(dash, count: 2, phase: 0)
-            switch activeTool {
-            case .highlighter, .mosaicBrush, .blurBrush:
-                path.move(to: first)
-                for p in strokePoints.dropFirst() { path.line(to: p) }
-            case .line, .arrow:
-                path.move(to: first)
-                path.line(to: last)
-            default:
-                let r = NSRect(
-                    x: min(first.x, last.x),
-                    y: min(first.y, last.y),
-                    width: abs(last.x - first.x),
-                    height: abs(last.y - first.y)
-                )
-                path.appendRect(r)
-            }
-            path.stroke()
-        }
-    }
-
-    /// Begins an annotation stroke or selects an existing annotation under the cursor.
-    ///
-    /// - Parameters:
-    ///   - event: AppKit mouse-down event.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Delivered automatically by AppKit.
-    override func mouseDown(with event: NSEvent) {
-        window?.makeFirstResponder(self)
-        let pt = convert(event.locationInWindow, from: nil)
-        if activeTool == .select {
-            draggingSelection = onSelectHitTest?(pt) ?? false
-            lastSelectDragPt = pt
-            return
-        }
-        strokePoints = [pt]
-        needsDisplay = true
-    }
-
-    /// Extends the active rubber-band preview or drags a selected annotation.
-    ///
-    /// - Parameters:
-    ///   - event: AppKit mouse-dragged event.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Delivered automatically by AppKit.
-    override func mouseDragged(with event: NSEvent) {
-        let pt = convert(event.locationInWindow, from: nil)
-        if activeTool == .select {
-            if draggingSelection {
-                let dx = pt.x - lastSelectDragPt.x
-                let dy = pt.y - lastSelectDragPt.y
-                lastSelectDragPt = pt
-                onMoveSelected?(dx, dy)
-            }
-            return
-        }
-        switch activeTool {
-        case .highlighter, .mosaicBrush, .blurBrush:
-            strokePoints.append(pt)
-        default:
-            if strokePoints.count >= 2 {
-                strokePoints[1] = pt
-            } else {
-                strokePoints.append(pt)
-            }
-        }
-        needsDisplay = true
-    }
-
-    /// Finishes the current stroke and forwards points to the editor controller.
-    ///
-    /// - Parameters:
-    ///   - event: AppKit mouse-up event.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Delivered automatically by AppKit.
-    override func mouseUp(with event: NSEvent) {
-        if activeTool == .select {
-            draggingSelection = false
-            return
-        }
-        let committed = strokePoints
-        strokePoints.removeAll()
-        needsDisplay = true
-        if !committed.isEmpty {
-            onToolGestureFinished?(committed)
-        }
-    }
-
-    /// Dispatches user-customizable editor shortcuts (`editor_undo`, `editor_redo`, `editor_copy`, `editor_save`, `editor_send_to_stitch`, `editor_delete`).
-    ///
-    /// - Parameters:
-    ///   - event: AppKit key-down event.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Delivered automatically by AppKit.
-    override func keyDown(with event: NSEvent) {
-        let mgr = AppStateManager.shared
-        if mgr.matchesShortcut("editor_undo", event: event) {
-            onUndoShortcut?()
-        } else if mgr.matchesShortcut("editor_redo", event: event) {
-            onRedoShortcut?()
-        } else if mgr.matchesShortcut("editor_copy", event: event) {
-            onCopyShortcut?()
-        } else if mgr.matchesShortcut("editor_save", event: event) {
-            onSaveShortcut?()
-        } else if mgr.matchesShortcut("editor_send_to_stitch", event: event) {
-            onSendToStitchShortcut?()
-        } else if mgr.matchesShortcut("editor_delete", event: event) {
-            onDeleteShortcut?()
-        } else {
-            super.keyDown(with: event)
-        }
+    /// - Example: `applyPreviewFont()`
+    private func applyPreviewFont() {
+        let fam = (fontPopup.selectedItem?.representedObject as? String) ?? ""
+        let raw = sizeCombo.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsed = Double(raw) ?? 20.0
+        let previewPt = CGFloat(max(12.0, min(26.0, parsed)))
+        textField.font = MacScreenCapture.resolveFont(
+            family: fam.isEmpty ? nil : fam,
+            size: previewPt
+        )
     }
 }

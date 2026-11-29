@@ -166,7 +166,7 @@ pub enum AnnotationKind {
         font_size: f32,
     },
 
-    /// Text callout with configurable font size, foreground color, and optional rounded background box.
+    /// Text callout with configurable font family, font size, foreground color, and optional rounded background box.
     Text {
         /// Top-left anchor X in pixels.
         x: f32,
@@ -174,6 +174,9 @@ pub enum AnnotationKind {
         y: f32,
         /// UTF-8 annotation text.
         text: String,
+        /// Optional platform font family name (e.g. `"Helvetica Neue"`, `"PingFang SC"`, `"Segoe UI"`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        font_family: Option<String>,
         /// Character height in pixels.
         font_size: f32,
         /// Foreground text color.
@@ -514,6 +517,7 @@ mod tests {
                 x: 110.0,
                 y: 90.0,
                 text: "Note 1".to_string(),
+                font_family: Some("Arial".to_string()),
                 font_size: 16.0,
                 text_color: RgbaColor::black(),
                 background_color: Some(RgbaColor::rgb(255, 248, 200)),

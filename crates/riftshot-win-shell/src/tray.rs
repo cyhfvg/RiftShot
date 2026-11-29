@@ -190,7 +190,7 @@ pub mod win32 {
     use crate::stitcher::win32::{
         append_image_and_show, clear_stitch_queue, destroy_stitcher_window,
         export_stitch_queue_direct, hide_stitcher_for_capture, refresh_stitcher_i18n,
-        show_stitcher_window, stitch_queue_len,
+        replace_images_and_show, show_stitcher_window, stitch_queue_len,
     };
     use crate::ui::gdi::{get_window_dpi, show_error_box, show_info_box};
     use crate::ui::scale_for_dpi;
@@ -619,7 +619,7 @@ pub mod win32 {
                 }
             }
             WinOverlayAction::Edit => {
-                open_editor_from_coordinator(img);
+                open_editor_from_coordinator(img, None);
             }
             WinOverlayAction::AddToStitch => {
                 send_image_to_stitcher(img, None);
@@ -648,10 +648,11 @@ pub mod win32 {
         }
     }
 
-    /// Opens a modeless modern annotation editor window for `image`.
+    /// Opens `image` as a panel tab in the single shared modern annotation editor window.
     ///
     /// # Arguments
     /// * `image` - RGBA8 image to annotate.
+    /// * `title` - Optional explicit tab title (defaults to localized `"Capture #N"`).
     ///
     /// # Returns
     /// * `()` - Displays error box if window creation fails.
@@ -661,10 +662,33 @@ pub mod win32 {
     ///
     /// # Examples
     /// ```ignore
-    /// open_editor_from_coordinator(img);
+    /// open_editor_from_coordinator(img, None);
     /// ```
-    pub fn open_editor_from_coordinator(image: RgbaImage) {
-        if let Err(err) = open_editor_window(image) {
+    pub fn open_editor_from_coordinator(image: RgbaImage, title: Option<String>) {
+        if let Err(err) = open_editor_window(image, title) {
+            let owner = tray_owner_hwnd();
+            // SAFETY: `owner` is the live tray coordinator handle.
+            unsafe { show_error_box(owner, &err.to_string()) };
+        }
+    }
+
+    /// Loads multiple rendered Editor panel tabs directly into the Multi-Image Stitcher window.
+    ///
+    /// # Arguments
+    /// * `items` - Ordered `(tab_title, image)` pairs from the single Editor window.
+    ///
+    /// # Returns
+    /// * `()` - Displays error box if Stitcher window creation fails.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// stitch_editor_tabs(tabs);
+    /// ```
+    pub fn stitch_editor_tabs(items: Vec<(String, RgbaImage)>) {
+        if let Err(err) = replace_images_and_show(items) {
             let owner = tray_owner_hwnd();
             // SAFETY: `owner` is the live tray coordinator handle.
             unsafe { show_error_box(owner, &err.to_string()) };
@@ -759,10 +783,10 @@ pub mod win32 {
                     }
                 } else if cmd == TrayCommand::OpenImageInEditor as u16 {
                     // SAFETY: `hwnd` is the live tray coordinator window.
-                    match unsafe { open_images_dialog(hwnd, false) } {
+                    match unsafe { open_images_dialog(hwnd, true) } {
                         Ok(imgs) => {
-                            if let Some((_, first)) = imgs.into_iter().next() {
-                                open_editor_from_coordinator(first);
+                            for (name, img) in imgs {
+                                open_editor_from_coordinator(img, Some(name));
                             }
                         }
                         Err(err) => {

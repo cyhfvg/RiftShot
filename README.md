@@ -19,9 +19,12 @@
 - **Precision Multi-Monitor & High-DPI Rectangular Capture**:
   - Logical-to-physical DPI coordinate math prevents blur or offset across macOS Retina (`2x`/`3x`) and Windows Per-Monitor DPI v2 (`125%`/`150%`/`175%`).
   - Arbitrary drag directions, 8 corner/edge resize handles, arrow-key `1px` (`Shift+Arrow` `10px`) fine-tuning, `Space` panning, post-selection right-aligned floating action toolbar (`Edit`, `Copy`, `Stitch+`, `Save`, `Cancel` — hidden during drag for zero visual distraction), physical dimension badge, `9×9` magnifier loupe, and `#RRGGBB` color picker.
-- **Modern macOS-Aligned Annotation Editor & Multi-Image Stitcher**:
-  - Sleek unified design across macOS and Windows: sub-pixel anti-aliased elevated cards, recessed segmented 13-tool capsules, circular color swatch pill, smooth anchored popover dropdowns, `[ - | px | + ]` numeric steppers, drag-and-drop Stitcher queue rows, and a `#1E2127` dark studio canvas/preview.
-  - 13 annotation tools (`Select`, `Rect`, `Round`, `Ellipse`, `Line`, `Arrow`, `Highlighter`, `1,2,3`, `Text` with CJK burn-in, `Mosaic Rect/Brush`, `Blur Rect/Brush`), 50-step Undo/Redo, vertical/horizontal stitching with cross-axis scaling, and **pre-allocation OOM memory guard**.
+- **Single-Window Multi-Tab Annotation Editor & Zoomable Multi-Image Stitcher**:
+  - **Single Shared Editor with Panel Tabs**: Capturing multiple screenshots opens each capture as a new tab inside one Editor window (with independent 50-step Undo/Redo per tab, `×` / `⌘W` / `Ctrl+W` tab close), plus a **Stitch Tabs** button (enabled at 2+ tabs) that sends all open tabs directly into the Stitcher.
+  - **Dedicated Text Font Family & Font Size**: Independent Font Family and Font Size selectors (`12px`–`72px` + custom entry on macOS) for crisp native CoreText / Win32 GDI ASCII & CJK text rendering, including live re-styling of selected Text annotations.
+  - **Zoomable Stitcher Thumbnail Preview (No Quality Loss)**: Displays multi-image stitches as a proportional **Fit** thumbnail by default so tall/wide stitches never stretch the window, with `−`/`+`/`Fit`/`100%`/pinch/wheel zoom and drag-pan while preserving full lossless pixel resolution on Copy, Edit, and Save.
+  - **macOS Single-Instance Dynamic Dock Icon**: Shows **strictly one** RiftShot icon in the macOS Dock & `⌘Tab` switcher whenever standalone windows (Editor, Stitcher, Settings, About) are open, complete with native `Window` menu and Dock reopen, and hides again once all standalone windows close while staying resident in the menu bar.
+  - 13 annotation tools (`Select`, `Rect`, `Round`, `Ellipse`, `Line`, `Arrow`, `Highlighter`, `1,2,3`, `Text`, `Mosaic Rect/Brush`, `Blur Rect/Brush`), macOS-aligned sub-pixel anti-aliased Windows UI, vertical/horizontal stitching with cross-axis scaling, and **pre-allocation OOM memory guard**.
 - **Pure-Rust Codecs & Headless CLI**:
   - Built-in lossless PNG, Baseline DCT JPEG, and lossless WebP (`VP8L`) encoding/decoding exposed through both GUI and CLI (`crop`, `annotate`, `stitch`, `convert`, `info`, `about`, `settings`).
 

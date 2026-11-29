@@ -426,6 +426,15 @@ impl<'a> AaSurface<'a> {
                 self.draw_rounded_rect(rect, radius, fill, Some((border, 1.0)));
                 ModernPalette::TEXT_PRIMARY
             }
+            PillVisualStyle::Disabled => {
+                self.draw_rounded_rect(
+                    rect,
+                    radius,
+                    ModernPalette::SEGMENT_TRACK,
+                    Some((ModernPalette::CARD_BORDER, 1.0)),
+                );
+                ModernPalette::TEXT_MUTED
+            }
         }
     }
 

@@ -43,13 +43,17 @@ pub(super) enum StitchHitTarget {
     StepperValue(StepperField),
     StepperPlus(StepperField),
     BgColorSwatch,
+    ZoomOut,
+    ZoomIn,
+    ZoomFit,
+    ZoomActual,
     RefreshPreview,
     Copy,
     OpenInEditor,
     Save,
 }
 
-/// Computed layout rectangles for every modern card, queue row, dropdown, stepper, and pill in the Stitcher window.
+/// Computed layout rectangles for every modern card, queue row, dropdown, stepper, zoom bar, and pill in the Stitcher window.
 #[derive(Clone, Default)]
 pub(super) struct ModernStitchGeometry {
     pub(super) queue_card: UiRect,
@@ -80,6 +84,12 @@ pub(super) struct ModernStitchGeometry {
     pub(super) btn_bg_color: UiRect,
     pub(super) summary_card: UiRect,
     pub(super) preview_card: UiRect,
+    pub(super) btn_zoom_out: UiRect,
+    pub(super) zoom_readout_rect: UiRect,
+    pub(super) btn_zoom_in: UiRect,
+    pub(super) btn_zoom_fit: UiRect,
+    pub(super) btn_zoom_actual: UiRect,
+    pub(super) zoom_hint_rect: UiRect,
     pub(super) btn_refresh: UiRect,
     pub(super) btn_copy: UiRect,
     pub(super) btn_edit: UiRect,
@@ -195,9 +205,36 @@ impl ModernStitchGeometry {
             pill_h,
         );
 
-        // Right pane: Summary card, Dark studio preview card, and Export pill bar
+        // Right pane: Summary card, Dark studio thumbnail preview card, Zoom controls, and Export pill bar
         let summary_card = base.summary;
-        let preview_card = base.preview;
+        let zoom_h = scale_for_dpi(26, dpi);
+        let zoom_gap = scale_for_dpi(6, dpi);
+        let preview_h = (base.preview.height - zoom_h - zoom_gap).max(scale_for_dpi(120, dpi));
+        let preview_card = UiRect::new(
+            base.preview.x,
+            base.preview.y,
+            base.preview.width,
+            preview_h,
+        );
+
+        let zy = preview_card.bottom() + zoom_gap;
+        let z_gap = scale_for_dpi(5, dpi);
+        let z_btn_w = scale_for_dpi(28, dpi);
+        let z_readout_w = scale_for_dpi(88, dpi);
+        let z_fit_w = scale_for_dpi(estimate_pill_width_96(wtr("stitch.zoom.fit"), 18, 46), dpi);
+        let z_actual_w = scale_for_dpi(
+            estimate_pill_width_96(wtr("stitch.zoom.actual"), 18, 52),
+            dpi,
+        );
+        let btn_zoom_out = UiRect::new(preview_card.x, zy, z_btn_w, zoom_h);
+        let zoom_readout_rect = UiRect::new(btn_zoom_out.right() + z_gap, zy, z_readout_w, zoom_h);
+        let btn_zoom_in = UiRect::new(zoom_readout_rect.right() + z_gap, zy, z_btn_w, zoom_h);
+        let btn_zoom_fit = UiRect::new(btn_zoom_in.right() + z_gap * 2, zy, z_fit_w, zoom_h);
+        let btn_zoom_actual = UiRect::new(btn_zoom_fit.right() + z_gap, zy, z_actual_w, zoom_h);
+        let hint_x = btn_zoom_actual.right() + scale_for_dpi(10, dpi);
+        let zoom_hint_rect =
+            UiRect::new(hint_x, zy, (preview_card.right() - hint_x).max(0), zoom_h);
+
         let exp_h = scale_for_dpi(30, dpi);
         let exp_y = base.export_bar.y + (base.export_bar.height - exp_h) / 2;
         let exp_gap = scale_for_dpi(8, dpi);
@@ -247,6 +284,12 @@ impl ModernStitchGeometry {
             btn_bg_color,
             summary_card,
             preview_card,
+            btn_zoom_out,
+            zoom_readout_rect,
+            btn_zoom_in,
+            btn_zoom_fit,
+            btn_zoom_actual,
+            zoom_hint_rect,
             btn_refresh,
             btn_copy,
             btn_edit,
@@ -313,6 +356,10 @@ impl ModernStitchGeometry {
                 StitchHitTarget::Dropdown(DropdownField::Background),
             ),
             (self.btn_bg_color, StitchHitTarget::BgColorSwatch),
+            (self.btn_zoom_out, StitchHitTarget::ZoomOut),
+            (self.btn_zoom_in, StitchHitTarget::ZoomIn),
+            (self.btn_zoom_fit, StitchHitTarget::ZoomFit),
+            (self.btn_zoom_actual, StitchHitTarget::ZoomActual),
             (self.btn_refresh, StitchHitTarget::RefreshPreview),
             (self.btn_copy, StitchHitTarget::Copy),
             (self.btn_edit, StitchHitTarget::OpenInEditor),

@@ -1,4 +1,4 @@
-//! Editor toolbar command execution, customizable shortcut dispatch, and segmented bar surface painting.
+//! Editor multi-tab commands, font/style pickers, and customizable shortcut dispatch.
 
 use std::ptr;
 
@@ -9,21 +9,23 @@ use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, SetFocus, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
+use windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow;
 
 use super::WinEditorTool;
-use super::win32::{EDITORS, EditorWindowState, show_error_box};
-use super::win32_geom::{EditorHitTarget, FONT_PRESETS, SIZE_LABELS, STROKE_PRESETS};
-use crate::modern_ui::win32::{OffscreenDib, draw_left_label, show_modern_dropdown_menu};
-use crate::modern_ui::{ModernPalette, PillVisualStyle};
+use super::tool::{FONT_SIZE_PRESETS, WINDOWS_FONT_FAMILIES};
+use super::win32::{
+    EDITOR, EditorDropdown, format_ready_status, show_error_box, update_editor_window_title,
+};
+use super::win32_geom::{EditorHitTarget, STROKE_LABELS, STROKE_PRESETS, layout_editor_controls};
+use crate::modern_ui::win32::show_modern_dropdown_menu;
 use crate::screen::{
     rgba_to_bgra,
     win32::{copy_image_to_clipboard, save_image_dialog},
 };
 use crate::state::{current_shortcuts, wtr, wtr_args};
-use crate::ui::gdi::{choose_color_dialog, draw_centered_label};
-use crate::ui::{UiRect, scale_for_dpi};
+use crate::ui::gdi::{choose_color_dialog, rasterize_text_gdi};
 
-/// Re-renders the composited image cache for `editor_hwnd`, updates status text, and repaints.
+/// Re-renders the composited image cache for the active tab, updates status text, and repaints.
 ///
 /// # Arguments
 /// * `editor_hwnd` - Top-level Editor window handle.
@@ -40,10 +42,12 @@ use crate::ui::{UiRect, scale_for_dpi};
 /// refresh_editor_canvas(hwnd, Some("Undone".to_string()));
 /// ```
 pub(super) fn refresh_editor_canvas(editor_hwnd: HWND, status: Option<String>) {
-    let canvas_opt = EDITORS.with(|slot| {
-        let mut map = slot.borrow_mut();
-        let ed = map.get_mut(&(editor_hwnd as isize))?;
-        ed.rendered_bgra = rgba_to_bgra(&ed.ctrl.render());
+    let canvas_opt = EDITOR.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
+        if let Some(tab) = ed.workspace.active_tab() {
+            ed.rendered_bgra = rgba_to_bgra(&tab.ctrl.render());
+        }
         if let Some(s) = status {
             ed.status_text = s;
         }
@@ -81,9 +85,9 @@ pub(super) fn refresh_editor_canvas(editor_hwnd: HWND, status: Option<String>) {
 /// set_editor_status(hwnd, "Copied to clipboard".to_string());
 /// ```
 pub(super) fn set_editor_status(editor_hwnd: HWND, status: String) {
-    let bottom_opt = EDITORS.with(|slot| {
-        let mut map = slot.borrow_mut();
-        let ed = map.get_mut(&(editor_hwnd as isize))?;
+    let bottom_opt = EDITOR.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
         ed.status_text = status;
         Some(ed.geom.bottom_bar)
     });
@@ -101,7 +105,7 @@ pub(super) fn set_editor_status(editor_hwnd: HWND, status: String) {
     }
 }
 
-/// Switches the active tool in `editor_hwnd`, repaints the segmented capsule, and focuses the canvas.
+/// Switches the active tool in the single Editor window, repaints the segmented capsule, and focuses the canvas.
 ///
 /// # Arguments
 /// * `editor_hwnd` - Top-level Editor window handle.
@@ -118,10 +122,10 @@ pub(super) fn set_editor_status(editor_hwnd: HWND, status: String) {
 /// select_editor_tool(hwnd, WinEditorTool::Arrow);
 /// ```
 fn select_editor_tool(editor_hwnd: HWND, tool: WinEditorTool) {
-    let handles = EDITORS.with(|slot| {
-        let mut map = slot.borrow_mut();
-        let ed = map.get_mut(&(editor_hwnd as isize))?;
-        ed.ctrl.set_tool(tool);
+    let handles = EDITOR.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
+        ed.workspace.set_tool(tool);
         ed.stroke_points.clear();
         ed.dragging_selection = false;
         ed.status_text = wtr_args("editor.status.tool", &[("tool", tool.localized_label())]);
@@ -136,6 +140,265 @@ fn select_editor_tool(editor_hwnd: HWND, tool: WinEditorTool) {
     }
 }
 
+/// Re-rasterizes and updates the currently selected Text annotation (if any) using the workspace's
+/// active font family, font size, and color.
+///
+/// # Arguments
+/// * `editor_hwnd` - Top-level Editor window handle.
+///
+/// # Returns
+/// * `bool` - `true` if a selected Text annotation was restyled and redrawn.
+///
+/// # Errors / Exceptions
+/// * Validation errors are displayed via [`show_error_box`].
+///
+/// # Examples
+/// ```ignore
+/// let updated = restyle_selected_text_if_any(hwnd);
+/// ```
+fn restyle_selected_text_if_any(editor_hwnd: HWND) -> bool {
+    let style_ctx = EDITOR.with(|slot| {
+        let guard = slot.borrow();
+        let ed = guard.as_ref().filter(|e| e.hwnd == editor_hwnd)?;
+        let tab = ed.workspace.active_tab()?;
+        let (text, _, _, _) = tab.ctrl.selected_text_style()?;
+        Some((
+            text,
+            ed.workspace.font_family().map(str::to_string),
+            ed.workspace.font_size(),
+            ed.workspace.color(),
+        ))
+    });
+    let Some((text, fam, size, color)) = style_ctx else {
+        return false;
+    };
+    let bmp = rasterize_text_gdi(&text, fam.as_deref(), size, color);
+    let res = EDITOR.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
+        let tab = ed.workspace.active_tab_mut()?;
+        Some(tab.ctrl.apply_style_to_selected_text(bmp))
+    });
+    match res {
+        Some(Ok(true)) => {
+            let font_label = fam.as_deref().unwrap_or_else(|| wtr("editor.font_default"));
+            refresh_editor_canvas(
+                editor_hwnd,
+                Some(wtr_args(
+                    "editor.status.text_updated",
+                    &[
+                        ("font", font_label),
+                        ("size", &(size.round() as u32).to_string()),
+                    ],
+                )),
+            );
+            true
+        }
+        Some(Err(err)) => {
+            // SAFETY: `editor_hwnd` is the live editor window.
+            unsafe { show_error_box(editor_hwnd, &err.to_string()) };
+            false
+        }
+        _ => false,
+    }
+}
+
+/// Closes panel tab `index` inside the single Editor window, or destroys the window if it was the last tab.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+/// * `index` - Zero-based tab index to close.
+///
+/// # Returns
+/// * `()` - Updates active tab, title, layout, and canvas, or destroys `hwnd` when empty.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// close_editor_tab(hwnd, 0);
+/// ```
+fn close_editor_tab(hwnd: HWND, index: usize) {
+    let remaining = EDITOR.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let ed = guard.as_mut().filter(|e| e.hwnd == hwnd)?;
+        let has_more = ed.workspace.close_tab(index);
+        if !has_more {
+            return Some(None);
+        }
+        ed.stroke_points.clear();
+        ed.dragging_selection = false;
+        ed.active_dropdown = None;
+        if let Some(tab) = ed.workspace.active_tab() {
+            ed.rendered_bgra = rgba_to_bgra(&tab.ctrl.render());
+            ed.status_text = format_ready_status(ed.workspace.tool());
+        }
+        Some(Some(ed.canvas_hwnd))
+    });
+    match remaining {
+        Some(None) => {
+            // SAFETY: Destroying the single Editor window once its final panel tab closes.
+            unsafe { DestroyWindow(hwnd) };
+        }
+        Some(Some(canvas_hwnd)) => {
+            update_editor_window_title(hwnd);
+            layout_editor_controls(hwnd);
+            // SAFETY: Repainting tab strip & canvas and restoring focus.
+            unsafe {
+                InvalidateRect(hwnd, ptr::null(), 0);
+                InvalidateRect(canvas_hwnd, ptr::null(), 0);
+                SetFocus(canvas_hwnd);
+            }
+        }
+        None => {}
+    }
+}
+
+/// Switches the active panel tab inside the single Editor window to `index`.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+/// * `index` - Target zero-based panel tab index.
+///
+/// # Returns
+/// * `()` - Re-renders the selected tab, syncs scrollbars, updates window title, and repaints.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// switch_editor_tab(hwnd, 1);
+/// ```
+fn switch_editor_tab(hwnd: HWND, index: usize) {
+    let canvas_opt = EDITOR.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let ed = guard.as_mut().filter(|e| e.hwnd == hwnd)?;
+        if ed.workspace.active_index() == index || !ed.workspace.select_tab(index) {
+            return None;
+        }
+        ed.stroke_points.clear();
+        ed.dragging_selection = false;
+        ed.active_dropdown = None;
+        if let Some(tab) = ed.workspace.active_tab() {
+            ed.rendered_bgra = rgba_to_bgra(&tab.ctrl.render());
+            ed.status_text = format_ready_status(ed.workspace.tool());
+        }
+        Some(ed.canvas_hwnd)
+    });
+    if let Some(canvas_hwnd) = canvas_opt {
+        update_editor_window_title(hwnd);
+        layout_editor_controls(hwnd);
+        // SAFETY: Repainting newly activated tab & canvas.
+        unsafe {
+            InvalidateRect(hwnd, ptr::null(), 0);
+            InvalidateRect(canvas_hwnd, ptr::null(), 0);
+            SetFocus(canvas_hwnd);
+        }
+    }
+}
+
+/// Opens a modern popover dropdown for Stroke Width, Font Family, or Font Size and applies selection.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+/// * `dropdown` - Which [`EditorDropdown`] pill was clicked.
+///
+/// # Returns
+/// * `()` - Shows anchored popover, updates workspace style, and restyles selected Text if applicable.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// open_style_dropdown(hwnd, EditorDropdown::FontFamily);
+/// ```
+fn open_style_dropdown(hwnd: HWND, dropdown: EditorDropdown) {
+    let popup_ctx = EDITOR.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let ed = guard.as_mut().filter(|e| e.hwnd == hwnd)?;
+        ed.active_dropdown = Some(dropdown);
+        let (pill_rc, items, cur_idx) = match dropdown {
+            EditorDropdown::Stroke => (
+                ed.geom.stroke_pill,
+                STROKE_LABELS.iter().map(|&s| s.to_string()).collect(),
+                ed.stroke_idx,
+            ),
+            EditorDropdown::FontFamily => {
+                let mut list = Vec::with_capacity(WINDOWS_FONT_FAMILIES.len() + 1);
+                list.push(wtr("editor.font_default").to_string());
+                for &fam in &WINDOWS_FONT_FAMILIES {
+                    list.push(fam.to_string());
+                }
+                (ed.geom.font_family_pill, list, ed.font_family_idx)
+            }
+            EditorDropdown::FontSize => (
+                ed.geom.font_size_pill,
+                FONT_SIZE_PRESETS
+                    .iter()
+                    .map(|&sz| format!("{}px", sz.round() as u32))
+                    .collect(),
+                ed.font_size_idx,
+            ),
+        };
+        Some((pill_rc, items, cur_idx, ed.dpi, ed.canvas_hwnd))
+    });
+    // SAFETY: Highlighting active dropdown border.
+    unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+
+    let Some((pill_rc, items, cur_idx, dpi, canvas_hwnd)) = popup_ctx else {
+        return;
+    };
+    // SAFETY: Opening modern macOS-styled popover menu anchored at `pill_rc`.
+    let chosen = unsafe { show_modern_dropdown_menu(hwnd, pill_rc, &items, cur_idx, dpi) };
+    let mut should_restyle_text = false;
+    EDITOR.with(|slot| {
+        if let Some(ed) = slot.borrow_mut().as_mut()
+            && ed.hwnd == hwnd
+        {
+            ed.active_dropdown = None;
+            if let Some(idx) = chosen {
+                match dropdown {
+                    EditorDropdown::Stroke => {
+                        let clamped = idx.min(STROKE_PRESETS.len() - 1);
+                        ed.stroke_idx = clamped;
+                        ed.workspace.set_stroke_width(STROKE_PRESETS[clamped]);
+                    }
+                    EditorDropdown::FontFamily => {
+                        let max_idx = WINDOWS_FONT_FAMILIES.len();
+                        let clamped = idx.min(max_idx);
+                        ed.font_family_idx = clamped;
+                        let fam = if clamped == 0 {
+                            None
+                        } else {
+                            Some(WINDOWS_FONT_FAMILIES[clamped - 1].to_string())
+                        };
+                        ed.workspace.set_font_family(fam);
+                        should_restyle_text = true;
+                    }
+                    EditorDropdown::FontSize => {
+                        let clamped = idx.min(FONT_SIZE_PRESETS.len() - 1);
+                        ed.font_size_idx = clamped;
+                        ed.workspace.set_font_size(FONT_SIZE_PRESETS[clamped]);
+                        should_restyle_text = true;
+                    }
+                }
+            }
+        }
+    });
+
+    if should_restyle_text {
+        let _ = restyle_selected_text_if_any(hwnd);
+    }
+    // SAFETY: Repainting closed dropdown pill and returning focus to canvas.
+    unsafe {
+        InvalidateRect(hwnd, ptr::null(), 0);
+        SetFocus(canvas_hwnd);
+    }
+}
+
 /// Executes an interactive [`EditorHitTarget`] command on `hwnd`.
 ///
 /// # Arguments
@@ -143,7 +406,7 @@ fn select_editor_tool(editor_hwnd: HWND, tool: WinEditorTool) {
 /// * `target` - Clicked or shortcut-dispatched [`EditorHitTarget`].
 ///
 /// # Returns
-/// * `()` - Performs tool selection, popover/dialog display, history/layer mutation, or export.
+/// * `()` - Performs tab switching/closing, tool selection, style changes, history/layer ops, or export.
 ///
 /// # Errors / Exceptions
 /// * Clipboard, codec, or I/O errors are displayed cleanly via [`show_error_box`].
@@ -154,24 +417,34 @@ fn select_editor_tool(editor_hwnd: HWND, tool: WinEditorTool) {
 /// ```
 pub(super) fn execute_editor_target(hwnd: HWND, target: EditorHitTarget) {
     match target {
+        EditorHitTarget::Tab(idx) => {
+            switch_editor_tab(hwnd, idx);
+            return;
+        }
+        EditorHitTarget::TabClose(idx) => {
+            close_editor_tab(hwnd, idx);
+            return;
+        }
         EditorHitTarget::Tool(tool) => {
             select_editor_tool(hwnd, tool);
             return;
         }
         EditorHitTarget::ColorPicker => {
-            let initial = EDITORS.with(|slot| {
+            let initial = EDITOR.with(|slot| {
                 slot.borrow()
-                    .get(&(hwnd as isize))
-                    .map_or(RgbaColor::rgb(235, 55, 50), |ed| ed.ctrl.color())
+                    .as_ref()
+                    .filter(|e| e.hwnd == hwnd)
+                    .map_or(RgbaColor::rgb(235, 55, 50), |ed| ed.workspace.color())
             });
             // SAFETY: `hwnd` is the live editor window; no `RefCell` borrow held.
             if let Some(chosen) = unsafe { choose_color_dialog(hwnd, initial) } {
-                let canvas = EDITORS.with(|slot| {
-                    let mut map = slot.borrow_mut();
-                    let ed = map.get_mut(&(hwnd as isize))?;
-                    ed.ctrl.set_color(chosen);
+                let canvas = EDITOR.with(|slot| {
+                    let mut guard = slot.borrow_mut();
+                    let ed = guard.as_mut().filter(|e| e.hwnd == hwnd)?;
+                    ed.workspace.set_color(chosen);
                     Some(ed.canvas_hwnd)
                 });
+                let _ = restyle_selected_text_if_any(hwnd);
                 if let Some(ch) = canvas {
                     // SAFETY: Repainting color swatch pill and restoring focus to canvas.
                     unsafe {
@@ -182,46 +455,25 @@ pub(super) fn execute_editor_target(hwnd: HWND, target: EditorHitTarget) {
             }
             return;
         }
-        EditorHitTarget::SizeDropdown => {
-            let popup_ctx = EDITORS.with(|slot| {
-                let mut map = slot.borrow_mut();
-                let ed = map.get_mut(&(hwnd as isize))?;
-                ed.size_dropdown_open = true;
-                Some((ed.geom.size_pill, ed.size_idx, ed.dpi, ed.canvas_hwnd))
-            });
-            // SAFETY: Highlighting active dropdown border.
-            unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
-            if let Some((pill_rc, cur_idx, dpi, canvas_hwnd)) = popup_ctx {
-                let items: Vec<String> = SIZE_LABELS.iter().map(|&s| s.to_string()).collect();
-                // SAFETY: Opening modern macOS-styled popover menu anchored at `pill_rc`.
-                let chosen =
-                    unsafe { show_modern_dropdown_menu(hwnd, pill_rc, &items, cur_idx, dpi) };
-                EDITORS.with(|slot| {
-                    if let Some(ed) = slot.borrow_mut().get_mut(&(hwnd as isize)) {
-                        ed.size_dropdown_open = false;
-                        if let Some(idx) = chosen {
-                            let clamped = idx.min(STROKE_PRESETS.len() - 1);
-                            ed.size_idx = clamped;
-                            ed.ctrl.set_stroke_and_font_size(
-                                STROKE_PRESETS[clamped],
-                                FONT_PRESETS[clamped],
-                            );
-                        }
-                    }
-                });
-                // SAFETY: Repainting closed dropdown pill and returning focus to canvas.
-                unsafe {
-                    InvalidateRect(hwnd, ptr::null(), 0);
-                    SetFocus(canvas_hwnd);
-                }
-            }
+        EditorHitTarget::StrokeDropdown => {
+            open_style_dropdown(hwnd, EditorDropdown::Stroke);
+            return;
+        }
+        EditorHitTarget::FontFamilyDropdown => {
+            open_style_dropdown(hwnd, EditorDropdown::FontFamily);
+            return;
+        }
+        EditorHitTarget::FontSizeDropdown => {
+            open_style_dropdown(hwnd, EditorDropdown::FontSize);
             return;
         }
         EditorHitTarget::Undo => {
-            let changed = EDITORS.with(|slot| {
+            let changed = EDITOR.with(|slot| {
                 slot.borrow_mut()
-                    .get_mut(&(hwnd as isize))
-                    .is_some_and(|ed| ed.ctrl.undo())
+                    .as_mut()
+                    .filter(|e| e.hwnd == hwnd)
+                    .and_then(|ed| ed.workspace.active_tab_mut())
+                    .is_some_and(|tab| tab.ctrl.undo())
             });
             let msg = wtr(if changed {
                 "editor.status.undo_done"
@@ -232,10 +484,12 @@ pub(super) fn execute_editor_target(hwnd: HWND, target: EditorHitTarget) {
             refresh_editor_canvas(hwnd, Some(msg));
         }
         EditorHitTarget::Redo => {
-            let changed = EDITORS.with(|slot| {
+            let changed = EDITOR.with(|slot| {
                 slot.borrow_mut()
-                    .get_mut(&(hwnd as isize))
-                    .is_some_and(|ed| ed.ctrl.redo())
+                    .as_mut()
+                    .filter(|e| e.hwnd == hwnd)
+                    .and_then(|ed| ed.workspace.active_tab_mut())
+                    .is_some_and(|tab| tab.ctrl.redo())
             });
             let msg = wtr(if changed {
                 "editor.status.redo_done"
@@ -246,10 +500,12 @@ pub(super) fn execute_editor_target(hwnd: HWND, target: EditorHitTarget) {
             refresh_editor_canvas(hwnd, Some(msg));
         }
         EditorHitTarget::Delete => {
-            let res = EDITORS.with(|slot| {
+            let res = EDITOR.with(|slot| {
                 slot.borrow_mut()
-                    .get_mut(&(hwnd as isize))
-                    .map(|ed| ed.ctrl.delete_selected())
+                    .as_mut()
+                    .filter(|e| e.hwnd == hwnd)
+                    .and_then(|ed| ed.workspace.active_tab_mut())
+                    .map(|tab| tab.ctrl.delete_selected())
             });
             match res {
                 Some(Ok(true)) => {
@@ -269,30 +525,36 @@ pub(super) fn execute_editor_target(hwnd: HWND, target: EditorHitTarget) {
             }
         }
         EditorHitTarget::Front => {
-            let res = EDITORS.with(|slot| {
+            let res = EDITOR.with(|slot| {
                 slot.borrow_mut()
-                    .get_mut(&(hwnd as isize))
-                    .map(|ed| ed.ctrl.reorder_selected(LayerOrderOp::BringToFront))
+                    .as_mut()
+                    .filter(|e| e.hwnd == hwnd)
+                    .and_then(|ed| ed.workspace.active_tab_mut())
+                    .map(|tab| tab.ctrl.reorder_selected(LayerOrderOp::BringToFront))
             });
             if let Some(Ok(())) = res {
                 refresh_editor_canvas(hwnd, Some(wtr("editor.status.front").to_string()));
             }
         }
         EditorHitTarget::Back => {
-            let res = EDITORS.with(|slot| {
+            let res = EDITOR.with(|slot| {
                 slot.borrow_mut()
-                    .get_mut(&(hwnd as isize))
-                    .map(|ed| ed.ctrl.reorder_selected(LayerOrderOp::SendToBack))
+                    .as_mut()
+                    .filter(|e| e.hwnd == hwnd)
+                    .and_then(|ed| ed.workspace.active_tab_mut())
+                    .map(|tab| tab.ctrl.reorder_selected(LayerOrderOp::SendToBack))
             });
             if let Some(Ok(())) = res {
                 refresh_editor_canvas(hwnd, Some(wtr("editor.status.back").to_string()));
             }
         }
         EditorHitTarget::Copy => {
-            let img = EDITORS.with(|slot| {
+            let img = EDITOR.with(|slot| {
                 slot.borrow()
-                    .get(&(hwnd as isize))
-                    .map(|ed| ed.ctrl.render())
+                    .as_ref()
+                    .filter(|e| e.hwnd == hwnd)
+                    .and_then(|ed| ed.workspace.active_tab())
+                    .map(|tab| tab.ctrl.render())
             });
             if let Some(rendered) = img {
                 // SAFETY: `hwnd` is the live editor window; no `RefCell` borrow held.
@@ -306,24 +568,46 @@ pub(super) fn execute_editor_target(hwnd: HWND, target: EditorHitTarget) {
             }
         }
         EditorHitTarget::SendToStitch => {
-            let img = EDITORS.with(|slot| {
+            let img_with_lbl = EDITOR.with(|slot| {
                 slot.borrow()
-                    .get(&(hwnd as isize))
-                    .map(|ed| ed.ctrl.render())
+                    .as_ref()
+                    .filter(|e| e.hwnd == hwnd)
+                    .and_then(|ed| ed.workspace.active_tab())
+                    .map(|tab| (tab.title.clone(), tab.ctrl.render()))
             });
-            if let Some(rendered) = img {
-                crate::tray::win32::send_image_to_stitcher(
-                    rendered,
-                    Some(wtr("editor.annotated_label").to_string()),
-                );
+            if let Some((tab_title, rendered)) = img_with_lbl {
+                crate::tray::win32::send_image_to_stitcher(rendered, Some(tab_title));
                 set_editor_status(hwnd, wtr("editor.status.sent_stitch").to_string());
             }
         }
+        EditorHitTarget::StitchAllTabs => {
+            let items = EDITOR.with(|slot| {
+                let guard = slot.borrow();
+                let ed = guard.as_ref().filter(|e| e.hwnd == hwnd)?;
+                if !ed.workspace.can_stitch_tabs() {
+                    return None;
+                }
+                Some(ed.workspace.render_all_tabs())
+            });
+            if let Some(tab_images) = items {
+                let count = tab_images.len();
+                crate::tray::win32::stitch_editor_tabs(tab_images);
+                set_editor_status(
+                    hwnd,
+                    wtr_args(
+                        "editor.status.stitched_tabs",
+                        &[("count", &count.to_string())],
+                    ),
+                );
+            }
+        }
         EditorHitTarget::Save => {
-            let img = EDITORS.with(|slot| {
+            let img = EDITOR.with(|slot| {
                 slot.borrow()
-                    .get(&(hwnd as isize))
-                    .map(|ed| ed.ctrl.render())
+                    .as_ref()
+                    .filter(|e| e.hwnd == hwnd)
+                    .and_then(|ed| ed.workspace.active_tab())
+                    .map(|tab| tab.ctrl.render())
             });
             if let Some(rendered) = img {
                 // SAFETY: `hwnd` is the live editor window.
@@ -342,14 +626,19 @@ pub(super) fn execute_editor_target(hwnd: HWND, target: EditorHitTarget) {
         }
     }
 
-    let canvas = EDITORS.with(|slot| slot.borrow().get(&(hwnd as isize)).map(|ed| ed.canvas_hwnd));
+    let canvas = EDITOR.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|e| e.hwnd == hwnd)
+            .map(|ed| ed.canvas_hwnd)
+    });
     if let Some(ch) = canvas {
         // SAFETY: Returning keyboard focus to canvas after action pill click.
         unsafe { SetFocus(ch) };
     }
 }
 
-/// Processes customizable keyboard shortcuts and single-key tool hotkeys for an open Editor window.
+/// Processes customizable keyboard shortcuts, `Ctrl+W` tab close, and single-key tool hotkeys.
 ///
 /// # Arguments
 /// * `hwnd` - Top-level Editor window handle.
@@ -377,6 +666,20 @@ pub(super) fn handle_editor_keydown(hwnd: HWND, wparam: WPARAM) -> bool {
     };
     let vk = wparam as u16;
     let sc = current_shortcuts();
+
+    // Ctrl+W closes the currently active panel tab (or the Editor window if it is the last tab)
+    if ctrl_down && !alt_down && !shift_down && !win_down && vk == 0x57 {
+        let active_idx = EDITOR.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .filter(|e| e.hwnd == hwnd)
+                .map(|ed| ed.workspace.active_index())
+        });
+        if let Some(idx) = active_idx {
+            close_editor_tab(hwnd, idx);
+            return true;
+        }
+    }
 
     if sc
         .editor_undo
@@ -477,218 +780,5 @@ pub(super) fn handle_editor_keydown(hwnd: HWND, wparam: WPARAM) -> bool {
             true
         }
         _ => false,
-    }
-}
-
-/// Renders both the top segmented toolbar and bottom action/status bar flicker-free onto `hdc`.
-///
-/// # Arguments
-/// * `hdc` - Active paint DC for the top-level Editor window.
-/// * `ed` - Immutable snapshot of [`EditorWindowState`].
-/// * `cw` - Client width in pixels.
-/// * `ch` - Client height in pixels.
-///
-/// # Returns
-/// * `()` - Blits sub-pixel anti-aliased top and bottom bars onto `hdc`.
-///
-/// # Safety
-/// * `hdc` and `ed`'s `HFONT` handles must be valid live GDI handles.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// unsafe { paint_modern_editor_bars(hdc, ed, cw, ch) };
-/// ```
-pub(super) unsafe fn paint_modern_editor_bars(
-    hdc: windows_sys::Win32::Graphics::Gdi::HDC,
-    ed: &EditorWindowState,
-    cw: i32,
-    ch: i32,
-) {
-    // SAFETY: Allocating offscreen 32bpp DIB for crisp sub-pixel anti-aliased rendering.
-    let Some(mut dib) = (unsafe { OffscreenDib::create(hdc, cw, ch) }) else {
-        return;
-    };
-
-    let dpi = ed.dpi;
-    let g = &ed.geom;
-    let active_tool = ed.ctrl.tool();
-    let active_color = ed.ctrl.color();
-    let track_r = scale_for_dpi(8, dpi) as f32;
-    let seg_r = scale_for_dpi(6, dpi) as f32;
-    let pill_r = scale_for_dpi(7, dpi) as f32;
-
-    let mut tool_fgs: Vec<(WinEditorTool, UiRect, RgbaColor)> =
-        Vec::with_capacity(g.tool_pills.len());
-    let color_txt_rc;
-    let size_txt_rc;
-    let undo_fg;
-    let redo_fg;
-    let delete_fg;
-    let front_fg;
-    let back_fg;
-    let copy_fg;
-    let stitch_fg;
-    let save_fg;
-
-    {
-        let mut surf = dib.surface();
-        surf.clear(ModernPalette::BAR_BG);
-
-        // Top & bottom 1px hairline dividers
-        surf.fill_rect(
-            UiRect::new(0, (g.top_bar.bottom() - 1).max(0), g.top_bar.width, 1),
-            ModernPalette::DIVIDER,
-        );
-        surf.fill_rect(
-            UiRect::new(0, g.bottom_bar.y, g.bottom_bar.width, 1),
-            ModernPalette::DIVIDER,
-        );
-
-        // Recessed macOS segmented capsule track(s)
-        for &trk in &g.segment_tracks {
-            surf.draw_rounded_rect(
-                trk,
-                track_r,
-                ModernPalette::SEGMENT_TRACK,
-                Some((ModernPalette::SEGMENT_BORDER, 1.0)),
-            );
-        }
-
-        // Individual tool segments
-        for &(tool, rc) in &g.tool_pills {
-            let target = EditorHitTarget::Tool(tool);
-            let fg = surf.draw_pill(
-                rc,
-                seg_r,
-                PillVisualStyle::Segment {
-                    selected: tool == active_tool,
-                },
-                ed.hovered == Some(target),
-                ed.pressed == Some(target),
-            );
-            tool_fgs.push((tool, rc, fg));
-        }
-
-        // Color picker pill + Size dropdown pill
-        color_txt_rc = surf.draw_color_pill(
-            g.color_pill,
-            pill_r,
-            active_color,
-            true,
-            ed.hovered == Some(EditorHitTarget::ColorPicker),
-            ed.pressed == Some(EditorHitTarget::ColorPicker),
-        );
-        size_txt_rc = surf.draw_dropdown_pill(
-            g.size_pill,
-            pill_r,
-            ed.hovered == Some(EditorHitTarget::SizeDropdown),
-            ed.size_dropdown_open,
-            scale_for_dpi(20, dpi),
-        );
-
-        // Bottom action pills
-        let mut mk = |rc: UiRect, tgt: EditorHitTarget, style: PillVisualStyle| -> RgbaColor {
-            surf.draw_pill(
-                rc,
-                pill_r,
-                style,
-                ed.hovered == Some(tgt),
-                ed.pressed == Some(tgt),
-            )
-        };
-        undo_fg = mk(
-            g.undo_pill,
-            EditorHitTarget::Undo,
-            PillVisualStyle::Secondary,
-        );
-        redo_fg = mk(
-            g.redo_pill,
-            EditorHitTarget::Redo,
-            PillVisualStyle::Secondary,
-        );
-        delete_fg = mk(
-            g.delete_pill,
-            EditorHitTarget::Delete,
-            PillVisualStyle::Destructive,
-        );
-        front_fg = mk(
-            g.front_pill,
-            EditorHitTarget::Front,
-            PillVisualStyle::Secondary,
-        );
-        back_fg = mk(
-            g.back_pill,
-            EditorHitTarget::Back,
-            PillVisualStyle::Secondary,
-        );
-        copy_fg = mk(
-            g.copy_pill,
-            EditorHitTarget::Copy,
-            PillVisualStyle::Secondary,
-        );
-        stitch_fg = mk(
-            g.stitch_pill,
-            EditorHitTarget::SendToStitch,
-            PillVisualStyle::Secondary,
-        );
-        save_fg = mk(g.save_pill, EditorHitTarget::Save, PillVisualStyle::Primary);
-    }
-
-    let dc = dib.hdc();
-    let size_lbl = SIZE_LABELS[ed.size_idx.min(SIZE_LABELS.len() - 1)];
-    // SAFETY: Rendering ClearType labels onto `dc` and blitting completed frame to `hdc`.
-    unsafe {
-        for (tool, rc, fg) in tool_fgs {
-            draw_centered_label(dc, rc, tool.localized_label(), ed.ui_font, fg);
-        }
-        draw_left_label(
-            dc,
-            color_txt_rc,
-            wtr("editor.color"),
-            ed.ui_font,
-            ModernPalette::TEXT_PRIMARY,
-        );
-        draw_left_label(
-            dc,
-            size_txt_rc,
-            size_lbl,
-            ed.ui_font,
-            ModernPalette::TEXT_PRIMARY,
-        );
-
-        draw_centered_label(dc, g.undo_pill, wtr("editor.undo"), ed.ui_font, undo_fg);
-        draw_centered_label(dc, g.redo_pill, wtr("editor.redo"), ed.ui_font, redo_fg);
-        draw_centered_label(
-            dc,
-            g.delete_pill,
-            wtr("editor.delete"),
-            ed.ui_font,
-            delete_fg,
-        );
-        draw_centered_label(dc, g.front_pill, wtr("editor.front"), ed.ui_font, front_fg);
-        draw_centered_label(dc, g.back_pill, wtr("editor.back"), ed.ui_font, back_fg);
-
-        draw_left_label(
-            dc,
-            g.status_rect,
-            &ed.status_text,
-            ed.status_font,
-            ModernPalette::TEXT_SECONDARY,
-        );
-
-        draw_centered_label(dc, g.copy_pill, wtr("editor.copy"), ed.ui_font, copy_fg);
-        draw_centered_label(
-            dc,
-            g.stitch_pill,
-            wtr("editor.send_to_stitch"),
-            ed.ui_font,
-            stitch_fg,
-        );
-        draw_centered_label(dc, g.save_pill, wtr("editor.save"), ed.ui_font, save_fg);
-
-        dib.present(hdc);
     }
 }

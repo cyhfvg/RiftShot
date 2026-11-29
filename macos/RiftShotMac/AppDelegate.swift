@@ -8,6 +8,11 @@ private enum GlobalHotKeyID: UInt32 {
     case captureToStitch = 2
 }
 
+/// Distributed notification name posted when a secondary RiftShot GUI launch hands focus to the primary instance.
+private extension Notification.Name {
+    static let riftShotActivateExistingInstance = Notification.Name("dev.csan.riftshot.activateExistingInstance")
+}
+
 /// Global C callback trampoline bridging Carbon hotkey events back to `RiftShotAppDelegate`.
 ///
 /// - Parameters:
@@ -43,22 +48,22 @@ private func carbonHotKeyHandler(
     return noErr
 }
 
-/// Main macOS AppKit delegate managing the menu bar tray, icons, i18n language switching,
-/// customizable global hotkeys, Screen Recording permissions, multi-display capture overlay,
-/// FastStone-style editor windows, stitcher panel, Settings window, and About window.
+/// Main macOS AppKit delegate managing the single-instance lifecycle, dynamic Dock icon activation policy,
+/// menu bar tray, icons, i18n language switching, customizable global hotkeys, Screen Recording permissions,
+/// multi-display capture overlay, single-window multi-tab editor, stitcher panel, Settings, and About windows.
 @MainActor
 public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var overlayController: MultiDisplayOverlayController?
-    private var editorControllers: [EditorWindowController] = []
+    private var editorController: EditorWindowController?
     private var stitchController: StitchWindowController?
     private var aboutController: AboutWindowController?
     private var settingsController: SettingsWindowController?
     private var hotKeyRefs: [EventHotKeyRef] = []
     private var eventHandlerRef: EventHandlerRef?
 
-    /// Configures application icons, loads persisted settings (`"en"` default), builds the menu bar,
-    /// and registers global hotkeys on launch without blocking startup.
+    /// Enforces single-instance GUI startup, configures icons & main menu, loads persisted settings (`"en"` default),
+    /// builds the menu bar, registers global hotkeys, and observes standalone window lifecycle for Dock visibility.
     ///
     /// - Parameters:
     ///   - notification: AppKit finish-launching notification.
@@ -66,26 +71,104 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     /// - Throws: Never.
     /// - Example: Invoked automatically by `NSApplication.shared.run()`.
     public func applicationDidFinishLaunching(_ notification: Notification) {
+        if handOffToExistingInstanceIfRunning() {
+            NSApp.terminate(nil)
+            return
+        }
+
         _ = AppStateManager.shared
         NSApp.setActivationPolicy(.accessory)
         NSApp.applicationIconImage = AppIcons.applicationIcon()
+        rebuildMainMenu()
         setupStatusBarMenu()
         installCarbonEventHandlerIfNeeded()
         registerGlobalHotKeys(showConflictAlert: true)
-
-        NotificationCenter.default.addObserver(
-            forName: .riftShotSettingsChanged,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                self?.rebuildStatusBarMenu()
-                self?.registerGlobalHotKeys(showConflictAlert: false)
-            }
-        }
+        installWindowAndInstanceObservers()
     }
 
-    /// Cleans up registered Carbon global hotkeys before application termination.
+    /// Keeps the menu-bar resident application alive after all standalone windows are closed.
+    ///
+    /// - Parameters:
+    ///   - sender: Shared `NSApplication` instance.
+    /// - Returns: Always `false`.
+    /// - Throws: Never.
+    /// - Example: Queried automatically by AppKit when the last window closes.
+    public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    /// Restores and brings open standalone RiftShot windows to front when the user clicks the Dock icon.
+    ///
+    /// - Parameters:
+    ///   - sender: Shared `NSApplication` instance.
+    ///   - flag: Whether AppKit reports visible windows.
+    /// - Returns: Always `true`.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit on Dock icon click.
+    public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        bringStandaloneWindowsToFront()
+        return true
+    }
+
+    /// Provides quick localized actions when the user right-clicks RiftShot's single Dock icon.
+    ///
+    /// - Parameters:
+    ///   - sender: Shared `NSApplication` instance.
+    /// - Returns: Configured `NSMenu` with capture and window actions.
+    /// - Throws: Never.
+    /// - Example: Queried automatically by macOS Dock.
+    public func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let mgr = AppStateManager.shared
+        let menu = NSMenu()
+
+        let captureItem = NSMenuItem(
+            title: L.tr("menu.capture_area", ["shortcut": mgr.shortcutDisplay("capture_area")]),
+            action: #selector(startCaptureArea),
+            keyEquivalent: ""
+        )
+        captureItem.target = self
+        menu.addItem(captureItem)
+
+        let stitchCaptureItem = NSMenuItem(
+            title: L.tr("menu.capture_stitch", ["shortcut": mgr.shortcutDisplay("capture_to_stitch")]),
+            action: #selector(startCaptureToStitch),
+            keyEquivalent: ""
+        )
+        stitchCaptureItem.target = self
+        menu.addItem(stitchCaptureItem)
+
+        menu.addItem(.separator())
+
+        if let editor = editorController, editor.hasOpenTabs {
+            let showEditorItem = NSMenuItem(
+                title: L.tr("menu.open_editor_window"),
+                action: #selector(showExistingEditorWindow),
+                keyEquivalent: ""
+            )
+            showEditorItem.target = self
+            menu.addItem(showEditorItem)
+        }
+
+        let openStitchItem = NSMenuItem(
+            title: L.tr("menu.open_stitcher"),
+            action: #selector(openStitchPanel),
+            keyEquivalent: ""
+        )
+        openStitchItem.target = self
+        menu.addItem(openStitchItem)
+
+        let settingsItem = NSMenuItem(
+            title: L.tr("menu.settings_shortcuts"),
+            action: #selector(openSettingsWindow),
+            keyEquivalent: ""
+        )
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+
+        return menu
+    }
+
+    /// Cleans up registered Carbon global hotkeys and distributed observers before application termination.
     ///
     /// - Parameters:
     ///   - notification: AppKit termination notification.
@@ -93,11 +176,319 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     /// - Throws: Never.
     /// - Example: Invoked automatically by AppKit.
     public func applicationWillTerminate(_ notification: Notification) {
+        DistributedNotificationCenter.default().removeObserver(self)
         unregisterGlobalHotKeys()
         if let handler = eventHandlerRef {
             RemoveEventHandler(handler)
             eventHandlerRef = nil
         }
+    }
+
+    /// Detects an already-running RiftShot GUI instance (`dev.csan.riftshot`), activates it, and requests handoff.
+    ///
+    /// Guarantees a single macOS system application instance and strictly one Dock icon even if launched twice.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `true` if another RiftShot instance was found and activated.
+    /// - Throws: Never.
+    /// - Example: `if handOffToExistingInstanceIfRunning() { NSApp.terminate(nil) }`
+    private func handOffToExistingInstanceIfRunning() -> Bool {
+        let bundleID = Bundle.main.bundleIdentifier ?? "dev.csan.riftshot"
+        let currentExec = Bundle.main.executableURL?.standardizedFileURL
+        let currentPID = NSRunningApplication.current.processIdentifier
+        let existing = NSWorkspace.shared.runningApplications.first { app in
+            guard app.processIdentifier != currentPID, !app.isTerminated else { return false }
+            if app.bundleIdentifier == bundleID {
+                return true
+            }
+            if let currentExec, app.executableURL?.standardizedFileURL == currentExec {
+                return true
+            }
+            return false
+        }
+        guard let existing else {
+            return false
+        }
+        existing.activate(options: [.activateAllWindows])
+        DistributedNotificationCenter.default().postNotificationName(
+            .riftShotActivateExistingInstance,
+            object: nil,
+            userInfo: nil,
+            deliverImmediately: true
+        )
+        return true
+    }
+
+    /// Registers observers for settings changes, standalone window closure/minimization, and single-instance activation.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called from `applicationDidFinishLaunching(_:)`.
+    private func installWindowAndInstanceObservers() {
+        NotificationCenter.default.addObserver(
+            forName: .riftShotSettingsChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.rebuildMainMenu()
+                self?.rebuildStatusBarMenu()
+                self?.registerGlobalHotKeys(showConflictAlert: false)
+            }
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let closingWindow = note.object as? NSWindow
+            Task { @MainActor in
+                guard let self, let win = closingWindow, self.isStandaloneWindow(win) else { return }
+                self.syncDockActivationPolicy(excluding: win)
+                self.rebuildStatusBarMenu()
+            }
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.didMiniaturizeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let target = note.object as? NSWindow
+            Task { @MainActor in
+                guard let self, let win = target, self.isStandaloneWindow(win) else { return }
+                self.syncDockActivationPolicy(excluding: nil)
+            }
+        }
+
+        DistributedNotificationCenter.default().addObserver(
+            forName: .riftShotActivateExistingInstance,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.bringStandaloneWindowsToFront()
+            }
+        }
+    }
+
+    /// Returns all instantiated standalone RiftShot windows that participate in macOS Dock icon visibility.
+    ///
+    /// Transient fullscreen capture overlays are intentionally excluded.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Array of standalone `NSWindow` instances.
+    /// - Throws: Never.
+    /// - Example: `let windows = standaloneWindows()`
+    private func standaloneWindows() -> [NSWindow] {
+        [
+            editorController?.window,
+            stitchController?.window,
+            settingsController?.window,
+            aboutController?.window,
+        ].compactMap { $0 }
+    }
+
+    /// Checks whether `window` is one of RiftShot's managed standalone windows.
+    ///
+    /// - Parameters:
+    ///   - window: Candidate `NSWindow`.
+    /// - Returns: `true` if `window` belongs to Editor, Stitcher, Settings, or About.
+    /// - Throws: Never.
+    /// - Example: `if isStandaloneWindow(win) { ... }`
+    private func isStandaloneWindow(_ window: NSWindow) -> Bool {
+        standaloneWindows().contains { $0 === window }
+    }
+
+    /// Returns whether at least one standalone window (other than `excluding`) is currently open or miniaturized.
+    ///
+    /// - Parameters:
+    ///   - excluding: Optional window currently in the process of closing.
+    /// - Returns: `true` if any standalone window remains open or minimized to the Dock.
+    /// - Throws: Never.
+    /// - Example: `if hasOpenStandaloneWindow(excluding: closingWin) { ... }`
+    private func hasOpenStandaloneWindow(excluding: NSWindow?) -> Bool {
+        standaloneWindows().contains { win in
+            if let excluded = excluding, win === excluded {
+                return false
+            }
+            return win.isVisible || win.isMiniaturized
+        }
+    }
+
+    /// Synchronizes `NSApp.activationPolicy` so the macOS Dock displays one RiftShot icon whenever any
+    /// standalone window is open or minimized, and hides the Dock icon once all standalone windows close.
+    ///
+    /// - Parameters:
+    ///   - excluding: Optional window currently closing via `NSWindow.willCloseNotification`.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `syncDockActivationPolicy(excluding: closingWindow)`
+    private func syncDockActivationPolicy(excluding: NSWindow?) {
+        let shouldShowDock = hasOpenStandaloneWindow(excluding: excluding)
+        if shouldShowDock {
+            if NSApp.activationPolicy() != .regular {
+                NSApp.setActivationPolicy(.regular)
+                NSApp.applicationIconImage = AppIcons.applicationIcon()
+                NSApp.dockTile.display()
+            }
+        } else if NSApp.activationPolicy() != .accessory {
+            NSApp.setActivationPolicy(.accessory)
+        }
+    }
+
+    /// Presents a standalone window with native macOS `.regular` Dock activation and foreground focus.
+    ///
+    /// - Parameters:
+    ///   - window: Standalone `NSWindow` to show and focus.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `presentStandaloneWindow(stitchController?.window)`
+    private func presentStandaloneWindow(_ window: NSWindow?) {
+        guard let win = window else { return }
+        let promotedFromAccessory = NSApp.activationPolicy() != .regular
+        if promotedFromAccessory {
+            NSApp.setActivationPolicy(.regular)
+            NSApp.applicationIconImage = AppIcons.applicationIcon()
+            NSApp.dockTile.display()
+        }
+        if win.isMiniaturized {
+            win.deminiaturize(nil)
+        }
+        win.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        if promotedFromAccessory {
+            // Re-assert foreground activation and Dock tile icon after macOS finishes `.accessory -> .regular` transition
+            DispatchQueue.main.async {
+                NSApp.applicationIconImage = AppIcons.applicationIcon()
+                NSApp.dockTile.display()
+                NSApp.activate(ignoringOtherApps: true)
+                win.makeKeyAndOrderFront(nil)
+            }
+        }
+    }
+
+    /// Restores miniaturized standalone windows and brings all open standalone windows to front.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called from `applicationShouldHandleReopen(_:hasVisibleWindows:)`.
+    private func bringStandaloneWindowsToFront() {
+        let openWindows = standaloneWindows().filter { $0.isVisible || $0.isMiniaturized }
+        guard !openWindows.isEmpty else { return }
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+            NSApp.applicationIconImage = AppIcons.applicationIcon()
+            NSApp.dockTile.display()
+        }
+        for win in openWindows {
+            if win.isMiniaturized {
+                win.deminiaturize(nil)
+            }
+            win.orderFront(nil)
+        }
+        openWindows.first?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// Installs or refreshes the native macOS application `mainMenu` (`RiftShot`, `Edit`, `Window`)
+    /// so `.regular` Dock mode supports standard `⌘C`/`⌘V`/`⌘A`/`⌘W`/`⌘M` and native window switching.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `rebuildMainMenu()`
+    private func rebuildMainMenu() {
+        let mainMenu = NSMenu()
+
+        // Application menu
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu(title: L.tr("app.name"))
+        let aboutItem = NSMenuItem(title: L.tr("menu.about"), action: #selector(showAbout), keyEquivalent: "")
+        aboutItem.target = self
+        appMenu.addItem(aboutItem)
+        appMenu.addItem(.separator())
+
+        let settingsItem = NSMenuItem(
+            title: L.tr("menu.settings_shortcuts"),
+            action: #selector(openSettingsWindow),
+            keyEquivalent: ","
+        )
+        settingsItem.target = self
+        appMenu.addItem(settingsItem)
+        appMenu.addItem(.separator())
+
+        let hideItem = NSMenuItem(
+            title: "Hide \(L.tr("app.name"))",
+            action: #selector(NSApplication.hide(_:)),
+            keyEquivalent: "h"
+        )
+        appMenu.addItem(hideItem)
+        let hideOthersItem = NSMenuItem(
+            title: "Hide Others",
+            action: #selector(NSApplication.hideOtherApplications(_:)),
+            keyEquivalent: "h"
+        )
+        hideOthersItem.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(hideOthersItem)
+        appMenu.addItem(
+            NSMenuItem(
+                title: "Show All",
+                action: #selector(NSApplication.unhideAllApplications(_:)),
+                keyEquivalent: ""
+            )
+        )
+        appMenu.addItem(.separator())
+
+        let quitItem = NSMenuItem(title: L.tr("menu.quit"), action: #selector(quitApp), keyEquivalent: "q")
+        quitItem.target = self
+        appMenu.addItem(quitItem)
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        // Edit menu (enables native Cut/Copy/Paste/Select All inside text prompt & numeric fields)
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: L.tr("menu.edit"))
+        editMenu.addItem(NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        editMenu.addItem(NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        editMenu.addItem(NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        editMenu.addItem(NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+
+        // Window menu (automatically lists all open RiftShot standalone windows for easy switching)
+        let windowMenuItem = NSMenuItem()
+        let windowMenu = NSMenu(title: L.tr("menu.window"))
+        windowMenu.addItem(
+            NSMenuItem(
+                title: L.tr("menu.minimize"),
+                action: #selector(NSWindow.performMiniaturize(_:)),
+                keyEquivalent: "m"
+            )
+        )
+        let closeItem = NSMenuItem(
+            title: L.tr("menu.close_window"),
+            action: #selector(closeActiveTabOrKeyWindow),
+            keyEquivalent: "w"
+        )
+        closeItem.target = self
+        windowMenu.addItem(closeItem)
+        windowMenu.addItem(.separator())
+        windowMenu.addItem(
+            NSMenuItem(
+                title: L.tr("menu.bring_all_front"),
+                action: #selector(NSApplication.arrangeInFront(_:)),
+                keyEquivalent: ""
+            )
+        )
+        windowMenuItem.submenu = windowMenu
+        mainMenu.addItem(windowMenuItem)
+
+        NSApp.mainMenu = mainMenu
+        NSApp.windowsMenu = windowMenu
     }
 
     /// Creates the persistent macOS menu bar status item with the embedded RiftShot icon.
@@ -120,7 +511,7 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Called on launch and whenever language or shortcuts change.
+    /// - Example: Called on launch and whenever language, open windows, or shortcuts change.
     private func rebuildStatusBarMenu() {
         guard let item = statusItem else { return }
         let mgr = AppStateManager.shared
@@ -150,6 +541,16 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(stitchCaptureItem)
 
         menu.addItem(.separator())
+
+        if let editor = editorController, editor.hasOpenTabs {
+            let showEditorItem = NSMenuItem(
+                title: L.tr("menu.open_editor_window"),
+                action: #selector(showExistingEditorWindow),
+                keyEquivalent: ""
+            )
+            showEditorItem.target = self
+            menu.addItem(showEditorItem)
+        }
 
         let openStitchItem = NSMenuItem(
             title: L.tr("menu.open_stitcher"),
@@ -343,7 +744,7 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         try? AppStateManager.shared.setLanguage(code)
     }
 
-    /// Opens the Settings & Shortcuts window.
+    /// Opens the Settings & Shortcuts standalone window with Dock icon visibility.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -357,9 +758,7 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         settingsController?.reloadFromCurrentState()
-        NSApp.activate(ignoringOtherApps: true)
-        settingsController?.showWindow(nil)
-        settingsController?.window?.makeKeyAndOrderFront(nil)
+        presentStandaloneWindow(settingsController?.window)
     }
 
     /// Begins a multi-display rectangular capture session with default action `.edit`.
@@ -420,7 +819,7 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Routes a cropped screenshot to clipboard, annotation editor, stitcher queue, or save panel.
+    /// Routes a cropped screenshot to clipboard, single-window tabbed editor, stitcher queue, or save panel.
     ///
     /// - Parameters:
     ///   - image: Cropped RGBA8 image returned by `riftshot-core`.
@@ -437,13 +836,11 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
                 NSAlert(error: error).runModal()
             }
         case .edit:
-            openEditor(with: image)
+            openEditor(with: image, title: nil)
         case .addToStitch:
             let stitcher = ensureStitchController()
             stitcher.appendImage(image)
-            NSApp.activate(ignoringOtherApps: true)
-            stitcher.showWindow(nil)
-            stitcher.window?.makeKeyAndOrderFront(nil)
+            presentStandaloneWindow(stitcher.window)
         case .save:
             do {
                 _ = try MacScreenCapture.saveImageInteractive(image)
@@ -453,30 +850,62 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Opens a new FastStone-style annotation editor window for `image`.
+    /// Lazily creates or returns the single shared multi-tab annotation editor window controller.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Single shared `EditorWindowController`.
+    /// - Throws: Never.
+    /// - Example: `let editor = ensureEditorController()`
+    private func ensureEditorController() -> EditorWindowController {
+        if let existing = editorController {
+            return existing
+        }
+        let ctrl = EditorWindowController(
+            onSendToStitch: { [weak self] annotated, label in
+                guard let self else { return }
+                let stitcher = self.ensureStitchController()
+                stitcher.appendImage(annotated, label: label)
+                self.presentStandaloneWindow(stitcher.window)
+            },
+            onStitchAllTabs: { [weak self] tabImages in
+                guard let self else { return }
+                let stitcher = self.ensureStitchController()
+                stitcher.replaceImages(tabImages)
+                self.presentStandaloneWindow(stitcher.window)
+            }
+        )
+        editorController = ctrl
+        return ctrl
+    }
+
+    /// Adds `image` as a new panel tab inside the single shared annotation editor window and focuses it.
     ///
     /// - Parameters:
     ///   - image: RGBA8 image to edit.
+    ///   - title: Optional tab caption (defaults to localized `"Capture #N"`).
     /// - Returns: None.
     /// - Throws: Never; errors are displayed in an alert.
-    /// - Example: `openEditor(with: cropped)`
-    private func openEditor(with image: CoreImageData) {
+    /// - Example: `openEditor(with: cropped, title: nil)`
+    private func openEditor(with image: CoreImageData, title: String? = nil) {
         do {
-            let editor = try EditorWindowController(image: image) { [weak self] annotated in
-                guard let self else { return }
-                let stitcher = self.ensureStitchController()
-                stitcher.appendImage(annotated, label: L.tr("editor.annotated_label"))
-                NSApp.activate(ignoringOtherApps: true)
-                stitcher.showWindow(nil)
-                stitcher.window?.makeKeyAndOrderFront(nil)
-            }
-            editorControllers.append(editor)
-            NSApp.activate(ignoringOtherApps: true)
-            editor.showWindow(nil)
-            editor.window?.makeKeyAndOrderFront(nil)
+            let editor = ensureEditorController()
+            try editor.addTab(image: image, title: title)
+            presentStandaloneWindow(editor.window)
+            rebuildStatusBarMenu()
         } catch {
             NSAlert(error: error).runModal()
         }
+    }
+
+    /// Brings the existing shared multi-tab Editor window back to front when open tabs exist.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to Menu Bar & Dock menu.
+    @objc private func showExistingEditorWindow() {
+        guard let editor = editorController, editor.hasOpenTabs else { return }
+        presentStandaloneWindow(editor.window)
     }
 
     /// Lazily creates or returns the shared multi-image stitcher window controller.
@@ -494,14 +923,14 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
                 self?.startCapture(defaultAction: .addToStitch)
             },
             onOpenInEditor: { [weak self] stitched in
-                self?.openEditor(with: stitched)
+                self?.openEditor(with: stitched, title: L.tr("editor.tab_stitched"))
             }
         )
         stitchController = ctrl
         return ctrl
     }
 
-    /// Opens the multi-image stitcher window from the menu bar.
+    /// Opens the multi-image stitcher window from the menu bar or Dock menu.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -509,22 +938,21 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     /// - Example: Wired to menu bar item.
     @objc private func openStitchPanel() {
         let ctrl = ensureStitchController()
-        NSApp.activate(ignoringOtherApps: true)
-        ctrl.showWindow(nil)
-        ctrl.window?.makeKeyAndOrderFront(nil)
+        presentStandaloneWindow(ctrl.window)
     }
 
-    /// Opens an existing PNG/JPEG/WebP image file directly in the annotation editor.
+    /// Opens one or more existing PNG/JPEG/WebP image files as tabs in the single shared annotation editor.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Wired to menu bar item.
     @objc private func openImageInEditor() {
+        NSApp.activate(ignoringOtherApps: true)
         do {
-            let loaded = try MacScreenCapture.openImagesInteractive(allowMultiple: false)
-            if let first = loaded.first {
-                openEditor(with: first.1)
+            let loaded = try MacScreenCapture.openImagesInteractive(allowMultiple: true)
+            for (name, img) in loaded {
+                openEditor(with: img, title: name)
             }
         } catch {
             NSAlert(error: error).runModal()
@@ -552,7 +980,7 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Presents the clean About window (Software Name, Version, Slogan, Author, Repository).
+    /// Presents the clean About standalone window (Software Name, Version, Slogan, Author, Repository).
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -563,9 +991,25 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
             aboutController = AboutWindowController()
         }
         aboutController?.refreshLocalizedStrings()
-        NSApp.activate(ignoringOtherApps: true)
-        aboutController?.showWindow(nil)
-        aboutController?.window?.makeKeyAndOrderFront(nil)
+        presentStandaloneWindow(aboutController?.window)
+    }
+
+    /// Closes the active panel tab when the multi-tab Editor is key, or closes the active standalone window.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to `Window -> Close Window` (`⌘W`).
+    @objc private func closeActiveTabOrKeyWindow() {
+        if let editor = editorController,
+           let editorWin = editor.window,
+           NSApp.keyWindow === editorWin,
+           editor.tabCount > 1
+        {
+            editor.closeActiveTab()
+            return
+        }
+        NSApp.keyWindow?.performClose(nil)
     }
 
     /// Terminates the macOS RiftShot application.

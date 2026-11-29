@@ -6,17 +6,17 @@ use std::ptr;
 use riftshot_core::image_buf::RgbaColor;
 use riftshot_core::stitch::{ResizeStrategy, StitchAlignment, StitchDirection};
 use windows_sys::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HALFTONE, SRCCOPY, SetBrushOrgEx,
-    SetStretchBltMode, StretchDIBits,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HALFTONE, IntersectClipRect, RestoreDC,
+    SRCCOPY, SaveDC, SetBrushOrgEx, SetStretchBltMode, StretchDIBits,
 };
 
 use super::win32::StitcherRuntime;
 use super::win32_geom::{BgPreset, DropdownField, StepperField, StitchHitTarget};
 use crate::modern_ui::win32::{OffscreenDib, draw_left_label};
 use crate::modern_ui::{ModernPalette, PillVisualStyle};
-use crate::state::wtr;
+use crate::state::{wtr, wtr_args};
 use crate::ui::gdi::{draw_centered_label, draw_checkerboard};
-use crate::ui::{UiRect, fit_aspect_rect, scale_for_dpi};
+use crate::ui::{UiRect, scale_for_dpi};
 
 /// Renders the entire modern Stitcher interface onto `hdc` via a single flicker-free `OffscreenDib`.
 ///
@@ -71,10 +71,16 @@ pub(super) unsafe fn paint_modern_stitcher(
     let dd_bg_txt;
     let gap_val_rc;
     let pad_val_rc;
+    let z_out_fg;
+    let z_in_fg;
+    let z_fit_fg;
+    let z_actual_fg;
     let ref_fg;
     let cpy_fg;
     let edt_fg;
     let sav_fg;
+    let has_preview = rt.preview_bgra.is_some();
+    let preview_pad = scale_for_dpi(16, dpi);
     let mut visible_rows: Vec<(usize, UiRect, String, bool)> = Vec::new();
 
     {
@@ -328,11 +334,50 @@ pub(super) unsafe fn paint_modern_stitcher(
         );
 
         if let Some((iw, ih, _)) = rt.preview_bgra.as_ref() {
-            let dst = fit_aspect_rect(g.preview_card, *iw, *ih, scale_for_dpi(16, dpi));
-            if dst.width > 0 && dst.height > 0 {
+            let dst = rt
+                .preview_zoom
+                .compute_draw_rect(g.preview_card, *iw, *ih, preview_pad);
+            if dst.width > 0
+                && dst.height > 0
+                && dst.x >= g.preview_card.x + 2
+                && dst.y >= g.preview_card.y + 2
+                && dst.right() <= g.preview_card.right() - 2
+                && dst.bottom() <= g.preview_card.bottom() - 2
+            {
                 surf.draw_soft_shadow(dst, 2.0, 8.0, 3.0, 85);
             }
         }
+
+        // Zoom controls strip
+        let z_style = if has_preview {
+            PillVisualStyle::Secondary
+        } else {
+            PillVisualStyle::Disabled
+        };
+        z_out_fg = draw_btn(&mut surf, g.btn_zoom_out, StitchHitTarget::ZoomOut, z_style);
+        surf.draw_rounded_rect(
+            g.zoom_readout_rect,
+            pill_r,
+            ModernPalette::SEGMENT_TRACK,
+            Some((ModernPalette::SEGMENT_BORDER, 1.0)),
+        );
+        z_in_fg = draw_btn(&mut surf, g.btn_zoom_in, StitchHitTarget::ZoomIn, z_style);
+        z_fit_fg = draw_btn(
+            &mut surf,
+            g.btn_zoom_fit,
+            StitchHitTarget::ZoomFit,
+            if has_preview && rt.preview_zoom.is_fit {
+                PillVisualStyle::Primary
+            } else {
+                z_style
+            },
+        );
+        z_actual_fg = draw_btn(
+            &mut surf,
+            g.btn_zoom_actual,
+            StitchHitTarget::ZoomActual,
+            z_style,
+        );
 
         // Export pills
         ref_fg = draw_btn(
@@ -559,12 +604,25 @@ pub(super) unsafe fn paint_modern_stitcher(
             sum_col,
         );
 
-        // Live stitched preview bitmap or localized empty placeholder
-        if let Some((iw, ih, ref bgra)) = rt.preview_bgra {
-            let dst = fit_aspect_rect(g.preview_card, iw, ih, scale_for_dpi(16, dpi));
+        // Live zoomed thumbnail preview bitmap clipped cleanly inside preview_card
+        let zoom_readout = if let Some((iw, ih, ref bgra)) = rt.preview_bgra {
+            let dst = rt
+                .preview_zoom
+                .compute_draw_rect(g.preview_card, iw, ih, preview_pad);
             if dst.width > 0 && dst.height > 0 {
+                let clip = g.preview_card.inset(2, 2);
+                let saved_dc = SaveDC(dc);
+                IntersectClipRect(dc, clip.x, clip.y, clip.right(), clip.bottom());
                 if rt.ctrl.config().background.a < 255 {
-                    draw_checkerboard(dc, dst, scale_for_dpi(10, dpi));
+                    let cb_rc = UiRect::new(
+                        dst.x.max(clip.x),
+                        dst.y.max(clip.y),
+                        (dst.right().min(clip.right()) - dst.x.max(clip.x)).max(0),
+                        (dst.bottom().min(clip.bottom()) - dst.y.max(clip.y)).max(0),
+                    );
+                    if cb_rc.width > 0 && cb_rc.height > 0 {
+                        draw_checkerboard(dc, cb_rc, scale_for_dpi(10, dpi));
+                    }
                 }
                 let mut bmi: BITMAPINFO = std::mem::zeroed();
                 bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
@@ -591,6 +649,17 @@ pub(super) unsafe fn paint_modern_stitcher(
                     DIB_RGB_COLORS,
                     SRCCOPY,
                 );
+                if saved_dc != 0 {
+                    RestoreDC(dc, saved_dc);
+                }
+            }
+            let pct = rt
+                .preview_zoom
+                .zoom_percent(g.preview_card, iw, ih, preview_pad);
+            if rt.preview_zoom.is_fit {
+                wtr_args("stitch.zoom.fit_pct", &[("pct", &pct.to_string())])
+            } else {
+                wtr_args("stitch.zoom.pct", &[("pct", &pct.to_string())])
             }
         } else {
             draw_centered_label(
@@ -599,6 +668,45 @@ pub(super) unsafe fn paint_modern_stitcher(
                 wtr("stitch.preview.empty"),
                 rt.ui_font,
                 RgbaColor::rgb(156, 163, 175),
+            );
+            wtr("stitch.zoom.fit").to_string()
+        };
+
+        // Zoom strip labels
+        draw_centered_label(dc, g.btn_zoom_out, "−", rt.bold_font, z_out_fg);
+        draw_centered_label(
+            dc,
+            g.zoom_readout_rect,
+            &zoom_readout,
+            rt.mono_font,
+            if has_preview {
+                ModernPalette::TEXT_PRIMARY
+            } else {
+                ModernPalette::TEXT_MUTED
+            },
+        );
+        draw_centered_label(dc, g.btn_zoom_in, "+", rt.bold_font, z_in_fg);
+        draw_centered_label(
+            dc,
+            g.btn_zoom_fit,
+            wtr("stitch.zoom.fit"),
+            rt.ui_font,
+            z_fit_fg,
+        );
+        draw_centered_label(
+            dc,
+            g.btn_zoom_actual,
+            wtr("stitch.zoom.actual"),
+            rt.ui_font,
+            z_actual_fg,
+        );
+        if g.zoom_hint_rect.width >= scale_for_dpi(90, dpi) {
+            draw_left_label(
+                dc,
+                g.zoom_hint_rect,
+                wtr("stitch.zoom.hint"),
+                rt.ui_font,
+                ModernPalette::TEXT_MUTED,
             );
         }
 

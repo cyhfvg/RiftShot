@@ -18,8 +18,15 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
 
     private let queueTitleLabel = NSTextField(labelWithString: "")
     private let tableView = NSTableView()
-    private let previewView = NSImageView()
+    private let previewView = StitchPreviewView()
     private let summaryLabel = NSTextField(labelWithString: "")
+
+    private let btnZoomOut = NSButton()
+    private let zoomReadoutLabel = NSTextField(labelWithString: "")
+    private let btnZoomIn = NSButton()
+    private let btnZoomFit = NSButton()
+    private let btnZoomActual = NSButton()
+    private let zoomHintLabel = NSTextField(labelWithString: "")
 
     private let btnCaptureAdd = NSButton()
     private let btnImport = NSButton()
@@ -66,12 +73,16 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         self.onRequestCapture = onRequestCapture
         self.onOpenInEditor = onOpenInEditor
 
+        let screenSize = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1280, height: 800)
+        let initW = min(980, max(820, screenSize.width - 80))
+        let initH = min(660, max(560, screenSize.height - 80))
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 980, height: 640),
+            contentRect: NSRect(x: 0, y: 0, width: initW, height: initH),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
+        win.minSize = NSSize(width: 820, height: 560)
         win.center()
         win.isReleasedWhenClosed = false
         super.init(window: win)
@@ -107,6 +118,21 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     public func appendImage(_ image: CoreImageData, label: String? = nil) {
         let name = label ?? L.tr("stitch.capture_item", ["index": "\(entries.count + 1)"])
         entries.append(StitchQueueEntry(label: name, image: image))
+        tableView.reloadData()
+        refreshEstimateAndPreview()
+    }
+
+    /// Replaces the entire stitch queue with an ordered batch of labeled images (e.g. from multi-tab Editor)
+    /// and resets the preview into proportional thumbnail Fit mode.
+    ///
+    /// - Parameters:
+    ///   - items: Ordered `(label, image)` pairs to stitch.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `stitcher.replaceImages([("Capture #1", img1), ("Capture #2", img2)])`
+    public func replaceImages(_ items: [(label: String, image: CoreImageData)]) {
+        entries = items.map { StitchQueueEntry(label: $0.label, image: $0.image) }
+        previewView.zoomToFit()
         tableView.reloadData()
         refreshEstimateAndPreview()
     }
@@ -196,40 +222,77 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         bgRow.spacing = 6
         leftPane.addArrangedSubview(bgRow)
 
-        let rightPane = NSStackView()
-        rightPane.orientation = .vertical
-        rightPane.spacing = 8
-        rightPane.edgeInsets = NSEdgeInsets(top: 10, left: 6, bottom: 10, right: 10)
+        let rightPane = NSView()
         rightPane.translatesAutoresizingMaskIntoConstraints = false
 
         summaryLabel.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .medium)
         summaryLabel.lineBreakMode = .byWordWrapping
         summaryLabel.maximumNumberOfLines = 2
-        rightPane.addArrangedSubview(summaryLabel)
+        summaryLabel.translatesAutoresizingMaskIntoConstraints = false
+        summaryLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        previewView.imageScaling = .scaleProportionallyDown
-        previewView.imageAlignment = .alignCenter
-        previewView.wantsLayer = true
-        previewView.layer?.backgroundColor = NSColor(white: 0.14, alpha: 1.0).cgColor
-        previewView.layer?.cornerRadius = 6
         previewView.translatesAutoresizingMaskIntoConstraints = false
-        rightPane.addArrangedSubview(previewView)
+        previewView.onZoomChanged = { [weak self] text in
+            self?.zoomReadoutLabel.stringValue = text
+            self?.updateZoomControlStates()
+        }
+
+        configureButton(btnZoomOut, action: #selector(zoomOutPreview))
+        btnZoomOut.title = "−"
+        configureButton(btnZoomIn, action: #selector(zoomInPreview))
+        btnZoomIn.title = "+"
+        configureButton(btnZoomFit, action: #selector(zoomFitPreview))
+        configureButton(btnZoomActual, action: #selector(zoomActualPreview))
+
+        zoomReadoutLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
+        zoomReadoutLabel.alignment = .center
+        zoomReadoutLabel.translatesAutoresizingMaskIntoConstraints = false
+        zoomReadoutLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 74).isActive = true
+
+        zoomHintLabel.font = NSFont.systemFont(ofSize: 11)
+        zoomHintLabel.textColor = .secondaryLabelColor
+        zoomHintLabel.lineBreakMode = .byTruncatingTail
+        zoomHintLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let zoomSpacer = NSView()
+        zoomSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let zoomRow = NSStackView(views: [
+            btnZoomOut,
+            zoomReadoutLabel,
+            btnZoomIn,
+            btnZoomFit,
+            btnZoomActual,
+            zoomSpacer,
+            zoomHintLabel,
+        ])
+        zoomRow.orientation = .horizontal
+        zoomRow.alignment = .centerY
+        zoomRow.spacing = 6
+        zoomRow.translatesAutoresizingMaskIntoConstraints = false
 
         configureButton(btnRefresh, action: #selector(configChanged))
         configureButton(btnCopy, action: #selector(copyStitched))
         configureButton(btnOpenEditor, action: #selector(editStitched))
         configureButton(btnSave, action: #selector(saveStitched))
 
+        let exportSpacer = NSView()
+        exportSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let exportRow = NSStackView(views: [
             btnRefresh,
-            NSView(),
+            exportSpacer,
             btnCopy,
             btnOpenEditor,
             btnSave,
         ])
         exportRow.orientation = .horizontal
+        exportRow.alignment = .centerY
         exportRow.spacing = 8
-        rightPane.addArrangedSubview(exportRow)
+        exportRow.translatesAutoresizingMaskIntoConstraints = false
+
+        rightPane.addSubview(summaryLabel)
+        rightPane.addSubview(previewView)
+        rightPane.addSubview(zoomRow)
+        rightPane.addSubview(exportRow)
 
         root.addSubview(leftPane)
         root.addSubview(rightPane)
@@ -245,8 +308,22 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
             rightPane.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             rightPane.bottomAnchor.constraint(equalTo: root.bottomAnchor),
 
-            previewView.widthAnchor.constraint(greaterThanOrEqualToConstant: 400),
-            previewView.heightAnchor.constraint(greaterThanOrEqualToConstant: 360),
+            summaryLabel.topAnchor.constraint(equalTo: rightPane.topAnchor, constant: 10),
+            summaryLabel.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor, constant: 6),
+            summaryLabel.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor, constant: -10),
+
+            previewView.topAnchor.constraint(equalTo: summaryLabel.bottomAnchor, constant: 8),
+            previewView.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor, constant: 6),
+            previewView.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor, constant: -10),
+            previewView.bottomAnchor.constraint(equalTo: zoomRow.topAnchor, constant: -8),
+
+            zoomRow.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor, constant: 6),
+            zoomRow.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor, constant: -10),
+            zoomRow.bottomAnchor.constraint(equalTo: exportRow.topAnchor, constant: -8),
+
+            exportRow.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor, constant: 6),
+            exportRow.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor, constant: -10),
+            exportRow.bottomAnchor.constraint(equalTo: rightPane.bottomAnchor, constant: -10),
         ])
 
         win.contentView = root
@@ -304,6 +381,29 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         btnCopy.title = L.tr("stitch.btn.copy")
         btnOpenEditor.title = L.tr("stitch.btn.open_editor")
         btnSave.title = L.tr("stitch.btn.save")
+        btnZoomFit.title = L.tr("stitch.zoom.fit")
+        btnZoomActual.title = L.tr("stitch.zoom.actual")
+        zoomHintLabel.stringValue = L.tr("stitch.zoom.hint")
+        previewView.setEmptyPlaceholder(L.tr("stitch.preview.empty"))
+        zoomReadoutLabel.stringValue = previewView.zoomStatusText()
+        updateZoomControlStates()
+    }
+
+    /// Updates enabled state of preview zoom and export controls depending on whether a stitched image is loaded.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `updateZoomControlStates()`
+    private func updateZoomControlStates() {
+        let ready = lastRendered != nil && previewView.hasImage
+        btnZoomOut.isEnabled = ready
+        btnZoomIn.isEnabled = ready
+        btnZoomFit.isEnabled = ready
+        btnZoomActual.isEnabled = ready
+        btnCopy.isEnabled = ready
+        btnOpenEditor.isEnabled = ready
+        btnSave.isEnabled = ready
     }
 
     /// Replaces `popup` item titles while preserving the active index (or selecting `defaultIndex` on first load).
@@ -411,9 +511,10 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     private func refreshEstimateAndPreview() {
         guard !entries.isEmpty else {
             lastRendered = nil
-            previewView.image = nil
+            previewView.setImage(nil, hasTransparency: false)
             summaryLabel.textColor = .secondaryLabelColor
             summaryLabel.stringValue = L.tr("stitch.summary.empty")
+            updateZoomControlStates()
             return
         }
 
@@ -434,14 +535,48 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
             )
             let rendered = try CoreBridge.stitch(images: entries.map(\.image), config: cfg)
             lastRendered = rendered
-            previewView.image = rendered.toNSImage()
+            previewView.setImage(rendered.toCGImage(), hasTransparency: cfg.background.a < 255)
+            updateZoomControlStates()
         } catch {
             lastRendered = nil
-            previewView.image = nil
+            previewView.setImage(nil, hasTransparency: false)
             summaryLabel.textColor = .systemRed
             summaryLabel.stringValue = L.tr("stitch.summary.blocked", ["error": error.localizedDescription])
+            updateZoomControlStates()
         }
     }
+
+    /// Zooms the stitched thumbnail preview out by one step without altering full-resolution export data.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to `−` zoom button.
+    @objc private func zoomOutPreview() { previewView.zoomOut() }
+
+    /// Zooms the stitched thumbnail preview in by one step without altering full-resolution export data.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to `+` zoom button.
+    @objc private func zoomInPreview() { previewView.zoomIn() }
+
+    /// Resets the stitched preview to proportional Fit (thumbnail) scale.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to `Fit` button.
+    @objc private func zoomFitPreview() { previewView.zoomToFit() }
+
+    /// Sets the stitched preview to 100% actual pixel scale for detailed inspection.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to `100%` button.
+    @objc private func zoomActualPreview() { previewView.zoomToActualSize() }
 
     /// Recomputes layout when any stitch parameter control changes.
     ///

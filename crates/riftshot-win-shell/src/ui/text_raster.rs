@@ -20,12 +20,14 @@ use crate::screen::to_wide_null;
 /// Rasterizes arbitrary UTF-8 text (including CJK and multi-line callouts) via native Win32 GDI
 /// into a straight-alpha [`RasterTextBitmap`] for crisp burn-in inside `riftshot-core`.
 ///
-/// Draws antialiased white glyphs onto a black 32bpp DIB using `Segoe UI` (with automatic Windows
-/// font-linking to `Microsoft YaHei UI` / CJK system fonts), then converts luminance to alpha so
-/// the resulting RGBA bitmap composites cleanly over any background color.
+/// Draws antialiased white glyphs onto a black 32bpp DIB using the chosen `font_family` (falling
+/// back to `Segoe UI` with automatic Windows font-linking to `Microsoft YaHei UI` / CJK system
+/// fonts), then converts luminance to alpha so the resulting RGBA bitmap composites cleanly over
+/// any background color.
 ///
 /// # Arguments
 /// * `text` - UTF-8 annotation text (supports `\n` and `\r\n` line breaks).
+/// * `font_family` - Optional Win32 font family name (`None` or empty uses `"Segoe UI"`).
 /// * `font_size` - Desired character height in pixels (`>= 8.0`).
 /// * `color` - Foreground text ink color.
 ///
@@ -37,11 +39,12 @@ use crate::screen::to_wide_null;
 ///
 /// # Examples
 /// ```ignore
-/// let bmp = rasterize_text_gdi("标注 Step 1", 20.0, RgbaColor::rgb(235, 55, 50));
+/// let bmp = rasterize_text_gdi("标注 Step 1", Some("Microsoft YaHei UI"), 20.0, RgbaColor::rgb(235, 55, 50));
 /// ```
 #[must_use]
 pub fn rasterize_text_gdi(
     text: &str,
+    font_family: Option<&str>,
     font_size: f32,
     color: RgbaColor,
 ) -> Option<RasterTextBitmap> {
@@ -67,8 +70,12 @@ pub fn rasterize_text_gdi(
         return None;
     }
 
-    let face = to_wide_null("Segoe UI");
-    let px_h = -(font_size.round().clamp(10.0, 200.0) as i32);
+    let chosen_face = font_family
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Segoe UI");
+    let face = to_wide_null(chosen_face);
+    let px_h = -(font_size.round().clamp(8.0, 200.0) as i32);
     // SAFETY: `face` is NUL-terminated UTF-16; `ANTIALIASED_QUALITY` produces clean grayscale alpha.
     let font = unsafe {
         CreateFontW(

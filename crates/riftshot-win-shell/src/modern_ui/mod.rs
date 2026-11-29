@@ -87,6 +87,8 @@ pub enum PillVisualStyle {
     },
     /// Destructive action pill (`Delete`, `Clear`, `Remove`) turning soft red on hover/press.
     Destructive,
+    /// Inactive disabled pill (e.g. `Stitch Tabs` when fewer than 2 tabs are open).
+    Disabled,
 }
 
 #[cfg(test)]

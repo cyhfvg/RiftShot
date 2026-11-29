@@ -21,6 +21,10 @@ cargo test --locked
 
 # Cross-check Windows Win32 thin shell from macOS/Linux (requires `rustup target add x86_64-pc-windows-msvc`)
 cargo clippy --locked --all-targets --all-features --target x86_64-pc-windows-msvc -- -D warnings
+
+# Strict Swift typecheck for the macOS thin shell
+swiftc -parse-as-library -module-name RiftShotMac -typecheck -warnings-as-errors \
+  -import-objc-header crates/riftshot-core/include/riftshot_core.h macos/RiftShotMac/*.swift
 ```
 
 When developing multiple Rust projects on the same machine, you can optionally share a compilation cache directory:

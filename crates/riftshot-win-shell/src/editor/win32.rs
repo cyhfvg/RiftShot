@@ -1,9 +1,8 @@
-//! Modeless Win32 modern Editor window creation, live `i18n` refresh, and top-level window procedure.
+//! Single-instance multi-tab Win32 modern Editor window lifecycle, live `i18n` refresh, and top-level window procedure.
 
 pub use crate::ui::gdi::show_error_box;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::ptr;
 
 use anyhow::{Result, anyhow};
@@ -18,19 +17,19 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT, GetAncestor, GetClientRect, IDC_ARROW,
-    IDC_CROSS, IsWindow, LoadCursorW, MINMAXINFO, RegisterClassW, SW_SHOW, SetForegroundWindow,
-    SetWindowTextW, ShowWindow, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_SYSKEYDOWN,
-    WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_HSCROLL, WS_OVERLAPPEDWINDOW,
-    WS_VISIBLE, WS_VSCROLL,
+    IDC_CROSS, IsIconic, IsWindow, LoadCursorW, MINMAXINFO, RegisterClassW, SW_RESTORE, SW_SHOW,
+    SetForegroundWindow, SetWindowTextW, ShowWindow, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SIZE,
+    WM_SYSKEYDOWN, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_HSCROLL,
+    WS_OVERLAPPEDWINDOW, WS_VISIBLE, WS_VSCROLL,
 };
 
-use super::win32_actions::{
-    execute_editor_target, handle_editor_keydown, paint_modern_editor_bars,
-};
+use super::tool::{FONT_SIZE_PRESETS, WINDOWS_FONT_FAMILIES};
+use super::win32_actions::{execute_editor_target, handle_editor_keydown};
 use super::win32_canvas::editor_canvas_wnd_proc;
 use super::win32_geom::{EditorHitTarget, ModernEditorGeometry, layout_editor_controls};
-use super::{WinEditorController, WinEditorTool};
+use super::win32_paint::paint_modern_editor_bars;
+use super::{WinEditorTool, WinEditorWorkspace};
 use crate::icons::win32::apply_window_icons;
 use crate::modern_ui::ModernPalette;
 use crate::modern_ui::win32::{
@@ -41,22 +40,30 @@ use crate::state::{shortcut_badge, wtr_args};
 use crate::ui::gdi::{center_window_on_cursor_monitor, create_ui_font, get_window_dpi};
 use crate::ui::scale_for_dpi;
 
-/// Complete per-window state for a modeless Win32 annotation editor.
+/// Identifies which toolbar popover dropdown is currently expanded in the Editor window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EditorDropdown {
+    Stroke,
+    FontFamily,
+    FontSize,
+}
+
+/// Complete state for the single shared multi-tab Win32 annotation editor window.
 pub(super) struct EditorWindowState {
     pub(super) hwnd: HWND,
     pub(super) canvas_hwnd: HWND,
-    pub(super) ctrl: WinEditorController,
+    pub(super) workspace: WinEditorWorkspace,
     pub(super) geom: ModernEditorGeometry,
     pub(super) ui_font: HFONT,
     pub(super) status_font: HFONT,
     pub(super) dpi: u32,
-    pub(super) size_idx: usize,
-    pub(super) size_dropdown_open: bool,
+    pub(super) stroke_idx: usize,
+    pub(super) font_family_idx: usize,
+    pub(super) font_size_idx: usize,
+    pub(super) active_dropdown: Option<EditorDropdown>,
     pub(super) hovered: Option<EditorHitTarget>,
     pub(super) pressed: Option<EditorHitTarget>,
     pub(super) status_text: String,
-    pub(super) scroll_x: i32,
-    pub(super) scroll_y: i32,
     pub(super) rendered_bgra: Vec<u8>,
     pub(super) stroke_points: Vec<Point2D>,
     pub(super) dragging_selection: bool,
@@ -64,11 +71,64 @@ pub(super) struct EditorWindowState {
 }
 
 thread_local! {
-    pub(super) static EDITORS: RefCell<HashMap<isize, EditorWindowState>> = RefCell::new(HashMap::new());
-    pub(super) static CANVAS_TO_EDITOR: RefCell<HashMap<isize, isize>> = RefCell::new(HashMap::new());
+    /// Single shared Editor window instance hosting multiple panel tabs.
+    pub(super) static EDITOR: RefCell<Option<EditorWindowState>> = const { RefCell::new(None) };
 }
 
-/// Formats the localized initial status string for a newly opened or re-localized Editor window.
+/// Maps an optional font family name to its dropdown index (`0` = System Default, `1..` = `WINDOWS_FONT_FAMILIES`).
+///
+/// # Arguments
+/// * `family` - Optional font family name.
+///
+/// # Returns
+/// * `usize` - Matching dropdown index (`0` if `None` or unrecognized).
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let idx = font_family_index_for(Some("Consolas"));
+/// ```
+pub(super) fn font_family_index_for(family: Option<&str>) -> usize {
+    let Some(name) = family.map(str::trim).filter(|s| !s.is_empty()) else {
+        return 0;
+    };
+    WINDOWS_FONT_FAMILIES
+        .iter()
+        .position(|&f| f.eq_ignore_ascii_case(name))
+        .map_or(0, |pos| pos + 1)
+}
+
+/// Maps a font size in pixels to the nearest index in [`FONT_SIZE_PRESETS`].
+///
+/// # Arguments
+/// * `size` - Character height in pixels.
+///
+/// # Returns
+/// * `usize` - Closest preset index.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let idx = font_size_index_for(20.0);
+/// ```
+pub(super) fn font_size_index_for(size: f32) -> usize {
+    let mut best_idx = 0usize;
+    let mut best_diff = f32::MAX;
+    for (idx, &preset) in FONT_SIZE_PRESETS.iter().enumerate() {
+        let diff = (preset - size).abs();
+        if diff < best_diff {
+            best_diff = diff;
+            best_idx = idx;
+        }
+    }
+    best_idx
+}
+
+/// Formats the localized ready status string for the active tool.
 ///
 /// # Arguments
 /// * `tool` - Active [`WinEditorTool`].
@@ -83,7 +143,7 @@ thread_local! {
 /// ```ignore
 /// let msg = format_ready_status(WinEditorTool::Arrow);
 /// ```
-fn format_ready_status(tool: WinEditorTool) -> String {
+pub(super) fn format_ready_status(tool: WinEditorTool) -> String {
     wtr_args(
         "editor.status.ready",
         &[
@@ -94,54 +154,155 @@ fn format_ready_status(tool: WinEditorTool) -> String {
     )
 }
 
-/// Formats the localized Editor window caption (`RiftShot Editor — W × H px`).
+/// Formats the localized Editor window caption reflecting active image dimensions and panel tab count.
 ///
 /// # Arguments
-/// * `img_w` - Image width in pixels.
-/// * `img_h` - Image height in pixels.
+/// * `ws` - Active multi-tab [`WinEditorWorkspace`].
 ///
 /// # Returns
-/// * `String` - Localized window title.
+/// * `String` - Localized window caption (`RiftShot Editor — W × H px` or `... (N tabs)`).
 ///
 /// # Errors / Exceptions
 /// * None.
 ///
 /// # Examples
 /// ```ignore
-/// let title = format_editor_title(1280, 720);
+/// let title = format_editor_title(&ws);
 /// ```
-fn format_editor_title(img_w: u32, img_h: u32) -> String {
-    wtr_args(
-        "editor.window_title",
-        &[
-            ("width", &img_w.to_string()),
-            ("height", &img_h.to_string()),
-        ],
-    )
+pub(super) fn format_editor_title(ws: &WinEditorWorkspace) -> String {
+    let tab_count = ws.tabs().len();
+    let Some(tab) = ws.active_tab() else {
+        return crate::state::wtr("app.name").to_string();
+    };
+    let (img_w, img_h) = tab.ctrl.image_dimensions();
+    if tab_count > 1 {
+        wtr_args(
+            "editor.window_title_tabs",
+            &[
+                ("title", &tab.title),
+                ("width", &img_w.to_string()),
+                ("height", &img_h.to_string()),
+                ("index", &(ws.active_index() + 1).to_string()),
+                ("total", &tab_count.to_string()),
+            ],
+        )
+    } else {
+        wtr_args(
+            "editor.window_title",
+            &[
+                ("width", &img_w.to_string()),
+                ("height", &img_h.to_string()),
+            ],
+        )
+    }
 }
 
-/// Opens a modeless native Win32 macOS-aligned annotation editor window for `image`.
-///
-/// Multiple editor windows may remain open simultaneously alongside the Multi-Image Stitcher.
+/// Updates the top-level Win32 Editor window title bar to match the active tab's dimensions and tab count.
 ///
 /// # Arguments
-/// * `image` - Captured or stitched RGBA8 image to annotate.
+/// * `hwnd` - Live top-level Editor window handle.
 ///
 /// # Returns
-/// * `Result<()>` - `Ok(())` once the editor window is visible and focused.
+/// * `()` - Updates window caption via `SetWindowTextW`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// update_editor_window_title(hwnd);
+/// ```
+pub(super) fn update_editor_window_title(hwnd: HWND) {
+    let title_opt = EDITOR.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|ed| ed.hwnd == hwnd)
+            .map(|ed| format_editor_title(&ed.workspace))
+    });
+    if let Some(title) = title_opt {
+        let wide = to_wide_null(&title);
+        // SAFETY: Validating live window handle before updating caption text.
+        unsafe {
+            if IsWindow(hwnd) != 0 {
+                SetWindowTextW(hwnd, wide.as_ptr());
+            }
+        }
+    }
+}
+
+/// Opens `image` inside the single shared multi-tab Win32 annotation editor window.
+///
+/// If the Editor window is already open, appends `image` as a new panel tab inside the existing
+/// window and focuses it instead of spawning a second Editor window instance.
+///
+/// # Arguments
+/// * `image` - Captured, imported, or stitched RGBA8 image to annotate.
+/// * `title` - Optional explicit panel tab title (defaults to localized `"Capture #N"`).
+///
+/// # Returns
+/// * `Result<()>` - `Ok(())` once the editor window is visible and focused on the new tab.
 ///
 /// # Errors / Exceptions
 /// * Returns an error if Win32 window creation fails.
 ///
 /// # Examples
 /// ```ignore
-/// open_editor_window(img)?;
+/// open_editor_window(img, Some("Shot A".into()))?;
 /// ```
-pub fn open_editor_window(image: RgbaImage) -> Result<()> {
+pub fn open_editor_window(image: RgbaImage, title: Option<String>) -> Result<()> {
+    // Reuse existing single Editor window instance by appending a new panel tab
+    let existing = EDITOR.with(|slot| slot.borrow().as_ref().map(|ed| (ed.hwnd, ed.canvas_hwnd)));
+    if let Some((hwnd, canvas_hwnd)) = existing {
+        // SAFETY: Checking whether the cached single Editor HWND is still alive.
+        if unsafe { IsWindow(hwnd) } != 0 {
+            EDITOR.with(|slot| {
+                if let Some(ed) = slot.borrow_mut().as_mut() {
+                    ed.workspace.open_tab(image, title);
+                    ed.stroke_points.clear();
+                    ed.dragging_selection = false;
+                    ed.active_dropdown = None;
+                    if let Some(tab) = ed.workspace.active_tab() {
+                        ed.rendered_bgra = rgba_to_bgra(&tab.ctrl.render());
+                        ed.status_text = wtr_args(
+                            "editor.status.tab_added",
+                            &[
+                                ("title", &tab.title),
+                                ("count", &ed.workspace.tabs().len().to_string()),
+                            ],
+                        );
+                    }
+                }
+            });
+            update_editor_window_title(hwnd);
+            layout_editor_controls(hwnd);
+            // SAFETY: Restoring if minimized, bringing single Editor window to front, and focusing canvas.
+            unsafe {
+                if IsIconic(hwnd) != 0 {
+                    ShowWindow(hwnd, SW_RESTORE);
+                } else {
+                    ShowWindow(hwnd, SW_SHOW);
+                }
+                SetForegroundWindow(hwnd);
+                SetFocus(canvas_hwnd);
+                InvalidateRect(hwnd, ptr::null(), 0);
+                InvalidateRect(canvas_hwnd, ptr::null(), 0);
+            }
+            return Ok(());
+        }
+        // Stale entry cleanup before creating fresh window
+        EDITOR.with(|slot| {
+            *slot.borrow_mut() = None;
+        });
+    }
+
     let img_w = image.width();
     let img_h = image.height();
-    let ctrl = WinEditorController::new(image);
-    let rendered_bgra = rgba_to_bgra(&ctrl.render());
+    let mut workspace = WinEditorWorkspace::new();
+    workspace.open_tab(image, title);
+    let rendered_bgra = workspace
+        .active_tab()
+        .map(|t| rgba_to_bgra(&t.ctrl.render()))
+        .unwrap_or_default();
 
     // SAFETY: Null returns current executable module handle.
     let hinstance = unsafe { GetModuleHandleW(ptr::null()) };
@@ -180,18 +341,18 @@ pub fn open_editor_window(image: RgbaImage) -> Result<()> {
         RegisterClassW(&wc_canvas);
     }
 
-    let title = to_wide_null(&format_editor_title(img_w, img_h));
-    // SAFETY: Creating resizable top-level editor window.
+    let win_title = to_wide_null(&format_editor_title(&workspace));
+    // SAFETY: Creating single resizable top-level multi-tab Editor window.
     let hwnd = unsafe {
         CreateWindowExW(
             0,
             main_cls.as_ptr(),
-            title.as_ptr(),
+            win_title.as_ptr(),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             100,
             100,
-            1100,
-            720,
+            1140,
+            740,
             ptr::null_mut(),
             ptr::null_mut(),
             hinstance,
@@ -204,12 +365,12 @@ pub fn open_editor_window(image: RgbaImage) -> Result<()> {
 
     // SAFETY: Querying effective monitor DPI, applying icons, DWM rounded chrome, and centering.
     let dpi = unsafe { get_window_dpi(hwnd) };
-    let min_w = scale_for_dpi(1060, dpi);
-    let max_w = scale_for_dpi(1480, dpi);
-    let min_h = scale_for_dpi(580, dpi);
-    let max_h = scale_for_dpi(940, dpi);
-    let win_w = (img_w as i32 + scale_for_dpi(96, dpi)).clamp(min_w, max_w);
-    let win_h = (img_h as i32 + scale_for_dpi(168, dpi)).clamp(min_h, max_h);
+    let min_w = scale_for_dpi(1100, dpi);
+    let max_w = scale_for_dpi(1520, dpi);
+    let min_h = scale_for_dpi(600, dpi);
+    let max_h = scale_for_dpi(960, dpi);
+    let win_w = (img_w as i32 + scale_for_dpi(100, dpi)).clamp(min_w, max_w);
+    let win_h = (img_h as i32 + scale_for_dpi(210, dpi)).clamp(min_h, max_h);
     // SAFETY: `hwnd` is a newly created valid window handle on this UI thread.
     unsafe {
         apply_window_icons(hwnd, dpi);
@@ -239,36 +400,29 @@ pub fn open_editor_window(image: RgbaImage) -> Result<()> {
         )
     };
 
-    let init_status = format_ready_status(ctrl.tool());
-    let ed_key = hwnd as isize;
-    let canvas_key = canvas_hwnd as isize;
-    EDITORS.with(|slot| {
-        slot.borrow_mut().insert(
-            ed_key,
-            EditorWindowState {
-                hwnd,
-                canvas_hwnd,
-                ctrl,
-                geom: ModernEditorGeometry::default(),
-                ui_font,
-                status_font,
-                dpi,
-                size_idx: 1, // "3px" default matching macOS
-                size_dropdown_open: false,
-                hovered: None,
-                pressed: None,
-                status_text: init_status,
-                scroll_x: 0,
-                scroll_y: 0,
-                rendered_bgra,
-                stroke_points: Vec::new(),
-                dragging_selection: false,
-                last_select_pt: Point2D::new(0.0, 0.0),
-            },
-        );
-    });
-    CANVAS_TO_EDITOR.with(|slot| {
-        slot.borrow_mut().insert(canvas_key, ed_key);
+    let init_status = format_ready_status(workspace.tool());
+    let init_font_size_idx = font_size_index_for(workspace.font_size());
+    EDITOR.with(|slot| {
+        *slot.borrow_mut() = Some(EditorWindowState {
+            hwnd,
+            canvas_hwnd,
+            workspace,
+            geom: ModernEditorGeometry::default(),
+            ui_font,
+            status_font,
+            dpi,
+            stroke_idx: 1, // "3px" default matching macOS
+            font_family_idx: 0,
+            font_size_idx: init_font_size_idx,
+            active_dropdown: None,
+            hovered: None,
+            pressed: None,
+            status_text: init_status,
+            rendered_bgra,
+            stroke_points: Vec::new(),
+            dragging_selection: false,
+            last_select_pt: Point2D::new(0.0, 0.0),
+        });
     });
 
     layout_editor_controls(hwnd);
@@ -282,7 +436,7 @@ pub fn open_editor_window(image: RgbaImage) -> Result<()> {
     Ok(())
 }
 
-/// Refreshes window titles, localized pill geometry, status text, and repaints all open Editor windows.
+/// Refreshes window title, localized tab/pill geometry, status text, and repaints the open Editor window.
 ///
 /// Called immediately when the user switches interface language or modifies shortcuts in Settings.
 ///
@@ -290,7 +444,7 @@ pub fn open_editor_window(image: RgbaImage) -> Result<()> {
 /// * None.
 ///
 /// # Returns
-/// * `()` - Updates and repaints every open Editor window.
+/// * `()` - Updates and repaints the Editor window if open.
 ///
 /// # Errors / Exceptions
 /// * None.
@@ -300,28 +454,17 @@ pub fn open_editor_window(image: RgbaImage) -> Result<()> {
 /// refresh_all_editors_i18n();
 /// ```
 pub fn refresh_all_editors_i18n() {
-    let entries: Vec<(HWND, u32, u32, WinEditorTool)> = EDITORS.with(|slot| {
-        let mut map = slot.borrow_mut();
-        let mut list = Vec::with_capacity(map.len());
-        for ed in map.values_mut() {
-            let (iw, ih) = ed.ctrl.image_dimensions();
-            let tool = ed.ctrl.tool();
-            ed.status_text = format_ready_status(tool);
-            list.push((ed.hwnd, iw, ih, tool));
-        }
-        list
+    let hwnd_opt = EDITOR.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let ed = guard.as_mut()?;
+        ed.status_text = format_ready_status(ed.workspace.tool());
+        Some(ed.hwnd)
     });
 
-    for (hwnd, iw, ih, _) in entries {
-        // SAFETY: Validating live Editor window before updating caption & layout.
-        unsafe {
-            if IsWindow(hwnd) != 0 {
-                let title = to_wide_null(&format_editor_title(iw, ih));
-                SetWindowTextW(hwnd, title.as_ptr());
-            }
-        }
+    if let Some(hwnd) = hwnd_opt {
+        update_editor_window_title(hwnd);
         layout_editor_controls(hwnd);
-        // SAFETY: Scheduling full toolbar/bottom-bar repaint.
+        // SAFETY: Scheduling full tab/toolbar/bottom-bar repaint.
         unsafe {
             if IsWindow(hwnd) != 0 {
                 InvalidateRect(hwnd, ptr::null(), 0);
@@ -330,13 +473,13 @@ pub fn refresh_all_editors_i18n() {
     }
 }
 
-/// Destroys all currently open Editor windows cleanly during application shutdown.
+/// Destroys the open Editor window cleanly during application shutdown.
 ///
 /// # Arguments
 /// * None.
 ///
 /// # Returns
-/// * `()` - Closes all editor windows.
+/// * `()` - Closes the single Editor window if active.
 ///
 /// # Errors / Exceptions
 /// * None.
@@ -346,8 +489,8 @@ pub fn refresh_all_editors_i18n() {
 /// close_all_editor_windows();
 /// ```
 pub fn close_all_editor_windows() {
-    let hwnds: Vec<HWND> = EDITORS.with(|slot| slot.borrow().values().map(|e| e.hwnd).collect());
-    for h in hwnds {
+    let hwnd_opt = EDITOR.with(|slot| slot.borrow().as_ref().map(|ed| ed.hwnd));
+    if let Some(h) = hwnd_opt {
         // SAFETY: Destroying live editor window during shutdown.
         unsafe {
             if IsWindow(h) != 0 {
@@ -357,8 +500,8 @@ pub fn close_all_editor_windows() {
     }
 }
 
-/// Intercepts `WM_KEYDOWN` / `WM_SYSKEYDOWN` messages targeting any child of an open Editor window so
-/// customizable shortcuts and single-key tool hotkeys always work regardless of focus.
+/// Intercepts `WM_KEYDOWN` / `WM_SYSKEYDOWN` messages targeting the Editor window or its canvas
+/// so customizable shortcuts, `Ctrl+W`, and single-key tool hotkeys always work regardless of focus.
 ///
 /// # Arguments
 /// * `msg_hwnd` - Target window handle from `MSG::hwnd`.
@@ -366,7 +509,7 @@ pub fn close_all_editor_windows() {
 /// * `wparam` - Virtual key code from `MSG::wParam`.
 ///
 /// # Returns
-/// * `bool` - `true` if an Editor window consumed the shortcut.
+/// * `bool` - `true` if the Editor window consumed the shortcut.
 ///
 /// # Safety
 /// * `msg_hwnd` must be null or a valid live Win32 `HWND` on the current thread.
@@ -388,14 +531,14 @@ pub unsafe fn try_dispatch_editor_shortcut(msg_hwnd: HWND, msg: u32, wparam: WPA
     if root.is_null() {
         return false;
     }
-    let is_editor = EDITORS.with(|slot| slot.borrow().contains_key(&(root as isize)));
+    let is_editor = EDITOR.with(|slot| slot.borrow().as_ref().is_some_and(|ed| ed.hwnd == root));
     if !is_editor {
         return false;
     }
     handle_editor_keydown(root, wparam)
 }
 
-/// Win32 window procedure for the top-level modern annotation editor window.
+/// Win32 window procedure for the single top-level multi-tab modern annotation editor window.
 ///
 /// # Arguments
 /// * `hwnd` - Editor window handle.
@@ -433,31 +576,32 @@ unsafe extern "system" fn editor_wnd_proc(
         }
         WM_GETMINMAXINFO => {
             if lparam != 0 {
-                let dpi = EDITORS
-                    .with(|slot| slot.borrow().get(&(hwnd as isize)).map_or(96, |ed| ed.dpi));
+                let dpi = EDITOR.with(|slot| slot.borrow().as_ref().map_or(96, |ed| ed.dpi));
                 // SAFETY: `lparam` points to a valid writable `MINMAXINFO` struct.
                 let mmi = unsafe { &mut *(lparam as *mut MINMAXINFO) };
-                mmi.ptMinTrackSize.x = scale_for_dpi(740, dpi);
-                mmi.ptMinTrackSize.y = scale_for_dpi(480, dpi);
+                mmi.ptMinTrackSize.x = scale_for_dpi(840, dpi);
+                mmi.ptMinTrackSize.y = scale_for_dpi(500, dpi);
             }
             0
         }
         WM_SETCURSOR => {
-            let on_hit = EDITORS.with(|slot| {
-                slot.borrow()
-                    .get(&(hwnd as isize))
-                    .is_some_and(|ed| ed.hovered.is_some())
+            let on_hit = EDITOR.with(|slot| {
+                slot.borrow().as_ref().is_some_and(|ed| {
+                    ed.hovered.is_some_and(|tgt| {
+                        tgt != EditorHitTarget::StitchAllTabs || ed.workspace.can_stitch_tabs()
+                    })
+                })
             });
-            // SAFETY: Updating cursor inside toolbar/bottom-bar client area.
+            // SAFETY: Updating cursor inside tab strip / toolbar / bottom-bar client area.
             unsafe { set_interactive_cursor(on_hit) };
             1
         }
         WM_MOUSEMOVE => {
             // SAFETY: Arming `WM_MOUSELEAVE`.
             unsafe { track_mouse_leave(hwnd) };
-            let changed = EDITORS.with(|slot| {
-                let mut map = slot.borrow_mut();
-                let Some(ed) = map.get_mut(&(hwnd as isize)) else {
+            let changed = EDITOR.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                let Some(ed) = guard.as_mut() else {
                     return false;
                 };
                 let hit = ed.geom.hit_test(mx, my);
@@ -475,9 +619,9 @@ unsafe extern "system" fn editor_wnd_proc(
             0
         }
         WM_MOUSELEAVE_MSG => {
-            let changed = EDITORS.with(|slot| {
-                let mut map = slot.borrow_mut();
-                if let Some(ed) = map.get_mut(&(hwnd as isize))
+            let changed = EDITOR.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                if let Some(ed) = guard.as_mut()
                     && (ed.hovered.is_some() || ed.pressed.is_some())
                 {
                     ed.hovered = None;
@@ -493,12 +637,15 @@ unsafe extern "system" fn editor_wnd_proc(
             0
         }
         WM_LBUTTONDOWN => {
-            let changed = EDITORS.with(|slot| {
-                let mut map = slot.borrow_mut();
-                let Some(ed) = map.get_mut(&(hwnd as isize)) else {
+            let changed = EDITOR.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                let Some(ed) = guard.as_mut() else {
                     return false;
                 };
-                ed.pressed = ed.geom.hit_test(mx, my);
+                let hit = ed.geom.hit_test(mx, my).filter(|&tgt| {
+                    tgt != EditorHitTarget::StitchAllTabs || ed.workspace.can_stitch_tabs()
+                });
+                ed.pressed = hit;
                 ed.pressed.is_some()
             });
             if changed {
@@ -508,9 +655,9 @@ unsafe extern "system" fn editor_wnd_proc(
             0
         }
         WM_LBUTTONUP => {
-            let clicked = EDITORS.with(|slot| {
-                let mut map = slot.borrow_mut();
-                let ed = map.get_mut(&(hwnd as isize))?;
+            let clicked = EDITOR.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                let ed = guard.as_mut()?;
                 let p = ed.pressed.take()?;
                 let h = ed.geom.hit_test(mx, my);
                 (h == Some(p)).then_some(p)
@@ -538,8 +685,8 @@ unsafe extern "system" fn editor_wnd_proc(
             let cw = (rc.right - rc.left).max(1);
             let ch = (rc.bottom - rc.top).max(1);
 
-            EDITORS.with(|slot| {
-                if let Some(ed) = slot.borrow().get(&(hwnd as isize)) {
+            EDITOR.with(|slot| {
+                if let Some(ed) = slot.borrow().as_ref() {
                     // SAFETY: `hdc` is live from `BeginPaint`.
                     unsafe { paint_modern_editor_bars(hdc, ed, cw, ch) };
                 }
@@ -554,11 +701,15 @@ unsafe extern "system" fn editor_wnd_proc(
             0
         }
         WM_DESTROY => {
-            let removed = EDITORS.with(|slot| slot.borrow_mut().remove(&(hwnd as isize)));
+            let removed = EDITOR.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                if guard.as_ref().is_some_and(|ed| ed.hwnd == hwnd) {
+                    guard.take()
+                } else {
+                    None
+                }
+            });
             if let Some(ed) = removed {
-                CANVAS_TO_EDITOR.with(|slot| {
-                    slot.borrow_mut().remove(&(ed.canvas_hwnd as isize));
-                });
                 // SAFETY: Freeing GDI fonts owned exclusively by this editor window.
                 unsafe {
                     if !ed.ui_font.is_null() {
@@ -569,7 +720,7 @@ unsafe extern "system" fn editor_wnd_proc(
                     }
                 }
             }
-            // Never call `PostQuitMessage` here so closing an editor does not kill the tray app.
+            // Never call `PostQuitMessage` here so closing the editor does not kill the tray app.
             0
         }
         _ => {

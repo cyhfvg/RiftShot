@@ -134,6 +134,7 @@ fn annotation_brushes_raster_text_resize_and_z_order_work() {
             x: 70.0,
             y: 30.0,
             text: "测试".to_string(),
+            font_family: Some("PingFang SC".to_string()),
             font_size: 16.0,
             text_color: RgbaColor::rgb(255, 0, 128),
             background_color: Some(RgbaColor::white()),

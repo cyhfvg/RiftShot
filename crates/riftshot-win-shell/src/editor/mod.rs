@@ -1,7 +1,8 @@
-//! Windows macOS-aligned modern annotation editor controller and native Win32 interactive Editor window.
+//! Windows macOS-aligned modern annotation editor controller, multi-tab workspace, and native Win32 Editor window.
 
 #[cfg(test)]
 mod tests;
+mod tool;
 #[cfg(windows)]
 pub mod win32;
 #[cfg(windows)]
@@ -10,6 +11,13 @@ mod win32_actions;
 mod win32_canvas;
 #[cfg(windows)]
 mod win32_geom;
+#[cfg(windows)]
+mod win32_paint;
+mod workspace;
+
+pub use crate::stitcher::WinStitchController;
+pub use tool::{FONT_SIZE_PRESETS, WINDOWS_FONT_FAMILIES, WinEditorTool};
+pub use workspace::{WinEditorTab, WinEditorWorkspace};
 
 use riftshot_core::annotate::{
     AnnotationKind, AnnotationSession, DEFAULT_MAX_HISTORY, LayerOrderOp, Point2D, RasterTextBitmap,
@@ -17,186 +25,14 @@ use riftshot_core::annotate::{
 use riftshot_core::error::CoreResult;
 use riftshot_core::image_buf::{RgbaColor, RgbaImage};
 
-pub use crate::stitcher::WinStitchController;
-
-/// Active annotation drawing tool in the Windows thin shell editor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum WinEditorTool {
-    /// Click to select, drag to move, or delete existing annotations.
-    Select,
-    /// Axis-aligned rectangle outline.
-    Rect,
-    /// Rounded-corner rectangle outline.
-    RoundedRect,
-    /// Ellipse outline.
-    Ellipse,
-    /// Straight line segment.
-    Line,
-    /// Directional arrow.
-    Arrow,
-    /// Semi-transparent fluorescent highlighter stroke.
-    Highlighter,
-    /// Auto-incrementing numbered step badge (`1, 2, 3...`).
-    StepNumber,
-    /// Text annotation box.
-    Text,
-    /// Rectangular mosaic redaction.
-    MosaicRect,
-    /// Freehand brush mosaic redaction.
-    MosaicBrush,
-    /// Rectangular blur redaction.
-    BlurRect,
-    /// Freehand brush blur redaction.
-    BlurBrush,
-}
-
-impl WinEditorTool {
-    /// Returns all 13 annotation tools in macOS/Windows toolbar order.
-    ///
-    /// # Arguments
-    /// * None.
-    ///
-    /// # Returns
-    /// * `&'static [Self]` - Ordered slice of all editor tools.
-    ///
-    /// # Errors / Exceptions
-    /// * None. Constant slice.
-    ///
-    /// # Examples
-    /// ```
-    /// use riftshot_win_shell::editor::WinEditorTool;
-    ///
-    /// assert_eq!(WinEditorTool::all().len(), 13);
-    /// ```
-    #[must_use]
-    pub const fn all() -> &'static [Self] {
-        &[
-            Self::Select,
-            Self::Rect,
-            Self::RoundedRect,
-            Self::Ellipse,
-            Self::Line,
-            Self::Arrow,
-            Self::Highlighter,
-            Self::StepNumber,
-            Self::Text,
-            Self::MosaicRect,
-            Self::MosaicBrush,
-            Self::BlurRect,
-            Self::BlurBrush,
-        ]
-    }
-
-    /// Returns the concise default English button caption for this tool.
-    ///
-    /// # Arguments
-    /// * `&self` - Tool variant.
-    ///
-    /// # Returns
-    /// * `&'static str` - Default English button label matching the macOS editor toolbar.
-    ///
-    /// # Errors / Exceptions
-    /// * None. Constant match.
-    ///
-    /// # Examples
-    /// ```
-    /// use riftshot_win_shell::editor::WinEditorTool;
-    ///
-    /// assert_eq!(WinEditorTool::StepNumber.label(), "1,2,3");
-    /// assert_eq!(WinEditorTool::MosaicBrush.label(), "M-Brush");
-    /// ```
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Select => "Select",
-            Self::Rect => "Rect",
-            Self::RoundedRect => "Round",
-            Self::Ellipse => "Ellipse",
-            Self::Line => "Line",
-            Self::Arrow => "Arrow",
-            Self::Highlighter => "High",
-            Self::StepNumber => "1,2,3",
-            Self::Text => "Text",
-            Self::MosaicRect => "Mosaic",
-            Self::MosaicBrush => "M-Brush",
-            Self::BlurRect => "Blur",
-            Self::BlurBrush => "B-Brush",
-        }
-    }
-
-    /// Returns the localized button caption for this tool in the active `i18n` locale.
-    ///
-    /// # Arguments
-    /// * `self` - Tool variant.
-    ///
-    /// # Returns
-    /// * `&'static str` - Localized tool label.
-    ///
-    /// # Errors / Exceptions
-    /// * None. Falls back to English automatically.
-    ///
-    /// # Examples
-    /// ```
-    /// use riftshot_win_shell::editor::WinEditorTool;
-    /// use riftshot_win_shell::state::switch_language;
-    ///
-    /// switch_language("en");
-    /// assert_eq!(WinEditorTool::Arrow.localized_label(), "Arrow");
-    /// ```
-    #[must_use]
-    pub fn localized_label(self) -> &'static str {
-        let key = match self {
-            Self::Select => "editor.tool.select",
-            Self::Rect => "editor.tool.rect",
-            Self::RoundedRect => "editor.tool.round",
-            Self::Ellipse => "editor.tool.ellipse",
-            Self::Line => "editor.tool.line",
-            Self::Arrow => "editor.tool.arrow",
-            Self::Highlighter => "editor.tool.highlighter",
-            Self::StepNumber => "editor.tool.step",
-            Self::Text => "editor.tool.text",
-            Self::MosaicRect => "editor.tool.mosaic",
-            Self::MosaicBrush => "editor.tool.mosaic_brush",
-            Self::BlurRect => "editor.tool.blur",
-            Self::BlurBrush => "editor.tool.blur_brush",
-        };
-        crate::state::wtr(key)
-    }
-
-    /// Returns whether this tool collects freehand multi-point polyline strokes during dragging.
-    ///
-    /// # Arguments
-    /// * `&self` - Tool variant.
-    ///
-    /// # Returns
-    /// * `bool` - `true` for `Highlighter`, `MosaicBrush`, and `BlurBrush`.
-    ///
-    /// # Errors / Exceptions
-    /// * None. Constant predicate.
-    ///
-    /// # Examples
-    /// ```
-    /// use riftshot_win_shell::editor::WinEditorTool;
-    ///
-    /// assert!(WinEditorTool::Highlighter.is_freehand());
-    /// assert!(!WinEditorTool::Arrow.is_freehand());
-    /// ```
-    #[must_use]
-    pub const fn is_freehand(self) -> bool {
-        matches!(
-            self,
-            Self::Highlighter | Self::MosaicBrush | Self::BlurBrush
-        )
-    }
-}
-
-/// Portable controller wrapping [`AnnotationSession`] for the Windows annotation editor window.
+/// Portable controller wrapping [`AnnotationSession`] for one tab inside the Windows annotation editor.
 #[derive(Debug)]
 pub struct WinEditorController {
     session: AnnotationSession,
     tool: WinEditorTool,
     color: RgbaColor,
     stroke_width: f32,
+    font_family: Option<String>,
     font_size: f32,
     selected_id: Option<u64>,
 }
@@ -228,6 +64,7 @@ impl WinEditorController {
             tool: WinEditorTool::Arrow,
             color: RgbaColor::rgb(235, 55, 50),
             stroke_width: 3.0,
+            font_family: None,
             font_size: 20.0,
             selected_id: None,
         }
@@ -373,13 +210,90 @@ impl WinEditorController {
     /// use riftshot_win_shell::editor::WinEditorController;
     ///
     /// let mut ctrl = WinEditorController::new(RgbaImage::filled(10, 10, RgbaColor::white()).unwrap());
-    /// ctrl.set_stroke_and_font_size(5.0, 22.0);
+    /// ctrl.set_stroke_width(5.0);
     /// assert_eq!(ctrl.stroke_width(), 5.0);
-    /// assert_eq!(ctrl.font_size(), 22.0);
     /// ```
     #[must_use]
     pub const fn stroke_width(&self) -> f32 {
         self.stroke_width
+    }
+
+    /// Updates active stroke thickness independently of text font size.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable controller.
+    /// * `stroke_width` - Stroke width in pixels (`1.0..=64.0`).
+    ///
+    /// # Returns
+    /// * `()` - Updates active stroke width.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Clamps invalid values safely.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_win_shell::editor::WinEditorController;
+    ///
+    /// let mut ctrl = WinEditorController::new(RgbaImage::filled(10, 10, RgbaColor::white()).unwrap());
+    /// ctrl.set_stroke_width(8.0);
+    /// assert_eq!(ctrl.stroke_width(), 8.0);
+    /// assert_eq!(ctrl.font_size(), 20.0);
+    /// ```
+    pub fn set_stroke_width(&mut self, stroke_width: f32) {
+        self.stroke_width = stroke_width.clamp(1.0, 64.0);
+    }
+
+    /// Returns the active text font family (`None` selects the platform default font).
+    ///
+    /// # Arguments
+    /// * `&self` - Controller reference.
+    ///
+    /// # Returns
+    /// * `Option<&str>` - Selected font family name.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Infallible getter.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_win_shell::editor::WinEditorController;
+    ///
+    /// let mut ctrl = WinEditorController::new(RgbaImage::filled(10, 10, RgbaColor::white()).unwrap());
+    /// ctrl.set_font_family(Some("Consolas".to_string()));
+    /// assert_eq!(ctrl.font_family(), Some("Consolas"));
+    /// ```
+    #[must_use]
+    pub fn font_family(&self) -> Option<&str> {
+        self.font_family.as_deref()
+    }
+
+    /// Updates the active text font family (`None` or blank selects the system default font).
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable controller.
+    /// * `font_family` - Optional font family name.
+    ///
+    /// # Returns
+    /// * `()` - Updates active font family.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_win_shell::editor::WinEditorController;
+    ///
+    /// let mut ctrl = WinEditorController::new(RgbaImage::filled(10, 10, RgbaColor::white()).unwrap());
+    /// ctrl.set_font_family(Some("Georgia".to_string()));
+    /// assert_eq!(ctrl.font_family(), Some("Georgia"));
+    /// ```
+    pub fn set_font_family(&mut self, font_family: Option<String>) {
+        self.font_family = font_family
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
     }
 
     /// Returns the active text / step badge font size in pixels.
@@ -406,15 +320,14 @@ impl WinEditorController {
         self.font_size
     }
 
-    /// Updates both active stroke thickness and text/step font size cleanly.
+    /// Updates active text / step badge font size independently of stroke width.
     ///
     /// # Arguments
     /// * `&mut self` - Mutable controller.
-    /// * `stroke_width` - Stroke width in pixels (`>= 1.0`).
-    /// * `font_size` - Font height in pixels (`>= 10.0`).
+    /// * `font_size` - Font height in pixels (`8.0..=200.0`).
     ///
     /// # Returns
-    /// * `()` - Updates active size parameters.
+    /// * `()` - Updates active font size.
     ///
     /// # Errors / Exceptions
     /// * None. Clamps invalid values safely.
@@ -425,12 +338,135 @@ impl WinEditorController {
     /// use riftshot_win_shell::editor::WinEditorController;
     ///
     /// let mut ctrl = WinEditorController::new(RgbaImage::filled(10, 10, RgbaColor::white()).unwrap());
-    /// ctrl.set_stroke_and_font_size(8.0, 28.0);
-    /// assert_eq!(ctrl.stroke_width(), 8.0);
+    /// ctrl.set_font_size(36.0);
+    /// assert_eq!(ctrl.font_size(), 36.0);
+    /// assert_eq!(ctrl.stroke_width(), 3.0);
     /// ```
-    pub fn set_stroke_and_font_size(&mut self, stroke_width: f32, font_size: f32) {
-        self.stroke_width = stroke_width.clamp(1.0, 64.0);
-        self.font_size = font_size.clamp(10.0, 128.0);
+    pub fn set_font_size(&mut self, font_size: f32) {
+        self.font_size = font_size.clamp(8.0, 200.0);
+    }
+
+    /// Returns text content & style metadata if the currently selected annotation is an [`AnnotationKind::Text`].
+    ///
+    /// # Arguments
+    /// * `&self` - Controller reference.
+    ///
+    /// # Returns
+    /// * `Option<(String, Option<String>, f32, RgbaColor)>` - `(text, font_family, font_size, color)` of the selected Text item.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::annotate::Point2D;
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_win_shell::editor::{WinEditorController, WinEditorTool};
+    ///
+    /// let mut ctrl = WinEditorController::new(RgbaImage::filled(120, 80, RgbaColor::white()).unwrap());
+    /// ctrl.set_tool(WinEditorTool::Text);
+    /// ctrl.set_font_family(Some("Arial".to_string()));
+    /// ctrl.set_font_size(28.0);
+    /// ctrl.commit_drag(Point2D::new(20.0, 20.0), Point2D::new(20.0, 20.0), Some("Hello".into())).unwrap();
+    /// let (txt, fam, size, _) = ctrl.selected_text_style().unwrap();
+    /// assert_eq!(txt, "Hello");
+    /// assert_eq!(fam.as_deref(), Some("Arial"));
+    /// assert_eq!(size, 28.0);
+    /// ```
+    #[must_use]
+    pub fn selected_text_style(&self) -> Option<(String, Option<String>, f32, RgbaColor)> {
+        let sel_id = self.selected_id?;
+        self.session
+            .items()
+            .iter()
+            .find(|it| it.id == sel_id)
+            .and_then(|it| match &it.kind {
+                AnnotationKind::Text {
+                    text,
+                    font_family,
+                    font_size,
+                    text_color,
+                    ..
+                } => Some((text.clone(), font_family.clone(), *font_size, *text_color)),
+                _ => None,
+            })
+    }
+
+    /// Updates the currently selected [`AnnotationKind::Text`] item with the controller's active font family,
+    /// font size, color, and freshly rasterized glyph bitmap, recording an undo step.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable controller.
+    /// * `raster_bitmap` - Optional freshly rasterized native glyph bitmap for the new style.
+    ///
+    /// # Returns
+    /// * `CoreResult<bool>` - `true` if a selected Text annotation existed and was updated.
+    ///
+    /// # Errors / Exceptions
+    /// * Returns [`riftshot_core::error::CoreError::InvalidAnnotation`] if the updated annotation fails validation.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::annotate::Point2D;
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_win_shell::editor::{WinEditorController, WinEditorTool};
+    ///
+    /// let mut ctrl = WinEditorController::new(RgbaImage::filled(120, 80, RgbaColor::white()).unwrap());
+    /// ctrl.set_tool(WinEditorTool::Text);
+    /// ctrl.commit_drag(Point2D::new(10.0, 10.0), Point2D::new(10.0, 10.0), Some("Hi".into())).unwrap();
+    /// ctrl.set_font_family(Some("Georgia".to_string()));
+    /// ctrl.set_font_size(32.0);
+    /// assert!(ctrl.apply_style_to_selected_text(None).unwrap());
+    /// assert_eq!(ctrl.selected_text_style().unwrap().2, 32.0);
+    /// ```
+    pub fn apply_style_to_selected_text(
+        &mut self,
+        raster_bitmap: Option<RasterTextBitmap>,
+    ) -> CoreResult<bool> {
+        let Some(sel_id) = self.selected_id else {
+            return Ok(false);
+        };
+        let existing = self
+            .session
+            .items()
+            .iter()
+            .find(|it| it.id == sel_id)
+            .and_then(|it| match &it.kind {
+                AnnotationKind::Text {
+                    x,
+                    y,
+                    text,
+                    background_color,
+                    padding,
+                    corner_radius,
+                    ..
+                } => Some((
+                    *x,
+                    *y,
+                    text.clone(),
+                    *background_color,
+                    *padding,
+                    *corner_radius,
+                )),
+                _ => None,
+            });
+        let Some((x, y, text, background_color, padding, corner_radius)) = existing else {
+            return Ok(false);
+        };
+        let updated = AnnotationKind::Text {
+            x,
+            y,
+            text,
+            font_family: self.font_family.clone(),
+            font_size: self.font_size,
+            text_color: self.color,
+            background_color,
+            padding,
+            corner_radius,
+            raster_bitmap,
+        };
+        self.session.update_item(sel_id, updated)?;
+        Ok(true)
     }
 
     /// Returns the next auto-incrementing step badge number (`1, 2, 3...`).
@@ -728,6 +764,7 @@ impl WinEditorController {
                 x: start.x,
                 y: start.y,
                 text: text.unwrap_or_else(|| crate::state::wtr("editor.default_note").to_string()),
+                font_family: self.font_family.clone(),
                 font_size: self.font_size,
                 text_color: self.color,
                 background_color: Some(RgbaColor::new(255, 252, 230, 225)),

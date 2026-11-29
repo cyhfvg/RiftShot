@@ -1,0 +1,191 @@
+//! Annotation tool enum and font/size presets shared across the Windows Editor controller and Win32 toolbar.
+
+/// Curated system font families offered in the Windows annotation editor's Text font picker.
+pub const WINDOWS_FONT_FAMILIES: [&str; 10] = [
+    "Segoe UI",
+    "Microsoft YaHei UI",
+    "SimSun",
+    "SimHei",
+    "Arial",
+    "Calibri",
+    "Georgia",
+    "Times New Roman",
+    "Consolas",
+    "Courier New",
+];
+
+/// Independent text font size presets (in pixels) offered in the Editor font-size selector.
+pub const FONT_SIZE_PRESETS: [f32; 12] = [
+    12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 32.0, 36.0, 48.0, 64.0, 72.0,
+];
+
+/// Active annotation drawing tool in the Windows thin shell editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WinEditorTool {
+    /// Click to select, drag to move, or delete existing annotations.
+    Select,
+    /// Axis-aligned rectangle outline.
+    Rect,
+    /// Rounded-corner rectangle outline.
+    RoundedRect,
+    /// Ellipse outline.
+    Ellipse,
+    /// Straight line segment.
+    Line,
+    /// Directional arrow.
+    Arrow,
+    /// Semi-transparent fluorescent highlighter stroke.
+    Highlighter,
+    /// Auto-incrementing numbered step badge (`1, 2, 3...`).
+    StepNumber,
+    /// Text annotation box.
+    Text,
+    /// Rectangular mosaic redaction.
+    MosaicRect,
+    /// Freehand brush mosaic redaction.
+    MosaicBrush,
+    /// Rectangular blur redaction.
+    BlurRect,
+    /// Freehand brush blur redaction.
+    BlurBrush,
+}
+
+impl WinEditorTool {
+    /// Returns all 13 annotation tools in macOS/Windows toolbar order.
+    ///
+    /// # Arguments
+    /// * None.
+    ///
+    /// # Returns
+    /// * `&'static [Self]` - Ordered slice of all editor tools.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Constant slice.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::editor::WinEditorTool;
+    ///
+    /// assert_eq!(WinEditorTool::all().len(), 13);
+    /// ```
+    #[must_use]
+    pub const fn all() -> &'static [Self] {
+        &[
+            Self::Select,
+            Self::Rect,
+            Self::RoundedRect,
+            Self::Ellipse,
+            Self::Line,
+            Self::Arrow,
+            Self::Highlighter,
+            Self::StepNumber,
+            Self::Text,
+            Self::MosaicRect,
+            Self::MosaicBrush,
+            Self::BlurRect,
+            Self::BlurBrush,
+        ]
+    }
+
+    /// Returns the concise default English button caption for this tool.
+    ///
+    /// # Arguments
+    /// * `&self` - Tool variant.
+    ///
+    /// # Returns
+    /// * `&'static str` - Default English button label matching the macOS editor toolbar.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Constant match.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::editor::WinEditorTool;
+    ///
+    /// assert_eq!(WinEditorTool::StepNumber.label(), "1,2,3");
+    /// assert_eq!(WinEditorTool::MosaicBrush.label(), "M-Brush");
+    /// ```
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Select => "Select",
+            Self::Rect => "Rect",
+            Self::RoundedRect => "Round",
+            Self::Ellipse => "Ellipse",
+            Self::Line => "Line",
+            Self::Arrow => "Arrow",
+            Self::Highlighter => "High",
+            Self::StepNumber => "1,2,3",
+            Self::Text => "Text",
+            Self::MosaicRect => "Mosaic",
+            Self::MosaicBrush => "M-Brush",
+            Self::BlurRect => "Blur",
+            Self::BlurBrush => "B-Brush",
+        }
+    }
+
+    /// Returns the localized button caption for this tool in the active `i18n` locale.
+    ///
+    /// # Arguments
+    /// * `self` - Tool variant.
+    ///
+    /// # Returns
+    /// * `&'static str` - Localized tool label.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Falls back to English automatically.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::editor::WinEditorTool;
+    /// use riftshot_win_shell::state::switch_language;
+    ///
+    /// switch_language("en");
+    /// assert_eq!(WinEditorTool::Arrow.localized_label(), "Arrow");
+    /// ```
+    #[must_use]
+    pub fn localized_label(self) -> &'static str {
+        let key = match self {
+            Self::Select => "editor.tool.select",
+            Self::Rect => "editor.tool.rect",
+            Self::RoundedRect => "editor.tool.round",
+            Self::Ellipse => "editor.tool.ellipse",
+            Self::Line => "editor.tool.line",
+            Self::Arrow => "editor.tool.arrow",
+            Self::Highlighter => "editor.tool.highlighter",
+            Self::StepNumber => "editor.tool.step",
+            Self::Text => "editor.tool.text",
+            Self::MosaicRect => "editor.tool.mosaic",
+            Self::MosaicBrush => "editor.tool.mosaic_brush",
+            Self::BlurRect => "editor.tool.blur",
+            Self::BlurBrush => "editor.tool.blur_brush",
+        };
+        crate::state::wtr(key)
+    }
+
+    /// Returns whether this tool collects freehand multi-point polyline strokes during dragging.
+    ///
+    /// # Arguments
+    /// * `&self` - Tool variant.
+    ///
+    /// # Returns
+    /// * `bool` - `true` for `Highlighter`, `MosaicBrush`, and `BlurBrush`.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Constant predicate.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::editor::WinEditorTool;
+    ///
+    /// assert!(WinEditorTool::Highlighter.is_freehand());
+    /// assert!(!WinEditorTool::Arrow.is_freehand());
+    /// ```
+    #[must_use]
+    pub const fn is_freehand(self) -> bool {
+        matches!(
+            self,
+            Self::Highlighter | Self::MosaicBrush | Self::BlurBrush
+        )
+    }
+}

@@ -19,12 +19,12 @@ RiftShot adopts a **"Thin Native Shell + Shared Pure-Rust Core Library"** archit
 |   macOS Thin Shell (macos/RiftShotMac)|   | Windows Thin Shell (riftshot-win-shell)|
 |   Swift / AppKit / ScreenCaptureKit   |   | Rust / Win32 / Per-Monitor DPI v2     |
 |   - Menu bar icon & AppIcon.icns      |   | - Embedded RT_GROUP_ICON & HICON tray |
+|   - Single-instance dynamic Dock icon |   | - Single-window multi-tab Editor      |
 |   - Carbon customizable hotkeys       |   | - RegisterHotKey customizable hotkeys |
 |   - Live i18n (`AppLocalization`)     |   | - Live i18n (`state::wtr`)            |
 |   - Multi-screen overlay & loupe      |   | - Overlay, floating bar & 9×9 loupe   |
-|   - Post-selection floating toolbar   |   | - Post-selection floating toolbar     |
-|   - 13-tool editor & stitcher panel   |   | - macOS-aligned SDF `modern_ui` cards |
-|   - About & Settings/Shortcuts UI     |   | - Modern Editor, Stitcher, About, Cfg |
+|   - Single-window multi-tab Editor    |   | - macOS-aligned SDF `modern_ui` cards |
+|   - Zoomable Stitcher (`StitchPreview`)|  | - Zoomable Stitcher, About, Settings  |
 +-------------------+-------------------+   +-------------------+-------------------+
                     | C ABI (`riftshot_core.h`)                 | Direct Rust API
                     | JSON configs + raw RGBA / encoded bytes   |
@@ -110,7 +110,20 @@ To prevent offset or blurry selections on macOS Retina (`2.0x`/`3.0x`) and Windo
 - Results are clamped against the display's physical framebuffer bounds before slicing pixels.
 - Arrow-key `1px` fine-tuning steps by `1.0 / scale_factor` logical units via `nudge_logical_rect`.
 
-## 8. Annotation Burn-In & Stitcher OOM Safety Guard
+## 8. Single-Window Multi-Tab Editor, Zoomable Stitcher & macOS Dynamic Dock Lifecycle
+
+- **Single-Window Multi-Tab Editor & Direct Tab Stitching**:
+  - Both macOS (`EditorWindowController` + `EditorCanvas.swift`) and Windows (`WinEditorWorkspace` + `editor/win32*.rs`) enforce a single shared Editor window hosting multiple panel tabs. Each tab owns an isolated `AnnotationSession` (50-step Undo/Redo history) and saved scroll position, while active tool, color, stroke thickness, font family, and font size remain synchronized across tabs.
+  - A dedicated **Stitch Tabs** action enables automatically when `>= 2` tabs are open, rendering every open tab (with annotations burned in) and replacing the Stitcher queue directly in one click.
+- **Independent Text Font Family & Font Size**:
+  - `AnnotationKind::Text` carries an optional `font_family` alongside an independent `font_size` decoupled from stroke thickness. Native shells rasterize Text glyphs (both ASCII and CJK/Unicode) via CoreText/AppKit (`MacScreenCapture.rasterizeNativeText`) and Win32 GDI (`rasterize_text_gdi`), and support live restyling of a selected Text annotation via `riftshot_session_update_json` / `apply_style_to_selected_text`.
+- **Zoomable Stitcher Thumbnail Preview (Lossless Export)**:
+  - `StitchPreviewView.swift` (macOS, `intrinsicContentSize = noIntrinsicMetric` inside `NSScrollView`) and `StitchPreviewZoom` + clipped `HALFTONE` blitting (Windows) display stitched outputs in proportional Fit (thumbnail) mode by default so multi-image stitches never stretch the window. Users can zoom (`−`, `+`, `Fit`, `100%`, pinch/wheel) and drag-pan while **Copy**, **Open in Editor**, and **Save...** always operate on the full-resolution `lastRendered` bitmap.
+- **macOS Single-Instance Dynamic Dock Activation (`AppDelegate.swift`)**:
+  - Starts in `.accessory` menu-bar mode (`LSUIElement = true`) and promotes dynamically to `NSApp.setActivationPolicy(.regular)` whenever any standalone window (Editor, Stitcher, Settings, About) is open or minimized — exposing **strictly one** RiftShot icon in the Dock and `⌘Tab` switcher even when multiple standalone windows are open, complete with native `NSApp.mainMenu` (`RiftShot`, `Edit`, `Window` / `NSApp.windowsMenu`), Dock reopen (`applicationShouldHandleReopen`), and Dock quick menu (`applicationDockMenu`).
+  - Automatically reverts to `.accessory` once all standalone windows close (`applicationShouldTerminateAfterLastWindowClosed -> false`), and guards against duplicate GUI processes via `NSWorkspace.shared.runningApplications` + `DistributedNotificationCenter` activation handoff.
+
+## 9. Annotation Burn-In & Stitcher OOM Safety Guard
 
 - **Annotation Burn-In**: `AnnotationSession` retains an immutable `base_image`, ordered `Vec<AnnotationItem>`, auto-incrementing `next_step_number`, and 50-step `undo_stack` / `redo_stack`. On export (`render_composited`), `MosaicRect`, `MosaicBrush`, `BlurRect`, and `BlurBrush` overwrite underlying pixels irreversibly in the output RGBA buffer.
 - **Stitcher OOM Safety Guard**: Before allocating any stitched output buffer, `plan_stitch` evaluates cross-axis scaling, overflow-safe `u64` dimensions, and `StitchMemoryLimits` (`16384 px` max axis, `64 MP`, `256 MiB`), returning `CoreError::StitchMemoryLimitExceeded` (`FfiErrorCode = 12`) immediately before allocation if exceeded.

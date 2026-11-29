@@ -36,8 +36,8 @@ Run the single-file `RiftShot` binary with no arguments (or `RiftShot gui`):
 ./RiftShot
 ```
 
-- **macOS**: Resides in the top menu bar with the embedded RiftShot icon. Screen Recording access is validated live via `ScreenCaptureKit` when capturing:
-  - **Launched from a terminal** (`./target/release/RiftShot`): macOS TCC attributes Screen Recording permission to the **parent terminal app** (Terminal / iTerm2 / Ghostty / Warp / VS Code). Grant Screen Recording permission to that terminal app, or launch `dist/RiftShot.app` via `./scripts/build_macos_app.sh && open dist/RiftShot.app` so RiftShot runs under its own TCC bundle (`dev.csan.riftshot`).
+- **macOS**: Resides in the top menu bar with the embedded RiftShot icon. Whenever any standalone window (**Editor**, **Stitcher**, **Settings**, or **About**) is open or minimized, RiftShot dynamically displays **one single application icon** in the macOS Dock and `⌘Tab` app switcher (plus a native `Window` menu and Dock right-click menu) so switching back from other applications is effortless; closing all standalone windows hides the Dock icon again while keeping RiftShot active in the menu bar. Launching RiftShot while it is already running activates the existing single system instance automatically.
+  - **Screen Recording Permission Note (Terminal Launches)**: Running `./target/release/RiftShot` directly from a terminal attributes Screen Recording permission to the **parent terminal app** (Terminal / iTerm2 / Ghostty / Warp / VS Code). Grant Screen Recording permission to that terminal app, or launch `dist/RiftShot.app` via `./scripts/build_macos_app.sh && open dist/RiftShot.app` so RiftShot runs under its own TCC bundle (`dev.csan.riftshot`).
 - **Windows**: Resides in the Windows notification area (system tray) with the embedded RiftShot icon and Per-Monitor DPI Aware v2 enabled.
 
 ## 3. Multi-Language Support (`i18n`)
@@ -65,6 +65,7 @@ Open **Settings & Shortcuts...** from the macOS menu bar or Windows tray menu, c
 | Copy Annotated Image | `⌘C` | `Ctrl+C` | Editor |
 | Save Annotated Image | `⌘S` | `Ctrl+S` | Editor |
 | Send to Stitcher | `⌘T` | `Ctrl+T` | Editor |
+| Close Active Panel Tab | `⌘W` | `Ctrl+W` | Editor |
 | Delete Selected Annotation | `⌫` (`Backspace`) | `Delete` | Editor |
 | Copy Hovered Pixel `#RRGGBB` | `C` | `C` | Capture Overlay |
 
@@ -85,17 +86,18 @@ Open **Settings & Shortcuts...** from the macOS menu bar or Windows tray menu, c
 | **`Esc` (or Right-Click on Windows)** | Cancel capture |
 | **Floating Action Toolbar** | Appears cleanly after selection/drag ends (hidden while dragging or panning), right-aligned below/above selection: **Edit**, **Copy**, **Stitch+**, **Save**, **Cancel** |
 
-## 6. Modern macOS-Aligned Annotation Editor (macOS & Windows)
+## 6. Single-Window Multi-Tab Annotation Editor (macOS & Windows)
 
-- **Design Alignment**: Both macOS and Windows present a sleek modern toolbar with recessed segmented 13-tool capsules, a circular color swatch pill, a rounded popover size selector (`2px`–`22px`), a `#1E2127` dark studio canvas with live dashed rubber-band previews, and a clean bottom action/status bar.
-- **13 Tools**: `Select`, `Rect`, `Round`, `Ellipse`, `Line`, `Arrow`, `Highlighter`, `Step Number (1,2,3)`, `Text` (with CJK/Unicode burn-in via CoreText / Win32 GDI), `Mosaic Rect`, `Mosaic Brush`, `Blur Rect`, and `Blur Brush` (redactions burn irreversibly into exported pixels).
-- **History & Export**: 50-step Undo/Redo, Z-order (**Front** / **Back**), **Copy**, **Send to Stitcher**, and **Save...** (`PNG` / `JPEG` / `WebP`).
+- **Single Window with Panel Tabs**: Capturing multiple screenshots into Edit (or opening multiple image files) adds each image as a new **panel tab** inside one shared Editor window instead of spawning multiple Editor windows. Each tab keeps its own independent 50-step Undo/Redo stack and scroll position; click a tab to switch, click its `×` button or press `⌘W` / `Ctrl+W` to close the active tab.
+- **Direct Multi-Tab Stitching (`Stitch Tabs`)**: Whenever **2 or more panel tabs** are open, the bottom bar's **Stitch Tabs (`N`)** button becomes enabled (disabled when fewer than 2 tabs are open). Clicking it burns in each tab's annotations and opens all tabs directly inside the Multi-Image Stitcher.
+- **Dedicated Text Font Family & Font Size**: Alongside Color and Stroke Width (`2px`–`22px`), the style bar provides independent **Font Family** and **Font Size** (`12px`–`72px`, plus custom numeric entry on macOS `8`–`200px` and live preview inside the macOS text prompt) controls. Selecting an existing Text annotation with **Select** syncs the toolbar to its style and lets you change Font Family, Font Size, or Color live with full Undo/Redo support.
+- **13 Tools & Export**: `Select`, `Rect`, `Round`, `Ellipse`, `Line`, `Arrow`, `Highlighter`, `Step Number (1,2,3)`, `Text` (native CoreText / Win32 GDI rasterization for ASCII & CJK), `Mosaic Rect`, `Mosaic Brush`, `Blur Rect`, and `Blur Brush`, plus Z-order (**Front** / **Back**), **Copy**, **Send to Stitcher**, **Stitch Tabs**, and **Save...** (`PNG` / `JPEG` / `WebP`).
 
-## 7. Modern Multi-Image Stitcher (macOS & Windows)
+## 7. Modern Multi-Image Stitcher with Zoomable Thumbnail Preview (macOS & Windows)
 
-- **Elevated Card Sidebar + Studio Preview**: Left sidebar features elevated rounded **Queue** and **Parameters** cards; right pane features a live dimension/memory summary bar, a dark `#1E2127` studio preview canvas (with checkerboard transparency visualization), and rounded **Refresh** / **Copy** / **Open in Editor** / **Save...** pills.
-- **Queue Management**: Continuous `Capture+` (temporarily hides the Stitcher window while capturing), multi-file import, **pointer drag-and-drop row reordering** (plus **Up** / **Down** buttons), remove, and clear.
-- **Modern Popover & Stepper Controls**: Direction (`Vertical` / `Horizontal`), Alignment (`Start` / `Center` / `End`), Cross-Axis Resize (`Original` / `Match Max` / `Match Min` / `Match First`), `[ - | px | + ]` steppers for `Gap` and `Padding` (click the center readout to type exact pixel values), Background preset + custom color swatch, and pre-allocation **OOM memory guard**.
+- **Scaled Thumbnail Preview (Full Export Quality)**: The right dark `#1E2127` studio preview canvas always fits tall or wide multi-image stitches as a proportional thumbnail (**Fit**) by default so the Stitcher window never stretches off-screen. Inspect details at any magnification using `−`, `+`, **Fit**, **100%**, trackpad pinch / `⌘`+scroll (macOS), mouse wheel over preview (Windows), `⌘+`/`⌘-`/`⌘0`/`⌘1`, and drag-to-pan when zoomed in. Zooming affects preview display only — **Copy**, **Open in Editor**, and **Save...** always export at full lossless pixel resolution.
+- **Queue Management**: Continuous `Capture+` (temporarily hides the Stitcher window while capturing on Windows), multi-file import, direct intake from Editor's **Stitch Tabs**, **pointer drag-and-drop row reordering** (plus **Up** / **Down** buttons), remove, and clear.
+- **Modern Popover & Stepper Controls**: Direction (`Vertical` / `Horizontal`), Alignment (`Start` / `Center` / `End`), Cross-Axis Resize (`Original` / `Match Max` / `Match Min` / `Match First`), `[ - | px | + ]` steppers for `Gap` and `Padding` (click the center readout to type exact pixel values), Background preset + custom color swatch (with transparency checkerboard), and pre-allocation **OOM memory guard**.
 
 ## 8. About RiftShot
 

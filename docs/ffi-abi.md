@@ -163,7 +163,7 @@ Supported `"type"` variants:
 - `"arrow"` (`start`, `end`, `color`, `stroke_width`, `head_length`, `head_width`)
 - `"highlighter"` (`points`, `color`, `stroke_width`)
 - `"step_number"` (`center`, `number` (`0` = auto-increment), `radius`, `fill_color`, `text_color`, optional `border_color`, `font_size`)
-- `"text"` (`x`, `y`, `text`, `font_size`, `text_color`, optional `background_color`, `padding`, `corner_radius`, optional `raster_bitmap`)
+- `"text"` (`x`, `y`, `text`, optional `font_family`, `font_size`, `text_color`, optional `background_color`, `padding`, `corner_radius`, optional `raster_bitmap`). Live re-styling of a selected text annotation uses `riftshot_session_snapshot_json` to inspect current style fields and `riftshot_session_update_json` to commit re-rasterized updates with Undo/Redo support.
 - `"mosaic_rect"` (`x`, `y`, `width`, `height`, `block_size`)
 - `"mosaic_brush"` (`points`, `radius`, `block_size`)
 - `"blur_rect"` (`x`, `y`, `width`, `height`, `radius`)

@@ -1,4 +1,4 @@
-//! Segmented capsule layout geometry and canvas scrollbar synchronization for the modern Editor window.
+//! Multi-tab strip, segmented capsule toolbar, font style controls, and canvas scrollbar geometry for the modern Editor window.
 
 use std::mem::size_of;
 use std::ptr;
@@ -11,20 +11,23 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::WinEditorTool;
-use super::win32::EDITORS;
-use crate::state::wtr;
-use crate::ui::{CanvasViewport, EditorLayout, UiRect, estimate_pill_width_96, scale_for_dpi};
+use super::win32::EDITOR;
+use crate::state::{wtr, wtr_args};
+use crate::ui::{CanvasViewport, UiRect, estimate_pill_width_96, scale_for_dpi};
 
-pub(super) const SIZE_LABELS: [&str; 6] = ["2px", "3px", "5px", "8px", "14px", "22px"];
+pub(super) const STROKE_LABELS: [&str; 6] = ["2px", "3px", "5px", "8px", "14px", "22px"];
 pub(super) const STROKE_PRESETS: [f32; 6] = [2.0, 3.0, 5.0, 8.0, 14.0, 22.0];
-pub(super) const FONT_PRESETS: [f32; 6] = [14.0, 18.0, 22.0, 28.0, 36.0, 48.0];
 
-/// Interactive toolbar & bottom-bar hit targets inside an Editor window.
+/// Interactive tab, toolbar, style, and bottom-bar hit targets inside the Editor window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum EditorHitTarget {
+    Tab(usize),
+    TabClose(usize),
     Tool(WinEditorTool),
     ColorPicker,
-    SizeDropdown,
+    StrokeDropdown,
+    FontFamilyDropdown,
+    FontSizeDropdown,
     Undo,
     Redo,
     Delete,
@@ -32,18 +35,23 @@ pub(super) enum EditorHitTarget {
     Back,
     Copy,
     SendToStitch,
+    StitchAllTabs,
     Save,
 }
 
-/// Computed modern geometry for the Editor window's top segmented bar, center studio canvas, and bottom bar.
+/// Computed modern geometry for the Editor window's tab strip, top toolbar, canvas, and bottom bar.
 #[derive(Clone, Default)]
 pub(super) struct ModernEditorGeometry {
+    pub(super) tab_bar: UiRect,
+    pub(super) tab_pills: Vec<(UiRect, UiRect)>,
     pub(super) top_bar: UiRect,
     pub(super) bottom_bar: UiRect,
     pub(super) segment_tracks: Vec<UiRect>,
     pub(super) tool_pills: Vec<(WinEditorTool, UiRect)>,
     pub(super) color_pill: UiRect,
-    pub(super) size_pill: UiRect,
+    pub(super) stroke_pill: UiRect,
+    pub(super) font_family_pill: UiRect,
+    pub(super) font_size_pill: UiRect,
     pub(super) undo_pill: UiRect,
     pub(super) redo_pill: UiRect,
     pub(super) delete_pill: UiRect,
@@ -52,18 +60,19 @@ pub(super) struct ModernEditorGeometry {
     pub(super) status_rect: UiRect,
     pub(super) copy_pill: UiRect,
     pub(super) stitch_pill: UiRect,
+    pub(super) stitch_tabs_pill: UiRect,
     pub(super) save_pill: UiRect,
 }
 
 impl ModernEditorGeometry {
-    /// Hit-tests `(mx, my)` against all interactive pills in the top and bottom bars.
+    /// Hit-tests `(mx, my)` against all interactive panel tabs and toolbar/bottom-bar pills.
     ///
     /// # Arguments
     /// * `mx` - Pointer X in Editor client coordinates.
     /// * `my` - Pointer Y in Editor client coordinates.
     ///
     /// # Returns
-    /// * `Option<EditorHitTarget>` - Hovered segment or action pill, if any.
+    /// * `Option<EditorHitTarget>` - Hovered tab, close button, tool segment, or action pill, if any.
     ///
     /// # Errors / Exceptions
     /// * None.
@@ -73,40 +82,38 @@ impl ModernEditorGeometry {
     /// let hit = geom.hit_test(mx, my);
     /// ```
     pub(super) fn hit_test(&self, mx: i32, my: i32) -> Option<EditorHitTarget> {
+        for (idx, &(tab_rc, close_rc)) in self.tab_pills.iter().enumerate() {
+            if close_rc.contains(mx, my) {
+                return Some(EditorHitTarget::TabClose(idx));
+            }
+            if tab_rc.contains(mx, my) {
+                return Some(EditorHitTarget::Tab(idx));
+            }
+        }
         for &(tool, rc) in &self.tool_pills {
             if rc.contains(mx, my) {
                 return Some(EditorHitTarget::Tool(tool));
             }
         }
-        if self.color_pill.contains(mx, my) {
-            return Some(EditorHitTarget::ColorPicker);
-        }
-        if self.size_pill.contains(mx, my) {
-            return Some(EditorHitTarget::SizeDropdown);
-        }
-        if self.undo_pill.contains(mx, my) {
-            return Some(EditorHitTarget::Undo);
-        }
-        if self.redo_pill.contains(mx, my) {
-            return Some(EditorHitTarget::Redo);
-        }
-        if self.delete_pill.contains(mx, my) {
-            return Some(EditorHitTarget::Delete);
-        }
-        if self.front_pill.contains(mx, my) {
-            return Some(EditorHitTarget::Front);
-        }
-        if self.back_pill.contains(mx, my) {
-            return Some(EditorHitTarget::Back);
-        }
-        if self.copy_pill.contains(mx, my) {
-            return Some(EditorHitTarget::Copy);
-        }
-        if self.stitch_pill.contains(mx, my) {
-            return Some(EditorHitTarget::SendToStitch);
-        }
-        if self.save_pill.contains(mx, my) {
-            return Some(EditorHitTarget::Save);
+        let pills = [
+            (self.color_pill, EditorHitTarget::ColorPicker),
+            (self.stroke_pill, EditorHitTarget::StrokeDropdown),
+            (self.font_family_pill, EditorHitTarget::FontFamilyDropdown),
+            (self.font_size_pill, EditorHitTarget::FontSizeDropdown),
+            (self.undo_pill, EditorHitTarget::Undo),
+            (self.redo_pill, EditorHitTarget::Redo),
+            (self.delete_pill, EditorHitTarget::Delete),
+            (self.front_pill, EditorHitTarget::Front),
+            (self.back_pill, EditorHitTarget::Back),
+            (self.copy_pill, EditorHitTarget::Copy),
+            (self.stitch_pill, EditorHitTarget::SendToStitch),
+            (self.stitch_tabs_pill, EditorHitTarget::StitchAllTabs),
+            (self.save_pill, EditorHitTarget::Save),
+        ];
+        for (rc, tgt) in pills {
+            if rc.contains(mx, my) {
+                return Some(tgt);
+            }
         }
         None
     }
@@ -141,7 +148,33 @@ fn tool_segment_width_96(tool: WinEditorTool) -> i32 {
     estimate_pill_width_96(tool.localized_label(), 16, floor)
 }
 
-/// Recomputes modern segmented capsule & pill rectangles and repositions `canvas_hwnd`.
+/// Returns the localized caption for the bottom-bar `Stitch Tabs` pill given the open tab count.
+///
+/// # Arguments
+/// * `tab_count` - Number of open panel tabs in the single Editor window.
+///
+/// # Returns
+/// * `String` - Localized `Stitch Tabs` or `Stitch Tabs (N)` label.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let lbl = stitch_tabs_button_label(3);
+/// ```
+pub(super) fn stitch_tabs_button_label(tab_count: usize) -> String {
+    if tab_count >= 2 {
+        wtr_args(
+            "editor.stitch_tabs_count",
+            &[("count", &tab_count.to_string())],
+        )
+    } else {
+        wtr("editor.stitch_tabs").to_string()
+    }
+}
+
+/// Recomputes panel tab strip, segmented tool & font style pills, bottom bar, and repositions `canvas_hwnd`.
 ///
 /// # Arguments
 /// * `hwnd` - Top-level Editor window handle.
@@ -157,10 +190,11 @@ fn tool_segment_width_96(tool: WinEditorTool) -> i32 {
 /// layout_editor_controls(hwnd);
 /// ```
 pub(super) fn layout_editor_controls(hwnd: HWND) {
-    let Some((canvas_hwnd, dpi)) = EDITORS.with(|slot| {
+    let Some((canvas_hwnd, dpi, tab_count)) = EDITOR.with(|slot| {
         slot.borrow()
-            .get(&(hwnd as isize))
-            .map(|ed| (ed.canvas_hwnd, ed.dpi))
+            .as_ref()
+            .filter(|ed| ed.hwnd == hwnd)
+            .map(|ed| (ed.canvas_hwnd, ed.dpi, ed.workspace.tabs().len()))
     }) else {
         return;
     };
@@ -175,7 +209,6 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
     unsafe { GetClientRect(hwnd, &mut rc) };
     let cw = (rc.right - rc.left).max(1);
     let ch = (rc.bottom - rc.top).max(1);
-    let base_layout = EditorLayout::compute(cw, ch, dpi);
 
     let pad = scale_for_dpi(10, dpi);
     let seg_gap = scale_for_dpi(2, dpi);
@@ -184,13 +217,48 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
     let pill_h = scale_for_dpi(28, dpi);
     let row_step = scale_for_dpi(34, dpi);
     let track_pad = scale_for_dpi(3, dpi);
-    let max_x = (cw - pad).max(pad + 60);
+    let max_x = (cw - pad).max(pad + 80);
 
-    // Flow-wrap tool segments and build recessed capsule tracks per row
+    // 1. Panel Tab Strip (always at top of single Editor window)
+    let tab_bar_h = scale_for_dpi(36, dpi);
+    let tab_bar = UiRect::new(0, 0, cw, tab_bar_h);
+    let mut tab_pills = Vec::with_capacity(tab_count);
+    if tab_count > 0 {
+        let tab_gap = scale_for_dpi(6, dpi);
+        let avail_w = (cw - pad * 2 - tab_gap * (tab_count as i32 - 1)).max(scale_for_dpi(64, dpi));
+        let max_tab_w = scale_for_dpi(196, dpi);
+        let min_tab_w = scale_for_dpi(72, dpi);
+        let tab_w = (avail_w / tab_count as i32)
+            .clamp(min_tab_w, max_tab_w)
+            .min(avail_w.max(min_tab_w));
+        let tab_h = scale_for_dpi(26, dpi);
+        let tab_y = (tab_bar_h - tab_h) / 2;
+        let close_sz = scale_for_dpi(16, dpi);
+        let close_pad = scale_for_dpi(6, dpi);
+
+        let mut tx = pad;
+        for _ in 0..tab_count {
+            let clamped_w = tab_w.min((cw - pad - tx).max(scale_for_dpi(48, dpi)));
+            let t_rc = UiRect::new(tx, tab_y, clamped_w, tab_h);
+            let c_rc = UiRect::new(
+                t_rc.right() - close_pad - close_sz,
+                t_rc.y + (t_rc.height - close_sz) / 2,
+                close_sz,
+                close_sz,
+            );
+            tab_pills.push((t_rc, c_rc));
+            tx += clamped_w + tab_gap;
+            if tx >= cw - pad {
+                break;
+            }
+        }
+    }
+
+    // 2. Flow-wrapped tool segments inside recessed capsule track(s)
     let mut tool_pills = Vec::with_capacity(WinEditorTool::all().len());
     let mut segment_tracks = Vec::new();
     let mut x = pad + track_pad;
-    let mut y = scale_for_dpi(9, dpi);
+    let mut y = tab_bar.bottom() + scale_for_dpi(9, dpi);
     let mut row_start_x = x;
     let mut row_end_x = x;
 
@@ -219,24 +287,33 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
         seg_h + track_pad * 2,
     ));
 
-    let color_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.color"), 36, 74), dpi);
-    let size_w = scale_for_dpi(68, dpi);
+    // 3. Independent style bar: Color + Stroke Width + Font Family + Font Size
+    let style_gap = scale_for_dpi(6, dpi);
+    let color_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.color"), 36, 72), dpi);
+    let stroke_w = scale_for_dpi(72, dpi);
+    let font_fam_w = scale_for_dpi(148, dpi);
+    let font_sz_w = scale_for_dpi(74, dpi);
+    let total_style_w = color_w + stroke_w + font_fam_w + font_sz_w + style_gap * 3;
+
     let mut style_x = row_end_x + track_pad + group_gap;
     let mut style_y = y - scale_for_dpi(1, dpi);
-    if style_x + color_w + scale_for_dpi(6, dpi) + size_w > max_x {
+    if style_x + total_style_w > max_x {
         style_x = pad;
         style_y = y + row_step - scale_for_dpi(1, dpi);
     }
     let color_pill = UiRect::new(style_x, style_y, color_w, pill_h);
-    let size_pill = UiRect::new(
-        color_pill.right() + scale_for_dpi(6, dpi),
+    let stroke_pill = UiRect::new(color_pill.right() + style_gap, style_y, stroke_w, pill_h);
+    let font_family_pill =
+        UiRect::new(stroke_pill.right() + style_gap, style_y, font_fam_w, pill_h);
+    let font_size_pill = UiRect::new(
+        font_family_pill.right() + style_gap,
         style_y,
-        size_w,
+        font_sz_w,
         pill_h,
     );
 
-    let needed_top_h = (size_pill.bottom() + scale_for_dpi(8, dpi)).max(base_layout.top_bar.height);
-    let bottom_h = base_layout.bottom_bar.height;
+    let needed_top_h = font_size_pill.bottom() + scale_for_dpi(8, dpi);
+    let bottom_h = scale_for_dpi(44, dpi);
     let canvas_h = (ch - needed_top_h - bottom_h).max(1);
     let top_bar = UiRect::new(0, 0, cw, needed_top_h);
     let canvas = UiRect::new(0, needed_top_h, cw, canvas_h);
@@ -247,46 +324,65 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
         (ch - needed_top_h - canvas_h).max(0),
     );
 
-    // Bottom bar modern pills
+    // 4. Bottom action & export bar (includes Stitch Tabs enabled at >= 2 tabs)
     let by = bottom_bar.y + (bottom_bar.height - pill_h) / 2;
     let btn_gap = scale_for_dpi(6, dpi);
     let mut lx = pad;
     let mk_left = |lx_ref: &mut i32, key: &'static str, min_w: i32| -> UiRect {
-        let bw = scale_for_dpi(estimate_pill_width_96(wtr(key), 22, min_w), dpi);
+        let bw = scale_for_dpi(estimate_pill_width_96(wtr(key), 20, min_w), dpi);
         let r = UiRect::new(*lx_ref, by, bw, pill_h);
         *lx_ref += bw + btn_gap;
         r
     };
-    let undo_pill = mk_left(&mut lx, "editor.undo", 56);
-    let redo_pill = mk_left(&mut lx, "editor.redo", 56);
-    let delete_pill = mk_left(&mut lx, "editor.delete", 62);
-    let front_pill = mk_left(&mut lx, "editor.front", 56);
-    let back_pill = mk_left(&mut lx, "editor.back", 56);
+    let undo_pill = mk_left(&mut lx, "editor.undo", 52);
+    let redo_pill = mk_left(&mut lx, "editor.redo", 52);
+    let delete_pill = mk_left(&mut lx, "editor.delete", 58);
+    let front_pill = mk_left(&mut lx, "editor.front", 52);
+    let back_pill = mk_left(&mut lx, "editor.back", 52);
 
-    let save_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.save"), 26, 80), dpi);
+    let stitch_tabs_lbl = stitch_tabs_button_label(tab_count);
+    let save_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.save"), 24, 74), dpi);
+    let stitch_tabs_w = scale_for_dpi(estimate_pill_width_96(&stitch_tabs_lbl, 22, 96), dpi);
     let stitch_w = scale_for_dpi(
-        estimate_pill_width_96(wtr("editor.send_to_stitch"), 26, 114),
+        estimate_pill_width_96(wtr("editor.send_to_stitch"), 22, 102),
         dpi,
     );
-    let copy_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.copy"), 24, 66), dpi);
+    let copy_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.copy"), 22, 62), dpi);
 
     let save_pill = UiRect::new(cw - pad - save_w, by, save_w, pill_h);
-    let stitch_pill = UiRect::new(save_pill.x - btn_gap - stitch_w, by, stitch_w, pill_h);
+    let stitch_tabs_pill = UiRect::new(
+        save_pill.x - btn_gap - stitch_tabs_w,
+        by,
+        stitch_tabs_w,
+        pill_h,
+    );
+    let stitch_pill = UiRect::new(
+        stitch_tabs_pill.x - btn_gap - stitch_w,
+        by,
+        stitch_w,
+        pill_h,
+    );
     let copy_pill = UiRect::new(stitch_pill.x - btn_gap - copy_w, by, copy_w, pill_h);
 
     let status_x = lx + scale_for_dpi(8, dpi);
     let status_w = (copy_pill.x - status_x - scale_for_dpi(8, dpi)).max(16);
     let status_rect = UiRect::new(status_x, by, status_w, pill_h);
 
-    EDITORS.with(|slot| {
-        if let Some(ed) = slot.borrow_mut().get_mut(&(hwnd as isize)) {
+    EDITOR.with(|slot| {
+        if let Some(ed) = slot.borrow_mut().as_mut()
+            && ed.hwnd == hwnd
+        {
             ed.geom = ModernEditorGeometry {
+                tab_bar,
+                tab_pills,
                 top_bar,
                 bottom_bar,
                 segment_tracks,
                 tool_pills,
                 color_pill,
-                size_pill,
+                stroke_pill,
+                font_family_pill,
+                font_size_pill,
                 undo_pill,
                 redo_pill,
                 delete_pill,
@@ -295,6 +391,7 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
                 status_rect,
                 copy_pill,
                 stitch_pill,
+                stitch_tabs_pill,
                 save_pill,
             };
         }
@@ -317,13 +414,13 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
     sync_canvas_scrollbars(hwnd);
 }
 
-/// Recomputes and applies Win32 horizontal and vertical scrollbar ranges for the editor canvas.
+/// Recomputes and applies Win32 horizontal and vertical scrollbar ranges for the active tab's canvas.
 ///
 /// # Arguments
 /// * `editor_hwnd` - Top-level Editor window handle.
 ///
 /// # Returns
-/// * `()` - Clamps scroll positions and updates `SCROLLINFO` on `canvas_hwnd`.
+/// * `()` - Clamps scroll positions on the active tab and updates `SCROLLINFO` on `canvas_hwnd`.
 ///
 /// # Errors / Exceptions
 /// * None.
@@ -333,18 +430,19 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
 /// sync_canvas_scrollbars(hwnd);
 /// ```
 pub(super) fn sync_canvas_scrollbars(editor_hwnd: HWND) {
-    let Some((canvas_hwnd, img_w, img_h, cur_sx, cur_sy, dpi)) = EDITORS.with(|slot| {
-        slot.borrow().get(&(editor_hwnd as isize)).map(|ed| {
-            let (iw, ih) = ed.ctrl.image_dimensions();
-            (
-                ed.canvas_hwnd,
-                iw as i32,
-                ih as i32,
-                ed.scroll_x,
-                ed.scroll_y,
-                ed.dpi,
-            )
-        })
+    let Some((canvas_hwnd, img_w, img_h, cur_sx, cur_sy, dpi)) = EDITOR.with(|slot| {
+        let guard = slot.borrow();
+        let ed = guard.as_ref().filter(|e| e.hwnd == editor_hwnd)?;
+        let tab = ed.workspace.active_tab()?;
+        let (iw, ih) = tab.ctrl.image_dimensions();
+        Some((
+            ed.canvas_hwnd,
+            iw as i32,
+            ih as i32,
+            tab.scroll_x,
+            tab.scroll_y,
+            ed.dpi,
+        ))
     }) else {
         return;
     };
@@ -362,10 +460,13 @@ pub(super) fn sync_canvas_scrollbars(editor_hwnd: HWND) {
     let pad = scale_for_dpi(20, dpi);
     let vp = CanvasViewport::compute(cw, ch, img_w, img_h, cur_sx, cur_sy, pad);
 
-    EDITORS.with(|slot| {
-        if let Some(ed) = slot.borrow_mut().get_mut(&(editor_hwnd as isize)) {
-            ed.scroll_x = vp.scroll_x;
-            ed.scroll_y = vp.scroll_y;
+    EDITOR.with(|slot| {
+        if let Some(ed) = slot.borrow_mut().as_mut()
+            && ed.hwnd == editor_hwnd
+            && let Some(tab) = ed.workspace.active_tab_mut()
+        {
+            tab.scroll_x = vp.scroll_x;
+            tab.scroll_y = vp.scroll_y;
         }
     });
 

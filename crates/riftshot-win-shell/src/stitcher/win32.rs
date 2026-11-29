@@ -10,9 +10,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, DeleteObject, EndPaint, HFONT, InvalidateRect, PAINTSTRUCT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, SetFocus, VK_BACK, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP,
-};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, IDC_ARROW, IsIconic, IsWindow,
     IsWindowVisible, LoadCursorW, MINMAXINFO, RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOW,
@@ -23,7 +21,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use super::WinStitchController;
 use super::win32_actions::{
-    commit_focused_stepper_buffer, execute_stitch_target, step_numeric_field,
+    commit_focused_stepper_buffer, execute_stitch_target, handle_stitch_keydown,
+    handle_stitch_mouse_wheel,
 };
 use super::win32_geom::{
     BgPreset, DropdownField, ModernStitchGeometry, StepperField, StitchHitTarget,
@@ -40,7 +39,7 @@ use crate::screen::{
 };
 use crate::state::{wtr, wtr_args};
 use crate::ui::gdi::{center_window_on_cursor_monitor, create_ui_font, get_window_dpi};
-use crate::ui::scale_for_dpi;
+use crate::ui::{StitchPreviewZoom, scale_for_dpi};
 
 pub(super) const DARK_GRAY_BG: RgbaColor = RgbaColor::rgb(32, 34, 37);
 /// Persistent stitcher state shared between the tray menu, overlay, editor, and stitcher panel.
@@ -67,6 +66,9 @@ pub(super) struct StitcherRuntime {
     pub(super) summary_is_error: bool,
     pub(super) last_rendered: Option<RgbaImage>,
     pub(super) preview_bgra: Option<(u32, u32, Vec<u8>)>,
+    pub(super) preview_zoom: StitchPreviewZoom,
+    pub(super) panning_preview: bool,
+    pub(super) pan_last_pt: (i32, i32),
 }
 
 impl StitcherRuntime {
@@ -112,6 +114,9 @@ impl StitcherRuntime {
             summary_is_error: false,
             last_rendered: None,
             preview_bgra: None,
+            preview_zoom: StitchPreviewZoom::new_fit(),
+            panning_preview: false,
+            pan_last_pt: (0, 0),
         }
     }
 }
@@ -161,8 +166,44 @@ pub fn clear_stitch_queue() {
         rt.ctrl.clear();
         rt.selected_idx = None;
         rt.queue_scroll_y = 0;
+        rt.preview_zoom.zoom_to_fit();
     });
     refresh_estimate_and_preview();
+}
+
+/// Replaces the Stitcher queue with `items`, resets the preview zoom to Fit, and opens/focuses the Stitcher window.
+///
+/// Used when stitching multiple open panel tabs directly from the single Editor window.
+///
+/// # Arguments
+/// * `items` - Ordered `(tab_title, image)` pairs rendered from the open Editor tabs.
+///
+/// # Returns
+/// * `Result<()>` - `Ok(())` when the Stitcher window is visible and refreshed.
+///
+/// # Errors / Exceptions
+/// * Returns an error if Win32 window creation fails.
+///
+/// # Examples
+/// ```ignore
+/// replace_images_and_show(vec![("Tab 1".into(), img1), ("Tab 2".into(), img2)])?;
+/// ```
+pub fn replace_images_and_show(items: Vec<(String, RgbaImage)>) -> Result<()> {
+    STITCHER.with(|slot| {
+        let mut rt = slot.borrow_mut();
+        rt.ctrl.clear();
+        rt.queue_scroll_y = 0;
+        rt.preview_zoom.zoom_to_fit();
+        let mut last = None;
+        for (label, image) in items {
+            last = Some(rt.ctrl.push_labeled(image, Some(label)));
+        }
+        rt.selected_idx = last;
+    });
+    show_stitcher_window()?;
+    ensure_selected_row_visible();
+    refresh_estimate_and_preview();
+    Ok(())
 }
 
 /// Appends `image` to the stitch queue, refreshes the live preview, and opens/focuses the Stitcher window.
@@ -511,6 +552,12 @@ fn update_stitcher_geometry(hwnd: HWND) {
         let total_h = (rt.ctrl.queue().len() as i32) * rt.geom.row_h;
         let max_scroll = (total_h - rt.geom.queue_well.height).max(0);
         rt.queue_scroll_y = rt.queue_scroll_y.clamp(0, max_scroll);
+        if let Some((iw, ih, _)) = rt.preview_bgra.as_ref() {
+            let (iw, ih) = (*iw, *ih);
+            let card = rt.geom.preview_card;
+            let pad = scale_for_dpi(16, rt.dpi);
+            rt.preview_zoom.clamp_pan(card, iw, ih, pad);
+        }
     });
 }
 
@@ -575,6 +622,7 @@ pub(super) fn refresh_estimate_and_preview() {
             rt.summary_is_error = false;
             rt.last_rendered = None;
             rt.preview_bgra = None;
+            rt.preview_zoom.zoom_to_fit();
             rt.summary_text = wtr("stitch.summary.empty").to_string();
             return rt.hwnd;
         }
@@ -678,33 +726,26 @@ unsafe extern "system" fn stitcher_wnd_proc(
             0
         }
         WM_SETCURSOR => {
-            let hand = STITCHER.with(|slot| slot.borrow().hovered.is_some());
+            let hand = STITCHER.with(|slot| {
+                let rt = slot.borrow();
+                rt.panning_preview
+                    || rt.hovered.is_some_and(|tgt| {
+                        !matches!(
+                            tgt,
+                            StitchHitTarget::ZoomOut
+                                | StitchHitTarget::ZoomIn
+                                | StitchHitTarget::ZoomFit
+                                | StitchHitTarget::ZoomActual
+                        ) || rt.preview_bgra.is_some()
+                    })
+            });
             // SAFETY: Updating interactive pointer cursor.
             unsafe { set_interactive_cursor(hand) };
             1
         }
         WM_MOUSEWHEEL => {
             let delta = ((wparam >> 16) & 0xFFFF) as i16;
-            let scrolled = STITCHER.with(|slot| {
-                let mut rt = slot.borrow_mut();
-                let total_h = (rt.ctrl.queue().len() as i32) * rt.geom.row_h;
-                let max_scroll = (total_h - rt.geom.queue_well.height).max(0);
-                if max_scroll <= 0 {
-                    return false;
-                }
-                let step = -(i32::from(delta) / 120) * (rt.geom.row_h * 2);
-                let next = (rt.queue_scroll_y + step).clamp(0, max_scroll);
-                if next != rt.queue_scroll_y {
-                    rt.queue_scroll_y = next;
-                    true
-                } else {
-                    false
-                }
-            });
-            if scrolled {
-                // SAFETY: Repainting scrolled queue well.
-                unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
-            }
+            handle_stitch_mouse_wheel(hwnd, delta);
             0
         }
         WM_MOUSEMOVE => {
@@ -712,6 +753,19 @@ unsafe extern "system" fn stitcher_wnd_proc(
             unsafe { track_mouse_leave(hwnd) };
             let changed = STITCHER.with(|slot| {
                 let mut rt = slot.borrow_mut();
+                if rt.panning_preview {
+                    let dx = f64::from(mx - rt.pan_last_pt.0);
+                    let dy = f64::from(my - rt.pan_last_pt.1);
+                    rt.pan_last_pt = (mx, my);
+                    if let Some((iw, ih, _)) = rt.preview_bgra.as_ref() {
+                        let (iw, ih) = (*iw, *ih);
+                        let card = rt.geom.preview_card;
+                        let pad = scale_for_dpi(16, rt.dpi);
+                        rt.preview_zoom.pan_by(dx, dy, card, iw, ih, pad);
+                        return true;
+                    }
+                    return false;
+                }
                 let qlen = rt.ctrl.queue().len();
                 if rt.dragging_row.is_some() && qlen > 0 {
                     let rel_y = my - rt.geom.queue_well.y + rt.queue_scroll_y;
@@ -731,7 +785,7 @@ unsafe extern "system" fn stitcher_wnd_proc(
                 }
             });
             if changed {
-                // SAFETY: Repainting hover or drag-drop indicator.
+                // SAFETY: Repainting hover, preview pan, or drag-drop indicator.
                 unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
             }
             0
@@ -739,7 +793,10 @@ unsafe extern "system" fn stitcher_wnd_proc(
         WM_MOUSELEAVE_MSG => {
             let changed = STITCHER.with(|slot| {
                 let mut rt = slot.borrow_mut();
-                if rt.dragging_row.is_none() && (rt.hovered.is_some() || rt.pressed.is_some()) {
+                if rt.dragging_row.is_none()
+                    && !rt.panning_preview
+                    && (rt.hovered.is_some() || rt.pressed.is_some())
+                {
                     rt.hovered = None;
                     rt.pressed = None;
                     return true;
@@ -755,10 +812,23 @@ unsafe extern "system" fn stitcher_wnd_proc(
         WM_LBUTTONDOWN => {
             // SAFETY: Keeping keyboard focus on `hwnd`.
             unsafe { SetFocus(hwnd) };
-            let (changed, start_drag) = STITCHER.with(|slot| {
+            let (changed, start_capture) = STITCHER.with(|slot| {
                 let mut rt = slot.borrow_mut();
                 let qlen = rt.ctrl.queue().len();
                 let hit = rt.geom.hit_test(mx, my, qlen, rt.queue_scroll_y);
+                if hit.is_none()
+                    && rt.geom.preview_card.contains(mx, my)
+                    && let Some((iw, ih, _)) = rt.preview_bgra.as_ref()
+                {
+                    let (iw, ih) = (*iw, *ih);
+                    let card = rt.geom.preview_card;
+                    let pad = scale_for_dpi(16, rt.dpi);
+                    if rt.preview_zoom.can_pan(card, iw, ih, pad) {
+                        rt.panning_preview = true;
+                        rt.pan_last_pt = (mx, my);
+                        return (true, true);
+                    }
+                }
                 rt.pressed = hit;
                 if let Some(StitchHitTarget::QueueRow(idx)) = hit {
                     rt.selected_idx = Some(idx);
@@ -774,8 +844,8 @@ unsafe extern "system" fn stitcher_wnd_proc(
             ) {
                 commit_focused_stepper_buffer();
             }
-            if start_drag {
-                // SAFETY: Capturing pointer during queue row drag-and-drop.
+            if start_capture {
+                // SAFETY: Capturing pointer during queue row reorder or zoomed preview pan.
                 unsafe { SetCapture(hwnd) };
             }
             if changed {
@@ -785,8 +855,12 @@ unsafe extern "system" fn stitcher_wnd_proc(
             0
         }
         WM_LBUTTONUP => {
-            let (reordered, clicked, had_drag) = STITCHER.with(|slot| {
+            let (reordered, clicked, had_capture) = STITCHER.with(|slot| {
                 let mut rt = slot.borrow_mut();
+                if rt.panning_preview {
+                    rt.panning_preview = false;
+                    return (false, None, true);
+                }
                 let qlen = rt.ctrl.queue().len();
                 if let Some(from) = rt.dragging_row.take() {
                     let to_opt = rt.drag_drop_idx.take();
@@ -805,8 +879,8 @@ unsafe extern "system" fn stitcher_wnd_proc(
                 let act = p.filter(|&pt| Some(pt) == h);
                 (false, act, false)
             });
-            if had_drag {
-                // SAFETY: Releasing pointer capture after row drag-and-drop.
+            if had_capture {
+                // SAFETY: Releasing pointer capture after row drag or preview pan.
                 unsafe { ReleaseCapture() };
             }
             // SAFETY: Repainting released state.
@@ -839,72 +913,7 @@ unsafe extern "system" fn stitcher_wnd_proc(
             0
         }
         WM_KEYDOWN => {
-            let vk = wparam as u16;
-            let stepper = STITCHER.with(|slot| slot.borrow().focused_stepper);
-            if let Some(field) = stepper {
-                if vk == VK_RETURN {
-                    commit_focused_stepper_buffer();
-                    // SAFETY: Repainting committed stepper.
-                    unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
-                } else if vk == VK_ESCAPE {
-                    STITCHER.with(|slot| {
-                        let mut rt = slot.borrow_mut();
-                        rt.focused_stepper = None;
-                        rt.stepper_edit_buf.clear();
-                    });
-                    // SAFETY: Repainting cancelled stepper edit.
-                    unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
-                } else if vk == VK_BACK {
-                    STITCHER.with(|slot| {
-                        slot.borrow_mut().stepper_edit_buf.pop();
-                    });
-                    // SAFETY: Repainting updated digit buffer.
-                    unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
-                } else if vk == VK_UP {
-                    step_numeric_field(field, 2);
-                } else if vk == VK_DOWN {
-                    step_numeric_field(field, -2);
-                }
-                return 0;
-            }
-
-            // Queue keyboard navigation (`Up`, `Down`, `Delete`)
-            if vk == VK_DELETE || vk == VK_BACK {
-                execute_stitch_target(hwnd, StitchHitTarget::Remove);
-            } else if vk == VK_UP {
-                let changed = STITCHER.with(|slot| {
-                    let mut rt = slot.borrow_mut();
-                    if let Some(sel) = rt.selected_idx
-                        && sel > 0
-                    {
-                        rt.selected_idx = Some(sel - 1);
-                        return true;
-                    }
-                    false
-                });
-                if changed {
-                    ensure_selected_row_visible();
-                    // SAFETY: Repainting selection change.
-                    unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
-                }
-            } else if vk == VK_DOWN {
-                let changed = STITCHER.with(|slot| {
-                    let mut rt = slot.borrow_mut();
-                    let qlen = rt.ctrl.queue().len();
-                    if let Some(sel) = rt.selected_idx
-                        && sel + 1 < qlen
-                    {
-                        rt.selected_idx = Some(sel + 1);
-                        return true;
-                    }
-                    false
-                });
-                if changed {
-                    ensure_selected_row_visible();
-                    // SAFETY: Repainting selection change.
-                    unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
-                }
-            }
+            handle_stitch_keydown(hwnd, wparam as u16);
             0
         }
         WM_PAINT => {

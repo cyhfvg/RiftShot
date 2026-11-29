@@ -382,34 +382,97 @@ public enum MacScreenCapture {
         return loaded
     }
 
+    /// Returns installed macOS font family names with popular Latin & CJK families prioritized first.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Deduplicated ordered array of font family names.
+    /// - Throws: Never.
+    /// - Example: `let families = MacScreenCapture.availableFontFamilies()`
+    @MainActor
+    public static func availableFontFamilies() -> [String] {
+        let installed = NSFontManager.shared.availableFontFamilies
+        let installedSet = Set(installed)
+        let preferred = [
+            "PingFang SC",
+            "PingFang TC",
+            "Hiragino Sans",
+            "Helvetica Neue",
+            "Arial",
+            "Georgia",
+            "Times New Roman",
+            "Avenir Next",
+            "Menlo",
+            "Courier New",
+        ]
+        var result: [String] = []
+        var seen = Set<String>()
+        for name in preferred where installedSet.contains(name) {
+            result.append(name)
+            seen.insert(name)
+        }
+        for name in installed.sorted() where !seen.contains(name) {
+            result.append(name)
+            seen.insert(name)
+        }
+        return result
+    }
+
+    /// Resolves an `NSFont` for the requested optional font family and point size, falling back safely to system font.
+    ///
+    /// - Parameters:
+    ///   - family: Optional macOS font family name (`nil` or empty selects system semibold font).
+    ///   - size: Desired font size in points (clamped to `8...200`).
+    /// - Returns: Resolved `NSFont`.
+    /// - Throws: Never.
+    /// - Example: `let font = MacScreenCapture.resolveFont(family: "PingFang SC", size: 24)`
+    public static func resolveFont(family: String?, size: CGFloat) -> NSFont {
+        let clamped = max(8.0, min(200.0, size))
+        if let fam = family?.trimmingCharacters(in: .whitespacesAndNewlines), !fam.isEmpty {
+            if let f = NSFontManager.shared.font(withFamily: fam, traits: [], weight: 6, size: clamped) {
+                return f
+            }
+            if let f = NSFontManager.shared.font(withFamily: fam, traits: [], weight: 5, size: clamped) {
+                return f
+            }
+            if let f = NSFont(name: fam, size: clamped) {
+                return f
+            }
+        }
+        return NSFont.systemFont(ofSize: clamped, weight: .semibold)
+    }
+
     /// Rasterizes a UTF-8 string using native macOS AppKit/CoreText into a `CoreImageData` bitmap
-    /// so non-ASCII/CJK/Emoji annotations burn accurately into exported images.
+    /// so custom font families, font sizes, and CJK/Emoji annotations burn accurately into exported images.
     ///
     /// - Parameters:
     ///   - text: Text string to rasterize.
+    ///   - fontFamily: Optional macOS font family name (`nil` uses the system font).
     ///   - fontSize: Font point size.
     ///   - color: Foreground `NSColor`.
     /// - Returns: Rasterized RGBA8 bitmap, or `nil` if empty.
     /// - Throws: Never.
-    /// - Example: `let bmp = MacScreenCapture.rasterizeNativeText("步骤一", fontSize: 18, color: .red)`
+    /// - Example: `let bmp = MacScreenCapture.rasterizeNativeText("步骤一", fontFamily: "PingFang SC", fontSize: 24, color: .red)`
     public static func rasterizeNativeText(
         _ text: String,
+        fontFamily: String? = nil,
         fontSize: CGFloat,
         color: NSColor
     ) -> CoreImageData? {
         guard !text.isEmpty else { return nil }
-        let font = NSFont.systemFont(ofSize: max(8.0, fontSize), weight: .semibold)
+        let font = resolveFont(family: fontFamily, size: fontSize)
         let attrs: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: color,
         ]
         let attrStr = NSAttributedString(string: text, attributes: attrs)
         let bounds = attrStr.boundingRect(
-            with: NSSize(width: 2048, height: 2048),
+            with: NSSize(width: 4096, height: 4096),
             options: [.usesLineFragmentOrigin, .usesFontLeading]
         )
-        let w = max(1, Int(ceil(bounds.width)) + 4)
-        let h = max(1, Int(ceil(bounds.height)) + 4)
+        let padX: CGFloat = 4
+        let padY: CGFloat = 4
+        let w = max(1, Int(ceil(bounds.width)) + Int(padX * 2) + 2)
+        let h = max(1, Int(ceil(bounds.height)) + Int(padY * 2) + 2)
 
         let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
@@ -430,7 +493,13 @@ public enum MacScreenCapture {
         NSGraphicsContext.current = ctx
         NSColor.clear.setFill()
         NSRect(x: 0, y: 0, width: w, height: h).fill()
-        attrStr.draw(in: NSRect(x: 2, y: 2, width: w - 4, height: h - 4))
+        let drawRect = NSRect(
+            x: padX - bounds.origin.x,
+            y: padY - bounds.origin.y,
+            width: ceil(bounds.width) + 2,
+            height: ceil(bounds.height) + 2
+        )
+        attrStr.draw(in: drawRect)
         NSGraphicsContext.restoreGraphicsState()
 
         guard let cg = bitmap.cgImage else { return nil }

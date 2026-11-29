@@ -8,7 +8,9 @@ mod text_prompt;
 #[cfg(windows)]
 mod text_raster;
 
-pub use layouts::{CanvasViewport, EditorLayout, StitcherLayout, fit_aspect_rect};
+pub use layouts::{
+    CanvasViewport, EditorLayout, StitchPreviewZoom, StitcherLayout, fit_aspect_rect,
+};
 
 use riftshot_core::image_buf::RgbaColor;
 

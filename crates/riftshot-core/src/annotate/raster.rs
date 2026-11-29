@@ -131,6 +131,7 @@ pub(super) fn rasterize_kind(canvas: &mut RgbaImage, kind: &AnnotationKind) {
             padding,
             corner_radius,
             raster_bitmap,
+            ..
         } => {
             let (tw, th) = if let Some(bmp) = raster_bitmap {
                 (bmp.width as f32, bmp.height as f32)

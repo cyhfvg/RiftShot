@@ -558,6 +558,32 @@ public final class AnnotationSessionBridge {
         return try CoreBridge.decodeJSON(AddAnnotationResultDTO.self, from: data)
     }
 
+    /// Replaces an existing annotation's geometry/style by `id` using a JSON-encoded `AnnotationKind`.
+    ///
+    /// - Parameters:
+    ///   - id: Target annotation identifier.
+    ///   - kindJSON: Updated UTF-8 JSON payload matching `AnnotationKind` in `riftshot-core`.
+    /// - Returns: None.
+    /// - Throws: `CoreBridgeError` if `id` is missing or validation fails.
+    /// - Example: `try session.updateAnnotationJSON(id: 1, kindJSON: json)`
+    public func updateAnnotationJSON(id: UInt64, kindJSON: String) throws {
+        guard let h = handle else { throw CoreBridgeError(code: 1, message: "session destroyed") }
+        _ = try kindJSON.withCString { ptr in
+            try CoreBridge.consumeResult(riftshot_session_update_json(h, id, ptr))
+        }
+    }
+
+    /// Returns the serialized `SessionSnapshot` JSON bytes for inspecting current annotations.
+    ///
+    /// - Parameters: None.
+    /// - Returns: UTF-8 JSON `Data` describing active `items`, `next_step_number`, and history counts.
+    /// - Throws: `CoreBridgeError` if the session is closed.
+    /// - Example: `let snapData = try session.snapshotJSON()`
+    public func snapshotJSON() throws -> Data {
+        guard let h = handle else { throw CoreBridgeError(code: 1, message: "session destroyed") }
+        return try CoreBridge.consumeResult(riftshot_session_snapshot_json(h))
+    }
+
     /// Deletes an annotation by identifier.
     ///
     /// - Parameters:

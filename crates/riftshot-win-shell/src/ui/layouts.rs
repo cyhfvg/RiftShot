@@ -201,6 +201,428 @@ pub fn fit_aspect_rect(container: UiRect, img_w: u32, img_h: u32, pad: i32) -> U
     UiRect::new(dx, dy, dst_w, dst_h)
 }
 
+/// Zoom and pan viewport state for the Multi-Image Stitcher's thumbnail preview canvas.
+///
+/// Defaults to proportional Fit (thumbnail) mode so tall or wide multi-image stitches never
+/// stretch the window, while supporting smooth zoom in/out (`Fit`, `100%`, `+/-`, wheel) and
+/// drag-panning without reducing the full-resolution stitched export bitmap.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StitchPreviewZoom {
+    /// When `true`, scale dynamically tracks the container's proportional thumbnail fit ratio.
+    pub is_fit: bool,
+    /// User-selected manual zoom scale relative to full-resolution pixels (`0.05..=4.0`).
+    pub manual_scale: f64,
+    /// Horizontal pan offset in screen pixels relative to the centered image position.
+    pub pan_x: f64,
+    /// Vertical pan offset in screen pixels relative to the centered image position.
+    pub pan_y: f64,
+}
+
+impl Default for StitchPreviewZoom {
+    /// Creates a new [`StitchPreviewZoom`] initialized to proportional Fit (thumbnail) mode.
+    ///
+    /// # Arguments
+    /// * None.
+    ///
+    /// # Returns
+    /// * [`Self`] - Fit-mode zoom state with zero pan offset.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::ui::StitchPreviewZoom;
+    ///
+    /// let zoom = StitchPreviewZoom::default();
+    /// assert!(zoom.is_fit);
+    /// ```
+    fn default() -> Self {
+        Self::new_fit()
+    }
+}
+
+impl StitchPreviewZoom {
+    /// Maximum allowed preview magnification (`400%`).
+    pub const MAX_SCALE: f64 = 4.0;
+    /// Base minimum allowed manual preview zoom (`5%`).
+    pub const MIN_SCALE: f64 = 0.05;
+
+    /// Creates a new [`StitchPreviewZoom`] in proportional Fit (thumbnail) mode.
+    ///
+    /// # Arguments
+    /// * None.
+    ///
+    /// # Returns
+    /// * [`Self`] - Initialized zoom state.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::ui::StitchPreviewZoom;
+    ///
+    /// let z = StitchPreviewZoom::new_fit();
+    /// assert!(z.is_fit);
+    /// ```
+    #[must_use]
+    pub const fn new_fit() -> Self {
+        Self {
+            is_fit: true,
+            manual_scale: 1.0,
+            pan_x: 0.0,
+            pan_y: 0.0,
+        }
+    }
+
+    /// Computes the proportional thumbnail fit scale (`<= 1.0`) for `(img_w, img_h)` inside `container`.
+    ///
+    /// # Arguments
+    /// * `container` - Preview card bounding rectangle.
+    /// * `img_w` - Full-resolution image width in pixels.
+    /// * `img_h` - Full-resolution image height in pixels.
+    /// * `pad` - Inner margin around the fitted thumbnail in pixels.
+    ///
+    /// # Returns
+    /// * `f64` - Fit scale factor clamped to `0.01..=1.0`.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::ui::{StitchPreviewZoom, UiRect};
+    ///
+    /// let s = StitchPreviewZoom::fit_scale(UiRect::new(0, 0, 420, 220), 800, 400, 10);
+    /// assert!((s - 0.5).abs() < 1e-6);
+    /// ```
+    #[must_use]
+    pub fn fit_scale(container: UiRect, img_w: u32, img_h: u32, pad: i32) -> f64 {
+        if img_w == 0 || img_h == 0 || container.width <= 0 || container.height <= 0 {
+            return 1.0;
+        }
+        let inner = container.inset(pad.max(0), pad.max(0));
+        if inner.width <= 0 || inner.height <= 0 {
+            return 1.0;
+        }
+        let sx = f64::from(inner.width) / f64::from(img_w);
+        let sy = f64::from(inner.height) / f64::from(img_h);
+        sx.min(sy).clamp(0.01, 1.0)
+    }
+
+    /// Returns the active rendering scale (Fit thumbnail ratio or clamped manual zoom scale).
+    ///
+    /// # Arguments
+    /// * `&self` - Zoom state.
+    /// * `container` - Preview card bounding rectangle.
+    /// * `img_w` - Full-resolution image width in pixels.
+    /// * `img_h` - Full-resolution image height in pixels.
+    /// * `pad` - Inner padding in pixels.
+    ///
+    /// # Returns
+    /// * `f64` - Active zoom scale factor.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::ui::{StitchPreviewZoom, UiRect};
+    ///
+    /// let mut z = StitchPreviewZoom::new_fit();
+    /// z.zoom_to_actual();
+    /// assert!((z.effective_scale(UiRect::new(0, 0, 400, 300), 1200, 2400, 12) - 1.0).abs() < 1e-6);
+    /// ```
+    #[must_use]
+    pub fn effective_scale(&self, container: UiRect, img_w: u32, img_h: u32, pad: i32) -> f64 {
+        let fit = Self::fit_scale(container, img_w, img_h, pad);
+        if self.is_fit {
+            fit
+        } else {
+            let min_allowed = Self::MIN_SCALE.min(fit * 0.5).max(0.01);
+            self.manual_scale.clamp(min_allowed, Self::MAX_SCALE)
+        }
+    }
+
+    /// Returns the active zoom percentage rounded to the nearest integer (`>= 1`).
+    ///
+    /// # Arguments
+    /// * `&self` - Zoom state.
+    /// * `container` - Preview card bounds.
+    /// * `img_w` - Image width in pixels.
+    /// * `img_h` - Image height in pixels.
+    /// * `pad` - Inner padding in pixels.
+    ///
+    /// # Returns
+    /// * `u32` - Effective zoom percentage (e.g. `25` for `25%`, `100` for `100%`).
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::ui::{StitchPreviewZoom, UiRect};
+    ///
+    /// let z = StitchPreviewZoom::new_fit();
+    /// assert_eq!(z.zoom_percent(UiRect::new(0, 0, 420, 220), 800, 400, 10), 50);
+    /// ```
+    #[must_use]
+    pub fn zoom_percent(&self, container: UiRect, img_w: u32, img_h: u32, pad: i32) -> u32 {
+        (self.effective_scale(container, img_w, img_h, pad) * 100.0)
+            .round()
+            .max(1.0) as u32
+    }
+
+    /// Resets the preview back into proportional Fit (thumbnail) mode and clears pan offsets.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable zoom state.
+    ///
+    /// # Returns
+    /// * `()` - Updates zoom state in place.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::ui::StitchPreviewZoom;
+    ///
+    /// let mut z = StitchPreviewZoom::new_fit();
+    /// z.zoom_to_actual();
+    /// z.zoom_to_fit();
+    /// assert!(z.is_fit);
+    /// ```
+    pub fn zoom_to_fit(&mut self) {
+        self.is_fit = true;
+        self.pan_x = 0.0;
+        self.pan_y = 0.0;
+    }
+
+    /// Sets the preview to 1:1 actual pixel resolution (`100%`) and resets pan to center.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable zoom state.
+    ///
+    /// # Returns
+    /// * `()` - Updates zoom state in place.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::ui::StitchPreviewZoom;
+    ///
+    /// let mut z = StitchPreviewZoom::new_fit();
+    /// z.zoom_to_actual();
+    /// assert!(!z.is_fit);
+    /// ```
+    pub fn zoom_to_actual(&mut self) {
+        self.is_fit = false;
+        self.manual_scale = 1.0;
+        self.pan_x = 0.0;
+        self.pan_y = 0.0;
+    }
+
+    /// Multiplies the active preview scale by `factor` (e.g. `1.25` to zoom in, `0.8` to zoom out).
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable zoom state.
+    /// * `factor` - Positive zoom multiplier.
+    /// * `container` - Preview card bounds.
+    /// * `img_w` - Image width in pixels.
+    /// * `img_h` - Image height in pixels.
+    /// * `pad` - Inner padding in pixels.
+    ///
+    /// # Returns
+    /// * `()` - Exits Fit mode, applies clamped scale, and clamps pan bounds.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Non-positive or non-finite factors are ignored.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::ui::{StitchPreviewZoom, UiRect};
+    ///
+    /// let mut z = StitchPreviewZoom::new_fit();
+    /// let rc = UiRect::new(0, 0, 420, 220);
+    /// z.zoom_by(1.25, rc, 800, 400, 10);
+    /// assert!(!z.is_fit);
+    /// assert!(z.effective_scale(rc, 800, 400, 10) > 0.5);
+    /// ```
+    pub fn zoom_by(&mut self, factor: f64, container: UiRect, img_w: u32, img_h: u32, pad: i32) {
+        if !factor.is_finite() || factor <= 0.0 {
+            return;
+        }
+        let fit = Self::fit_scale(container, img_w, img_h, pad);
+        let cur = self.effective_scale(container, img_w, img_h, pad);
+        let min_allowed = Self::MIN_SCALE.min(fit * 0.5).max(0.01);
+        let next = (cur * factor).clamp(min_allowed, Self::MAX_SCALE);
+        let ratio = next / cur.max(1e-6);
+        self.is_fit = false;
+        self.manual_scale = next;
+        self.pan_x *= ratio;
+        self.pan_y *= ratio;
+        self.clamp_pan(container, img_w, img_h, pad);
+    }
+
+    /// Translates the zoomed preview by `(dx, dy)` screen pixels and clamps within scrollable bounds.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable zoom state.
+    /// * `dx` - Horizontal drag delta in pixels.
+    /// * `dy` - Vertical drag delta in pixels.
+    /// * `container` - Preview card bounds.
+    /// * `img_w` - Image width in pixels.
+    /// * `img_h` - Image height in pixels.
+    /// * `pad` - Inner padding in pixels.
+    ///
+    /// # Returns
+    /// * `()` - Updates and clamps `pan_x` and `pan_y`.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::ui::{StitchPreviewZoom, UiRect};
+    ///
+    /// let mut z = StitchPreviewZoom::new_fit();
+    /// z.zoom_to_actual();
+    /// z.pan_by(40.0, -30.0, UiRect::new(0, 0, 200, 200), 800, 800, 10);
+    /// assert_eq!(z.pan_x, 40.0);
+    /// ```
+    pub fn pan_by(
+        &mut self,
+        dx: f64,
+        dy: f64,
+        container: UiRect,
+        img_w: u32,
+        img_h: u32,
+        pad: i32,
+    ) {
+        self.pan_x += dx;
+        self.pan_y += dy;
+        self.clamp_pan(container, img_w, img_h, pad);
+    }
+
+    /// Clamps `pan_x` and `pan_y` so the zoomed image never drifts completely outside the viewport.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable zoom state.
+    /// * `container` - Preview card bounds.
+    /// * `img_w` - Image width in pixels.
+    /// * `img_h` - Image height in pixels.
+    /// * `pad` - Inner padding in pixels.
+    ///
+    /// # Returns
+    /// * `()` - Clamps `pan_x` and `pan_y` in place.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::ui::{StitchPreviewZoom, UiRect};
+    ///
+    /// let mut z = StitchPreviewZoom::new_fit();
+    /// z.pan_x = 999.0;
+    /// z.clamp_pan(UiRect::new(0, 0, 400, 300), 200, 100, 10);
+    /// assert_eq!(z.pan_x, 0.0);
+    /// ```
+    pub fn clamp_pan(&mut self, container: UiRect, img_w: u32, img_h: u32, pad: i32) {
+        let inner = container.inset(pad.max(0), pad.max(0));
+        let scale = self.effective_scale(container, img_w, img_h, pad);
+        let scaled_w = f64::from(img_w) * scale;
+        let scaled_h = f64::from(img_h) * scale;
+        let max_px = ((scaled_w - f64::from(inner.width.max(1))) * 0.5).max(0.0);
+        let max_py = ((scaled_h - f64::from(inner.height.max(1))) * 0.5).max(0.0);
+        self.pan_x = self.pan_x.clamp(-max_px, max_px);
+        self.pan_y = self.pan_y.clamp(-max_py, max_py);
+    }
+
+    /// Returns whether the scaled preview exceeds the padded container and can be panned by dragging.
+    ///
+    /// # Arguments
+    /// * `&self` - Zoom state.
+    /// * `container` - Preview card bounds.
+    /// * `img_w` - Image width in pixels.
+    /// * `img_h` - Image height in pixels.
+    /// * `pad` - Inner padding in pixels.
+    ///
+    /// # Returns
+    /// * `bool` - `true` when horizontal or vertical panning range is non-zero.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::ui::{StitchPreviewZoom, UiRect};
+    ///
+    /// let mut z = StitchPreviewZoom::new_fit();
+    /// let rc = UiRect::new(0, 0, 300, 300);
+    /// assert!(!z.can_pan(rc, 900, 900, 10));
+    /// z.zoom_to_actual();
+    /// assert!(z.can_pan(rc, 900, 900, 10));
+    /// ```
+    #[must_use]
+    pub fn can_pan(&self, container: UiRect, img_w: u32, img_h: u32, pad: i32) -> bool {
+        let inner = container.inset(pad.max(0), pad.max(0));
+        let scale = self.effective_scale(container, img_w, img_h, pad);
+        f64::from(img_w) * scale > f64::from(inner.width) + 1.0
+            || f64::from(img_h) * scale > f64::from(inner.height) + 1.0
+    }
+
+    /// Computes the destination drawing rectangle for `(img_w, img_h)` at the current zoom & pan offsets.
+    ///
+    /// Callers should clip GDI output to `container.inset(2, 2)` when drawing zoomed previews.
+    ///
+    /// # Arguments
+    /// * `&self` - Zoom state.
+    /// * `container` - Preview card bounds.
+    /// * `img_w` - Full-resolution image width in pixels.
+    /// * `img_h` - Full-resolution image height in pixels.
+    /// * `pad` - Inner margin in pixels.
+    ///
+    /// # Returns
+    /// * [`UiRect`] - Scaled and panned destination rectangle in window client coordinates.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::ui::{StitchPreviewZoom, UiRect};
+    ///
+    /// let z = StitchPreviewZoom::new_fit();
+    /// let dst = z.compute_draw_rect(UiRect::new(0, 0, 420, 220), 800, 400, 10);
+    /// assert_eq!(dst, UiRect::new(10, 10, 400, 200));
+    /// ```
+    #[must_use]
+    pub fn compute_draw_rect(&self, container: UiRect, img_w: u32, img_h: u32, pad: i32) -> UiRect {
+        if img_w == 0 || img_h == 0 || container.width <= 0 || container.height <= 0 {
+            return UiRect::new(container.x, container.y, 0, 0);
+        }
+        let inner = container.inset(pad.max(0), pad.max(0));
+        if inner.width <= 0 || inner.height <= 0 {
+            return UiRect::new(container.x, container.y, 0, 0);
+        }
+        let scale = self.effective_scale(container, img_w, img_h, pad);
+        let dst_w = (f64::from(img_w) * scale).round().max(1.0) as i32;
+        let dst_h = (f64::from(img_h) * scale).round().max(1.0) as i32;
+        let max_px = ((f64::from(dst_w) - f64::from(inner.width)) * 0.5).max(0.0);
+        let max_py = ((f64::from(dst_h) - f64::from(inner.height)) * 0.5).max(0.0);
+        let clamped_px = self.pan_x.clamp(-max_px, max_px).round() as i32;
+        let clamped_py = self.pan_y.clamp(-max_py, max_py).round() as i32;
+        let dx = inner.x + (inner.width - dst_w) / 2 + clamped_px;
+        let dy = inner.y + (inner.height - dst_h) / 2 + clamped_py;
+        UiRect::new(dx, dy, dst_w, dst_h)
+    }
+}
+
 /// Top-level vertical band layout for the Windows `FastStone`-style annotation editor window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EditorLayout {
@@ -405,5 +827,31 @@ mod tests {
         assert_eq!(scale_for_dpi(100, 120), 125);
         assert_eq!(scale_for_dpi(100, 144), 150);
         assert_eq!(scale_for_dpi(100, 0), 100);
+    }
+
+    #[test]
+    fn stitch_preview_zoom_fits_tall_images_and_supports_zoom_pan_round_trip() {
+        let card = UiRect::new(0, 0, 520, 420);
+        let mut z = StitchPreviewZoom::new_fit();
+        // Very tall 1000x4000 stitched image shrinks to proportional thumbnail fit (~10%)
+        assert_eq!(z.zoom_percent(card, 1000, 4000, 10), 10);
+        assert!(!z.can_pan(card, 1000, 4000, 10));
+        let fit_rect = z.compute_draw_rect(card, 1000, 4000, 10);
+        assert!(fit_rect.width <= 500 && fit_rect.height <= 400);
+
+        // Zoom to 100% enables panning and clamps pan offset to image overhang
+        z.zoom_to_actual();
+        assert_eq!(z.zoom_percent(card, 1000, 4000, 10), 100);
+        assert!(z.can_pan(card, 1000, 4000, 10));
+        z.pan_by(5000.0, -5000.0, card, 1000, 4000, 10);
+        assert!((z.pan_x - 250.0).abs() < 1e-6);
+        assert!((z.pan_y - (-1800.0)).abs() < 1e-6);
+
+        // Zoom out & Fit reset restores thumbnail and zeroes pan
+        z.zoom_by(0.5, card, 1000, 4000, 10);
+        assert_eq!(z.zoom_percent(card, 1000, 4000, 10), 50);
+        z.zoom_to_fit();
+        assert!(z.is_fit);
+        assert_eq!((z.pan_x, z.pan_y), (0.0, 0.0));
     }
 }
