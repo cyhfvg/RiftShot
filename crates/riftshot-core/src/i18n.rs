@@ -174,6 +174,8 @@ impl I18nCatalog {
     /// let cat = builtin_catalog();
     /// assert_eq!(cat.normalize_locale("zh_cn"), "zh-CN");
     /// assert_eq!(cat.normalize_locale("zh-Hant"), "zh-TW");
+    /// assert_eq!(cat.normalize_locale("zh-TW-Hant"), "zh-TW");
+    /// assert_eq!(cat.normalize_locale("zh-Hans-CN"), "zh-CN");
     /// assert_eq!(cat.normalize_locale("ja-JP"), "ja");
     /// assert_eq!(cat.normalize_locale("unknown-lang"), "en");
     /// ```
@@ -191,24 +193,19 @@ impl I18nCatalog {
         {
             return &found.code;
         }
-        // 2. Common Chinese script aliases (`zh-Hans` -> `zh-CN`, `zh-Hant`/`zh-HK` -> `zh-TW`)
+        // 2. Chinese script and region (`zh-TW-Hant`/`zh-HK` -> `zh-TW`, other `zh*` -> `zh-CN`).
         let lower = cleaned.to_ascii_lowercase();
-        if lower.starts_with("zh-hant") || lower.starts_with("zh-hk") || lower.starts_with("zh-mo")
-        {
-            if let Some(tw) = self
+        let mut tags = lower.split('-');
+        if tags.next() == Some("zh") {
+            let traditional = tags.any(|tag| matches!(tag, "hant" | "tw" | "hk" | "mo"));
+            let wanted = if traditional { "zh-TW" } else { "zh-CN" };
+            if let Some(found) = self
                 .descriptors
                 .iter()
-                .find(|d| d.code.eq_ignore_ascii_case("zh-TW"))
+                .find(|d| d.code.eq_ignore_ascii_case(wanted))
             {
-                return &tw.code;
+                return &found.code;
             }
-        } else if lower.starts_with("zh")
-            && let Some(cn) = self
-                .descriptors
-                .iter()
-                .find(|d| d.code.eq_ignore_ascii_case("zh-CN"))
-        {
-            return &cn.code;
         }
         // 3. Primary language subtag match (`ja-JP` -> `ja`, `en-GB` -> `en`)
         if let Some(primary) = lower.split('-').next()
