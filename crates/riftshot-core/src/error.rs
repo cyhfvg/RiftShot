@@ -174,6 +174,20 @@ pub enum CoreError {
         /// Description of the invalid argument.
         detail: String,
     },
+
+    /// A required pointer argument was null.
+    #[error("null pointer for {name}")]
+    NullPointer {
+        /// Parameter name.
+        name: String,
+    },
+
+    /// A C string argument was not valid UTF-8.
+    #[error("invalid UTF-8 in {name}")]
+    InvalidUtf8 {
+        /// Parameter name.
+        name: String,
+    },
 }
 
 impl CoreError {
@@ -211,6 +225,8 @@ impl CoreError {
             Self::CodecError { .. } => FfiErrorCode::CodecError,
             Self::JsonError(_) => FfiErrorCode::InvalidJson,
             Self::InvalidArgument { .. } => FfiErrorCode::InvalidArgument,
+            Self::NullPointer { .. } => FfiErrorCode::NullPointer,
+            Self::InvalidUtf8 { .. } => FfiErrorCode::InvalidUtf8,
         }
     }
 }

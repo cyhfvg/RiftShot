@@ -287,3 +287,19 @@ fn ffi_update_evaluate_and_verify_sha256_round_trip() {
     // SAFETY: Returned by `riftshot-core`.
     unsafe { riftshot_free_result(err_res) };
 }
+
+#[test]
+fn ffi_null_and_invalid_utf8_use_documented_codes() {
+    // SAFETY: Null is the case under test.
+    let null_res = unsafe { riftshot_i18n_bundle_json(std::ptr::null()) };
+    assert_eq!(null_res.code, FfiErrorCode::NullPointer.as_i32());
+    // SAFETY: Returned by `riftshot-core`.
+    unsafe { riftshot_free_result(null_res) };
+
+    let bad = unsafe { CString::from_vec_unchecked(vec![0xFF, 0xFE]) };
+    // SAFETY: `bad` is NUL-terminated and not valid UTF-8.
+    let utf8_res = unsafe { riftshot_i18n_bundle_json(bad.as_ptr()) };
+    assert_eq!(utf8_res.code, FfiErrorCode::InvalidUtf8.as_i32());
+    // SAFETY: Returned by `riftshot-core`.
+    unsafe { riftshot_free_result(utf8_res) };
+}

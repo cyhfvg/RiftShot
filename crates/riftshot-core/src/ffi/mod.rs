@@ -791,7 +791,8 @@ pub(super) fn alloc_c_string(msg: &str) -> *mut c_char {
 /// * When `ptr` is non-null, it must point to a valid NUL-terminated byte sequence for lifetime `'a`.
 ///
 /// # Errors / Exceptions
-/// * Returns [`CoreError::InvalidArgument`] if `ptr` is null or not valid UTF-8.
+/// * Returns [`CoreError::NullPointer`] if `ptr` is null.
+/// * Returns [`CoreError::InvalidUtf8`] if the bytes are not UTF-8.
 ///
 /// # Examples
 /// ```ignore
@@ -799,14 +800,14 @@ pub(super) fn alloc_c_string(msg: &str) -> *mut c_char {
 /// ```
 pub(super) unsafe fn read_c_str<'a>(ptr: *const c_char, name: &str) -> CoreResult<&'a str> {
     if ptr.is_null() {
-        return Err(CoreError::InvalidArgument {
-            detail: format!("null pointer for {name}"),
+        return Err(CoreError::NullPointer {
+            name: name.to_string(),
         });
     }
     // SAFETY: Caller guarantees `ptr` points to a valid NUL-terminated C string.
     let cstr = unsafe { CStr::from_ptr(ptr) };
-    cstr.to_str().map_err(|_| CoreError::InvalidArgument {
-        detail: format!("invalid UTF-8 in {name}"),
+    cstr.to_str().map_err(|_| CoreError::InvalidUtf8 {
+        name: name.to_string(),
     })
 }
 
