@@ -474,15 +474,18 @@ impl AppSettings {
 
     /// Loads [`AppSettings`] from `path`, filling any omitted fields from `platform` defaults.
     ///
+    /// A shortcut object that cannot be parsed, and a shortcut set that fails validation, are
+    /// replaced with platform defaults. Language and output quality from the file are kept.
+    ///
     /// # Arguments
     /// * `path` - JSON settings file path.
     /// * `platform` - Platform convention for omitted shortcut fields.
     ///
     /// # Returns
-    /// * `CoreResult<Self>` - Loaded, normalized, and validated settings.
+    /// * `CoreResult<Self>` - Loaded and normalized settings.
     ///
     /// # Errors / Exceptions
-    /// * Returns [`CoreError::InvalidArgument`] or [`CoreError::JsonError`] on read/parse/validation failure.
+    /// * Returns [`CoreError::InvalidArgument`] or [`CoreError::JsonError`] when the file cannot be read or the top-level JSON is invalid.
     ///
     /// # Examples
     /// ```
@@ -515,6 +518,7 @@ impl AppSettings {
         }
         if let Some(sc_val) = partial.shortcuts {
             // Merge partial JSON object over platform defaults so omitted keys keep platform defaults.
+            // A shortcut payload that does not decode is ignored; language and quality stay.
             let mut base_val = serde_json::to_value(&settings.shortcuts)?;
             if let (Some(base_obj), Some(over_obj)) = (base_val.as_object_mut(), sc_val.as_object())
             {
@@ -522,10 +526,18 @@ impl AppSettings {
                     base_obj.insert(k.clone(), v.clone());
                 }
             }
-            settings.shortcuts = serde_json::from_value(base_val)?;
+            if let Ok(parsed) = serde_json::from_value(base_val) {
+                settings.shortcuts = parsed;
+            }
         }
         settings.normalize();
-        settings.shortcuts.validate(platform, &settings.language)?;
+        if settings
+            .shortcuts
+            .validate(platform, &settings.language)
+            .is_err()
+        {
+            settings.shortcuts = ShortcutBindings::default_for_platform(platform);
+        }
         Ok(settings)
     }
 
@@ -737,6 +749,34 @@ mod tests {
         assert_eq!(loaded, cfg);
 
         let _ = fs::remove_file(&tmp_file);
+
         set_locale("en");
+    }
+    #[test]
+    fn invalid_shortcuts_keep_language_and_quality() {
+        let tmp_file = env::temp_dir().join(format!(
+            "riftshot_settings_bad_shortcuts_{}.json",
+            std::process::id()
+        ));
+        let _ = fs::remove_file(&tmp_file);
+
+        let mut cfg = AppSettings::default_for_platform(PlatformKind::Windows);
+        cfg.language = "zh-CN".to_string();
+        cfg.copy_quality = OutputQuality::Original;
+        cfg.save_quality = OutputQuality::Compressed;
+        cfg.shortcuts.editor_copy = "Backspace".parse().expect("backspace");
+        let raw = serde_json::to_vec_pretty(&cfg).expect("encode");
+        fs::write(&tmp_file, raw).expect("write");
+
+        let loaded = AppSettings::load_from_path(&tmp_file, PlatformKind::Windows).expect("load");
+        assert_eq!(loaded.language, "zh-CN");
+        assert_eq!(loaded.copy_quality, OutputQuality::Original);
+        assert_eq!(loaded.save_quality, OutputQuality::Compressed);
+        assert_eq!(
+            loaded.shortcuts,
+            ShortcutBindings::default_for_platform(PlatformKind::Windows)
+        );
+
+        let _ = fs::remove_file(&tmp_file);
     }
 }
