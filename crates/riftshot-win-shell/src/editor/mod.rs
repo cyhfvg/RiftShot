@@ -594,16 +594,10 @@ impl WinEditorController {
     ///
     /// # Examples
     /// ```
-    /// use riftshot_core::annotate::Point2D;
     /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
-    /// use riftshot_win_shell::editor::{WinEditorController, WinEditorTool};
-    ///
-    /// let mut ctrl = WinEditorController::new(RgbaImage::filled(80, 80, RgbaColor::white()).unwrap());
-    /// ctrl.set_tool(WinEditorTool::Rect);
-    /// ctrl.commit_drag(Point2D::new(10.0, 10.0), Point2D::new(40.0, 40.0), None).unwrap();
+    /// use riftshot_win_shell::editor::WinEditorController;
+    /// let mut ctrl = WinEditorController::new(RgbaImage::filled(8, 8, RgbaColor::white()).unwrap());
     /// ctrl.begin_move_gesture();
-    /// let _ = ctrl.move_selected(2.0, 0.0);
-    /// ctrl.end_move_gesture();
     /// ```
     pub fn begin_move_gesture(&mut self) {
         self.session.begin_gesture();
@@ -624,9 +618,7 @@ impl WinEditorController {
     /// ```
     /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
     /// use riftshot_win_shell::editor::WinEditorController;
-    ///
-    /// let mut ctrl = WinEditorController::new(RgbaImage::filled(80, 80, RgbaColor::white()).unwrap());
-    /// ctrl.begin_move_gesture();
+    /// let mut ctrl = WinEditorController::new(RgbaImage::filled(8, 8, RgbaColor::white()).unwrap());
     /// ctrl.end_move_gesture();
     /// ```
     pub fn end_move_gesture(&mut self) {
@@ -874,6 +866,7 @@ impl WinEditorController {
     }
 
     /// Undoes the most recent annotation edit.
+    /// Drops the selection when that annotation is no longer in the session.
     ///
     /// # Arguments
     /// * `&mut self` - Mutable controller.
@@ -888,15 +881,19 @@ impl WinEditorController {
     /// ```
     /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
     /// use riftshot_win_shell::editor::WinEditorController;
-    ///
     /// let mut ctrl = WinEditorController::new(RgbaImage::filled(10, 10, RgbaColor::white()).unwrap());
     /// assert!(!ctrl.undo());
     /// ```
     pub fn undo(&mut self) -> bool {
-        self.session.undo()
+        let changed = self.session.undo();
+        self.selected_id = self
+            .selected_id
+            .filter(|id| self.session.items().iter().any(|item| item.id == *id));
+        changed
     }
 
     /// Redoes the most recently undone annotation edit.
+    /// Drops the selection when that annotation is no longer in the session.
     ///
     /// # Arguments
     /// * `&mut self` - Mutable controller.
@@ -911,12 +908,15 @@ impl WinEditorController {
     /// ```
     /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
     /// use riftshot_win_shell::editor::WinEditorController;
-    ///
     /// let mut ctrl = WinEditorController::new(RgbaImage::filled(10, 10, RgbaColor::white()).unwrap());
     /// assert!(!ctrl.redo());
     /// ```
     pub fn redo(&mut self) -> bool {
-        self.session.redo()
+        let changed = self.session.redo();
+        self.selected_id = self
+            .selected_id
+            .filter(|id| self.session.items().iter().any(|item| item.id == *id));
+        changed
     }
 
     /// Deletes the currently selected annotation, if any.

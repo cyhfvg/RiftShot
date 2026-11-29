@@ -1195,6 +1195,19 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         updateSelectedTextAnnotationIfNeeded()
     }
 
+    /// Clears the active selection when undo or redo removed that annotation.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called after `performUndo` and `performRedo`.
+    private func clearSelectionIfAnnotationGone() {
+        guard let tab = activeTab, let id = tab.selectedAnnotationID else { return }
+        if findAnnotationKindDict(in: tab.session, id: id) == nil {
+            tab.selectedAnnotationID = nil
+        }
+    }
+
     /// Undoes the last edit in the active tab via `riftshot-core`.
     ///
     /// - Parameters: None.
@@ -1210,6 +1223,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                     ? L.tr("editor.status.undo_left", ["count": "\(res.undo_count)"])
                     : L.tr("editor.status.undo_empty")
             )
+            clearSelectionIfAnnotationGone()
             refreshRenderedImage()
         } catch {
             NSAlert(error: error).runModal()
@@ -1231,6 +1245,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                     ? L.tr("editor.status.redo_left", ["count": "\(res.redo_count)"])
                     : L.tr("editor.status.redo_empty")
             )
+            clearSelectionIfAnnotationGone()
             refreshRenderedImage()
         } catch {
             NSAlert(error: error).runModal()

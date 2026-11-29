@@ -95,6 +95,26 @@ fn selection_drag_undoes_as_one_step() {
 }
 
 #[test]
+fn undo_of_removed_shape_clears_the_selection() {
+    let base = RgbaImage::filled(120, 80, RgbaColor::white()).expect("valid");
+    let mut editor = WinEditorController::new(base);
+    editor.set_tool(WinEditorTool::Rect);
+    let id = editor
+        .commit_drag(Point2D::new(10.0, 10.0), Point2D::new(40.0, 30.0), None)
+        .expect("commit")
+        .expect("id");
+    assert_eq!(editor.selected_id(), Some(id));
+    editor.begin_move_gesture();
+    assert!(editor.move_selected(8.0, 0.0).expect("move"));
+    editor.end_move_gesture();
+    assert!(editor.undo());
+    assert_eq!(editor.selected_id(), Some(id));
+    assert!(editor.undo());
+    assert!(editor.selected_id().is_none());
+    assert!(!editor.delete_selected().expect("delete"));
+}
+
+#[test]
 fn text_font_family_and_size_are_independent_of_stroke_and_restyle_selected_text() {
     let base = RgbaImage::filled(200, 120, RgbaColor::white()).expect("valid");
     let mut editor = WinEditorController::new(base);
