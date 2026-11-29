@@ -314,6 +314,142 @@ pub fn decode_image(bytes: &[u8]) -> CoreResult<RgbaImage> {
     }
 }
 
+/// Local wall-clock timestamp components used to build default `YYYYMMDD_HHMMSS` save filenames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SaveTimestamp {
+    /// Four-digit Gregorian calendar year (e.g. `2026`).
+    pub year: u16,
+    /// Calendar month (`1..=12`).
+    pub month: u8,
+    /// Day of month (`1..=31`).
+    pub day: u8,
+    /// 24-hour clock hour (`0..=23`).
+    pub hour: u8,
+    /// Minute (`0..=59`).
+    pub minute: u8,
+    /// Second (`0..=59`).
+    pub second: u8,
+}
+
+impl SaveTimestamp {
+    /// Creates a [`SaveTimestamp`] from local calendar and 24-hour clock fields.
+    ///
+    /// # Arguments
+    /// * `year` - Four-digit Gregorian year.
+    /// * `month` - Month (`1..=12`).
+    /// * `day` - Day of month (`1..=31`).
+    /// * `hour` - Hour (`0..=23`).
+    /// * `minute` - Minute (`0..=59`).
+    /// * `second` - Second (`0..=59`).
+    ///
+    /// # Returns
+    /// * [`SaveTimestamp`] - Structured timestamp value.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Infallible constructor.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::codec::SaveTimestamp;
+    ///
+    /// let ts = SaveTimestamp::new(2026, 11, 29, 20, 13, 5);
+    /// assert_eq!(ts.format_suffix(), "20261129_201305");
+    /// ```
+    #[must_use]
+    pub const fn new(year: u16, month: u8, day: u8, hour: u8, minute: u8, second: u8) -> Self {
+        Self {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+        }
+    }
+
+    /// Formats this timestamp as a compact `YYYYMMDD_HHMMSS` suffix string.
+    ///
+    /// # Arguments
+    /// * `self` - Timestamp components to format.
+    ///
+    /// # Returns
+    /// * `String` - Zero-padded `YYYYMMDD_HHMMSS` string.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Infallible formatting.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::codec::SaveTimestamp;
+    ///
+    /// assert_eq!(
+    ///     SaveTimestamp::new(2026, 3, 7, 9, 5, 42).format_suffix(),
+    ///     "20260307_090542"
+    /// );
+    /// ```
+    #[must_use]
+    pub fn format_suffix(&self) -> String {
+        format!(
+            "{:04}{:02}{:02}_{:02}{:02}{:02}",
+            self.year, self.month, self.day, self.hour, self.minute, self.second
+        )
+    }
+}
+
+/// Appends a `_YYYYMMDD_HHMMSS` timestamp suffix to a default save filename before any file extension.
+///
+/// Accepts either a bare stem (e.g. `"RiftShot-Annotated"`) or a filename with extension
+/// (e.g. `"RiftShot.png"`). Empty or whitespace-only stems fall back to `"RiftShot"`.
+///
+/// # Arguments
+/// * `default_name` - Base filename or stem suggested by the caller.
+/// * `timestamp` - Local wall-clock [`SaveTimestamp`] to embed as the suffix.
+///
+/// # Returns
+/// * `String` - Timestamped filename preserving the original extension when present.
+///
+/// # Errors / Exceptions
+/// * None. Infallible formatting.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::codec::{SaveTimestamp, format_default_save_filename};
+///
+/// let ts = SaveTimestamp::new(2026, 11, 29, 20, 13, 21);
+/// assert_eq!(
+///     format_default_save_filename("RiftShot.png", ts),
+///     "RiftShot_20261129_201321.png"
+/// );
+/// assert_eq!(
+///     format_default_save_filename("RiftShot-Annotated.png", ts),
+///     "RiftShot-Annotated_20261129_201321.png"
+/// );
+/// assert_eq!(
+///     format_default_save_filename("RiftShot-Stitched", ts),
+///     "RiftShot-Stitched_20261129_201321"
+/// );
+/// ```
+#[must_use]
+pub fn format_default_save_filename(default_name: &str, timestamp: SaveTimestamp) -> String {
+    let trimmed = default_name.trim();
+    let (raw_stem, ext) = match trimmed.rsplit_once('.') {
+        Some((stem, extension)) if !extension.is_empty() && !extension.contains(['/', '\\']) => {
+            (stem.trim(), Some(extension))
+        }
+        _ => (trimmed, None),
+    };
+    let stem = if raw_stem.is_empty() {
+        "RiftShot"
+    } else {
+        raw_stem
+    };
+    let suffix = timestamp.format_suffix();
+    match ext {
+        Some(extension) => format!("{stem}_{suffix}.{extension}"),
+        None => format!("{stem}_{suffix}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,6 +512,27 @@ mod tests {
         assert!(
             max_diff <= 15,
             "unexpected jpeg max channel diff: {max_diff}"
+        );
+    }
+
+    #[test]
+    fn default_save_filename_appends_zero_padded_timestamp_before_extension() {
+        let ts = SaveTimestamp::new(2026, 1, 5, 8, 4, 9);
+        assert_eq!(
+            format_default_save_filename("RiftShot.png", ts),
+            "RiftShot_20260105_080409.png"
+        );
+        assert_eq!(
+            format_default_save_filename("RiftShot-Annotated.png", ts),
+            "RiftShot-Annotated_20260105_080409.png"
+        );
+        assert_eq!(
+            format_default_save_filename("RiftShot-Stitched", ts),
+            "RiftShot-Stitched_20260105_080409"
+        );
+        assert_eq!(
+            format_default_save_filename("   ", ts),
+            "RiftShot_20260105_080409"
         );
     }
 }

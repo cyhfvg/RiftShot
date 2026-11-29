@@ -8,6 +8,8 @@
 
 > **Note**: This application was generated and written using AI.
 
+![RiftShot Annotation Editor Screenshot](./docs/riftshot_screenshot.png)
+
 ## Highlights
 
 - **Single-File Binary, Embedded Multi-DPI Icons & Zero External Dynamic Libraries**:

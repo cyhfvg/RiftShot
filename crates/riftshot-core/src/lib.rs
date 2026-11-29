@@ -30,7 +30,10 @@ pub use capture_math::{
     logical_to_physical, normalize_drag_rect, nudge_logical_rect, pan_logical_rect,
     physical_to_logical,
 };
-pub use codec::{EncodeOptions, ImageFormat, decode_image, detect_format, encode_image};
+pub use codec::{
+    EncodeOptions, ImageFormat, SaveTimestamp, decode_image, detect_format, encode_image,
+    format_default_save_filename,
+};
 pub use error::{CoreError, CoreResult, FfiErrorCode};
 pub use i18n::{
     DEFAULT_LOCALE_CODE, I18nCatalog, LocaleDescriptor, TranslationBundle, available_locales,

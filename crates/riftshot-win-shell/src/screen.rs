@@ -292,9 +292,12 @@ pub mod win32 {
 
     use anyhow::{Context, Result, anyhow};
     use riftshot_core::capture_math::DisplayGeometry;
-    use riftshot_core::codec::{EncodeOptions, ImageFormat, decode_image, encode_image};
+    use riftshot_core::codec::{
+        EncodeOptions, ImageFormat, SaveTimestamp, decode_image, encode_image,
+        format_default_save_filename,
+    };
     use riftshot_core::image_buf::RgbaImage;
-    use windows_sys::Win32::Foundation::{BOOL, GlobalFree, HWND, LPARAM, RECT};
+    use windows_sys::Win32::Foundation::{BOOL, GlobalFree, HWND, LPARAM, RECT, SYSTEMTIME};
     use windows_sys::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleDC,
         CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, EnumDisplayMonitors, GetDC,
@@ -307,6 +310,7 @@ pub mod win32 {
     use windows_sys::Win32::System::Memory::{
         GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock,
     };
+    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
     use windows_sys::Win32::UI::Controls::Dialogs::{
         GetOpenFileNameW, GetSaveFileNameW, OFN_ALLOWMULTISELECT, OFN_EXPLORER, OFN_FILEMUSTEXIST,
         OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OPENFILENAMEW,
@@ -722,12 +726,45 @@ pub mod win32 {
         Ok(())
     }
 
+    /// Reads the current local Windows wall-clock date and time for timestamped default save filenames.
+    ///
+    /// # Arguments
+    /// * None.
+    ///
+    /// # Returns
+    /// * [`SaveTimestamp`] - Local calendar and 24-hour clock components.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Win32 `GetLocalTime` is infallible.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let ts = current_local_save_timestamp();
+    /// ```
+    fn current_local_save_timestamp() -> SaveTimestamp {
+        // SAFETY: `SYSTEMTIME` is a plain C struct valid when zero-initialized and populated by `GetLocalTime`.
+        let mut st: SYSTEMTIME = unsafe { std::mem::zeroed() };
+        // SAFETY: Passing a valid mutable pointer to `st`.
+        unsafe { GetLocalTime(&mut st) };
+        SaveTimestamp::new(
+            st.wYear,
+            st.wMonth as u8,
+            st.wDay as u8,
+            st.wHour as u8,
+            st.wMinute as u8,
+            st.wSecond as u8,
+        )
+    }
+
     /// Opens a native Win32 Save File dialog for PNG/JPEG/WebP and writes the encoded image.
+    ///
+    /// Automatically appends a local `_YYYYMMDD_HHMMSS` timestamp suffix before the extension of `default_name`
+    /// (for example `"RiftShot.png"` becomes `"RiftShot_20261129_201321.png"`).
     ///
     /// # Arguments
     /// * `owner` - Owner window handle (may be null).
     /// * `image` - RGBA8 image to save.
-    /// * `default_name` - Initial suggested filename.
+    /// * `default_name` - Base suggested filename (e.g. `"RiftShot.png"`).
     ///
     /// # Returns
     /// * `Result<Option<PathBuf>>` - Saved path, or `None` if user cancelled.
@@ -749,7 +786,9 @@ pub mod win32 {
         default_name: &str,
     ) -> Result<Option<PathBuf>> {
         let mut file_buf = [0u16; 1024];
-        let initial = to_wide_null(default_name);
+        let stamped_name =
+            format_default_save_filename(default_name, current_local_save_timestamp());
+        let initial = to_wide_null(&stamped_name);
         let copy_len = initial.len().min(file_buf.len() - 1);
         file_buf[..copy_len].copy_from_slice(&initial[..copy_len]);
 

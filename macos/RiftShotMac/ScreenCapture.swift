@@ -283,11 +283,45 @@ public enum MacScreenCapture {
         pb.setString(text, forType: .string)
     }
 
+    /// Formats a default save filename stem with a local `YYYYMMDD_HHMMSS` timestamp suffix.
+    ///
+    /// Uses an explicit Gregorian calendar and local time zone so the numeric suffix is always
+    /// zero-padded ASCII `YYYYMMDD_HHMMSS` regardless of macOS calendar or 12-hour locale preferences.
+    ///
+    /// - Parameters:
+    ///   - baseName: Base filename stem (optional trailing extension is stripped cleanly).
+    ///   - date: Timestamp to format (defaults to current local date/time).
+    /// - Returns: Timestamped filename stem (e.g. `"RiftShot_20261129_201321"`).
+    /// - Throws: Never.
+    /// - Example: `MacScreenCapture.timestampedDefaultName("RiftShot-Annotated")`
+    public static func timestampedDefaultName(_ baseName: String, at date: Date = Date()) -> String {
+        let trimmed = baseName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stripped = (trimmed as NSString).deletingPathExtension
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let stem = stripped.isEmpty ? "RiftShot" : stripped
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let c = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        let suffix = String(
+            format: "%04d%02d%02d_%02d%02d%02d",
+            c.year ?? 0,
+            c.month ?? 0,
+            c.day ?? 0,
+            c.hour ?? 0,
+            c.minute ?? 0,
+            c.second ?? 0
+        )
+        return "\(stem)_\(suffix)"
+    }
+
     /// Presents a native `NSSavePanel` with format selection (`PNG`, `JPEG`, `WebP`) and saves encoded bytes.
+    ///
+    /// Automatically appends a local `_YYYYMMDD_HHMMSS` timestamp suffix to `defaultName`
+    /// (for example `"RiftShot"` becomes `"RiftShot_20261129_201321.png"`).
     ///
     /// - Parameters:
     ///   - image: RGBA8 image to export.
-    ///   - defaultName: Suggested filename stem without extension.
+    ///   - defaultName: Base filename stem without extension.
     ///   - parentWindow: Optional window to anchor the panel.
     /// - Returns: Saved file `URL`, or `nil` if cancelled.
     /// - Throws: `CoreBridgeError` or filesystem `Error` if encoding or writing fails.
@@ -299,9 +333,10 @@ public enum MacScreenCapture {
         defaultName: String = "RiftShot",
         parentWindow: NSWindow? = nil
     ) throws -> URL? {
+        let stampedStem = timestampedDefaultName(defaultName)
         let panel = NSSavePanel()
         panel.title = L.tr("dialog.save_title")
-        panel.nameFieldStringValue = "\(defaultName).png"
+        panel.nameFieldStringValue = "\(stampedStem).png"
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
 
@@ -320,6 +355,13 @@ public enum MacScreenCapture {
             AppleDropdownOption(title: "JPEG (Quality 90)", value: "jpeg"),
             AppleDropdownOption(title: "WebP (Lossless)", value: "webp"),
         ], selectedIndex: 0)
+        formatChip.onSelect = { _, opt in
+            let current = panel.nameFieldStringValue
+            let stem = (current as NSString).deletingPathExtension
+            let nextExt = (opt.value == "jpeg") ? "jpg" : opt.value
+            let base = stem.isEmpty ? stampedStem : stem
+            panel.nameFieldStringValue = "\(base).\(nextExt)"
+        }
         accessory.addSubview(label)
         accessory.addSubview(formatChip)
         panel.accessoryView = accessory
