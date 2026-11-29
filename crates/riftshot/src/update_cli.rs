@@ -220,18 +220,17 @@ fn apply_platform_update(result: &UpdateCheckResult) -> Result<()> {
             .asset
             .as_ref()
             .ok_or_else(|| anyhow!("no compatible Windows asset in release {}", result.tag_name))?;
-        let target_exe =
-            std::env::current_exe().context("failed to resolve current RiftShot.exe path")?;
-        riftshot_win_shell::update::win32::download_and_install_update_sync(result, false, |_| {})?;
+        let installed =
+            riftshot_win_shell::update::win32::download_and_install_update_sync(result, |_| {})?;
         let summary = AppliedUpdateOutput {
             applied: true,
             previous_version: result.current_version.clone(),
             installed_version: result.latest_version.clone(),
-            target_path: target_exe.display().to_string(),
+            target_path: installed.target_exe.display().to_string(),
             asset_name: asset.name.clone(),
-            sha256: "verified".to_string(),
+            sha256: installed.sha256,
             note: Some(
-                "Windows atomic replacement helper launched; binary will swap cleanly on exit."
+                "In-place Windows executable update complete (pure-Rust ZIP extraction & atomic swap)."
                     .to_string(),
             ),
         };

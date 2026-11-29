@@ -1,10 +1,34 @@
-//! Manual-only Windows software updater (URL parsing, atomic `.exe` swap scripting, and `WinHTTP` transport).
+//! Manual-only Windows software updater (URL parsing, pure-Rust ZIP extraction, atomic `.exe` replacement, and `WinHTTP` transport).
 
 #[cfg(windows)]
 pub mod win32;
 
-use anyhow::{Result, anyhow};
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::{Cursor, ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, Result, anyhow};
 use riftshot_core::update::UpdateCheckResult;
+use zip::ZipArchive;
+
+/// Maximum allowed release archive or extracted executable payload (`128 MiB`).
+pub const MAX_UPDATE_ARCHIVE_BYTES: usize = 128 * 1024 * 1024;
+
+const UPDATE_BACKUP_INFIX: &str = ".update-backup.";
+const UPDATE_STAGED_INFIX: &str = ".update-new.";
+const RENAME_MAX_ATTEMPTS: usize = 10;
+const RENAME_RETRY_DELAY: Duration = Duration::from_millis(100);
+
+/// Completed in-place Windows update metadata returned after SHA-256 verification and atomic swap.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstalledUpdate {
+    /// Installed executable path now holding the verified new `RiftShot.exe`.
+    pub target_exe: PathBuf,
+    /// Verified lowercase hexadecimal SHA-256 digest of the release archive.
+    pub sha256: String,
+}
 
 /// Asynchronous progress and completion events emitted by manual update background tasks.
 #[derive(Debug, Clone)]
@@ -24,10 +48,10 @@ pub enum UpdateWorkerEvent {
     },
     /// Archive download finished; verifying pure-Rust SHA-256 against `SHA256SUMS.txt`.
     Verifying,
-    /// Checksum verified; extracting `RiftShot.exe` and staging atomic in-place swap.
+    /// Checksum verified; extracting `RiftShot.exe` in pure Rust and performing atomic in-place swap.
     Installing,
-    /// Atomic swap helper launched successfully; application should exit cleanly so replacement completes.
-    ReadyToRestart,
+    /// Atomic executable replacement succeeded; tray shell should exit cleanly and relaunch the path.
+    ReadyToRestart(PathBuf),
     /// Download, checksum verification, extraction, or install failed.
     InstallFailed(String),
 }
@@ -122,81 +146,372 @@ pub fn parse_http_url(raw: &str) -> Result<ParsedHttpUrl> {
     })
 }
 
-/// Generates a self-cleaning Windows batch script (`.cmd`) that waits for `pid` to exit,
-/// atomically replaces `target_exe` with `staged_exe` (rolling back on error), and relaunches `target_exe`.
+/// Classifies a ZIP entry name as a root-level (`Some(0)`) or single-subdirectory (`Some(1)`)
+/// `RiftShot.exe` payload while rejecting path traversal, absolute paths, and drive prefixes.
 ///
 /// # Arguments
-/// * `pid` - Running `RiftShot.exe` process ID to wait on before replacing the executable.
-/// * `staged_exe` - Full path to the SHA-256 verified new `RiftShot.exe`.
-/// * `target_exe` - Full path to the currently installed `RiftShot.exe`.
-/// * `staging_dir` - Temporary staging directory removed after replacement completes.
-/// * `relaunch_gui` - When `true`, launches the updated `RiftShot.exe` in the system tray after swapping.
+/// * `entry_name` - Raw ZIP entry path string (accepting `/` or Windows `\` separators).
 ///
 /// # Returns
-/// * `String` - CRLF-formatted Windows `.cmd` batch script contents.
+/// * `Option<u8>` - `Some(0)` for root `RiftShot.exe`, `Some(1)` for `<subdir>/RiftShot.exe`, or `None`.
 ///
 /// # Errors / Exceptions
 /// * None.
 ///
 /// # Examples
+/// ```ignore
+/// assert_eq!(classify_exe_zip_entry("RiftShot.exe"), Some(0));
+/// assert_eq!(classify_exe_zip_entry("RiftShot-v0.1.7\\RiftShot.exe"), Some(1));
+/// assert_eq!(classify_exe_zip_entry("../RiftShot.exe"), None);
 /// ```
-/// use riftshot_win_shell::update::build_windows_swap_script;
+fn classify_exe_zip_entry(entry_name: &str) -> Option<u8> {
+    if entry_name.is_empty()
+        || entry_name.starts_with(['/', '\\'])
+        || entry_name.ends_with(['/', '\\'])
+        || entry_name.contains(['\0', ':'])
+    {
+        return None;
+    }
+
+    let mut segments = Vec::with_capacity(2);
+    for seg in entry_name.split(['/', '\\']) {
+        if seg.is_empty() || seg == ".." {
+            return None;
+        }
+        if seg == "." {
+            continue;
+        }
+        segments.push(seg);
+        if segments.len() > 2 {
+            return None;
+        }
+    }
+
+    match segments.as_slice() {
+        [file] if file.eq_ignore_ascii_case("riftshot.exe") => Some(0),
+        [_dir, file] if file.eq_ignore_ascii_case("riftshot.exe") => Some(1),
+        _ => None,
+    }
+}
+
+/// Extracts `RiftShot.exe` bytes directly from a PKZIP archive in memory using pure-Rust decompression.
 ///
-/// let cmd = build_windows_swap_script(4242, r"C:\Temp\RiftShot.exe", r"C:\Tools\RiftShot.exe", r"C:\Temp\stage", true);
-/// assert!(cmd.contains("move /Y"));
-/// assert!(cmd.contains("4242"));
+/// Eliminates external `tar.exe` and `PowerShell Expand-Archive` subprocess dependencies, enforces
+/// Zip Slip path safety, verifies ZIP CRC-32 checksums, and caps decompressed size at `max_exe_bytes`.
+///
+/// # Arguments
+/// * `zip_bytes` - Full SHA-256 verified `.zip` archive bytes.
+/// * `max_exe_bytes` - Maximum allowed decompressed size in bytes for `RiftShot.exe`.
+///
+/// # Returns
+/// * `Result<Vec<u8>>` - Raw extracted `RiftShot.exe` binary bytes.
+///
+/// # Errors / Exceptions
+/// * Returns an error if `zip_bytes` is not a valid ZIP archive, does not contain `RiftShot.exe`,
+///   fails CRC-32 / deflate decompression, is empty, or exceeds `max_exe_bytes`.
+///
+/// # Examples
+/// ```ignore
+/// let exe_bytes = extract_exe_from_zip_bytes(&archive_bytes, MAX_UPDATE_ARCHIVE_BYTES as u64)?;
+/// ```
+pub fn extract_exe_from_zip_bytes(zip_bytes: &[u8], max_exe_bytes: u64) -> Result<Vec<u8>> {
+    let mut archive = ZipArchive::new(Cursor::new(zip_bytes))
+        .context("failed to open Windows update ZIP archive")?;
+
+    let mut selected: Option<(usize, u8)> = None;
+    for idx in 0..archive.len() {
+        let entry = archive
+            .by_index(idx)
+            .with_context(|| format!("failed to inspect ZIP entry #{idx}"))?;
+        if entry.is_dir() || entry.enclosed_name().is_none() {
+            continue;
+        }
+        if let Some(depth) = classify_exe_zip_entry(entry.name()) {
+            let is_better = selected.is_none_or(|(_, best_depth)| depth < best_depth);
+            if is_better {
+                selected = Some((idx, depth));
+                if depth == 0 {
+                    break;
+                }
+            }
+        }
+    }
+
+    let Some((chosen_idx, _)) = selected else {
+        return Err(anyhow!(
+            "downloaded ZIP archive did not contain RiftShot.exe"
+        ));
+    };
+
+    let entry = archive
+        .by_index(chosen_idx)
+        .context("failed to read RiftShot.exe entry from update ZIP archive")?;
+    if entry.size() > max_exe_bytes {
+        return Err(anyhow!(
+            "extracted RiftShot.exe exceeded maximum safety limit ({max_exe_bytes} bytes)"
+        ));
+    }
+
+    let initial_cap = usize::try_from(entry.size().min(max_exe_bytes))
+        .unwrap_or(0)
+        .min(16 * 1024 * 1024);
+    let mut exe_bytes = Vec::with_capacity(initial_cap);
+    let mut limited = entry.take(max_exe_bytes.saturating_add(1));
+    limited
+        .read_to_end(&mut exe_bytes)
+        .context("failed to decompress RiftShot.exe from update ZIP archive")?;
+
+    if exe_bytes.len() as u64 > max_exe_bytes {
+        return Err(anyhow!(
+            "extracted RiftShot.exe exceeded maximum safety limit ({max_exe_bytes} bytes)"
+        ));
+    }
+    if exe_bytes.is_empty() {
+        return Err(anyhow!(
+            "extracted RiftShot.exe in update archive was empty"
+        ));
+    }
+
+    Ok(exe_bytes)
+}
+
+/// Returns whether an I/O error reflects a transient Windows file lock (such as antivirus scanning).
+///
+/// # Arguments
+/// * `err` - Filesystem error returned by `std::fs::rename`.
+///
+/// # Returns
+/// * `bool` - `true` when retrying briefly may succeed.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// if is_transient_file_lock(&err) { std::thread::sleep(RENAME_RETRY_DELAY); }
+/// ```
+fn is_transient_file_lock(err: &std::io::Error) -> bool {
+    err.kind() == ErrorKind::PermissionDenied || matches!(err.raw_os_error(), Some(5 | 32 | 33))
+}
+
+/// Renames `from` to `to`, retrying briefly on transient file-lock errors.
+///
+/// # Arguments
+/// * `from` - Source file path.
+/// * `to` - Destination file path.
+///
+/// # Returns
+/// * `std::io::Result<()>` - `Ok(())` once the rename succeeds.
+///
+/// # Errors / Exceptions
+/// * Propagates the underlying filesystem error after exhausting retries.
+///
+/// # Examples
+/// ```ignore
+/// rename_with_retry(&staged, &target)?;
+/// ```
+fn rename_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
+    for attempt in 0..RENAME_MAX_ATTEMPTS {
+        match std::fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(err) if attempt + 1 < RENAME_MAX_ATTEMPTS && is_transient_file_lock(&err) => {
+                std::thread::sleep(RENAME_RETRY_DELAY);
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    std::fs::rename(from, to)
+}
+
+/// Builds a sibling path by appending `suffix` directly to `target_exe`'s filename.
+///
+/// # Arguments
+/// * `parent` - Parent directory containing `target_exe`.
+/// * `exe_name` - Base filename of `target_exe`.
+/// * `suffix` - Suffix appended to the filename (e.g. `".update-new.1234"`).
+///
+/// # Returns
+/// * `PathBuf` - Sibling file path inside `parent`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let path = sibling_with_suffix(parent, OsStr::new("RiftShot.exe"), ".update-new.42");
+/// ```
+fn sibling_with_suffix(parent: &Path, exe_name: &std::ffi::OsStr, suffix: &str) -> PathBuf {
+    let mut name = OsString::with_capacity(exe_name.len() + suffix.len());
+    name.push(exe_name);
+    name.push(suffix);
+    parent.join(name)
+}
+
+/// Atomically replaces `target_exe` in-place using same-directory staging and automatic rollback.
+///
+/// On Windows, renaming a running executable within the same volume succeeds immediately without
+/// invoking external shell helpers (`cmd.exe` / PowerShell); the displaced backup executable is
+/// cleaned up automatically on next startup.
+///
+/// # Arguments
+/// * `target_exe` - Full path to the currently installed `RiftShot.exe`.
+/// * `new_exe_bytes` - Verified new executable bytes extracted from the release archive.
+/// * `pid` - Current process ID used to isolate staging and backup filenames.
+///
+/// # Returns
+/// * `Result<PathBuf>` - Path to the displaced backup file (`<exe>.update-backup.<pid>`).
+///
+/// # Errors / Exceptions
+/// * Returns an error (after cleaning up staging files and rolling back if needed) when
+///   `new_exe_bytes` is empty, the directory is not writable, or renaming fails.
+///
+/// # Examples
+/// ```ignore
+/// let backup = atomic_replace_executable(&target_exe, &new_bytes, std::process::id())?;
+/// ```
+pub fn atomic_replace_executable(
+    target_exe: &Path,
+    new_exe_bytes: &[u8],
+    pid: u32,
+) -> Result<PathBuf> {
+    if new_exe_bytes.is_empty() {
+        return Err(anyhow!("refusing to install empty executable payload"));
+    }
+    let parent = target_exe.parent().ok_or_else(|| {
+        anyhow!(
+            "cannot determine parent directory of '{}'",
+            target_exe.display()
+        )
+    })?;
+    let exe_name = target_exe
+        .file_name()
+        .ok_or_else(|| anyhow!("invalid executable path '{}'", target_exe.display()))?;
+
+    let staged_exe = sibling_with_suffix(parent, exe_name, &format!("{UPDATE_STAGED_INFIX}{pid}"));
+    let backup_exe = sibling_with_suffix(parent, exe_name, &format!("{UPDATE_BACKUP_INFIX}{pid}"));
+
+    let _ = std::fs::remove_file(&staged_exe);
+    let _ = std::fs::remove_file(&backup_exe);
+
+    let write_res = (|| -> std::io::Result<()> {
+        let mut file = File::create(&staged_exe)?;
+        file.write_all(new_exe_bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&staged_exe);
+        return Err(err).with_context(|| {
+            format!(
+                "failed to stage updated executable in '{}' (check directory write permissions)",
+                parent.display()
+            )
+        });
+    }
+
+    if let Err(err) = rename_with_retry(target_exe, &backup_exe) {
+        let _ = std::fs::remove_file(&staged_exe);
+        return Err(err).with_context(|| {
+            format!(
+                "failed to move current executable '{}' aside for update",
+                target_exe.display()
+            )
+        });
+    }
+
+    if let Err(err) = rename_with_retry(&staged_exe, target_exe) {
+        let _ = rename_with_retry(&backup_exe, target_exe);
+        let _ = std::fs::remove_file(&staged_exe);
+        return Err(err).context("failed to install updated executable; rolled back cleanly");
+    }
+
+    Ok(backup_exe)
+}
+
+/// Removes stale `<exe_name>.update-backup.*` and `<exe_name>.update-new.*` files from `dir`.
+///
+/// # Arguments
+/// * `dir` - Directory containing the installed executable.
+/// * `exe_name` - Installed executable filename (matched case-insensitively).
+/// * `exclude_pid` - Optional active process ID whose files must not be touched.
+///
+/// # Returns
+/// * `Vec<PathBuf>` - Matching files that could not yet be deleted (for example while an exiting
+///   previous process is still releasing its image mapping).
+///
+/// # Errors / Exceptions
+/// * None. Unreadable directories or already-deleted files are ignored gracefully.
+///
+/// # Examples
+/// ```ignore
+/// let pending = cleanup_stale_update_backups_in_dir(dir, "RiftShot.exe", Some(std::process::id()));
 /// ```
 #[must_use]
-pub fn build_windows_swap_script(
-    pid: u32,
-    staged_exe: &str,
-    target_exe: &str,
-    staging_dir: &str,
-    relaunch_gui: bool,
-) -> String {
-    let backup_exe = format!("{target_exe}.update-backup.{pid}");
-    let relaunch_line = if relaunch_gui {
-        format!("start \"\" \"{target_exe}\"")
-    } else {
-        "rem CLI update requested; skipping GUI auto-relaunch".to_string()
+pub fn cleanup_stale_update_backups_in_dir(
+    dir: &Path,
+    exe_name: &str,
+    exclude_pid: Option<u32>,
+) -> Vec<PathBuf> {
+    let lower_exe = exe_name.to_ascii_lowercase();
+    let backup_prefix = format!("{lower_exe}{UPDATE_BACKUP_INFIX}");
+    let staged_prefix = format!("{lower_exe}{UPDATE_STAGED_INFIX}");
+    let excluded_suffix = exclude_pid.map(|pid| pid.to_string());
+
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
     };
-    let lines = [
-        "@echo off",
-        "setlocal enableextensions",
-        "set /a tries=0",
-        ":wait_loop",
-        &format!("tasklist /FI \"PID eq {pid}\" 2>NUL | find /I \"{pid}\" >NUL"),
-        "if not errorlevel 1 (",
-        "  if %tries% GEQ 60 goto do_swap",
-        "  set /a tries+=1",
-        "  ping -n 1 -w 250 127.0.0.1 >NUL",
-        "  goto wait_loop",
-        ")",
-        ":do_swap",
-        &format!("del /F /Q \"{backup_exe}\" >NUL 2>&1"),
-        &format!("move /Y \"{target_exe}\" \"{backup_exe}\" >NUL 2>&1"),
-        "if errorlevel 1 goto cleanup_fail",
-        &format!("move /Y \"{staged_exe}\" \"{target_exe}\" >NUL 2>&1"),
-        "if errorlevel 1 (",
-        &format!("  move /Y \"{backup_exe}\" \"{target_exe}\" >NUL 2>&1"),
-        "  goto cleanup_fail",
-        ")",
-        &format!("del /F /Q \"{backup_exe}\" >NUL 2>&1"),
-        &format!("rmdir /S /Q \"{staging_dir}\" >NUL 2>&1"),
-        &relaunch_line,
-        "del /F /Q \"%~f0\" >NUL 2>&1",
-        "exit /b 0",
-        ":cleanup_fail",
-        &format!("rmdir /S /Q \"{staging_dir}\" >NUL 2>&1"),
-        "del /F /Q \"%~f0\" >NUL 2>&1",
-        "exit /b 1",
-    ];
-    lines.join("\r\n")
+
+    let mut remaining = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let lower_name = name.to_ascii_lowercase();
+        let pid_suffix = lower_name
+            .strip_prefix(&backup_prefix)
+            .or_else(|| lower_name.strip_prefix(&staged_prefix));
+        let Some(pid_suffix) = pid_suffix else {
+            continue;
+        };
+        if excluded_suffix.as_deref() == Some(pid_suffix) {
+            continue;
+        }
+        if let Err(err) = std::fs::remove_file(&path)
+            && err.kind() != ErrorKind::NotFound
+        {
+            remaining.push(path);
+        }
+    }
+    remaining
 }
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
+    use tempfile::tempdir;
+    use zip::CompressionMethod;
+    use zip::write::{SimpleFileOptions, ZipWriter};
+
     use super::*;
+
+    fn build_test_zip(entries: &[(&str, &[u8], CompressionMethod)]) -> Vec<u8> {
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut writer = ZipWriter::new(&mut buf);
+            for &(name, data, method) in entries {
+                let opts = SimpleFileOptions::default().compression_method(method);
+                writer.start_file(name, opts).expect("start zip entry");
+                writer.write_all(data).expect("write zip entry");
+            }
+            writer.finish().expect("finish zip");
+        }
+        buf.into_inner()
+    }
 
     #[test]
     fn parse_http_url_handles_https_custom_port_and_rejects_bad_schemes() {
@@ -223,16 +538,86 @@ mod tests {
     }
 
     #[test]
-    fn windows_swap_script_includes_pid_wait_backup_rollback_and_relaunch() {
-        let script = build_windows_swap_script(
-            9876,
-            r"C:\Temp\stage\RiftShot.exe",
-            r"C:\Apps\RiftShot.exe",
-            r"C:\Temp\stage",
-            true,
+    fn extract_exe_from_zip_supports_deflate_stored_nested_and_windows_backslashes() {
+        let expected = b"MZ\x90\x00RiftShot-new-binary-payload-0123456789";
+        let root_zip = build_test_zip(&[
+            ("README.md", b"# RiftShot", CompressionMethod::Deflated),
+            ("RiftShot.exe", expected, CompressionMethod::Deflated),
+        ]);
+        let extracted =
+            extract_exe_from_zip_bytes(&root_zip, 1024 * 1024).expect("extract root deflate exe");
+        assert_eq!(extracted, expected);
+
+        let nested_zip = build_test_zip(&[(
+            r"RiftShot-v0.1.7\riftshot.exe",
+            expected,
+            CompressionMethod::Stored,
+        )]);
+        let nested =
+            extract_exe_from_zip_bytes(&nested_zip, 1024 * 1024).expect("extract nested exe");
+        assert_eq!(nested, expected);
+    }
+
+    #[test]
+    fn extract_exe_from_zip_rejects_traversal_oversized_corrupt_and_missing_exe() {
+        let traversal_zip =
+            build_test_zip(&[("../RiftShot.exe", b"MZevil", CompressionMethod::Stored)]);
+        assert!(extract_exe_from_zip_bytes(&traversal_zip, 1024).is_err());
+
+        let deep_zip =
+            build_test_zip(&[("a/b/RiftShot.exe", b"MZdeep", CompressionMethod::Stored)]);
+        assert!(extract_exe_from_zip_bytes(&deep_zip, 1024).is_err());
+
+        let missing_zip = build_test_zip(&[("README.md", b"hello", CompressionMethod::Deflated)]);
+        assert!(extract_exe_from_zip_bytes(&missing_zip, 1024).is_err());
+
+        let oversized_zip =
+            build_test_zip(&[("RiftShot.exe", &[b'A'; 4096], CompressionMethod::Deflated)]);
+        assert!(extract_exe_from_zip_bytes(&oversized_zip, 1024).is_err());
+
+        let mut corrupt_zip = build_test_zip(&[(
+            "RiftShot.exe",
+            b"MZvalid-data-for-crc-check",
+            CompressionMethod::Stored,
+        )]);
+        let needle = b"valid-data";
+        let pos = corrupt_zip
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .expect("locate stored payload");
+        corrupt_zip[pos] ^= 0xFF;
+        assert!(extract_exe_from_zip_bytes(&corrupt_zip, 1024).is_err());
+
+        assert!(extract_exe_from_zip_bytes(b"not a zip archive", 1024).is_err());
+    }
+
+    #[test]
+    fn atomic_replace_executable_swaps_in_place_and_cleanup_removes_stale_backups() {
+        let dir = tempdir().expect("tempdir");
+        let unicode_dir = dir.path().join("中文 目录 'RiftShot'");
+        std::fs::create_dir_all(&unicode_dir).expect("create unicode dir");
+
+        let target = unicode_dir.join("RiftShot.exe");
+        std::fs::write(&target, b"MZ-old-v0.1.6").expect("write old exe");
+
+        let backup = atomic_replace_executable(&target, b"MZ-new-v0.1.7", 4242)
+            .expect("atomic replace succeeds");
+        assert_eq!(std::fs::read(&target).expect("read new"), b"MZ-new-v0.1.7");
+        assert_eq!(
+            std::fs::read(&backup).expect("read backup"),
+            b"MZ-old-v0.1.6"
         );
-        assert!(script.contains("PID eq 9876"));
-        assert!(script.contains("RiftShot.exe.update-backup.9876"));
-        assert!(script.contains("start \"\" \"C:\\Apps\\RiftShot.exe\""));
+        assert!(!unicode_dir.join("RiftShot.exe.update-new.4242").exists());
+
+        // Excluded PID is preserved while older PIDs are swept cleanly.
+        let skipped = cleanup_stale_update_backups_in_dir(&unicode_dir, "RiftShot.exe", Some(4242));
+        assert!(skipped.is_empty());
+        assert!(backup.exists());
+
+        let remaining =
+            cleanup_stale_update_backups_in_dir(&unicode_dir, "riftshot.exe", Some(9999));
+        assert!(remaining.is_empty());
+        assert!(!backup.exists());
+        assert!(target.exists());
     }
 }

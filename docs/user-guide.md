@@ -116,7 +116,7 @@ RiftShot **never checks for or installs updates automatically**. Network request
   - Releases and local builds signed with a stable bundle Designated Requirement (`designated => identifier "dev.csan.riftshot"`) or an Apple Developer ID certificate preserve macOS **Screen Recording** TCC authorization across manual in-place updates without requiring you to re-authorize RiftShot in System Settings.
   - **One-time migration note**: If you are upgrading from an older ad-hoc build whose signature was bound to a volatile `cdhash`, the Software Update window displays a migration notice; after that one upgrade, all subsequent updates preserve Screen Recording permission seamlessly.
 - **Windows In-Place Update**:
-  - Uses Windows built-in `WinHTTP` (respecting system proxy & TLS) and a self-cleaning atomic swap helper to replace `RiftShot.exe` cleanly and relaunch in the system tray.
+  - Uses Windows built-in `WinHTTP` (respecting system proxy & TLS), pure-Rust in-process ZIP extraction (zero `PowerShell` / `tar.exe` / `cmd.exe` dependencies), and same-directory atomic `.exe` replacement with automatic rollback and clean relaunch in the system tray.
 
 ## 9. About RiftShot
 

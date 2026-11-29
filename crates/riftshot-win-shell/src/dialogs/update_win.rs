@@ -358,12 +358,12 @@ fn start_manual_check(hwnd: HWND) {
         Err(err) => post_worker_event(
             hwnd_raw,
             generation,
-            UpdateWorkerEvent::CheckFailed(err.to_string()),
+            UpdateWorkerEvent::CheckFailed(format!("{err:#}")),
         ),
     });
 }
 
-/// Spawns a background thread to download, SHA-256 verify, extract, and launch the atomic swap script.
+/// Spawns a background thread to download, SHA-256 verify, extract in pure Rust, and atomically replace `RiftShot.exe`.
 ///
 /// # Arguments
 /// * `hwnd` - Live Update window handle.
@@ -372,7 +372,7 @@ fn start_manual_check(hwnd: HWND) {
 /// * `()` - Transitions UI to `Downloading` and posts progress/completion events.
 ///
 /// # Errors / Exceptions
-/// * Download, checksum, or extraction errors are reported via [`UpdateWorkerEvent::InstallFailed`].
+/// * Download, checksum, extraction, or replacement errors are reported via [`UpdateWorkerEvent::InstallFailed`].
 ///
 /// # Examples
 /// ```ignore
@@ -410,15 +410,19 @@ fn start_manual_install(hwnd: HWND) {
     let generation = ACTIVE_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let hwnd_raw = hwnd as isize;
     std::thread::spawn(move || {
-        let install_res = download_and_install_update_sync(&res, true, |ev| {
+        let install_res = download_and_install_update_sync(&res, |ev| {
             post_worker_event(hwnd_raw, generation, ev);
         });
         match install_res {
-            Ok(()) => post_worker_event(hwnd_raw, generation, UpdateWorkerEvent::ReadyToRestart),
+            Ok(installed) => post_worker_event(
+                hwnd_raw,
+                generation,
+                UpdateWorkerEvent::ReadyToRestart(installed.target_exe),
+            ),
             Err(err) => post_worker_event(
                 hwnd_raw,
                 generation,
-                UpdateWorkerEvent::InstallFailed(err.to_string()),
+                UpdateWorkerEvent::InstallFailed(format!("{err:#}")),
             ),
         }
     });
@@ -430,7 +434,7 @@ fn start_manual_install(hwnd: HWND) {
 /// * `hwnd` - Live Update window handle.
 ///
 /// # Returns
-/// * `()` - Updates UI state, repaints, and requests clean exit on [`UpdateWorkerEvent::ReadyToRestart`].
+/// * `()` - Updates UI state, repaints, and requests clean exit + relaunch on [`UpdateWorkerEvent::ReadyToRestart`].
 ///
 /// # Errors / Exceptions
 /// * None.
@@ -449,7 +453,7 @@ fn drain_worker_events(hwnd: HWND) {
         return;
     }
 
-    let mut should_restart = false;
+    let mut relaunch_exe = None;
     UPDATE_WIN.with(|slot| {
         let mut guard = slot.borrow_mut();
         let Some(s) = guard.as_mut() else {
@@ -493,9 +497,9 @@ fn drain_worker_events(hwnd: HWND) {
                     s.phase = UpdatePhase::Installing;
                     set_pulse_timer(s, true);
                 }
-                UpdateWorkerEvent::ReadyToRestart => {
+                UpdateWorkerEvent::ReadyToRestart(target_exe) => {
                     set_pulse_timer(s, false);
-                    should_restart = true;
+                    relaunch_exe = Some(target_exe);
                 }
                 UpdateWorkerEvent::InstallFailed(err) => {
                     s.phase = UpdatePhase::Failed(err);
@@ -505,10 +509,10 @@ fn drain_worker_events(hwnd: HWND) {
         }
     });
 
-    if should_restart {
-        // SAFETY: Hiding Update window before clean tray exit so swap script replaces `RiftShot.exe`.
+    if let Some(target_exe) = relaunch_exe {
+        // SAFETY: Hiding Update window before clean tray exit so updated `RiftShot.exe` relaunches cleanly.
         unsafe { ShowWindow(hwnd, SW_HIDE) };
-        crate::tray::win32::request_quit_for_update();
+        crate::tray::win32::request_quit_for_update(target_exe);
     } else {
         // SAFETY: Repainting updated progress/status.
         unsafe { InvalidateRect(hwnd, ptr::null(), 0) };

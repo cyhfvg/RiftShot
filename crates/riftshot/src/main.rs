@@ -31,6 +31,9 @@ fn main() -> ExitCode {
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .try_init();
 
+    #[cfg(windows)]
+    riftshot_win_shell::update::win32::cleanup_stale_update_backups_once();
+
     let args = cli::Cli::parse();
     match cli::execute(args) {
         Ok(()) => ExitCode::SUCCESS,

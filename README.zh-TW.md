@@ -32,7 +32,7 @@
   - 內建 13 種標註工具（選取、矩形、圓角矩形、橢圓、直線、箭頭、螢光筆、自動遞增序號、文字、矩形/筆刷馬賽克與模糊）、垂直/水平拼接與配置前 **OOM 記憶體安全防護**。
 - **純手動軟體更新（macOS 螢幕錄製權限免重授 & 純 Rust SHA-256 校驗）**：
   - **無任何自動背景偵測或靜默更新**：僅於使用者手動點選「檢查更新...」→「立即更新」（macOS 選單列 / Dock 與 Windows 系統匣）或執行 `RiftShot update --check` / `--apply` 時觸發。
-  - 使用作業系統原生 HTTPS（macOS `URLSession`、Windows `WinHTTP`）與純 Rust FIPS 180-4 SHA-256 驗證 `SHA256SUMS.txt`，支援原路徑原子替換與失敗自動回復，零外部動態連結庫。
+  - 使用作業系統原生 HTTPS（macOS `URLSession`、Windows `WinHTTP`）與純 Rust FIPS 180-4 SHA-256 驗證 `SHA256SUMS.txt`，Windows 端內建純 Rust 進程內 ZIP 解壓（不依賴 `PowerShell`/`tar.exe`/`cmd.exe`），支援原路徑原子替換與失敗自動回復，零外部動態連結庫。
   - 在 macOS 端，透過固定 Bundle Designated Requirement（`designated => identifier "dev.csan.riftshot"`）或 Apple Developer ID 簽章搭配原地原子替換 `.app`，升級後自動保留系統 TCC 螢幕錄製權限，無需重新授權。
 - **純 Rust 編解碼、複製/儲存品質偏好與命令列模式（CLI）**：
   - 內建純 Rust 無損 RGB/RGBA PNG、保質 256 色索引 PNG8（保留原解析度與文字銳利度）、Baseline JPEG 與無損 WebP（`VP8L`）編解碼，支援 GUI 與 CLI（`crop`、`annotate`、`stitch`、`convert`、`info`、`about`、`settings`、`update`）。

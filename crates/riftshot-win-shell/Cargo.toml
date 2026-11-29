@@ -21,10 +21,14 @@ anyhow.workspace = true
 riftshot-core.workspace = true
 serde.workspace = true
 tracing-subscriber.workspace = true
+zip.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 tracing.workspace = true
 windows-sys.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

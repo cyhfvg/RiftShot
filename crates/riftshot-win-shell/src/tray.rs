@@ -195,6 +195,7 @@ pub mod win32 {
     use crate::tray_menu::show_tray_context_menu;
     use crate::ui::gdi::{get_window_dpi, show_error_box, show_info_box};
     use crate::ui::scale_for_dpi;
+    use crate::update::win32::{spawn_relaunched_gui, spawn_stale_update_backup_cleanup};
 
     const WM_TRAY_ICON: u32 = WM_APP + 1;
     const ID_LANG_BASE: u16 = 1300;
@@ -202,6 +203,7 @@ pub mod win32 {
     thread_local! {
         static TRAY_HWND: Cell<HWND> = const { Cell::new(ptr::null_mut()) };
         static REGISTERED_HOTKEYS: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
+        static RELAUNCH_AFTER_UPDATE: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
     }
 
     /// Returns the live hidden tray coordinator window handle on the UI thread.
@@ -402,22 +404,25 @@ pub mod win32 {
         refresh_update_if_open();
     }
 
-    /// Requests a clean shutdown of the Windows tray shell so an atomic update swap helper can replace `RiftShot.exe`.
+    /// Requests a clean shutdown of the Windows tray shell and schedules relaunch of the updated `RiftShot.exe`.
     ///
     /// # Arguments
-    /// * None.
+    /// * `relaunch_exe` - Full path to the newly installed `RiftShot.exe` to spawn once hotkeys and tray icon are released.
     ///
     /// # Returns
-    /// * `()` - Destroys the hidden tray coordinator window to exit the main message pump cleanly.
+    /// * `()` - Records the relaunch path and destroys the hidden tray coordinator window to exit the main message pump cleanly.
     ///
     /// # Errors / Exceptions
     /// * None.
     ///
     /// # Examples
     /// ```ignore
-    /// request_quit_for_update();
+    /// request_quit_for_update(target_exe);
     /// ```
-    pub fn request_quit_for_update() {
+    pub fn request_quit_for_update(relaunch_exe: std::path::PathBuf) {
+        RELAUNCH_AFTER_UPDATE.with(|slot| {
+            *slot.borrow_mut() = Some(relaunch_exe);
+        });
         let hwnd = tray_owner_hwnd();
         if !hwnd.is_null() {
             // SAFETY: Destroying live tray coordinator window on UI thread triggers `WM_DESTROY` -> `PostQuitMessage(0)`.
@@ -451,6 +456,7 @@ pub mod win32 {
     pub fn run_tray_event_loop() -> Result<()> {
         // SAFETY: `FreeConsole` is safe to call even if no console is attached (returns 0).
         let _ = unsafe { FreeConsole() };
+        spawn_stale_update_backup_cleanup();
         let _ = enable_per_monitor_dpi_aware_v2();
         let _ = current_settings();
 
@@ -535,6 +541,10 @@ pub mod win32 {
         unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
         destroy_cached_icons();
         TRAY_HWND.with(|slot| slot.set(ptr::null_mut()));
+
+        if let Some(relaunch_exe) = RELAUNCH_AFTER_UPDATE.with(|slot| slot.borrow_mut().take()) {
+            let _ = spawn_relaunched_gui(&relaunch_exe);
+        }
         Ok(())
     }
 

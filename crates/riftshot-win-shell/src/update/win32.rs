@@ -1,10 +1,12 @@
-//! Native Windows `WinHTTP` manual update client, archive extraction, and atomic `.exe` replacement.
+//! Native Windows `WinHTTP` manual update client, pure-Rust ZIP extraction, and atomic `.exe` replacement.
 
 use std::ffi::c_void;
+use std::io::ErrorKind;
 use std::os::windows::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::ptr;
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 use riftshot_core::settings::APP_VERSION;
@@ -20,13 +22,16 @@ use windows_sys::Win32::Networking::WinHttp::{
     WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
 };
 
-use super::{UpdateWorkerEvent, build_windows_swap_script, parse_http_url};
+use super::{
+    InstalledUpdate, MAX_UPDATE_ARCHIVE_BYTES, UpdateWorkerEvent, atomic_replace_executable,
+    cleanup_stale_update_backups_in_dir, extract_exe_from_zip_bytes, parse_http_url,
+};
 use crate::screen::to_wide_null;
 
-/// Win32 process creation flag preventing console windows from flashing during extraction or swap.
+/// Win32 process creation flag preventing console windows from flashing when relaunching `RiftShot.exe`.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-/// Maximum allowed download payload (`128 MiB`) to prevent runaway responses.
-const MAX_DOWNLOAD_BYTES: usize = 128 * 1024 * 1024;
+const CLEANUP_MAX_RETRIES: usize = 30;
+const CLEANUP_RETRY_INTERVAL: Duration = Duration::from_millis(150);
 
 /// RAII wrapper automatically closing a native `WinHTTP` `HINTERNET` handle on drop.
 struct WinHttpHandle(*mut c_void);
@@ -77,7 +82,7 @@ impl Drop for WinHttpHandle {
 ///
 /// # Examples
 /// ```ignore
-/// let body = winhttp_get_bytes("https://api.github.com/repos/cyhfvg/RiftShot/releases/latest", "RiftShot/0.1.5", Some("application/vnd.github+json"), |_, _| {})?;
+/// let body = winhttp_get_bytes("https://api.github.com/repos/cyhfvg/RiftShot/releases/latest", "RiftShot/0.1.6", Some("application/vnd.github+json"), |_, _| {})?;
 /// ```
 pub fn winhttp_get_bytes<F>(
     url: &str,
@@ -101,7 +106,7 @@ where
         )
     });
     if session.0.is_null() {
-        return Err(anyhow!("WinHttpOpen failed"));
+        return Err(std::io::Error::last_os_error()).context("WinHttpOpen failed");
     }
 
     let host_w = to_wide_null(&parsed.host);
@@ -109,7 +114,8 @@ where
     let connect =
         WinHttpHandle(unsafe { WinHttpConnect(session.0, host_w.as_ptr(), parsed.port, 0) });
     if connect.0.is_null() {
-        return Err(anyhow!("WinHttpConnect failed for {}", parsed.host));
+        return Err(std::io::Error::last_os_error())
+            .with_context(|| format!("WinHttpConnect failed for {}", parsed.host));
     }
 
     let verb_w = to_wide_null("GET");
@@ -132,7 +138,7 @@ where
         )
     });
     if request.0.is_null() {
-        return Err(anyhow!("WinHttpOpenRequest failed"));
+        return Err(std::io::Error::last_os_error()).context("WinHttpOpenRequest failed");
     }
 
     if let Some(accept_val) = accept {
@@ -151,14 +157,13 @@ where
     // SAFETY: Sending GET request with no body on live `request.0`.
     let sent = unsafe { WinHttpSendRequest(request.0, ptr::null(), 0, ptr::null(), 0, 0, 0) };
     if sent == 0 {
-        return Err(anyhow!(
-            "WinHttpSendRequest failed (network unreachable or TLS error)"
-        ));
+        return Err(std::io::Error::last_os_error())
+            .context("WinHttpSendRequest failed (network unreachable or TLS error)");
     }
 
     // SAFETY: Receiving HTTP response headers on live `request.0`.
     if unsafe { WinHttpReceiveResponse(request.0, ptr::null_mut()) } == 0 {
-        return Err(anyhow!("WinHttpReceiveResponse failed"));
+        return Err(std::io::Error::last_os_error()).context("WinHttpReceiveResponse failed");
     }
 
     let mut status_code: u32 = 0;
@@ -206,7 +211,8 @@ where
         let mut avail: u32 = 0;
         // SAFETY: Querying available bytes in WinHTTP stream.
         if unsafe { WinHttpQueryDataAvailable(request.0, &mut avail) } == 0 {
-            return Err(anyhow!("WinHttpQueryDataAvailable failed"));
+            return Err(std::io::Error::last_os_error())
+                .context("WinHttpQueryDataAvailable failed");
         }
         if avail == 0 {
             break;
@@ -223,12 +229,12 @@ where
             )
         } == 0
         {
-            return Err(anyhow!("WinHttpReadData failed"));
+            return Err(std::io::Error::last_os_error()).context("WinHttpReadData failed");
         }
         if read_now == 0 {
             break;
         }
-        if body.len().saturating_add(read_now as usize) > MAX_DOWNLOAD_BYTES {
+        if body.len().saturating_add(read_now as usize) > MAX_UPDATE_ARCHIVE_BYTES {
             return Err(anyhow!("download exceeded maximum safety limit (128 MiB)"));
         }
         body.extend_from_slice(&chunk[..read_now as usize]);
@@ -268,30 +274,30 @@ pub fn check_for_updates_sync(api_url_override: Option<&str>) -> Result<UpdateCh
     )?)
 }
 
-/// Downloads, verifies SHA-256 against `SHA256SUMS.txt`, extracts `RiftShot.exe`, and launches
-/// a detached atomic in-place replacement script for the running Windows executable.
+/// Downloads, verifies SHA-256 against `SHA256SUMS.txt`, extracts `RiftShot.exe` in pure Rust,
+/// and atomically replaces the running Windows executable in-place with automatic rollback.
+///
+/// Performs zero external subprocess invocations (`tar.exe`, `powershell.exe`, `cmd.exe` are not used).
 ///
 /// # Arguments
 /// * `update` - Evaluated [`UpdateCheckResult`] containing the matched `.zip` asset and `SHA256SUMS.txt` URL.
-/// * `relaunch_gui` - When `true`, relaunches the updated `RiftShot.exe` after swapping.
 /// * `on_event` - Progress callback invoked on download, verify, and install milestones.
 ///
 /// # Returns
-/// * `Result<()>` - `Ok(())` once the detached swap helper is running (caller should exit immediately).
+/// * `Result<InstalledUpdate>` - Installed executable path and verified SHA-256 digest once swapped on disk.
 ///
 /// # Errors / Exceptions
-/// * Returns an error if asset/checksum is missing, SHA-256 verification fails, extraction fails,
-///   or spawning the replacement script fails.
+/// * Returns an error if asset/checksum is missing, download fails, SHA-256 verification fails,
+///   pure-Rust ZIP extraction fails, or in-place atomic replacement fails.
 ///
 /// # Examples
 /// ```ignore
-/// download_and_install_update_sync(&res, true, |ev| { ... })?;
+/// let installed = download_and_install_update_sync(&res, |ev| { ... })?;
 /// ```
 pub fn download_and_install_update_sync<F>(
     update: &UpdateCheckResult,
-    relaunch_gui: bool,
     mut on_event: F,
-) -> Result<()>
+) -> Result<InstalledUpdate>
 where
     F: FnMut(UpdateWorkerEvent),
 {
@@ -327,128 +333,119 @@ where
     .context("failed to download Windows release archive")?;
 
     on_event(UpdateWorkerEvent::Verifying);
-    let _verified_hex = verify_asset_sha256(&manifest_text, &asset.name, &archive_bytes)?;
+    let verified_hex = verify_asset_sha256(&manifest_text, &asset.name, &archive_bytes)?;
 
     on_event(UpdateWorkerEvent::Installing);
-    let pid = std::process::id();
-    let staging_dir = std::env::temp_dir().join(format!("RiftShot-Update-{pid}"));
-    if staging_dir.exists() {
-        let _ = std::fs::remove_dir_all(&staging_dir);
-    }
-    std::fs::create_dir_all(&staging_dir).context("failed to create update staging directory")?;
-
-    let archive_path = staging_dir.join(&asset.name);
-    std::fs::write(&archive_path, &archive_bytes).context("failed to save downloaded archive")?;
-
-    let extract_dir = staging_dir.join("extracted");
-    std::fs::create_dir_all(&extract_dir).context("failed to create extraction directory")?;
-    extract_zip_windows(&archive_path, &extract_dir)?;
-
-    let staged_exe = find_extracted_exe(&extract_dir)
-        .ok_or_else(|| anyhow!("downloaded archive did not contain RiftShot.exe"))?;
+    let new_exe_bytes =
+        extract_exe_from_zip_bytes(&archive_bytes, MAX_UPDATE_ARCHIVE_BYTES as u64)?;
     let target_exe = std::env::current_exe().context("failed to locate running RiftShot.exe")?;
+    let _backup_exe = atomic_replace_executable(&target_exe, &new_exe_bytes, std::process::id())?;
 
-    let script_path = std::env::temp_dir().join(format!("RiftShot-Swap-{pid}.cmd"));
-    let script_content = build_windows_swap_script(
-        pid,
-        &staged_exe.to_string_lossy(),
-        &target_exe.to_string_lossy(),
-        &staging_dir.to_string_lossy(),
-        relaunch_gui,
-    );
-    std::fs::write(&script_path, script_content).context("failed to write swap helper script")?;
+    Ok(InstalledUpdate {
+        target_exe,
+        sha256: verified_hex,
+    })
+}
 
-    Command::new("cmd.exe")
-        .args(["/C", &script_path.to_string_lossy()])
-        .creation_flags(CREATE_NO_WINDOW)
+/// Spawns the newly installed `RiftShot.exe` in GUI mode without flashing a console window.
+///
+/// Must be called after the exiting tray instance has released its global hotkeys and tray icon.
+///
+/// # Arguments
+/// * `exe_path` - Path to the updated `RiftShot.exe`.
+///
+/// # Returns
+/// * `Result<()>` - `Ok(())` once the updated process has been launched.
+///
+/// # Errors / Exceptions
+/// * Returns an error if `CreateProcess` fails to launch `exe_path`.
+///
+/// # Examples
+/// ```ignore
+/// spawn_relaunched_gui(&target_exe)?;
+/// ```
+pub fn spawn_relaunched_gui(exe_path: &Path) -> Result<()> {
+    let mut cmd = Command::new(exe_path);
+    if let Some(parent) = exe_path.parent() {
+        cmd.current_dir(parent);
+    }
+    cmd.creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .context("failed to spawn Windows update swap helper")?;
-
+        .with_context(|| format!("failed to relaunch updated '{}'", exe_path.display()))?;
     Ok(())
 }
 
-/// Extracts a `.zip` archive on Windows using built-in `tar.exe` with `PowerShell Expand-Archive` fallback.
+/// Performs a single non-blocking cleanup pass removing stale `.update-backup.*` files beside the running `.exe`.
 ///
 /// # Arguments
-/// * `zip_path` - Source `.zip` file path.
-/// * `dest_dir` - Destination directory.
-///
-/// # Returns
-/// * `Result<()>` - `Ok(())` when extraction succeeds.
-///
-/// # Errors / Exceptions
-/// * Returns an error if both `tar.exe` and `powershell.exe` fail to extract `zip_path`.
-///
-/// # Examples
-/// ```ignore
-/// extract_zip_windows(&archive, &out_dir)?;
-/// ```
-fn extract_zip_windows(zip_path: &Path, dest_dir: &Path) -> Result<()> {
-    let tar_ok = Command::new("tar.exe")
-        .args(["-xf"])
-        .arg(zip_path)
-        .arg("-C")
-        .arg(dest_dir)
-        .creation_flags(CREATE_NO_WINDOW)
-        .status()
-        .is_ok_and(|s| s.success());
-    if tar_ok {
-        return Ok(());
-    }
-
-    let z_esc = zip_path.to_string_lossy().replace('\'', "''");
-    let d_esc = dest_dir.to_string_lossy().replace('\'', "''");
-    let ps_cmd = format!("Expand-Archive -LiteralPath '{z_esc}' -DestinationPath '{d_esc}' -Force");
-    let status = Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &ps_cmd])
-        .creation_flags(CREATE_NO_WINDOW)
-        .status()
-        .context("failed to invoke PowerShell Expand-Archive")?;
-    if !status.success() {
-        return Err(anyhow!("failed to extract update zip archive"));
-    }
-    Ok(())
-}
-
-/// Locates `RiftShot.exe` inside `dir` (checking root and one level of subdirectories).
-///
-/// # Arguments
-/// * `dir` - Extracted archive directory.
-///
-/// # Returns
-/// * `Option<PathBuf>` - Full path to extracted `RiftShot.exe`, if found.
-///
-/// # Errors / Exceptions
 /// * None.
 ///
+/// # Returns
+/// * `()` - Removes any unlocked backup files created by earlier in-place updates.
+///
+/// # Errors / Exceptions
+/// * None. Files still held by an exiting process are left for subsequent launches.
+///
 /// # Examples
 /// ```ignore
-/// let exe = find_extracted_exe(&extract_dir);
+/// cleanup_stale_update_backups_once();
 /// ```
-fn find_extracted_exe(dir: &Path) -> Option<PathBuf> {
-    let direct = dir.join("RiftShot.exe");
-    if direct.is_file() {
-        return Some(direct);
+pub fn cleanup_stale_update_backups_once() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let (Some(parent), Some(exe_name)) = (exe.parent(), exe.file_name().and_then(|n| n.to_str()))
+    else {
+        return;
+    };
+    let _ = cleanup_stale_update_backups_in_dir(parent, exe_name, Some(std::process::id()));
+}
+
+/// Sweeps stale `.update-backup.*` files beside the running `.exe`, retrying briefly in the background
+/// if a freshly replaced process is still releasing its mapped executable image.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `()` - Spawns a short-lived cleanup thread only when locked backup files remain.
+///
+/// # Errors / Exceptions
+/// * None. Failures are ignored cleanly so GUI startup is never blocked.
+///
+/// # Examples
+/// ```ignore
+/// spawn_stale_update_backup_cleanup();
+/// ```
+pub fn spawn_stale_update_backup_cleanup() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let (Some(parent), Some(exe_name)) = (exe.parent(), exe.file_name().and_then(|n| n.to_str()))
+    else {
+        return;
+    };
+    let mut remaining =
+        cleanup_stale_update_backups_in_dir(parent, exe_name, Some(std::process::id()));
+    if remaining.is_empty() {
+        return;
     }
-    let entries = std::fs::read_dir(dir).ok()?;
-    for entry in entries.flatten() {
-        let p = entry.path();
-        if p.is_file()
-            && p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.eq_ignore_ascii_case("riftshot.exe"))
-        {
-            return Some(p);
-        }
-        if p.is_dir() {
-            let nested = p.join("RiftShot.exe");
-            if nested.is_file() {
-                return Some(nested);
+
+    std::thread::spawn(move || {
+        for _ in 0..CLEANUP_MAX_RETRIES {
+            std::thread::sleep(CLEANUP_RETRY_INTERVAL);
+            remaining.retain(|path| {
+                matches!(
+                    std::fs::remove_file(path),
+                    Err(err) if err.kind() != ErrorKind::NotFound
+                )
+            });
+            if remaining.is_empty() {
+                break;
             }
         }
-    }
-    None
+    });
 }

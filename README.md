@@ -32,7 +32,7 @@
   - 13 annotation tools (`Select`, `Rect`, `Round`, `Ellipse`, `Line`, `Arrow`, `Highlighter`, `1,2,3`, `Text`, `Mosaic Rect/Brush`, `Blur Rect/Brush`), vertical/horizontal stitching with cross-axis scaling, and **pre-allocation OOM memory guard**.
 - **Manual-Only Software Updates (macOS TCC Permission Preservation & Pure-Rust SHA-256)**:
   - **Zero automatic background checks or silent updates**: triggered exclusively via **Check for Updates...** → **Update Now** (macOS menu bar / Dock & Windows system tray) or `RiftShot update --check` / `--apply`.
-  - Uses native OS HTTPS (`URLSession` on macOS, `WinHTTP` on Windows) and pure-Rust FIPS 180-4 SHA-256 verification against `SHA256SUMS.txt` with atomic in-place replacement & automatic rollback.
+  - Uses native OS HTTPS (`URLSession` on macOS, `WinHTTP` on Windows), pure-Rust FIPS 180-4 SHA-256 verification against `SHA256SUMS.txt`, and pure-Rust in-process ZIP extraction on Windows (zero `PowerShell`/`tar.exe`/`cmd.exe` dependency) with atomic in-place replacement & automatic rollback.
   - On macOS, stable Designated Requirement signing (`designated => identifier "dev.csan.riftshot"`) or Developer ID signing preserves **Screen Recording** TCC permissions across updates so you do not need to re-authorize after upgrading.
 - **Pure-Rust Codecs, Output Quality Preferences & Headless CLI**:
   - Built-in lossless RGB/RGBA PNG, visually lossless 256-color indexed PNG8 (edge-preserving quantization at original resolution), Baseline DCT JPEG, and lossless WebP (`VP8L`) exposed through both GUI and CLI (`crop`, `annotate`, `stitch`, `convert`, `info`, `about`, `settings`, `update`).
