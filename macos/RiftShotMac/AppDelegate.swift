@@ -55,6 +55,8 @@ private func carbonHotKeyHandler(
 public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var overlayController: MultiDisplayOverlayController?
+    /// Bumps on every capture start so a slow ScreenCaptureKit callback cannot open an overlay after a newer hotkey.
+    private var captureGeneration: UInt64 = 0
     private var editorController: EditorWindowController?
     private var stitchController: StitchWindowController?
     private var aboutController: AboutWindowController?
@@ -809,6 +811,9 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
 
     /// Captures all displays via `ScreenCaptureKit` and presents the multi-monitor selection overlay.
     ///
+    /// A newer call invalidates an in-flight capture. The stale callback returns without opening a window,
+    /// so a repeated hotkey cannot leave an overlay that `overlayController` no longer owns.
+    ///
     /// - Parameters:
     ///   - defaultAction: Action executed on `Enter` or double-click.
     /// - Returns: None.
@@ -817,9 +822,11 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     private func startCapture(defaultAction: OverlayConfirmAction) {
         overlayController?.dismissAll()
         overlayController = nil
+        captureGeneration &+= 1
+        let generation = captureGeneration
 
         MacScreenCapture.captureAllDisplays { [weak self] result in
-            guard let self else { return }
+            guard let self, self.captureGeneration == generation else { return }
             switch result {
             case .failure(let err):
                 if case MacCaptureError.permissionDenied = err {
