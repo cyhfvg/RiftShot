@@ -479,6 +479,8 @@ public enum MacUpdateManager {
 
     /// Launches a detached helper script that atomically replaces a standalone `RiftShot` Mach-O binary in-place.
     ///
+    /// If the replacement `mv` fails, the script restores the previous binary and launches it again.
+    ///
     /// - Parameters:
     ///   - stagedBinURL: Extracted `RiftShot` executable inside staged `.app`.
     ///   - targetBinURL: Currently running standalone `RiftShot` binary path.
@@ -517,7 +519,9 @@ public enum MacUpdateManager {
           rm -rf \(qRoot)
           \(qTarget) >/dev/null 2>&1 &
         else
-          mv \(qBackup) \(qTarget) || true
+          if mv \(qBackup) \(qTarget); then
+            \(qTarget) >/dev/null 2>&1 &
+          fi
           rm -rf \(qRoot)
           exit 1
         fi
