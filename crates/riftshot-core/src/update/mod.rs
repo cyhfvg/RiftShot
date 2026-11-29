@@ -629,10 +629,11 @@ pub fn evaluate_github_release_json(
         .unwrap_or_else(|| DEFAULT_RELEASES_PAGE_URL.to_string());
 
     let asset = target.expected_asset_suffix().and_then(|suffix| {
+        let expected_name = format!("RiftShot-{}{suffix}", release.tag_name);
         release
             .assets
             .iter()
-            .find(|a| a.name.ends_with(suffix) && is_safe_update_url(&a.browser_download_url))
+            .find(|a| a.name == expected_name && is_safe_update_url(&a.browser_download_url))
             .map(|a| ReleaseAsset {
                 name: a.name.clone(),
                 download_url: a.browser_download_url.clone(),
@@ -705,6 +706,33 @@ mod tests {
         assert!(!is_safe_update_url(
             "http://127.0.0.1:80@evil.example/a.zip"
         ));
+    }
+
+    #[test]
+    fn release_asset_ignores_a_suffix_lookalike() {
+        let json = r#"{
+          "tag_name": "v0.2.0",
+          "assets": [
+            {"name": "NotRiftShot-v0.2.0-aarch64-apple-darwin.tar.gz", "browser_download_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.2.0/decoy.tar.gz", "size": 9},
+            {"name": "RiftShot-v0.2.0-aarch64-apple-darwin.tar.gz", "browser_download_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.2.0/RiftShot-v0.2.0-aarch64-apple-darwin.tar.gz", "size": 1024}
+          ]
+        }"#;
+        let matched = evaluate_github_release_json("0.1.5", UpdateTarget::MacOsArm64, json)
+            .expect("eval")
+            .asset
+            .expect("exact asset");
+        assert_eq!(matched.name, "RiftShot-v0.2.0-aarch64-apple-darwin.tar.gz");
+        assert_eq!(matched.size, 1024);
+
+        let decoy_only = r#"{
+          "tag_name": "v0.2.0",
+          "assets": [
+            {"name": "NotRiftShot-v0.2.0-aarch64-apple-darwin.tar.gz", "browser_download_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.2.0/decoy.tar.gz", "size": 9}
+          ]
+        }"#;
+        let missing = evaluate_github_release_json("0.1.5", UpdateTarget::MacOsArm64, decoy_only)
+            .expect("eval decoy");
+        assert!(missing.asset.is_none());
     }
     #[test]
     fn sha256_manifest_verification_accepts_valid_and_rejects_tampered() {
