@@ -16,7 +16,7 @@ public struct EditorTextPromptResult: Sendable {
 /// Replaces generic `NSAlert` dialogs with a Parchment (`#f5f5f7`) canvas, flat `18px` white
 /// `store-utility-card` (`1px #e0e0e0`), `configurator-option-chip` font controls, and Action Blue pill CTA.
 @MainActor
-public final class EditorTextPromptPanel: NSObject, NSTextFieldDelegate {
+public final class EditorTextPromptPanel: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private static let fontSizePresets: [Int] = [12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64, 72]
 
     private let installedFontFamilies: [String]
@@ -30,6 +30,7 @@ public final class EditorTextPromptPanel: NSObject, NSTextFieldDelegate {
     private let sizeInput: ApplePillInputView
     private let textField = NSTextField()
     private var accepted: Bool = false
+    private var modalStopped: Bool = false
 
     /// Presents the modal text annotation prompt synchronously and returns the entered text and synchronized style.
     ///
@@ -91,6 +92,7 @@ public final class EditorTextPromptPanel: NSObject, NSTextFieldDelegate {
         )
         super.init()
         DesignWindow.configure(panel, backgroundColor: DesignColors.canvasParchment)
+        panel.delegate = self
         panel.title = L.tr("editor.text_prompt.title")
         panel.center()
         setupUI()
@@ -161,8 +163,10 @@ public final class EditorTextPromptPanel: NSObject, NSTextFieldDelegate {
         }
         fontDropdown.setOptions(fontOpts, selectedIndex: selFontIdx)
         fontDropdown.onSelect = { [weak self] _, opt in
-            self?.chosenFontFamily = opt.value.isEmpty ? nil : opt.value
-            self?.refreshPreviewFont()
+            guard let self else { return }
+            self.chosenFontFamily = opt.value.isEmpty ? nil : opt.value
+            self.refreshPreviewFont()
+            self.panel.makeFirstResponder(self.textField)
         }
 
         let sizeLbl = NSTextField(labelWithString: "")
@@ -176,11 +180,12 @@ public final class EditorTextPromptPanel: NSObject, NSTextFieldDelegate {
         let nearestIdx = Self.nearestPresetIndex(for: chosenFontSize)
         sizeDropdown.setOptions(sizeOpts, selectedIndex: nearestIdx)
         sizeDropdown.onSelect = { [weak self] _, opt in
-            if let val = Float(opt.value) {
-                self?.chosenFontSize = val
-                self?.sizeInput.textField.stringValue = "\(Int(val.rounded()))"
-                self?.refreshPreviewFont()
-            }
+            guard let self, let val = Float(opt.value) else { return }
+            // Move focus out of `sizeInput` first so its end-editing commit does not overwrite the chosen preset.
+            self.panel.makeFirstResponder(self.textField)
+            self.chosenFontSize = val
+            self.sizeInput.textField.stringValue = "\(Int(val.rounded()))"
+            self.refreshPreviewFont()
         }
 
         sizeInput.onChange = { [weak self] raw in
@@ -270,6 +275,7 @@ public final class EditorTextPromptPanel: NSObject, NSTextFieldDelegate {
             fontDropdown.centerYAnchor.constraint(equalTo: fontLbl.centerYAnchor),
             fontDropdown.leadingAnchor.constraint(equalTo: fontLbl.trailingAnchor, constant: 6),
             fontDropdown.widthAnchor.constraint(equalToConstant: 162),
+            fontDropdown.heightAnchor.constraint(equalToConstant: 26),
 
             sizeLbl.centerYAnchor.constraint(equalTo: fontLbl.centerYAnchor),
             sizeLbl.leadingAnchor.constraint(equalTo: fontDropdown.trailingAnchor, constant: 10),
@@ -277,6 +283,7 @@ public final class EditorTextPromptPanel: NSObject, NSTextFieldDelegate {
             sizeDropdown.centerYAnchor.constraint(equalTo: fontLbl.centerYAnchor),
             sizeDropdown.leadingAnchor.constraint(equalTo: sizeLbl.trailingAnchor, constant: 6),
             sizeDropdown.widthAnchor.constraint(equalToConstant: 72),
+            sizeDropdown.heightAnchor.constraint(equalToConstant: 26),
 
             sizeInput.centerYAnchor.constraint(equalTo: fontLbl.centerYAnchor),
             sizeInput.leadingAnchor.constraint(equalTo: sizeDropdown.trailingAnchor, constant: 6),
@@ -321,7 +328,7 @@ public final class EditorTextPromptPanel: NSObject, NSTextFieldDelegate {
             chosenFontSize = parsed
         }
         accepted = true
-        NSApp.stopModal()
+        stopModalOnce()
     }
 
     /// Cancels the prompt and exits modal execution.
@@ -332,7 +339,33 @@ public final class EditorTextPromptPanel: NSObject, NSTextFieldDelegate {
     /// - Example: Triggered by `Cancel` button or `Esc`.
     private func cancelClicked() {
         accepted = false
+        stopModalOnce()
+    }
+
+    /// Stops the active modal session idempotently so closing the panel via titlebar, `Esc`, or CTA cannot double-stop.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `stopModalOnce()`
+    private func stopModalOnce() {
+        guard !modalStopped else { return }
+        modalStopped = true
         NSApp.stopModal()
+    }
+
+    /// Dismisses the modal loop cleanly if the user clicks the panel's red titlebar close button.
+    ///
+    /// - Parameters:
+    ///   - notification: AppKit window-will-close notification.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by `NSWindowDelegate`.
+    public func windowWillClose(_ notification: Notification) {
+        if !modalStopped {
+            accepted = false
+            stopModalOnce()
+        }
     }
 
     /// Intercepts `Escape` while editing `textField` to dismiss the modal cleanly.

@@ -4,7 +4,9 @@
 
 **Capture crisp, annotate fast, stitch effortlessly.**
 
-**RiftShot** is a lightweight, single-file cross-platform screenshot, FastStone Capture-style annotation, and multi-image stitching tool built with **thin native platform shells (macOS / Windows)** over a **shared pure-Rust core library (`riftshot-core`)**.
+**RiftShot** is a lightweight, single-file cross-platform screenshot, annotation, and multi-image stitching tool built with **thin native platform shells (macOS / Windows)** over a **shared pure-Rust core library (`riftshot-core`)**.
+
+> **Note**: This application was generated and written using AI.
 
 ## Highlights
 
@@ -113,7 +115,7 @@ rustup target add x86_64-pc-windows-msvc && cargo clippy --locked --all-targets 
 ./target/release/RiftShot crop --input display.png --output region.png \
   --scale 2.0 --x 100 --y 50 --width 640 --height 400
 
-# Burn FastStone-style annotations from JSON onto a screenshot
+# Burn annotations from JSON onto a screenshot
 ./target/release/RiftShot annotate --input region.png --annotations notes.json --output annotated.webp
 
 # Stitch multiple screenshots vertically with spacing, padding, and dark gray background

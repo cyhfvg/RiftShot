@@ -958,6 +958,15 @@ public final class AppleDropdownChip: NSControl {
     /// - Example: Queried automatically by AppKit.
     public override var isFlipped: Bool { true }
 
+    /// Allows popup `NSMenu` items targeting this control to remain enabled and dispatch actions inside
+    /// modal panels (`NSApp.runModal(for:)` and `NSSavePanel` accessory views).
+    ///
+    /// - Parameters: None.
+    /// - Returns: Always `true`.
+    /// - Throws: Never.
+    /// - Example: Queried automatically by AppKit's modal menu action validator.
+    @objc public var worksWhenModal: Bool { true }
+
     /// Forces CoreGraphics rendering in `draw(_:)`.
     ///
     /// - Parameters: None.
@@ -1043,6 +1052,7 @@ public final class AppleDropdownChip: NSControl {
         needsDisplay = true
 
         let menu = NSMenu()
+        menu.autoenablesItems = false
         menu.appearance = NSAppearance(named: .aqua)
         for (idx, opt) in options.enumerated() {
             let item = NSMenuItem(
@@ -1052,6 +1062,7 @@ public final class AppleDropdownChip: NSControl {
             )
             item.target = self
             item.tag = idx
+            item.isEnabled = true
             item.state = (idx == currentIndex) ? .on : .off
             menu.addItem(item)
         }

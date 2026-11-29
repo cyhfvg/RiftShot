@@ -4,7 +4,9 @@
 
 **清晰擷取，疾速標註，自在長圖拼接。**
 
-**RiftShot** 是一款單一執行檔、跨平台的輕量螢幕截圖、FastStone Capture 風格標註與多圖拼接工具，採用 **「極薄原生殼層（macOS / Windows）+ 共享純 Rust 核心庫（`riftshot-core`）」** 架構設計。
+**RiftShot** 是一款單一執行檔、跨平台的輕量螢幕截圖、標註與多圖拼接工具，採用 **「極薄原生殼層（macOS / Windows）+ 共享純 Rust 核心庫（`riftshot-core`）」** 架構設計。
+
+> **說明**：此應用程式是使用 AI 生成編寫。
 
 ## 核心特性
 

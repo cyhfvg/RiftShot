@@ -1,6 +1,6 @@
 # RiftShot Documentation Index
 
-Welcome to the engineering and user documentation for **RiftShot** — a single-file cross-platform screenshot, FastStone Capture-style annotation, and multi-image stitching tool built with thin native shells (macOS / Windows) over a shared pure-Rust core library (`riftshot-core`).
+Welcome to the engineering and user documentation for **RiftShot** — a single-file cross-platform screenshot, annotation, and multi-image stitching tool built with thin native shells (macOS / Windows) over a shared pure-Rust core library (`riftshot-core`).
 
 ## Quick Navigation
 
