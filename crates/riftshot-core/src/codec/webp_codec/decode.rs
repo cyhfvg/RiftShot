@@ -366,11 +366,19 @@ fn read_prefix_code(br: &mut LsbBitReader<'_>, alphabet_size: usize) -> CoreResu
             return Ok(PrefixDecoder::Single(sym0));
         }
         let sym1 = br.read_bits(8)? as u16;
+        if sym0 == sym1 {
+            return Err(webp_err("simple prefix code repeats a symbol"));
+        }
+        let (lo, hi) = if sym0 < sym1 {
+            (sym0, sym1)
+        } else {
+            (sym1, sym0)
+        };
         let mut levels = [(0i32, -1i32, 0usize); 15];
         levels[0] = (0, 1, 0);
         return Ok(PrefixDecoder::Tree {
             levels: Box::new(levels),
-            symbols: vec![sym0, sym1],
+            symbols: vec![lo, hi],
         });
     }
 
@@ -948,4 +956,18 @@ fn apply_inverse_color_indexing(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::LsbBitReader;
+    use super::*;
+
+    #[test]
+    fn two_symbol_simple_code_assigns_zero_to_the_smaller_symbol() {
+        let bytes = [0x2F, 0x10, 0x00];
+        let mut br = LsbBitReader::new(&bytes);
+        let tree = read_prefix_code(&mut br, 280).expect("prefix");
+        assert_eq!(tree.decode(&mut br).expect("symbol"), 2);
+    }
 }
