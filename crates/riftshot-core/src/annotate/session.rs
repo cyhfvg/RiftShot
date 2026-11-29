@@ -219,8 +219,8 @@ impl AnnotationSession {
 
     /// Validates and appends a new annotation item on top of the Z-order stack, recording an undo point.
     ///
-    /// If `kind` is [`AnnotationKind::StepNumber`] with `number == 0`, the session automatically
-    /// assigns [`Self::next_step_number`].
+    /// If `kind` is [`AnnotationKind::StepNumber`] with `number == 0`, the session assigns
+    /// [`Self::next_step_number`] before validation. The counter advances only after validation succeeds.
     ///
     /// # Arguments
     /// * `&mut self` - Mutable editing session.
@@ -251,13 +251,10 @@ impl AnnotationSession {
     /// assert_eq!(session.next_step_number(), 2);
     /// ```
     pub fn add_item(&mut self, mut kind: AnnotationKind) -> CoreResult<u64> {
-        if let AnnotationKind::StepNumber { ref mut number, .. } = kind {
-            if *number == 0 {
-                *number = self.next_step_number;
-            }
-            if *number >= self.next_step_number {
-                self.next_step_number = number.saturating_add(1);
-            }
+        if let AnnotationKind::StepNumber { ref mut number, .. } = kind
+            && *number == 0
+        {
+            *number = self.next_step_number;
         }
         validate_annotation(&kind)?;
         self.end_gesture();
@@ -265,10 +262,12 @@ impl AnnotationSession {
         let id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);
         self.items.push(AnnotationItem { id, kind });
+        self.recompute_next_step_number();
         Ok(id)
     }
 
-    /// Replaces the geometry/style of an existing annotation by `id`, recording an undo point.
+    /// Replaces the geometry or style of an existing annotation, recording an undo point.
+    /// A step-badge replacement recomputes the next auto number from the badges that remain.
     ///
     /// # Arguments
     /// * `&mut self` - Mutable editing session.
@@ -307,6 +306,7 @@ impl AnnotationSession {
         self.end_gesture();
         self.push_undo_snapshot();
         self.items[idx].kind = kind;
+        self.recompute_next_step_number();
         Ok(())
     }
 
@@ -769,7 +769,7 @@ impl AnnotationSession {
             .ok_or(CoreError::AnnotationNotFound { id })
     }
 
-    /// Updates `next_step_number` to `1 + max(existing step numbers)` after deletions or undo/redo.
+    /// Updates `next_step_number` to one past the highest remaining step badge.
     ///
     /// # Arguments
     /// * `&mut self` - Mutable editing session.

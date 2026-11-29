@@ -448,6 +448,67 @@ mod tests {
     }
 
     #[test]
+    fn rejected_step_badge_does_not_skip_the_next_number() {
+        let base = RgbaImage::filled(40, 40, RgbaColor::white()).expect("valid");
+        let mut session = AnnotationSession::new(base, 50);
+        let rejected = session.add_item(AnnotationKind::StepNumber {
+            center: Point2D::new(10.0, 10.0),
+            number: 7,
+            radius: 0.0,
+            fill_color: RgbaColor::rgb(220, 38, 38),
+            text_color: RgbaColor::white(),
+            border_color: None,
+            font_size: 10.0,
+        });
+        assert!(rejected.is_err());
+        assert_eq!(session.next_step_number(), 1);
+
+        let id = session
+            .add_item(AnnotationKind::StepNumber {
+                center: Point2D::new(10.0, 10.0),
+                number: 2,
+                radius: 8.0,
+                fill_color: RgbaColor::rgb(220, 38, 38),
+                text_color: RgbaColor::white(),
+                border_color: None,
+                font_size: 10.0,
+            })
+            .expect("add");
+        assert_eq!(session.next_step_number(), 3);
+        session
+            .update_item(
+                id,
+                AnnotationKind::StepNumber {
+                    center: Point2D::new(12.0, 12.0),
+                    number: 3,
+                    radius: 8.0,
+                    fill_color: RgbaColor::rgb(220, 38, 38),
+                    text_color: RgbaColor::white(),
+                    border_color: None,
+                    font_size: 10.0,
+                },
+            )
+            .expect("update");
+        assert_eq!(session.next_step_number(), 4);
+
+        session
+            .add_item(AnnotationKind::StepNumber {
+                center: Point2D::new(20.0, 20.0),
+                number: 0,
+                radius: 8.0,
+                fill_color: RgbaColor::rgb(220, 38, 38),
+                text_color: RgbaColor::white(),
+                border_color: None,
+                font_size: 10.0,
+            })
+            .expect("auto");
+        match &session.items()[1].kind {
+            AnnotationKind::StepNumber { number, .. } => assert_eq!(*number, 4),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
     fn mosaic_and_blur_burn_irreversibly_into_output_pixels() {
         // Checkerboard high-contrast secret pattern
         let mut base = RgbaImage::filled(32, 32, RgbaColor::black()).expect("valid");
