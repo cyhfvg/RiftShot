@@ -13,7 +13,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::screen::to_wide_null;
 use crate::state::{current_settings, shortcut_badge, wtr, wtr_args};
-use crate::stitcher::win32::stitch_queue_len;
 use crate::tray::{TrayCommand, escape_win32_menu_amp};
 
 /// Displays the localized context menu (including Language submenu, Settings, and manual Update check) at the cursor.
@@ -38,15 +37,6 @@ pub(crate) fn show_tray_context_menu(hwnd: HWND, id_lang_base: u16) {
     if hmenu.is_null() {
         return;
     }
-    let queued = stitch_queue_len();
-    let open_stitch_lbl = if queued > 0 {
-        wtr_args(
-            "menu.open_stitcher_count",
-            &[("count", &queued.to_string())],
-        )
-    } else {
-        wtr("menu.open_stitcher").to_string()
-    };
 
     let cap_lbl = wtr_args(
         "menu.capture_area",
@@ -71,7 +61,7 @@ pub(crate) fn show_tray_context_menu(hwnd: HWND, id_lang_base: u16) {
     add_item(TrayCommand::CaptureArea, &cap_lbl);
     add_item(TrayCommand::CaptureToStitch, &cap_stitch_lbl);
     add_sep();
-    add_item(TrayCommand::OpenStitcher, &open_stitch_lbl);
+    add_item(TrayCommand::OpenStitcher, wtr("menu.open_stitcher"));
     add_item(TrayCommand::OpenImageInEditor, wtr("menu.open_editor"));
     add_item(
         TrayCommand::ImportToStitchQueue,

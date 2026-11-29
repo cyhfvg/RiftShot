@@ -10,7 +10,6 @@
     "menu.capture_area": "Capture Area ({shortcut})",
     "menu.capture_stitch": "Capture & Add to Stitcher ({shortcut})",
     "menu.open_stitcher": "Open Multi-Image Stitcher...",
-    "menu.open_stitcher_count": "Open Multi-Image Stitcher ({count})...",
     "menu.open_editor": "Open Image in Editor...",
     "menu.import_to_stitcher": "Import Images to Stitcher...",
     "menu.check_permission": "Check Screen Recording Permission...",

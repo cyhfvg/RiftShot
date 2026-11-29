@@ -127,26 +127,6 @@ thread_local! {
     pub(super) static STITCHER: RefCell<StitcherRuntime> = RefCell::new(StitcherRuntime::new());
 }
 
-/// Returns the number of images currently queued in the Windows Stitcher.
-///
-/// # Arguments
-/// * None.
-///
-/// # Returns
-/// * `usize` - Number of queued images.
-///
-/// # Errors / Exceptions
-/// * None. Infallible getter.
-///
-/// # Examples
-/// ```ignore
-/// let count = stitch_queue_len();
-/// ```
-#[must_use]
-pub fn stitch_queue_len() -> usize {
-    STITCHER.with(|slot| slot.borrow().ctrl.queue().len())
-}
-
 /// Clears all images from the Windows Stitcher queue and refreshes the window if open.
 ///
 /// # Arguments

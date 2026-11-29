@@ -10,7 +10,6 @@
     "menu.capture_area": "範囲をキャプチャ ({shortcut})",
     "menu.capture_stitch": "キャプチャして結合に追加 ({shortcut})",
     "menu.open_stitcher": "画像結合パネルを開く...",
-    "menu.open_stitcher_count": "画像結合パネルを開く ({count})...",
     "menu.open_editor": "画像をエディタで開く...",
     "menu.import_to_stitcher": "結合キューに画像を読み込む...",
     "menu.check_permission": "画面収録の権限を確認...",

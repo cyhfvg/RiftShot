@@ -10,7 +10,6 @@
     "menu.capture_area": "区域截图 ({shortcut})",
     "menu.capture_stitch": "截图并加入长图拼接 ({shortcut})",
     "menu.open_stitcher": "打开多图拼接器...",
-    "menu.open_stitcher_count": "打开多图拼接器 ({count})...",
     "menu.open_editor": "在编辑器中打开图片...",
     "menu.import_to_stitcher": "导入图片到拼接队列...",
     "menu.check_permission": "检查屏幕录制权限...",
