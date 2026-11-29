@@ -818,13 +818,17 @@ fn apply_blur_rect(canvas: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, radiu
     }
 
     let blurred = box_blur_region(canvas, x0, y0, x1, y1, radius);
-    let rw = x1 - x0;
-    for ry in 0..(y1 - y0) {
-        for rx in 0..rw {
-            if let Some(c) = blurred.pixel(rx, ry) {
-                let _ = canvas.set_pixel(x0 + rx, y0 + ry, c);
-            }
-        }
+    let rw = (x1 - x0) as usize;
+    let rh = (y1 - y0) as usize;
+    let dst_stride = canvas.width() as usize * 4;
+    let src_bytes = blurred.as_bytes();
+    let dst = canvas.as_bytes_mut();
+    for ry in 0..rh {
+        let src_off = ry * rw * 4;
+        let dst_off = (y0 as usize + ry) * dst_stride + x0 as usize * 4;
+        let row_bytes = rw * 4;
+        dst[dst_off..dst_off + row_bytes]
+            .copy_from_slice(&src_bytes[src_off..src_off + row_bytes]);
     }
 }
 
@@ -888,6 +892,10 @@ fn apply_blur_brush(
 
 /// Computes a 2-pass separable box blur over region `[x0..x1, y0..y1)` of `source`.
 ///
+/// Each window is truncated to pixels inside the region, then averaged with integer division.
+/// Prefix sums produce the same averages as a direct sum, with cost independent of `radius`.
+/// The region must lie inside `source`.
+///
 /// # Arguments
 /// * `source` - Source image buffer.
 /// * `x0` - Inclusive region left X.
@@ -917,62 +925,69 @@ fn box_blur_region(
     let rw = (x1 - x0) as usize;
     let rh = (y1 - y0) as usize;
     let r = radius as i32;
-
-    // Extract ROI first
+    let src = source.as_bytes();
+    let src_stride = source.width() as usize * 4;
     let mut cur = vec![0u8; rw * rh * 4];
     for ry in 0..rh {
-        for rx in 0..rw {
-            let c = source
-                .pixel(x0 + rx as u32, y0 + ry as u32)
-                .unwrap_or(RgbaColor::transparent());
-            let off = (ry * rw + rx) * 4;
-            cur[off..off + 4].copy_from_slice(&c.to_array());
-        }
+        let src_off = (y0 as usize + ry) * src_stride + x0 as usize * 4;
+        let dst_off = ry * rw * 4;
+        let row_bytes = rw * 4;
+        cur[dst_off..dst_off + row_bytes]
+            .copy_from_slice(&src[src_off..src_off + row_bytes]);
     }
 
-    // Two iterations of separable horizontal+vertical box blur produce a smooth quasi-Gaussian result
-    let mut tmp = vec![0u8; rw * rh * 4];
+    let mut tmp = vec![0u8; cur.len()];
+    let prefix_len = rw.max(rh) + 1;
+    let mut pr = vec![0u64; prefix_len];
+    let mut pg = vec![0u64; prefix_len];
+    let mut pb = vec![0u64; prefix_len];
+    let mut pa = vec![0u64; prefix_len];
     for _ in 0..2 {
-        // Horizontal pass
         for ry in 0..rh {
+            let row = ry * rw * 4;
+            pr[0] = 0;
+            pg[0] = 0;
+            pb[0] = 0;
+            pa[0] = 0;
             for rx in 0..rw {
-                let (mut sr, mut sg, mut sb, mut sa, mut cnt) = (0u32, 0u32, 0u32, 0u32, 0u32);
+                let off = row + rx * 4;
+                pr[rx + 1] = pr[rx] + u64::from(cur[off]);
+                pg[rx + 1] = pg[rx] + u64::from(cur[off + 1]);
+                pb[rx + 1] = pb[rx] + u64::from(cur[off + 2]);
+                pa[rx + 1] = pa[rx] + u64::from(cur[off + 3]);
+            }
+            for rx in 0..rw {
                 let lo = (rx as i32 - r).max(0) as usize;
                 let hi = (rx as i32 + r).min(rw as i32 - 1) as usize;
-                for sx in lo..=hi {
-                    let off = (ry * rw + sx) * 4;
-                    sr += u32::from(cur[off]);
-                    sg += u32::from(cur[off + 1]);
-                    sb += u32::from(cur[off + 2]);
-                    sa += u32::from(cur[off + 3]);
-                    cnt += 1;
-                }
-                let dst = (ry * rw + rx) * 4;
-                tmp[dst] = (sr / cnt) as u8;
-                tmp[dst + 1] = (sg / cnt) as u8;
-                tmp[dst + 2] = (sb / cnt) as u8;
-                tmp[dst + 3] = (sa / cnt) as u8;
+                let cnt = (hi - lo + 1) as u64;
+                let dst = row + rx * 4;
+                tmp[dst] = ((pr[hi + 1] - pr[lo]) / cnt) as u8;
+                tmp[dst + 1] = ((pg[hi + 1] - pg[lo]) / cnt) as u8;
+                tmp[dst + 2] = ((pb[hi + 1] - pb[lo]) / cnt) as u8;
+                tmp[dst + 3] = ((pa[hi + 1] - pa[lo]) / cnt) as u8;
             }
         }
-        // Vertical pass
-        for ry in 0..rh {
-            let lo = (ry as i32 - r).max(0) as usize;
-            let hi = (ry as i32 + r).min(rh as i32 - 1) as usize;
-            for rx in 0..rw {
-                let (mut sr, mut sg, mut sb, mut sa, mut cnt) = (0u32, 0u32, 0u32, 0u32, 0u32);
-                for sy in lo..=hi {
-                    let off = (sy * rw + rx) * 4;
-                    sr += u32::from(tmp[off]);
-                    sg += u32::from(tmp[off + 1]);
-                    sb += u32::from(tmp[off + 2]);
-                    sa += u32::from(tmp[off + 3]);
-                    cnt += 1;
-                }
+        for rx in 0..rw {
+            pr[0] = 0;
+            pg[0] = 0;
+            pb[0] = 0;
+            pa[0] = 0;
+            for ry in 0..rh {
+                let off = (ry * rw + rx) * 4;
+                pr[ry + 1] = pr[ry] + u64::from(tmp[off]);
+                pg[ry + 1] = pg[ry] + u64::from(tmp[off + 1]);
+                pb[ry + 1] = pb[ry] + u64::from(tmp[off + 2]);
+                pa[ry + 1] = pa[ry] + u64::from(tmp[off + 3]);
+            }
+            for ry in 0..rh {
+                let lo = (ry as i32 - r).max(0) as usize;
+                let hi = (ry as i32 + r).min(rh as i32 - 1) as usize;
+                let cnt = (hi - lo + 1) as u64;
                 let dst = (ry * rw + rx) * 4;
-                cur[dst] = (sr / cnt) as u8;
-                cur[dst + 1] = (sg / cnt) as u8;
-                cur[dst + 2] = (sb / cnt) as u8;
-                cur[dst + 3] = (sa / cnt) as u8;
+                cur[dst] = ((pr[hi + 1] - pr[lo]) / cnt) as u8;
+                cur[dst + 1] = ((pg[hi + 1] - pg[lo]) / cnt) as u8;
+                cur[dst + 2] = ((pb[hi + 1] - pb[lo]) / cnt) as u8;
+                cur[dst + 3] = ((pa[hi + 1] - pa[lo]) / cnt) as u8;
             }
         }
     }

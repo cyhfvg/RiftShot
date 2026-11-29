@@ -468,6 +468,74 @@ mod tests {
     }
 
     #[test]
+    fn blur_rect_matches_truncated_window_average() {
+        let mut base = RgbaImage::filled(17, 13, RgbaColor::black()).expect("valid");
+        for y in 0..13 {
+            for x in 0..17 {
+                let v = ((x * 17 + y * 9) % 251) as u8;
+                base.set_pixel(x, y, RgbaColor::new(v, 255 - v, (x * y) as u8, 200));
+            }
+        }
+        let expected = reference_box_blur(base.as_bytes(), 17, 13, 5);
+        let mut session = AnnotationSession::new(base, 50);
+        session
+            .add_item(AnnotationKind::BlurRect {
+                x: 0.0,
+                y: 0.0,
+                width: 17.0,
+                height: 13.0,
+                radius: 5,
+            })
+            .expect("blur ok");
+        assert_eq!(session.render_composited().as_bytes(), expected.as_slice());
+    }
+
+    /// Direct truncated-window box blur used to lock the prefix-sum implementation.
+    fn reference_box_blur(pixels: &[u8], width: usize, height: usize, radius: i32) -> Vec<u8> {
+        let mut cur = pixels.to_vec();
+        let mut tmp = vec![0u8; cur.len()];
+        for _ in 0..2 {
+            for y in 0..height {
+                for x in 0..width {
+                    let lo = (x as i32 - radius).max(0) as usize;
+                    let hi = (x as i32 + radius).min(width as i32 - 1) as usize;
+                    let mut sum = [0u32; 4];
+                    for sx in lo..=hi {
+                        let off = (y * width + sx) * 4;
+                        for channel in 0..4 {
+                            sum[channel] += u32::from(cur[off + channel]);
+                        }
+                    }
+                    let count = (hi - lo + 1) as u32;
+                    let dst = (y * width + x) * 4;
+                    for channel in 0..4 {
+                        tmp[dst + channel] = (sum[channel] / count) as u8;
+                    }
+                }
+            }
+            for x in 0..width {
+                for y in 0..height {
+                    let lo = (y as i32 - radius).max(0) as usize;
+                    let hi = (y as i32 + radius).min(height as i32 - 1) as usize;
+                    let mut sum = [0u32; 4];
+                    for sy in lo..=hi {
+                        let off = (sy * width + x) * 4;
+                        for channel in 0..4 {
+                            sum[channel] += u32::from(tmp[off + channel]);
+                        }
+                    }
+                    let count = (hi - lo + 1) as u32;
+                    let dst = (y * width + x) * 4;
+                    for channel in 0..4 {
+                        cur[dst + channel] = (sum[channel] / count) as u8;
+                    }
+                }
+            }
+        }
+        cur
+    }
+
+    #[test]
     fn all_primitives_render_and_hit_test() {
         let base = RgbaImage::filled(200, 160, RgbaColor::white()).expect("valid");
         let mut session = AnnotationSession::new(base, 50);
