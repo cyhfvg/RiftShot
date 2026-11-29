@@ -48,7 +48,31 @@ public struct KeyComboDTO: Codable, Sendable, Equatable {
 /// DTO matching `AppSettings` in `riftshot-core`.
 public struct AppSettingsDTO: Codable, Sendable, Equatable {
     public var language: String
+    public var copy_quality: OutputQualityMode
+    public var save_quality: OutputQualityMode
     public var shortcuts: [String: KeyComboDTO]
+
+    /// Creates an `AppSettingsDTO` with explicit language, output quality preferences, and shortcuts.
+    ///
+    /// - Parameters:
+    ///   - language: BCP-47 locale code (defaults to `"en"`).
+    ///   - copy_quality: Clipboard copy quality preference (defaults to `.compressed`).
+    ///   - save_quality: File save quality preference (defaults to `.original`).
+    ///   - shortcuts: Shortcut bindings map.
+    /// - Returns: Initialized `AppSettingsDTO`.
+    /// - Throws: Never.
+    /// - Example: `AppSettingsDTO(language: "en", shortcuts: [:])`
+    public init(
+        language: String = "en",
+        copy_quality: OutputQualityMode = .compressed,
+        save_quality: OutputQualityMode = .original,
+        shortcuts: [String: KeyComboDTO] = [:]
+    ) {
+        self.language = language
+        self.copy_quality = copy_quality
+        self.save_quality = save_quality
+        self.shortcuts = shortcuts
+    }
 }
 
 /// Precomputed native macOS Carbon keybinding and human-readable badge for one shortcut action.
@@ -104,6 +128,103 @@ public final class AppStateManager {
     /// - Example: `let code = AppStateManager.shared.currentLanguage`
     public var currentLanguage: String {
         snapshot.settings.language
+    }
+
+    /// Returns the user's preferred clipboard copy quality (defaults to `.compressed`).
+    ///
+    /// - Parameters: None.
+    /// - Returns: Active `OutputQualityMode` for Copy actions.
+    /// - Throws: Never.
+    /// - Example: `let q = AppStateManager.shared.copyQuality`
+    public var copyQuality: OutputQualityMode {
+        snapshot.settings.copy_quality
+    }
+
+    /// Returns the user's preferred file save quality (defaults to `.original`).
+    ///
+    /// - Parameters: None.
+    /// - Returns: Active `OutputQualityMode` for Save actions.
+    /// - Throws: Never.
+    /// - Example: `let q = AppStateManager.shared.saveQuality`
+    public var saveQuality: OutputQualityMode {
+        snapshot.settings.save_quality
+    }
+
+    /// Returns whether the macOS `⌥ Option` modifier key is currently held down.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `true` when `NSEvent.modifierFlags` contains `.option`.
+    /// - Throws: Never.
+    /// - Example: `let invert = AppStateManager.isOptionOverridePressed()`
+    public static func isOptionOverridePressed() -> Bool {
+        NSEvent.modifierFlags.contains(.option)
+    }
+
+    /// Resolves the effective clipboard copy quality, inverting the default when `optionOverride` is `true`.
+    ///
+    /// - Parameters:
+    ///   - optionOverride: `true` when the user held `⌥` during click activation.
+    /// - Returns: Effective `OutputQualityMode`.
+    /// - Throws: Never.
+    /// - Example: `let q = AppStateManager.shared.effectiveCopyQuality(optionOverride: true)`
+    public func effectiveCopyQuality(optionOverride: Bool = false) -> OutputQualityMode {
+        optionOverride ? copyQuality.toggled : copyQuality
+    }
+
+    /// Resolves the effective file save quality, inverting the default when `optionOverride` is `true`.
+    ///
+    /// - Parameters:
+    ///   - optionOverride: `true` when the user held `⌥` during click activation.
+    /// - Returns: Effective `OutputQualityMode`.
+    /// - Throws: Never.
+    /// - Example: `let q = AppStateManager.shared.effectiveSaveQuality(optionOverride: false)`
+    public func effectiveSaveQuality(optionOverride: Bool = false) -> OutputQualityMode {
+        optionOverride ? saveQuality.toggled : saveQuality
+    }
+
+    /// Returns the concise localized label (`"Compressed"` / `"Original"`, etc.) for `quality`.
+    ///
+    /// - Parameters:
+    ///   - quality: Output quality variant.
+    /// - Returns: Localized short mode label.
+    /// - Throws: Never.
+    /// - Example: `AppStateManager.shared.qualityShortLabel(.compressed)`
+    public func qualityShortLabel(_ quality: OutputQualityMode) -> String {
+        tr(quality == .compressed ? "quality.short.compressed" : "quality.short.original")
+    }
+
+    /// Builds the localized hover tooltip for Copy buttons reflecting active preference and `⌥` override.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Tooltip string.
+    /// - Throws: Never.
+    /// - Example: `copyBtn.toolTip = AppStateManager.shared.copyTooltipText()`
+    public func copyTooltipText() -> String {
+        tr(
+            "tooltip.copy_quality",
+            [
+                "mode": qualityShortLabel(copyQuality),
+                "mod": "⌥",
+                "alt": qualityShortLabel(copyQuality.toggled),
+            ]
+        )
+    }
+
+    /// Builds the localized hover tooltip for Save buttons reflecting active preference and `⌥` override.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Tooltip string.
+    /// - Throws: Never.
+    /// - Example: `saveBtn.toolTip = AppStateManager.shared.saveTooltipText()`
+    public func saveTooltipText() -> String {
+        tr(
+            "tooltip.save_quality",
+            [
+                "mode": qualityShortLabel(saveQuality),
+                "mod": "⌥",
+                "alt": qualityShortLabel(saveQuality.toggled),
+            ]
+        )
     }
 
     /// Translates `key` in the active language with automatic English fallback.

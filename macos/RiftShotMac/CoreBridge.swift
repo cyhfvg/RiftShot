@@ -182,10 +182,54 @@ public struct RgbaColorDTO: Codable, Sendable, Equatable {
     }
 }
 
+/// Output quality mode matching `OutputQuality` in `riftshot-core`.
+public enum OutputQualityMode: String, Codable, Sendable, Equatable {
+    /// Lossless PNG/WebP or high-quality JPEG (`q = 95`) at original resolution.
+    case original = "original"
+    /// Visually lossless 256-color PNG8 or compact JPEG (`q = 80`) at original resolution.
+    case compressed = "compressed"
+
+    /// Returns the opposite output quality mode (used for `⌥` temporary override).
+    ///
+    /// - Parameters: None.
+    /// - Returns: `.original` when `.compressed`, or `.compressed` when `.original`.
+    /// - Throws: Never.
+    /// - Example: `OutputQualityMode.compressed.toggled` -> `.original`
+    public var toggled: OutputQualityMode {
+        self == .compressed ? .original : .compressed
+    }
+
+    /// Returns the recommended JPEG quality factor (`95` original, `80` compressed).
+    ///
+    /// - Parameters: None.
+    /// - Returns: JPEG quality factor (`1...100`).
+    /// - Throws: Never.
+    /// - Example: `OutputQualityMode.compressed.defaultJpegQuality` -> `80`
+    public var defaultJpegQuality: UInt8 {
+        self == .compressed ? 80 : 95
+    }
+}
+
 /// JSON DTO matching `EncodeOptions` in `riftshot-core`.
 public struct EncodeOptionsDTO: Codable, Sendable {
     public let format: String
     public let quality: UInt8
+    public let output_quality: String
+
+    /// Creates an `EncodeOptionsDTO`.
+    ///
+    /// - Parameters:
+    ///   - format: Target format string (`"png"`, `"jpeg"`, or `"webp"`).
+    ///   - quality: JPEG quality hint (`1...100`).
+    ///   - outputQuality: Output fidelity mode (defaults to `.original`).
+    /// - Returns: Initialized `EncodeOptionsDTO`.
+    /// - Throws: Never.
+    /// - Example: `EncodeOptionsDTO(format: "png", quality: 95, outputQuality: .compressed)`
+    public init(format: String, quality: UInt8, outputQuality: OutputQualityMode = .original) {
+        self.format = format
+        self.quality = quality
+        self.output_quality = outputQuality.rawValue
+    }
 }
 
 /// JSON DTO matching `StitchMemoryLimits` in `riftshot-core`.
@@ -349,16 +393,45 @@ public enum CoreBridge {
     ///   - image: Source RGBA8 image.
     ///   - format: `"png"`, `"jpeg"`, or `"webp"`.
     ///   - quality: Quality (`1...100`, used for JPEG).
+    ///   - outputQuality: Fidelity preference (`.original` lossless or `.compressed` 256-color PNG8 / compact JPEG).
     /// - Returns: Encoded binary file `Data`.
     /// - Throws: `CoreBridgeError` if encoding fails.
-    /// - Example: `let png = try CoreBridge.encode(image: img, format: "png", quality: 90)`
-    public static func encode(image: CoreImageData, format: String, quality: UInt8 = 90) throws -> Data {
-        let optsJson = try encodeJSON(EncodeOptionsDTO(format: format, quality: quality))
+    /// - Example: `let png = try CoreBridge.encode(image: img, format: "png", outputQuality: .compressed)`
+    public static func encode(
+        image: CoreImageData,
+        format: String,
+        quality: UInt8 = 90,
+        outputQuality: OutputQualityMode = .original
+    ) throws -> Data {
+        let optsJson = try encodeJSON(
+            EncodeOptionsDTO(format: format, quality: quality, outputQuality: outputQuality)
+        )
         return try image.rgba.withUnsafeBufferPointer { buf in
             try optsJson.withCString { oPtr in
                 let raw = riftshot_encode_rgba(buf.baseAddress, buf.count, image.width, image.height, oPtr)
                 return try consumeResult(raw)
             }
+        }
+    }
+
+    /// Formats an encoded byte count as a concise human-readable string (`B`, `KB`, or `MB`).
+    ///
+    /// - Parameters:
+    ///   - bytes: Encoded payload length in bytes.
+    /// - Returns: Formatted string such as `"148 KB"` or `"1.24 MB"`.
+    /// - Throws: Never.
+    /// - Example: `CoreBridge.formatByteSize(151_552)` -> `"148 KB"`
+    public static func formatByteSize(_ bytes: Int) -> String {
+        let b = max(0, bytes)
+        let kb = 1024.0
+        let mb = 1024.0 * 1024.0
+        if b < 1024 {
+            return "\(b) B"
+        } else if Double(b) < mb {
+            let val = Double(b) / kb
+            return val >= 100.0 ? String(format: "%.0f KB", val) : String(format: "%.1f KB", val)
+        } else {
+            return String(format: "%.2f MB", Double(b) / mb)
         }
     }
 
@@ -797,9 +870,15 @@ public final class AnnotationSessionBridge {
     /// - Returns: Encoded binary file data.
     /// - Throws: `CoreBridgeError` if export fails.
     /// - Example: `let pngBytes = try session.exportEncoded(format: "png")`
-    public func exportEncoded(format: String, quality: UInt8 = 90) throws -> Data {
+    public func exportEncoded(
+        format: String,
+        quality: UInt8 = 90,
+        outputQuality: OutputQualityMode = .original
+    ) throws -> Data {
         guard let h = handle else { throw CoreBridgeError(code: 1, message: "session destroyed") }
-        let optsJson = try CoreBridge.encodeJSON(EncodeOptionsDTO(format: format, quality: quality))
+        let optsJson = try CoreBridge.encodeJSON(
+            EncodeOptionsDTO(format: format, quality: quality, outputQuality: outputQuality)
+        )
         return try optsJson.withCString { ptr in
             try CoreBridge.consumeResult(riftshot_session_export_encoded(h, ptr))
         }

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::codec::OutputQuality;
 use crate::error::{CoreError, CoreResult};
 use crate::i18n::{DEFAULT_LOCALE_CODE, builtin_catalog, set_locale};
 
@@ -266,12 +267,57 @@ impl ShortcutAction {
     }
 }
 
-/// Persistent user configuration storing interface language (`"en"` default) and keyboard shortcuts.
+/// Default clipboard copy quality (`OutputQuality::Compressed`).
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * [`OutputQuality`] - `OutputQuality::Compressed`.
+///
+/// # Errors / Exceptions
+/// * None. Constant helper.
+///
+/// # Examples
+/// ```ignore
+/// assert_eq!(default_copy_quality(), OutputQuality::Compressed);
+/// ```
+const fn default_copy_quality() -> OutputQuality {
+    OutputQuality::Compressed
+}
+
+/// Default file save quality (`OutputQuality::Original`).
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * [`OutputQuality`] - `OutputQuality::Original`.
+///
+/// # Errors / Exceptions
+/// * None. Constant helper.
+///
+/// # Examples
+/// ```ignore
+/// assert_eq!(default_save_quality(), OutputQuality::Original);
+/// ```
+const fn default_save_quality() -> OutputQuality {
+    OutputQuality::Original
+}
+
+/// Persistent user configuration storing interface language (`"en"` default), output quality preferences,
+/// and keyboard shortcuts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
     /// Active UI locale code (defaults to `"en"`).
     pub language: String,
+    /// Preferred quality mode when copying screenshots to clipboard (defaults to `compressed`).
+    #[serde(default = "default_copy_quality")]
+    pub copy_quality: OutputQuality,
+    /// Preferred quality mode when saving screenshots to disk (defaults to `original`).
+    #[serde(default = "default_save_quality")]
+    pub save_quality: OutputQuality,
     /// User-customizable shortcut bindings.
     pub shortcuts: ShortcutBindings,
 }
@@ -323,6 +369,8 @@ impl AppSettings {
     pub fn default_for_platform(platform: PlatformKind) -> Self {
         Self {
             language: DEFAULT_LOCALE_CODE.to_string(),
+            copy_quality: default_copy_quality(),
+            save_quality: default_save_quality(),
             shortcuts: ShortcutBindings::default_for_platform(platform),
         }
     }
@@ -450,12 +498,20 @@ impl AppSettings {
         #[derive(Deserialize)]
         struct PartialSettings {
             language: Option<String>,
+            copy_quality: Option<OutputQuality>,
+            save_quality: Option<OutputQuality>,
             shortcuts: Option<serde_json::Value>,
         }
         let partial: PartialSettings = serde_json::from_str(&raw)?;
         let mut settings = Self::default_for_platform(platform);
         if let Some(lang) = partial.language {
             settings.language = lang;
+        }
+        if let Some(copy_quality) = partial.copy_quality {
+            settings.copy_quality = copy_quality;
+        }
+        if let Some(save_quality) = partial.save_quality {
+            settings.save_quality = save_quality;
         }
         if let Some(sc_val) = partial.shortcuts {
             // Merge partial JSON object over platform defaults so omitted keys keep platform defaults.
@@ -648,7 +704,11 @@ mod tests {
 
         let mut cfg = AppSettings::default_for_platform(PlatformKind::MacOs);
         assert_eq!(cfg.language, "en");
+        assert_eq!(cfg.copy_quality, OutputQuality::Compressed);
+        assert_eq!(cfg.save_quality, OutputQuality::Original);
         cfg.language = "ja".to_string();
+        cfg.copy_quality = OutputQuality::Original;
+        cfg.save_quality = OutputQuality::Compressed;
         cfg.shortcuts
             .try_set_validated(
                 ShortcutAction::CaptureArea,

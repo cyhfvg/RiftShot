@@ -2,18 +2,21 @@
 
 use std::io::Cursor;
 
-use png::{BitDepth, ColorType, Decoder, Encoder, Transformations};
+use png::{BitDepth, ColorType, Compression, Decoder, Encoder, Filter, Transformations};
 
 use crate::error::{CoreError, CoreResult};
 use crate::image_buf::RgbaImage;
 
-/// Encodes an [`RgbaImage`] as an RGBA8 PNG byte vector.
+/// Encodes an [`RgbaImage`] as a pixel-exact lossless PNG byte vector.
+///
+/// Automatically writes 24-bit `RGB` when every pixel is opaque (`alpha == 255`) or 32-bit `RGBA`
+/// when transparency is present, using high DEFLATE compression and adaptive row filtering.
 ///
 /// # Arguments
 /// * `image` - Source RGBA8 pixel buffer.
 ///
 /// # Returns
-/// * `CoreResult<Vec<u8>>` - Complete PNG file bytes.
+/// * `CoreResult<Vec<u8>>` - Complete lossless PNG file bytes.
 ///
 /// # Errors / Exceptions
 /// * Returns [`CoreError::CodecError`] if PNG header or scanline encoding fails.
@@ -23,23 +26,50 @@ use crate::image_buf::RgbaImage;
 /// let png_bytes = encode_png(&image)?;
 /// ```
 pub(super) fn encode_png(image: &RgbaImage) -> CoreResult<Vec<u8>> {
+    let raw = image.as_bytes();
+    let is_opaque = raw.chunks_exact(4).all(|px| px[3] == 255);
+
     let mut output = Vec::new();
     {
         let mut encoder = Encoder::new(&mut output, image.width(), image.height());
-        encoder.set_color(ColorType::Rgba);
         encoder.set_depth(BitDepth::Eight);
-        let mut writer = encoder
-            .write_header()
-            .map_err(|err| CoreError::CodecError {
-                format: "png",
-                detail: err.to_string(),
-            })?;
-        writer
-            .write_image_data(image.as_bytes())
-            .map_err(|err| CoreError::CodecError {
-                format: "png",
-                detail: err.to_string(),
-            })?;
+        encoder.set_compression(Compression::High);
+        encoder.set_filter(Filter::Adaptive);
+        if is_opaque {
+            encoder.set_color(ColorType::Rgb);
+            let mut rgb = Vec::with_capacity((raw.len() / 4) * 3);
+            for px in raw.chunks_exact(4) {
+                rgb.push(px[0]);
+                rgb.push(px[1]);
+                rgb.push(px[2]);
+            }
+            let mut writer = encoder
+                .write_header()
+                .map_err(|err| CoreError::CodecError {
+                    format: "png",
+                    detail: err.to_string(),
+                })?;
+            writer
+                .write_image_data(&rgb)
+                .map_err(|err| CoreError::CodecError {
+                    format: "png",
+                    detail: err.to_string(),
+                })?;
+        } else {
+            encoder.set_color(ColorType::Rgba);
+            let mut writer = encoder
+                .write_header()
+                .map_err(|err| CoreError::CodecError {
+                    format: "png",
+                    detail: err.to_string(),
+                })?;
+            writer
+                .write_image_data(raw)
+                .map_err(|err| CoreError::CodecError {
+                    format: "png",
+                    detail: err.to_string(),
+                })?;
+        }
     }
     Ok(output)
 }

@@ -411,6 +411,7 @@ private final class OverlayToolbarButton: NSControl {
         self.layer?.masksToBounds = false
         self.setAccessibilityRole(.button)
         self.setAccessibilityLabel(self.titleText)
+        self.refreshToolTip()
     }
 
     @available(*, unavailable)
@@ -463,7 +464,24 @@ private final class OverlayToolbarButton: NSControl {
     func refreshTitle() {
         titleText = L.tr(i18nKey)
         setAccessibilityLabel(titleText)
+        refreshToolTip()
         needsDisplay = true
+    }
+
+    /// Updates hover tooltip on Copy and Save buttons to show current default quality and `⌥` override hint.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `refreshToolTip()`
+    private func refreshToolTip() {
+        if i18nKey == "overlay.copy" {
+            toolTip = AppStateManager.shared.copyTooltipText()
+        } else if i18nKey == "overlay.save" {
+            toolTip = AppStateManager.shared.saveTooltipText()
+        } else {
+            toolTip = nil
+        }
     }
 
     /// Computes the exact preferred pill width with symmetric left/right padding around `[icon + gap + label]`.

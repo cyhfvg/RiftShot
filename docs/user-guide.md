@@ -50,7 +50,12 @@ RiftShot defaults to **English (`en`)** and ships with 4 built-in languages:
 
 Switch languages live at any time without restarting:
 - **Menu Bar / System Tray**: Open the **Language** submenu and select a language.
-- **Settings & Shortcuts Window**: Choose a language from the **Interface Language** dropdown. All open Editor, Stitcher, About, Settings, and menu labels refresh immediately and persist to `settings.json`.
+- **Settings & Shortcuts Window**: Choose a language from the **Interface Language** dropdown, and configure **Copy Quality Preference** (**Compressed Copy** default / **Original Copy**) and **Save Quality Preference** (**Original Save** default / **Compressed Save**). All open Editor, Stitcher, About, Settings, and menu labels refresh immediately and persist to `settings.json`.
+- **Zero-Extra-Click Quality Control & Temporary Override**:
+  - **Normal Click / Shortcut**: Executes using your saved default preference (default: **Compressed Copy** using visually lossless 256-color PNG8 at original resolution + **Original Save** using pixel-exact lossless PNG).
+  - **Hold `⌥ Option` (macOS) or `Alt` (Windows) while clicking Copy / Save**: Temporarily inverts the quality mode for that single action without changing your saved preference (shown in button tooltips / status hints).
+  - **macOS Save Panel Quick Toggle**: The `NSSavePanel` footer includes an inline **Compressed / Original** chip pair pre-selected to the active save preference so you can override it inside the Save dialog with zero extra clicks when keeping the default.
+  - **Status Bar Size Feedback**: After Copy or Save in the Editor or Stitcher, the status bar reports both the mode used and the resulting byte size (e.g. `Copied (Compressed, 148 KB)`).
 
 ## 4. Default & Customizable Keyboard Shortcuts
 

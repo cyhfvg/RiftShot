@@ -510,8 +510,10 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
 
         btnRefresh.title = L.tr("stitch.btn.refresh")
         btnCopy.title = L.tr("stitch.btn.copy")
+        btnCopy.toolTip = AppStateManager.shared.copyTooltipText()
         btnOpenEditor.title = L.tr("stitch.btn.open_editor")
         btnSave.title = L.tr("stitch.btn.save")
+        btnSave.toolTip = AppStateManager.shared.saveTooltipText()
         btnZoomFit.title = L.tr("stitch.zoom.fit")
         btnZoomActual.title = L.tr("stitch.zoom.actual")
         zoomHintLabel.attributedStringValue = DesignTextStyle.finePrint.attributed(
@@ -847,7 +849,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         refreshEstimateAndPreview()
     }
 
-    /// Copies the stitched image to the macOS clipboard.
+    /// Copies the stitched image to the macOS clipboard using the effective quality preference (honors `⌥` override).
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -856,9 +858,20 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     private func copyStitched() {
         guard let img = lastRendered else { return }
         do {
-            try MacScreenCapture.copyImageToPasteboard(img)
+            let quality = AppStateManager.shared.effectiveCopyQuality(
+                optionOverride: AppStateManager.isOptionOverridePressed()
+            )
+            let bytes = try MacScreenCapture.copyImageToPasteboard(img, quality: quality)
             setSummary(
-                L.tr("stitch.summary.copied", ["width": "\(img.width)", "height": "\(img.height)"])
+                L.tr(
+                    "stitch.summary.copied_detail",
+                    [
+                        "width": "\(img.width)",
+                        "height": "\(img.height)",
+                        "mode": AppStateManager.shared.qualityShortLabel(quality),
+                        "size": CoreBridge.formatByteSize(bytes),
+                    ]
+                )
             )
         } catch {
             NSAlert(error: error).runModal()
@@ -876,7 +889,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         onOpenInEditor(img)
     }
 
-    /// Saves the stitched image to PNG, JPEG, or WebP via `NSSavePanel`.
+    /// Saves the stitched image to PNG, JPEG, or WebP via `NSSavePanel` using the effective quality preference (honors `⌥` override).
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -885,8 +898,25 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     private func saveStitched() {
         guard let img = lastRendered else { return }
         do {
-            if let url = try MacScreenCapture.saveImageInteractive(img, defaultName: "RiftShot-Stitched", parentWindow: window) {
-                setSummary(L.tr("stitch.summary.saved", ["file": url.lastPathComponent]))
+            let initialQuality = AppStateManager.shared.effectiveSaveQuality(
+                optionOverride: AppStateManager.isOptionOverridePressed()
+            )
+            if let saved = try MacScreenCapture.saveImageInteractive(
+                img,
+                defaultName: "RiftShot-Stitched",
+                initialQuality: initialQuality,
+                parentWindow: window
+            ) {
+                setSummary(
+                    L.tr(
+                        "stitch.summary.saved_detail",
+                        [
+                            "mode": AppStateManager.shared.qualityShortLabel(saved.quality),
+                            "size": CoreBridge.formatByteSize(saved.byteCount),
+                            "file": saved.url.lastPathComponent,
+                        ]
+                    )
+                )
             }
         } catch {
             NSAlert(error: error).runModal()

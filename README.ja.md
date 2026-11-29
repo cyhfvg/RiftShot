@@ -34,8 +34,9 @@
   - **自動バックグラウンド確認・サイレント更新は一切行いません**：ユーザーがメニューの「アップデートを確認...」→「今すぐアップデート」または CLI（`RiftShot update --check` / `--apply`）を手動実行したときのみ動作します。
   - OS 標準 HTTPS（macOS `URLSession` / Windows `WinHTTP`）と純 Rust 製 FIPS 180-4 SHA-256 による `SHA256SUMS.txt` 検証、失敗時自動ロールバック付きのアトミックなインプレース置換を採用（外部動的ライブラリ不要）。
   - macOS では安定した Designated Requirement 署名（`designated => identifier "dev.csan.riftshot"`）または Apple Developer ID 署名と `.app` の同一パス置換により、アップデート後も TCC 画面収録権限の再許可が不要です。
-- **純 Rust コーデック & ヘッドレス CLI**：
-  - 純 Rust 製の PNG、Baseline JPEG、可逆 WebP（`VP8L`）エンコーダ/デコーダを内蔵し、GUI と CLI（`crop`、`annotate`、`stitch`、`convert`、`info`、`about`、`settings`、`update`）の両方で利用可能です。
+- **純 Rust コーデック、コピー/保存画質設定 & ヘッドレス CLI**：
+  - 純 Rust 製の可逆 RGB/RGBA PNG、高画質 256 色インデックス PNG8（元解像度維持・文字エッジ保護量子化）、Baseline JPEG、可逆 WebP（`VP8L`）エンコーダ/デコーダを内蔵し、GUI と CLI（`crop`、`annotate`、`stitch`、`convert`、`info`、`about`、`settings`、`update`）の両方で利用可能です。
+  - 「設定」で**コピー画質**（既定：圧縮コピー）と**保存画質**（既定：オリジナル保存）を個別に指定可能。通常クリックは追加操作なし、**`⌥`（macOS）/ `Alt`（Windows）を押しながらクリック**で 1 回限り一時切替、ステータスバーに容量フィードバックを表示し、macOS 保存ダイアログ内でも直接切替できます。
 
 ## クイックスタート
 

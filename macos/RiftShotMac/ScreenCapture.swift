@@ -251,22 +251,37 @@ public enum MacScreenCapture {
         }
     }
 
-    /// Copies a `CoreImageData` image to the macOS general clipboard (`NSPasteboard`) as PNG and TIFF.
+    /// Copies a `CoreImageData` image to the macOS general clipboard (`NSPasteboard`) according to `quality`.
+    ///
+    /// In `.compressed` mode, writes a visually lossless 256-color PNG8 without attaching an uncompressed
+    /// TIFF representation so pasted files stay compact across chat and web applications.
     ///
     /// - Parameters:
     ///   - image: RGBA8 image to place on the clipboard.
-    /// - Returns: None.
+    ///   - quality: Desired output quality mode (defaults to `AppStateManager.shared.copyQuality`).
+    /// - Returns: Encoded PNG byte length written to the clipboard.
     /// - Throws: `CoreBridgeError` if PNG encoding fails.
-    /// - Example: `try MacScreenCapture.copyImageToPasteboard(img)`
+    /// - Example: `let bytes = try MacScreenCapture.copyImageToPasteboard(img, quality: .compressed)`
     @MainActor
-    public static func copyImageToPasteboard(_ image: CoreImageData) throws {
-        let pngData = try CoreBridge.encode(image: image, format: "png", quality: 100)
+    @discardableResult
+    public static func copyImageToPasteboard(
+        _ image: CoreImageData,
+        quality: OutputQualityMode? = nil
+    ) throws -> Int {
+        let mode = quality ?? AppStateManager.shared.copyQuality
+        let pngData = try CoreBridge.encode(
+            image: image,
+            format: "png",
+            quality: 100,
+            outputQuality: mode
+        )
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setData(pngData, forType: .png)
-        if let nsImg = image.toNSImage(), let tiff = nsImg.tiffRepresentation {
+        if mode == .original, let nsImg = image.toNSImage(), let tiff = nsImg.tiffRepresentation {
             pb.setData(tiff, forType: .tiff)
         }
+        return pngData.count
     }
 
     /// Copies plain UTF-8 text (such as a picked hex color) to the macOS general clipboard.
@@ -314,7 +329,18 @@ public enum MacScreenCapture {
         return "\(stem)_\(suffix)"
     }
 
-    /// Presents a native `NSSavePanel` with format selection (`PNG`, `JPEG`, `WebP`) and saves encoded bytes.
+    /// Result returned by `saveImageInteractive` containing the saved path, byte count, and effective quality mode.
+    public struct InteractiveSaveResult: Sendable {
+        /// Destination file URL chosen by the user.
+        public let url: URL
+        /// Encoded file size written to disk in bytes.
+        public let byteCount: Int
+        /// Effective output quality mode applied during export.
+        public let quality: OutputQualityMode
+    }
+
+    /// Presents a native `NSSavePanel` with format selection (`PNG`, `JPEG`, `WebP`) and an inline
+    /// `Compressed` / `Original` quick-toggle initialized from the user's save preference (or `⌥` override).
     ///
     /// Automatically appends a local `_YYYYMMDD_HHMMSS` timestamp suffix to `defaultName`
     /// (for example `"RiftShot"` becomes `"RiftShot_20261129_201321.png"`).
@@ -322,8 +348,9 @@ public enum MacScreenCapture {
     /// - Parameters:
     ///   - image: RGBA8 image to export.
     ///   - defaultName: Base filename stem without extension.
+    ///   - initialQuality: Optional starting output quality mode; defaults to `AppStateManager.shared.saveQuality`.
     ///   - parentWindow: Optional window to anchor the panel.
-    /// - Returns: Saved file `URL`, or `nil` if cancelled.
+    /// - Returns: `InteractiveSaveResult`, or `nil` if cancelled.
     /// - Throws: `CoreBridgeError` or filesystem `Error` if encoding or writing fails.
     /// - Example: `let saved = try MacScreenCapture.saveImageInteractive(img, defaultName: "RiftShot")`
     @MainActor
@@ -331,8 +358,10 @@ public enum MacScreenCapture {
     public static func saveImageInteractive(
         _ image: CoreImageData,
         defaultName: String = "RiftShot",
+        initialQuality: OutputQualityMode? = nil,
         parentWindow: NSWindow? = nil
-    ) throws -> URL? {
+    ) throws -> InteractiveSaveResult? {
+        var chosenQuality = initialQuality ?? AppStateManager.shared.saveQuality
         let stampedStem = timestampedDefaultName(defaultName)
         let panel = NSSavePanel()
         panel.title = L.tr("dialog.save_title")
@@ -340,19 +369,19 @@ public enum MacScreenCapture {
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
 
-        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 42))
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 516, height: 42))
         let label = NSTextField(labelWithString: "")
         label.attributedStringValue = DesignTextStyle.caption.attributed(
             L.tr("dialog.format_label"),
             color: DesignColors.inkMuted80
         )
-        label.frame = NSRect(x: 8, y: 11, width: 68, height: 20)
+        label.frame = NSRect(x: 8, y: 11, width: 58, height: 20)
         let formatChip = AppleDropdownChip(size: .compact)
         formatChip.translatesAutoresizingMaskIntoConstraints = true
-        formatChip.frame = NSRect(x: 80, y: 8, width: 204, height: 26)
+        formatChip.frame = NSRect(x: 68, y: 8, width: 176, height: 26)
         formatChip.setOptions([
-            AppleDropdownOption(title: "PNG (Lossless)", value: "png"),
-            AppleDropdownOption(title: "JPEG (Quality 90)", value: "jpeg"),
+            AppleDropdownOption(title: "PNG", value: "png"),
+            AppleDropdownOption(title: "JPEG", value: "jpeg"),
             AppleDropdownOption(title: "WebP (Lossless)", value: "webp"),
         ], selectedIndex: 0)
         formatChip.onSelect = { _, opt in
@@ -362,8 +391,46 @@ public enum MacScreenCapture {
             let base = stem.isEmpty ? stampedStem : stem
             panel.nameFieldStringValue = "\(base).\(nextExt)"
         }
+
+        let qualityLabel = NSTextField(labelWithString: "")
+        qualityLabel.attributedStringValue = DesignTextStyle.caption.attributed(
+            L.tr("dialog.quality_label"),
+            color: DesignColors.inkMuted80
+        )
+        qualityLabel.frame = NSRect(x: 256, y: 11, width: 58, height: 20)
+
+        let compressedChip = AppleActionButton(
+            title: L.tr("quality.short.compressed"),
+            style: .optionChip(selected: chosenQuality == .compressed),
+            size: .compact
+        )
+        compressedChip.translatesAutoresizingMaskIntoConstraints = true
+        compressedChip.frame = NSRect(x: 318, y: 8, width: 92, height: 26)
+
+        let originalChip = AppleActionButton(
+            title: L.tr("quality.short.original"),
+            style: .optionChip(selected: chosenQuality == .original),
+            size: .compact
+        )
+        originalChip.translatesAutoresizingMaskIntoConstraints = true
+        originalChip.frame = NSRect(x: 416, y: 8, width: 92, height: 26)
+
+        compressedChip.onPress = {
+            chosenQuality = .compressed
+            compressedChip.buttonStyle = .optionChip(selected: true)
+            originalChip.buttonStyle = .optionChip(selected: false)
+        }
+        originalChip.onPress = {
+            chosenQuality = .original
+            compressedChip.buttonStyle = .optionChip(selected: false)
+            originalChip.buttonStyle = .optionChip(selected: true)
+        }
+
         accessory.addSubview(label)
         accessory.addSubview(formatChip)
+        accessory.addSubview(qualityLabel)
+        accessory.addSubview(compressedChip)
+        accessory.addSubview(originalChip)
         panel.accessoryView = accessory
 
         let response = panel.runModal()
@@ -398,10 +465,15 @@ public enum MacScreenCapture {
             url = url.deletingPathExtension().appendingPathExtension(ext)
         }
 
-        let encoded = try CoreBridge.encode(image: image, format: format, quality: 90)
+        let encoded = try CoreBridge.encode(
+            image: image,
+            format: format,
+            quality: chosenQuality.defaultJpegQuality,
+            outputQuality: chosenQuality
+        )
         try encoded.write(to: url, options: .atomic)
         _ = parentWindow
-        return url
+        return InteractiveSaveResult(url: url, byteCount: encoded.count, quality: chosenQuality)
     }
 
     /// Presents a native `NSOpenPanel` allowing the user to pick PNG/JPEG/WebP files decoded via `riftshot-core`.

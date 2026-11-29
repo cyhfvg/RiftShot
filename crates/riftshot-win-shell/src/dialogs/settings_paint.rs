@@ -1,5 +1,6 @@
 //! Flicker-free `OffscreenDib` + `AaSurface` renderer for the `DESIGN.md` Windows Settings & Shortcuts window.
 
+use riftshot_core::codec::OutputQuality;
 use riftshot_core::i18n::available_locales;
 use riftshot_core::image_buf::RgbaColor;
 use riftshot_core::settings::{PlatformKind, ShortcutAction};
@@ -58,8 +59,8 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         scale_for_dpi(18, dpi),
     );
 
-    // 2. General section card
-    let mut y = header_rc.bottom() + scale_for_dpi(14, dpi);
+    // 2. General section card (Language + Copy Quality + Save Quality)
+    let mut y = header_rc.bottom() + scale_for_dpi(12, dpi);
     let gen_hdr_rc = UiRect::new(
         pad + scale_for_dpi(4, dpi),
         y,
@@ -67,20 +68,69 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         scale_for_dpi(20, dpi),
     );
     y = gen_hdr_rc.bottom() + scale_for_dpi(6, dpi);
-    let gen_card = UiRect::new(pad, y, card_w, scale_for_dpi(48, dpi));
+    let gen_row_h = scale_for_dpi(36, dpi);
+    let gen_pad_y = scale_for_dpi(4, dpi);
+    let gen_card = UiRect::new(pad, y, card_w, gen_row_h * 3 + gen_pad_y * 2);
+    let row0_y = gen_card.y + gen_pad_y;
+    let row1_y = row0_y + gen_row_h;
+    let row2_y = row1_y + gen_row_h;
+    let gen_lbl_w = (gen_card.width - pill_w - scale_for_dpi(38, dpi)).max(60);
     let lang_lbl_rc = UiRect::new(
         gen_card.x + scale_for_dpi(16, dpi),
-        gen_card.y,
-        (gen_card.width - pill_w - scale_for_dpi(38, dpi)).max(60),
-        gen_card.height,
+        row0_y,
+        gen_lbl_w,
+        gen_row_h,
     );
+    let copy_q_lbl_rc = UiRect::new(
+        gen_card.x + scale_for_dpi(16, dpi),
+        row1_y,
+        gen_lbl_w,
+        gen_row_h,
+    );
+    let save_q_lbl_rc = UiRect::new(
+        gen_card.x + scale_for_dpi(16, dpi),
+        row2_y,
+        gen_lbl_w,
+        gen_row_h,
+    );
+    let right_col_x = gen_card.right() - pill_w - scale_for_dpi(14, dpi);
     let lang_pill_rc = UiRect::new(
-        gen_card.right() - pill_w - scale_for_dpi(14, dpi),
-        gen_card.y + (gen_card.height - pill_h) / 2,
+        right_col_x,
+        row0_y + (gen_row_h - pill_h) / 2,
         pill_w,
         pill_h,
     );
+    let seg_gap = scale_for_dpi(6, dpi);
+    let seg_w = (pill_w - seg_gap) / 2;
+    let copy_comp_rc = UiRect::new(
+        right_col_x,
+        row1_y + (gen_row_h - pill_h) / 2,
+        seg_w,
+        pill_h,
+    );
+    let copy_orig_rc = UiRect::new(
+        copy_comp_rc.right() + seg_gap,
+        copy_comp_rc.y,
+        pill_w - seg_w - seg_gap,
+        pill_h,
+    );
+    let save_comp_rc = UiRect::new(
+        right_col_x,
+        row2_y + (gen_row_h - pill_h) / 2,
+        seg_w,
+        pill_h,
+    );
+    let save_orig_rc = UiRect::new(
+        save_comp_rc.right() + seg_gap,
+        save_comp_rc.y,
+        pill_w - seg_w - seg_gap,
+        pill_h,
+    );
     s.lang_pill_rect = lang_pill_rc;
+    s.copy_compressed_rect = copy_comp_rc;
+    s.copy_original_rect = copy_orig_rc;
+    s.save_compressed_rect = save_comp_rc;
+    s.save_original_rect = save_orig_rc;
 
     // 3. Global shortcuts card (2 rows)
     y = gen_card.bottom() + scale_for_dpi(14, dpi);
@@ -153,6 +203,10 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     };
 
     let lang_txt_rc;
+    let copy_comp_fg;
+    let copy_orig_fg;
+    let save_comp_fg;
+    let save_orig_fg;
     let mut pill_fgs: Vec<(ShortcutAction, UiRect, RgbaColor)> =
         Vec::with_capacity(s.shortcut_rects.len());
     let reset_fg;
@@ -180,8 +234,19 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         surf.draw_utility_card(glob_card, card_r);
         surf.draw_utility_card(ed_card, card_r);
 
-        // Subtle `#f0f0f0` row dividers inside shortcut cards
+        // Subtle `#f0f0f0` row dividers inside general & shortcut cards
         let div_inset = scale_for_dpi(16, dpi);
+        for r in 1..3 {
+            surf.fill_rect(
+                UiRect::new(
+                    gen_card.x + div_inset,
+                    gen_card.y + gen_pad_y + r * gen_row_h,
+                    card_w - div_inset * 2,
+                    1,
+                ),
+                DesignTokens::DIVIDER_SOFT,
+            );
+        }
         surf.fill_rect(
             UiRect::new(
                 glob_card.x + div_inset,
@@ -203,9 +268,41 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
             );
         }
 
-        // Full-pill Language configurator chip
+        // Full-pill Language configurator chip + Copy/Save quality option chips
         lang_txt_rc =
             surf.draw_dropdown_chip(lang_pill_rc, s.dropdown_open, scale_for_dpi(26, dpi));
+        copy_comp_fg = surf.draw_button(
+            copy_comp_rc,
+            dpi,
+            ButtonVisualStyle::OptionChip {
+                selected: s.draft.copy_quality == OutputQuality::Compressed,
+            },
+            s.pressed == Some(SettingsHitTarget::CopyQuality(OutputQuality::Compressed)),
+        );
+        copy_orig_fg = surf.draw_button(
+            copy_orig_rc,
+            dpi,
+            ButtonVisualStyle::OptionChip {
+                selected: s.draft.copy_quality == OutputQuality::Original,
+            },
+            s.pressed == Some(SettingsHitTarget::CopyQuality(OutputQuality::Original)),
+        );
+        save_comp_fg = surf.draw_button(
+            save_comp_rc,
+            dpi,
+            ButtonVisualStyle::OptionChip {
+                selected: s.draft.save_quality == OutputQuality::Compressed,
+            },
+            s.pressed == Some(SettingsHitTarget::SaveQuality(OutputQuality::Compressed)),
+        );
+        save_orig_fg = surf.draw_button(
+            save_orig_rc,
+            dpi,
+            ButtonVisualStyle::OptionChip {
+                selected: s.draft.save_quality == OutputQuality::Original,
+            },
+            s.pressed == Some(SettingsHitTarget::SaveQuality(OutputQuality::Original)),
+        );
 
         // Full-pill Shortcut recorder chips (`OptionChip` idle, `Primary` while recording)
         for &(act, prc) in &s.shortcut_rects {
@@ -308,6 +405,48 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
             &cur_lang_label,
             s.body_font,
             DesignTokens::INK,
+        );
+        draw_left_label(
+            dc,
+            copy_q_lbl_rc,
+            wtr("settings.copy_quality_label"),
+            s.body_font,
+            DesignTokens::BODY,
+        );
+        draw_centered_label(
+            dc,
+            copy_comp_rc,
+            wtr("settings.quality.copy_compressed"),
+            s.caption_font,
+            copy_comp_fg,
+        );
+        draw_centered_label(
+            dc,
+            copy_orig_rc,
+            wtr("settings.quality.copy_original"),
+            s.caption_font,
+            copy_orig_fg,
+        );
+        draw_left_label(
+            dc,
+            save_q_lbl_rc,
+            wtr("settings.save_quality_label"),
+            s.body_font,
+            DesignTokens::BODY,
+        );
+        draw_centered_label(
+            dc,
+            save_comp_rc,
+            wtr("settings.quality.save_compressed"),
+            s.caption_font,
+            save_comp_fg,
+        );
+        draw_centered_label(
+            dc,
+            save_orig_rc,
+            wtr("settings.quality.save_original"),
+            s.caption_font,
+            save_orig_fg,
         );
 
         draw_left_label(

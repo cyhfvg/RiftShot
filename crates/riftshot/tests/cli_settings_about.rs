@@ -67,21 +67,27 @@ fn cli_about_and_settings_subcommands_work_end_to_end() -> Result<()> {
     assert!(arr.len() >= 4);
     assert_eq!(arr[0]["code"].as_str(), Some("en"));
 
-    // 3. Default `settings` prints `en` defaults without mutating disk
+    // 3. Default `settings` prints `en` defaults (`compressed` copy, `original` save) without mutating disk
     let show_out = run_riftshot(&cfg_path, &["settings"])?;
     assert!(show_out.status.success());
     let initial: Value =
         serde_json::from_slice(&show_out.stdout).context("invalid initial settings JSON")?;
     assert_eq!(initial["language"].as_str(), Some("en"));
+    assert_eq!(initial["copy_quality"].as_str(), Some("compressed"));
+    assert_eq!(initial["save_quality"].as_str(), Some("original"));
     assert!(!cfg_path.exists());
 
-    // 4. Update language and customizable shortcuts (kebab-case and snake_case accepted)
+    // 4. Update language, output quality preferences, and customizable shortcuts
     let update_out = run_riftshot(
         &cfg_path,
         &[
             "settings",
             "--set-language",
             "ja",
+            "--set-copy-quality",
+            "original",
+            "--set-save-quality",
+            "compressed",
             "--set-shortcut",
             "capture-area=Ctrl+Shift+A",
             "--set-shortcut",
@@ -96,6 +102,8 @@ fn cli_about_and_settings_subcommands_work_end_to_end() -> Result<()> {
     let updated: Value =
         serde_json::from_slice(&update_out.stdout).context("invalid updated settings JSON")?;
     assert_eq!(updated["language"].as_str(), Some("ja"));
+    assert_eq!(updated["copy_quality"].as_str(), Some("original"));
+    assert_eq!(updated["save_quality"].as_str(), Some("compressed"));
     assert_eq!(
         updated["shortcuts"]["capture_area"]["key"].as_str(),
         Some("A")
@@ -121,11 +129,13 @@ fn cli_about_and_settings_subcommands_work_end_to_end() -> Result<()> {
     )?;
     assert!(!conflict_out.status.success());
 
-    // 6. `--reset` restores English (`en`) and platform default shortcuts
+    // 6. `--reset` restores English (`en`), default quality preferences, and platform default shortcuts
     let reset_out = run_riftshot(&cfg_path, &["settings", "--reset"])?;
     assert!(reset_out.status.success());
     let reset_json: Value =
         serde_json::from_slice(&reset_out.stdout).context("invalid reset settings JSON")?;
     assert_eq!(reset_json["language"].as_str(), Some("en"));
+    assert_eq!(reset_json["copy_quality"].as_str(), Some("compressed"));
+    assert_eq!(reset_json["save_quality"].as_str(), Some("original"));
     Ok(())
 }

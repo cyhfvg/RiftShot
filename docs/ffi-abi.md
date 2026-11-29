@@ -128,6 +128,8 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 ```json
 {
   "language": "en",
+  "copy_quality": "compressed",
+  "save_quality": "original",
   "shortcuts": {
     "capture_area": { "modifiers": { "ctrl": false, "alt": true, "shift": false, "meta": true }, "key": "A" },
     "capture_to_stitch": { "modifiers": { "ctrl": false, "alt": true, "shift": false, "meta": true }, "key": "S" },
@@ -155,9 +157,11 @@ The `riftshot_settings_*_json` exports wrap `AppSettings` in an `FfiSettingsSnap
 ```json
 {
   "format": "png",
-  "quality": 90
+  "quality": 90,
+  "output_quality": "original"
 }
 ```
+- `output_quality`: `"original"` (pixel-exact lossless RGB/RGBA PNG or JPEG `q=95`) or `"compressed"` (visually lossless 256-color edge-preserving PNG8 at original resolution or JPEG `q=80`; defaults to `"original"` when omitted).
 Supported `format` values: `"png"`, `"jpeg"`, `"webp"`.
 
 ### `AnnotationKind` (Internally Tagged by `"type"`)

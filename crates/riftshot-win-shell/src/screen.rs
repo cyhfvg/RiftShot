@@ -293,7 +293,7 @@ pub mod win32 {
     use anyhow::{Context, Result, anyhow};
     use riftshot_core::capture_math::DisplayGeometry;
     use riftshot_core::codec::{
-        EncodeOptions, ImageFormat, SaveTimestamp, decode_image, encode_image,
+        EncodeOptions, ImageFormat, OutputQuality, SaveTimestamp, decode_image, encode_image,
         format_default_save_filename,
     };
     use riftshot_core::image_buf::RgbaImage;
@@ -319,6 +319,7 @@ pub mod win32 {
         DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
         SetProcessDpiAwarenessContext,
     };
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_MENU};
 
     use super::{
         MonitorInfo, bgra_to_opaque_rgba, dpi_to_scale_factor, rgba_to_bgra, to_wide_null,
@@ -568,14 +569,41 @@ pub mod win32 {
         RgbaImage::new(width, height, pixels).context("failed to construct captured RgbaImage")
     }
 
-    /// Copies an [`RgbaImage`] to the Windows clipboard as both `CF_DIB` and `"PNG"`.
+    /// Returns whether the Windows `Alt` modifier key (`VK_MENU`) is currently pressed.
+    ///
+    /// Used to temporarily invert Copy/Save output quality preference for a single click.
+    ///
+    /// # Arguments
+    /// * None.
+    ///
+    /// # Returns
+    /// * `bool` - `true` when `Alt` is held down.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let invert = is_alt_key_down();
+    /// ```
+    #[must_use]
+    pub fn is_alt_key_down() -> bool {
+        // SAFETY: `GetKeyState` has no preconditions.
+        unsafe { (GetKeyState(i32::from(VK_MENU)) as u16 & 0x8000) != 0 }
+    }
+
+    /// Copies an [`RgbaImage`] to the Windows clipboard as `"PNG"` and `CF_DIB`, returning the PNG payload byte length.
+    ///
+    /// In [`OutputQuality::Compressed`] mode, encodes a 256-color visually lossless PNG8 and registers `"PNG"`
+    /// ahead of the `CF_DIB` compatibility fallback so PNG-aware applications paste the compact payload directly.
     ///
     /// # Arguments
     /// * `owner` - Owner window handle (may be null).
     /// * `image` - RGBA8 image to copy.
+    /// * `quality` - Desired output quality mode (`Compressed` or `Original`).
     ///
     /// # Returns
-    /// * `Result<()>` - `Ok(())` when placed on the clipboard.
+    /// * `Result<usize>` - Encoded PNG byte length placed on the clipboard.
     ///
     /// # Safety
     /// * `owner` must be either null or a valid live Win32 `HWND` owned by the current thread.
@@ -586,11 +614,19 @@ pub mod win32 {
     /// # Examples
     /// ```ignore
     /// // SAFETY: Passing a null owner handle is valid for Win32 `OpenClipboard`.
-    /// unsafe { copy_image_to_clipboard(ptr::null_mut(), &img)? };
+    /// let bytes = unsafe { copy_image_to_clipboard(ptr::null_mut(), &img, OutputQuality::Compressed)? };
     /// ```
-    pub unsafe fn copy_image_to_clipboard(owner: HWND, image: &RgbaImage) -> Result<()> {
-        let png_bytes = encode_image(image, EncodeOptions::new(ImageFormat::Png, 100))
-            .context("failed to encode PNG for clipboard")?;
+    pub unsafe fn copy_image_to_clipboard(
+        owner: HWND,
+        image: &RgbaImage,
+        quality: OutputQuality,
+    ) -> Result<usize> {
+        let png_bytes = encode_image(
+            image,
+            EncodeOptions::for_output_quality(ImageFormat::Png, quality),
+        )
+        .context("failed to encode PNG for clipboard")?;
+        let png_len = png_bytes.len();
 
         // Build bottom-up 32bpp CF_DIB payload for universal Win32 app paste support
         let mut dib = Vec::with_capacity(
@@ -632,17 +668,25 @@ pub mod win32 {
         // SAFETY: Clipboard is open by this thread.
         unsafe { EmptyClipboard() };
 
-        let dib_res = set_clipboard_bytes(CF_DIB_FORMAT, &dib);
         let png_name = to_wide_null("PNG");
         // SAFETY: `png_name` is a NUL-terminated UTF-16 string.
         let png_fmt = unsafe { RegisterClipboardFormatW(png_name.as_ptr()) };
-        if png_fmt != 0 {
-            let _ = set_clipboard_bytes(png_fmt, &png_bytes);
-        }
+        let dib_res = if quality == OutputQuality::Compressed {
+            if png_fmt != 0 {
+                let _ = set_clipboard_bytes(png_fmt, &png_bytes);
+            }
+            set_clipboard_bytes(CF_DIB_FORMAT, &dib)
+        } else {
+            let res = set_clipboard_bytes(CF_DIB_FORMAT, &dib);
+            if png_fmt != 0 {
+                let _ = set_clipboard_bytes(png_fmt, &png_bytes);
+            }
+            res
+        };
 
         // SAFETY: Always close clipboard before returning.
         unsafe { CloseClipboard() };
-        dib_res
+        dib_res.map(|()| png_len)
     }
 
     /// Copies a UTF-8 string to the Windows clipboard as `CF_UNICODETEXT` (UTF-16LE with NUL terminator).
@@ -765,9 +809,10 @@ pub mod win32 {
     /// * `owner` - Owner window handle (may be null).
     /// * `image` - RGBA8 image to save.
     /// * `default_name` - Base suggested filename (e.g. `"RiftShot.png"`).
+    /// * `quality` - Desired output quality mode (`Compressed` or `Original`).
     ///
     /// # Returns
-    /// * `Result<Option<PathBuf>>` - Saved path, or `None` if user cancelled.
+    /// * `Result<Option<(PathBuf, usize)>>` - Saved `(path, byte_len)`, or `None` if user cancelled.
     ///
     /// # Safety
     /// * `owner` must be either null or a valid live Win32 `HWND`.
@@ -778,13 +823,14 @@ pub mod win32 {
     /// # Examples
     /// ```ignore
     /// // SAFETY: `hwnd` is a valid live window handle on the UI thread.
-    /// let path = unsafe { save_image_dialog(hwnd, &img, "RiftShot.png")? };
+    /// let saved = unsafe { save_image_dialog(hwnd, &img, "RiftShot.png", OutputQuality::Original)? };
     /// ```
     pub unsafe fn save_image_dialog(
         owner: HWND,
         image: &RgbaImage,
         default_name: &str,
-    ) -> Result<Option<PathBuf>> {
+        quality: OutputQuality,
+    ) -> Result<Option<(PathBuf, usize)>> {
         let mut file_buf = [0u16; 1024];
         let stamped_name =
             format_default_save_filename(default_name, current_local_save_timestamp());
@@ -833,9 +879,10 @@ pub mod win32 {
             }
         };
 
-        let encoded = encode_image(image, EncodeOptions::new(fmt, 90))?;
+        let encoded = encode_image(image, EncodeOptions::for_output_quality(fmt, quality))?;
+        let byte_len = encoded.len();
         std::fs::write(&path, encoded)?;
-        Ok(Some(path))
+        Ok(Some((path, byte_len)))
     }
 
     /// Opens a native Win32 Open File dialog to import one or more PNG/JPEG/WebP images.

@@ -6,7 +6,9 @@ use anyhow::{Context, Result, anyhow};
 use clap::{Parser, Subcommand, ValueEnum};
 use riftshot_core::annotate::{AnnotationItem, render_annotations};
 use riftshot_core::capture_math::{DisplayGeometry, LogicalRect, crop_display_rgba};
-use riftshot_core::codec::{EncodeOptions, ImageFormat, decode_image, detect_format, encode_image};
+use riftshot_core::codec::{
+    EncodeOptions, ImageFormat, OutputQuality, decode_image, detect_format, encode_image,
+};
 use riftshot_core::i18n::{available_locales, builtin_catalog};
 use riftshot_core::image_buf::{RgbaColor, RgbaImage};
 use riftshot_core::settings::{AboutMetadata, AppSettings, KeyCombo, PlatformKind, ShortcutAction};
@@ -158,7 +160,7 @@ pub enum Commands {
         lang: Option<String>,
     },
 
-    /// Inspect or update language (`i18n`) and customizable keyboard shortcut settings.
+    /// Inspect or update language (`i18n`), output quality preferences, and customizable keyboard shortcut settings.
     Settings {
         /// List all compiled-in `i18n` locales and exit.
         #[arg(long)]
@@ -166,10 +168,16 @@ pub enum Commands {
         /// Set active UI language (`en`, `zh-CN`, `zh-TW`, `ja`, ...).
         #[arg(long)]
         set_language: Option<String>,
+        /// Set preferred clipboard copy quality (`compressed` or `original`).
+        #[arg(long)]
+        set_copy_quality: Option<String>,
+        /// Set preferred file save quality (`compressed` or `original`).
+        #[arg(long)]
+        set_save_quality: Option<String>,
         /// Bind a shortcut action (`<action>=<combo>`, e.g. `capture_area=Ctrl+Shift+A`).
         #[arg(long)]
         set_shortcut: Vec<String>,
-        /// Reset language (`en`) and all shortcuts to platform defaults.
+        /// Reset language (`en`), output quality preferences, and all shortcuts to platform defaults.
         #[arg(long)]
         reset: bool,
     },
@@ -358,6 +366,8 @@ pub fn execute(cli: Cli) -> Result<()> {
         Some(Commands::Settings {
             list_languages,
             set_language,
+            set_copy_quality,
+            set_save_quality,
             set_shortcut,
             reset,
         }) => {
@@ -374,6 +384,16 @@ pub fn execute(cli: Cli) -> Result<()> {
             let mut mutated = reset;
             if let Some(lang) = set_language {
                 cfg.language = builtin_catalog().normalize_locale(&lang).to_string();
+                mutated = true;
+            }
+            if let Some(copy_q) = set_copy_quality {
+                cfg.copy_quality = OutputQuality::parse_str(&copy_q)
+                    .with_context(|| format!("invalid --set-copy-quality '{copy_q}'"))?;
+                mutated = true;
+            }
+            if let Some(save_q) = set_save_quality {
+                cfg.save_quality = OutputQuality::parse_str(&save_q)
+                    .with_context(|| format!("invalid --set-save-quality '{save_q}'"))?;
                 mutated = true;
             }
             for assignment in &set_shortcut {

@@ -415,11 +415,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         delBtn.onPress = { [weak self] in self?.deleteSelected() }
         frontBtn.onPress = { [weak self] in self?.bringSelectedToFront() }
         backBtn.onPress = { [weak self] in self?.sendSelectedToBack() }
-        copyBtn.onPress = { [weak self] in self?.copyComposited() }
+        copyBtn.onPress = { [weak self] in
+            self?.copyComposited(allowOptionOverride: true)
+        }
         stitchBtn.onPress = { [weak self] in self?.sendToStitch() }
         stitchTabsBtn.onPress = { [weak self] in self?.stitchAllOpenTabs() }
         saveBtn.keyEquivalent = "\r"
-        saveBtn.onPress = { [weak self] in self?.saveComposited() }
+        saveBtn.onPress = { [weak self] in
+            self?.saveComposited(allowOptionOverride: true)
+        }
 
         statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -542,8 +546,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         frontBtn.title = L.tr("editor.front")
         backBtn.title = L.tr("editor.back")
         copyBtn.title = L.tr("editor.copy")
+        copyBtn.toolTip = AppStateManager.shared.copyTooltipText()
         stitchBtn.title = L.tr("editor.send_to_stitch")
         saveBtn.title = L.tr("editor.save")
+        saveBtn.toolTip = AppStateManager.shared.saveTooltipText()
 
         updateWindowTitleAndStitchTabsState()
         refreshReadyStatusLabel()
@@ -627,8 +633,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         canvasView.onUndoShortcut = { [weak self] in self?.performUndo() }
         canvasView.onRedoShortcut = { [weak self] in self?.performRedo() }
         canvasView.onDeleteShortcut = { [weak self] in self?.deleteSelected() }
-        canvasView.onCopyShortcut = { [weak self] in self?.copyComposited() }
-        canvasView.onSaveShortcut = { [weak self] in self?.saveComposited() }
+        canvasView.onCopyShortcut = { [weak self] in self?.copyComposited(allowOptionOverride: false) }
+        canvasView.onSaveShortcut = { [weak self] in self?.saveComposited(allowOptionOverride: false) }
         canvasView.onSendToStitchShortcut = { [weak self] in self?.sendToStitch() }
         canvasView.onCloseTabShortcut = { [weak self] in
             if let id = self?.activeTab?.id {
@@ -1239,18 +1245,30 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         refreshRenderedImage()
     }
 
-    /// Copies the active tab's composited (burned-in) image to the macOS clipboard.
+    /// Copies the active tab's composited (burned-in) image to the macOS clipboard using the effective quality mode.
     ///
-    /// - Parameters: None.
+    /// - Parameters:
+    ///   - allowOptionOverride: `true` for button clicks (honors `⌥` one-shot inversion); `false` for shortcuts.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Copy button or configured Copy shortcut.
-    private func copyComposited() {
+    private func copyComposited(allowOptionOverride: Bool = false) {
         guard let tab = activeTab else { return }
         do {
             let img = try tab.session.renderRGBA()
-            try MacScreenCapture.copyImageToPasteboard(img)
-            setStatusText(L.tr("editor.status.copied"))
+            let quality = AppStateManager.shared.effectiveCopyQuality(
+                optionOverride: allowOptionOverride && AppStateManager.isOptionOverridePressed()
+            )
+            let bytes = try MacScreenCapture.copyImageToPasteboard(img, quality: quality)
+            setStatusText(
+                L.tr(
+                    "editor.status.copied_detail",
+                    [
+                        "mode": AppStateManager.shared.qualityShortLabel(quality),
+                        "size": CoreBridge.formatByteSize(bytes),
+                    ]
+                )
+            )
         } catch {
             NSAlert(error: error).runModal()
         }
@@ -1295,18 +1313,36 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         }
     }
 
-    /// Saves the active tab's composited image as PNG, JPEG, or WebP via `NSSavePanel`.
+    /// Saves the active tab's composited image as PNG, JPEG, or WebP via `NSSavePanel` using the effective quality mode.
     ///
-    /// - Parameters: None.
+    /// - Parameters:
+    ///   - allowOptionOverride: `true` for button clicks (honors `⌥` one-shot inversion); `false` for shortcuts.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Save button or configured Save shortcut.
-    private func saveComposited() {
+    private func saveComposited(allowOptionOverride: Bool = false) {
         guard let tab = activeTab else { return }
         do {
             let img = try tab.session.renderRGBA()
-            if let url = try MacScreenCapture.saveImageInteractive(img, defaultName: "RiftShot-Annotated", parentWindow: window) {
-                setStatusText(L.tr("editor.status.saved", ["file": url.lastPathComponent]))
+            let initialQuality = AppStateManager.shared.effectiveSaveQuality(
+                optionOverride: allowOptionOverride && AppStateManager.isOptionOverridePressed()
+            )
+            if let saved = try MacScreenCapture.saveImageInteractive(
+                img,
+                defaultName: "RiftShot-Annotated",
+                initialQuality: initialQuality,
+                parentWindow: window
+            ) {
+                setStatusText(
+                    L.tr(
+                        "editor.status.saved_detail",
+                        [
+                            "mode": AppStateManager.shared.qualityShortLabel(saved.quality),
+                            "size": CoreBridge.formatByteSize(saved.byteCount),
+                            "file": saved.url.lastPathComponent,
+                        ]
+                    )
+                )
             }
         } catch {
             NSAlert(error: error).runModal()

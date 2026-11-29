@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 
+use riftshot_core::codec::OutputQuality;
 use riftshot_core::error::CoreResult;
 use riftshot_core::i18n::{set_locale, tr, tr_args};
 use riftshot_core::settings::{
@@ -65,6 +66,111 @@ pub fn current_settings() -> AppSettings {
 #[must_use]
 pub fn current_shortcuts() -> ShortcutBindings {
     current_settings().shortcuts
+}
+
+/// Returns the user's preferred clipboard copy [`OutputQuality`] (defaults to [`OutputQuality::Compressed`]).
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * [`OutputQuality`] - Active clipboard copy quality preference.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```
+/// use riftshot_win_shell::state::current_copy_quality;
+///
+/// let _ = current_copy_quality();
+/// ```
+#[must_use]
+pub fn current_copy_quality() -> OutputQuality {
+    current_settings().copy_quality
+}
+
+/// Returns the user's preferred file save [`OutputQuality`] (defaults to [`OutputQuality::Original`]).
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * [`OutputQuality`] - Active file save quality preference.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```
+/// use riftshot_win_shell::state::current_save_quality;
+///
+/// let _ = current_save_quality();
+/// ```
+#[must_use]
+pub fn current_save_quality() -> OutputQuality {
+    current_settings().save_quality
+}
+
+/// Resolves the effective [`OutputQuality`] applying a one-shot `Alt` modifier inversion when held.
+///
+/// # Arguments
+/// * `preferred` - User's saved default preference.
+/// * `invert` - `true` when the `Alt` override modifier is held.
+///
+/// # Returns
+/// * [`OutputQuality`] - Effective quality mode for this operation.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::codec::OutputQuality;
+/// use riftshot_win_shell::state::resolve_effective_quality;
+///
+/// assert_eq!(
+///     resolve_effective_quality(OutputQuality::Compressed, false),
+///     OutputQuality::Compressed
+/// );
+/// assert_eq!(
+///     resolve_effective_quality(OutputQuality::Compressed, true),
+///     OutputQuality::Original
+/// );
+/// ```
+#[must_use]
+pub const fn resolve_effective_quality(preferred: OutputQuality, invert: bool) -> OutputQuality {
+    if invert {
+        preferred.toggled()
+    } else {
+        preferred
+    }
+}
+
+/// Returns the short localized label (`"Compressed"` / `"Original"`, etc.) for `quality`.
+///
+/// # Arguments
+/// * `quality` - Target [`OutputQuality`] variant.
+///
+/// # Returns
+/// * `&'static str` - Localized short quality mode label.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::codec::OutputQuality;
+/// use riftshot_win_shell::state::quality_short_label;
+///
+/// assert!(!quality_short_label(OutputQuality::Compressed).is_empty());
+/// ```
+#[must_use]
+pub fn quality_short_label(quality: OutputQuality) -> &'static str {
+    match quality {
+        OutputQuality::Compressed => wtr("quality.short.compressed"),
+        OutputQuality::Original => wtr("quality.short.original"),
+    }
 }
 
 /// Returns the formatted Windows display string (e.g. `"Ctrl+Alt+A"`) for `action`.

@@ -3,6 +3,7 @@
 use std::ptr;
 
 use riftshot_core::annotate::LayerOrderOp;
+use riftshot_core::codec::format_byte_size;
 use riftshot_core::image_buf::RgbaColor;
 use windows_sys::Win32::Foundation::{HWND, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
@@ -20,9 +21,12 @@ use super::win32_geom::{EditorHitTarget, STROKE_LABELS, STROKE_PRESETS, layout_e
 use crate::modern_ui::win32::show_modern_dropdown_menu;
 use crate::screen::{
     rgba_to_bgra,
-    win32::{copy_image_to_clipboard, save_image_dialog},
+    win32::{copy_image_to_clipboard, is_alt_key_down, save_image_dialog},
 };
-use crate::state::{current_shortcuts, wtr, wtr_args};
+use crate::state::{
+    current_copy_quality, current_save_quality, current_shortcuts, quality_short_label,
+    resolve_effective_quality, wtr, wtr_args,
+};
 use crate::ui::gdi::{choose_color_dialog, rasterize_text_gdi};
 
 /// Re-renders the composited image cache for the active tab, updates status text, and repaints.
@@ -416,6 +420,27 @@ fn open_style_dropdown(hwnd: HWND, dropdown: EditorDropdown) {
 /// execute_editor_target(hwnd, EditorHitTarget::Undo);
 /// ```
 pub(super) fn execute_editor_target(hwnd: HWND, target: EditorHitTarget) {
+    execute_editor_target_inner(hwnd, target, true);
+}
+
+/// Dispatches an editor action with explicit control over whether holding `Alt` temporarily flips Copy/Save quality.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+/// * `target` - Activated editor command target.
+/// * `allow_alt_override` - `true` for mouse clicks, `false` for keyboard shortcuts (so `Alt`-containing bindings do not invert quality).
+///
+/// # Returns
+/// * `()` - Executes the action and refreshes UI state.
+///
+/// # Errors / Exceptions
+/// * None. Errors are surfaced via native error dialogs.
+///
+/// # Examples
+/// ```ignore
+/// execute_editor_target_inner(hwnd, EditorHitTarget::Copy, false);
+/// ```
+fn execute_editor_target_inner(hwnd: HWND, target: EditorHitTarget, allow_alt_override: bool) {
     match target {
         EditorHitTarget::Tab(idx) => {
             switch_editor_tab(hwnd, idx);
@@ -557,9 +582,22 @@ pub(super) fn execute_editor_target(hwnd: HWND, target: EditorHitTarget) {
                     .map(|tab| tab.ctrl.render())
             });
             if let Some(rendered) = img {
+                let quality = resolve_effective_quality(
+                    current_copy_quality(),
+                    allow_alt_override && is_alt_key_down(),
+                );
                 // SAFETY: `hwnd` is the live editor window; no `RefCell` borrow held.
-                match unsafe { copy_image_to_clipboard(hwnd, &rendered) } {
-                    Ok(()) => set_editor_status(hwnd, wtr("editor.status.copied").to_string()),
+                match unsafe { copy_image_to_clipboard(hwnd, &rendered, quality) } {
+                    Ok(bytes) => set_editor_status(
+                        hwnd,
+                        wtr_args(
+                            "editor.status.copied_detail",
+                            &[
+                                ("mode", quality_short_label(quality)),
+                                ("size", &format_byte_size(bytes)),
+                            ],
+                        ),
+                    ),
                     Err(err) => {
                         // SAFETY: `hwnd` is the live editor window.
                         unsafe { show_error_box(hwnd, &err.to_string()) };
@@ -610,11 +648,27 @@ pub(super) fn execute_editor_target(hwnd: HWND, target: EditorHitTarget) {
                     .map(|tab| tab.ctrl.render())
             });
             if let Some(rendered) = img {
+                let quality = resolve_effective_quality(
+                    current_save_quality(),
+                    allow_alt_override && is_alt_key_down(),
+                );
                 // SAFETY: `hwnd` is the live editor window.
-                match unsafe { save_image_dialog(hwnd, &rendered, "RiftShot-Annotated.png") } {
-                    Ok(Some(path)) => {
+                match unsafe {
+                    save_image_dialog(hwnd, &rendered, "RiftShot-Annotated.png", quality)
+                } {
+                    Ok(Some((path, bytes))) => {
                         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-                        set_editor_status(hwnd, wtr_args("editor.status.saved", &[("file", name)]));
+                        set_editor_status(
+                            hwnd,
+                            wtr_args(
+                                "editor.status.saved_detail",
+                                &[
+                                    ("mode", quality_short_label(quality)),
+                                    ("size", &format_byte_size(bytes)),
+                                    ("file", name),
+                                ],
+                            ),
+                        );
                     }
                     Ok(None) => {}
                     Err(err) => {
@@ -699,14 +753,14 @@ pub(super) fn handle_editor_keydown(hwnd: HWND, wparam: WPARAM) -> bool {
         .editor_copy
         .matches_win32_keydown(vk, ctrl_down, alt_down, shift_down, win_down)
     {
-        execute_editor_target(hwnd, EditorHitTarget::Copy);
+        execute_editor_target_inner(hwnd, EditorHitTarget::Copy, false);
         return true;
     }
     if sc
         .editor_save
         .matches_win32_keydown(vk, ctrl_down, alt_down, shift_down, win_down)
     {
-        execute_editor_target(hwnd, EditorHitTarget::Save);
+        execute_editor_target_inner(hwnd, EditorHitTarget::Save, false);
         return true;
     }
     if sc

@@ -9,7 +9,9 @@ use super::win32::{EditorDropdown, EditorWindowState};
 use super::win32_geom::{EditorHitTarget, STROKE_LABELS, stitch_tabs_button_label};
 use crate::modern_ui::win32::{OffscreenDib, draw_left_label};
 use crate::modern_ui::{ButtonVisualStyle, DesignRadius, DesignTokens};
-use crate::state::wtr;
+use crate::state::{
+    current_copy_quality, current_save_quality, quality_short_label, wtr, wtr_args,
+};
 use crate::ui::gdi::draw_centered_label;
 use crate::ui::{UiRect, scale_for_dpi};
 
@@ -295,10 +297,36 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
         );
         draw_centered_label(dc, g.back_pill, wtr("editor.back"), ed.status_font, back_fg);
 
+        let hover_hint = match ed.hovered {
+            Some(EditorHitTarget::Copy) => {
+                let cur = current_copy_quality();
+                Some(wtr_args(
+                    "tooltip.copy_quality",
+                    &[
+                        ("mode", quality_short_label(cur)),
+                        ("mod", "Alt"),
+                        ("alt", quality_short_label(cur.toggled())),
+                    ],
+                ))
+            }
+            Some(EditorHitTarget::Save) => {
+                let cur = current_save_quality();
+                Some(wtr_args(
+                    "tooltip.save_quality",
+                    &[
+                        ("mode", quality_short_label(cur)),
+                        ("mod", "Alt"),
+                        ("alt", quality_short_label(cur.toggled())),
+                    ],
+                ))
+            }
+            _ => None,
+        };
+        let status_display = hover_hint.as_deref().unwrap_or(&ed.status_text);
         draw_left_label(
             dc,
             g.status_rect,
-            &ed.status_text,
+            status_display,
             ed.status_font,
             DesignTokens::INK_MUTED_48,
         );

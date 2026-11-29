@@ -31,8 +31,8 @@ pub use capture_math::{
     physical_to_logical,
 };
 pub use codec::{
-    EncodeOptions, ImageFormat, SaveTimestamp, decode_image, detect_format, encode_image,
-    format_default_save_filename,
+    EncodeOptions, ImageFormat, OutputQuality, SaveTimestamp, decode_image, detect_format,
+    encode_image, format_byte_size, format_default_save_filename,
 };
 pub use error::{CoreError, CoreResult, FfiErrorCode};
 pub use i18n::{

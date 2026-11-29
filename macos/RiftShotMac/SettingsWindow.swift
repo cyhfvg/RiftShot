@@ -36,6 +36,12 @@ public final class SettingsWindowController: NSWindowController {
     private let generalHeaderLabel = NSTextField(labelWithString: "")
     private let languageTitleLabel = NSTextField(labelWithString: "")
     private let languageDropdown = AppleDropdownChip(size: .regular)
+    private let copyQualityTitleLabel = NSTextField(labelWithString: "")
+    private let copyCompressedButton = AppleActionButton(style: .optionChip(selected: true), size: .compact)
+    private let copyOriginalButton = AppleActionButton(style: .optionChip(selected: false), size: .compact)
+    private let saveQualityTitleLabel = NSTextField(labelWithString: "")
+    private let saveCompressedButton = AppleActionButton(style: .optionChip(selected: false), size: .compact)
+    private let saveOriginalButton = AppleActionButton(style: .optionChip(selected: true), size: .compact)
 
     private let globalHeaderLabel = NSTextField(labelWithString: "")
     private let editorHeaderLabel = NSTextField(labelWithString: "")
@@ -66,7 +72,7 @@ public final class SettingsWindowController: NSWindowController {
         self.onShortcutsApplied = onShortcutsApplied
 
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 600, height: 676),
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 748),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -170,27 +176,76 @@ public final class SettingsWindowController: NSWindowController {
         contentStack.edgeInsets = NSEdgeInsets(top: 16, left: 24, bottom: 16, right: 24)
         contentStack.translatesAutoresizingMaskIntoConstraints = false
 
-        // General Section Card
+        // General Section Card (Language + Copy Quality + Save Quality)
         generalHeaderLabel.translatesAutoresizingMaskIntoConstraints = false
         contentStack.addArrangedSubview(generalHeaderLabel)
 
         let generalCard = AppleUtilityCard()
+        let genStack = NSStackView()
+        genStack.orientation = .vertical
+        genStack.alignment = .leading
+        genStack.spacing = 0
+        genStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let langRow = NSView()
+        langRow.translatesAutoresizingMaskIntoConstraints = false
         languageTitleLabel.translatesAutoresizingMaskIntoConstraints = false
         languageDropdown.onSelect = { [weak self] _, opt in
             self?.languageSelected(code: opt.value)
         }
-        generalCard.addSubview(languageTitleLabel)
-        generalCard.addSubview(languageDropdown)
+        langRow.addSubview(languageTitleLabel)
+        langRow.addSubview(languageDropdown)
+        NSLayoutConstraint.activate([
+            langRow.widthAnchor.constraint(equalToConstant: 552),
+            langRow.heightAnchor.constraint(equalToConstant: 46),
+            languageTitleLabel.leadingAnchor.constraint(equalTo: langRow.leadingAnchor, constant: 18),
+            languageTitleLabel.centerYAnchor.constraint(equalTo: langRow.centerYAnchor),
+            languageDropdown.trailingAnchor.constraint(equalTo: langRow.trailingAnchor, constant: -14),
+            languageDropdown.centerYAnchor.constraint(equalTo: langRow.centerYAnchor),
+            languageDropdown.widthAnchor.constraint(equalToConstant: 236),
+        ])
+
+        copyCompressedButton.onPress = { [weak self] in
+            self?.draftSnapshot.settings.copy_quality = .compressed
+            self?.refreshLabelsOnly()
+        }
+        copyOriginalButton.onPress = { [weak self] in
+            self?.draftSnapshot.settings.copy_quality = .original
+            self?.refreshLabelsOnly()
+        }
+        let copyRow = buildQualityToggleRow(
+            label: copyQualityTitleLabel,
+            leftButton: copyCompressedButton,
+            rightButton: copyOriginalButton
+        )
+
+        saveCompressedButton.onPress = { [weak self] in
+            self?.draftSnapshot.settings.save_quality = .compressed
+            self?.refreshLabelsOnly()
+        }
+        saveOriginalButton.onPress = { [weak self] in
+            self?.draftSnapshot.settings.save_quality = .original
+            self?.refreshLabelsOnly()
+        }
+        let saveRow = buildQualityToggleRow(
+            label: saveQualityTitleLabel,
+            leftButton: saveCompressedButton,
+            rightButton: saveOriginalButton
+        )
+
+        genStack.addArrangedSubview(langRow)
+        genStack.addArrangedSubview(makeCardDivider())
+        genStack.addArrangedSubview(copyRow)
+        genStack.addArrangedSubview(makeCardDivider())
+        genStack.addArrangedSubview(saveRow)
+
+        generalCard.addSubview(genStack)
         NSLayoutConstraint.activate([
             generalCard.widthAnchor.constraint(equalToConstant: 552),
-            generalCard.heightAnchor.constraint(equalToConstant: 54),
-
-            languageTitleLabel.leadingAnchor.constraint(equalTo: generalCard.leadingAnchor, constant: 18),
-            languageTitleLabel.centerYAnchor.constraint(equalTo: generalCard.centerYAnchor),
-
-            languageDropdown.trailingAnchor.constraint(equalTo: generalCard.trailingAnchor, constant: -14),
-            languageDropdown.centerYAnchor.constraint(equalTo: generalCard.centerYAnchor),
-            languageDropdown.widthAnchor.constraint(equalToConstant: 236),
+            genStack.topAnchor.constraint(equalTo: generalCard.topAnchor, constant: 4),
+            genStack.bottomAnchor.constraint(equalTo: generalCard.bottomAnchor, constant: -4),
+            genStack.leadingAnchor.constraint(equalTo: generalCard.leadingAnchor),
+            genStack.trailingAnchor.constraint(equalTo: generalCard.trailingAnchor),
         ])
         contentStack.addArrangedSubview(generalCard)
 
@@ -286,6 +341,67 @@ public final class SettingsWindowController: NSWindowController {
         ])
 
         win.contentView = root
+    }
+
+    /// Builds a 2-option `configurator-option-chip` row aligned flush right inside `generalCard`.
+    ///
+    /// - Parameters:
+    ///   - label: Left row title label.
+    ///   - leftButton: Left (Compressed) option chip button.
+    ///   - rightButton: Right (Original) option chip button.
+    /// - Returns: Configured row `NSView`.
+    /// - Throws: Never.
+    /// - Example: `let row = buildQualityToggleRow(label: lbl, leftButton: a, rightButton: b)`
+    private func buildQualityToggleRow(
+        label: NSTextField,
+        leftButton: AppleActionButton,
+        rightButton: AppleActionButton
+    ) -> NSView {
+        let row = NSView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+        label.translatesAutoresizingMaskIntoConstraints = false
+
+        let chipPair = NSStackView(views: [leftButton, rightButton])
+        chipPair.orientation = .horizontal
+        chipPair.distribution = .fillEqually
+        chipPair.spacing = 6
+        chipPair.translatesAutoresizingMaskIntoConstraints = false
+
+        row.addSubview(label)
+        row.addSubview(chipPair)
+        NSLayoutConstraint.activate([
+            row.widthAnchor.constraint(equalToConstant: 552),
+            row.heightAnchor.constraint(equalToConstant: 42),
+            label.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 18),
+            label.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: chipPair.leadingAnchor, constant: -12),
+            chipPair.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -14),
+            chipPair.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            chipPair.widthAnchor.constraint(equalToConstant: 236),
+        ])
+        return row
+    }
+
+    /// Creates a `1px` `#f0f0f0` soft horizontal divider inset cleanly inside a `store-utility-card`.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Divider wrapper `NSView`.
+    /// - Throws: Never.
+    /// - Example: `stack.addArrangedSubview(makeCardDivider())`
+    private func makeCardDivider() -> NSView {
+        let divWrap = NSView()
+        divWrap.translatesAutoresizingMaskIntoConstraints = false
+        let div = AppleHairlineView(color: DesignColors.dividerSoft)
+        divWrap.addSubview(div)
+        NSLayoutConstraint.activate([
+            divWrap.widthAnchor.constraint(equalToConstant: 552),
+            divWrap.heightAnchor.constraint(equalToConstant: 1),
+            div.leadingAnchor.constraint(equalTo: divWrap.leadingAnchor, constant: 18),
+            div.trailingAnchor.constraint(equalTo: divWrap.trailingAnchor, constant: -18),
+            div.topAnchor.constraint(equalTo: divWrap.topAnchor),
+            div.bottomAnchor.constraint(equalTo: divWrap.bottomAnchor),
+        ])
+        return divWrap
     }
 
     /// Constructs a flat `store-utility-card` (`18px` radius, `1px #e0e0e0` hairline) hosting grouped shortcut rows
@@ -438,6 +554,23 @@ public final class SettingsWindowController: NSWindowController {
             L.tr("settings.language_label"),
             color: DesignColors.ink
         )
+        copyQualityTitleLabel.attributedStringValue = DesignTextStyle.caption.attributed(
+            L.tr("settings.copy_quality_label"),
+            color: DesignColors.ink
+        )
+        copyCompressedButton.title = L.tr("settings.quality.copy_compressed")
+        copyCompressedButton.buttonStyle = .optionChip(selected: draftSnapshot.settings.copy_quality == .compressed)
+        copyOriginalButton.title = L.tr("settings.quality.copy_original")
+        copyOriginalButton.buttonStyle = .optionChip(selected: draftSnapshot.settings.copy_quality == .original)
+
+        saveQualityTitleLabel.attributedStringValue = DesignTextStyle.caption.attributed(
+            L.tr("settings.save_quality_label"),
+            color: DesignColors.ink
+        )
+        saveCompressedButton.title = L.tr("settings.quality.save_compressed")
+        saveCompressedButton.buttonStyle = .optionChip(selected: draftSnapshot.settings.save_quality == .compressed)
+        saveOriginalButton.title = L.tr("settings.quality.save_original")
+        saveOriginalButton.buttonStyle = .optionChip(selected: draftSnapshot.settings.save_quality == .original)
         globalHeaderLabel.attributedStringValue = DesignTextStyle.captionStrong.attributed(
             L.tr("settings.section.global_shortcuts"),
             color: DesignColors.inkMuted80

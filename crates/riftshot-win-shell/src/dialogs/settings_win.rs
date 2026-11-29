@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::ptr;
 
 use anyhow::{Result, anyhow};
+use riftshot_core::codec::OutputQuality;
 use riftshot_core::i18n::available_locales;
 use riftshot_core::settings::{AppSettings, KeyCombo, PlatformKind, ShortcutAction};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -39,6 +40,8 @@ use crate::ui::{UiRect, scale_for_dpi};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum SettingsHitTarget {
     LanguageDropdown,
+    CopyQuality(OutputQuality),
+    SaveQuality(OutputQuality),
     ShortcutPill(ShortcutAction),
     ResetDefaults,
     Cancel,
@@ -60,6 +63,10 @@ pub(super) struct SettingsWindowState {
     pub(super) caption_font: HFONT,
     pub(super) mono_font: HFONT,
     pub(super) lang_pill_rect: UiRect,
+    pub(super) copy_compressed_rect: UiRect,
+    pub(super) copy_original_rect: UiRect,
+    pub(super) save_compressed_rect: UiRect,
+    pub(super) save_original_rect: UiRect,
     pub(super) shortcut_rects: Vec<(ShortcutAction, UiRect)>,
     pub(super) reset_rect: UiRect,
     pub(super) cancel_rect: UiRect,
@@ -142,7 +149,7 @@ pub fn show_settings_window() -> Result<()> {
             100,
             100,
             584,
-            712,
+            786,
             ptr::null_mut(),
             ptr::null_mut(),
             hinstance,
@@ -156,7 +163,7 @@ pub fn show_settings_window() -> Result<()> {
     // SAFETY: Querying DPI, attaching icons, rounding corners, and centering.
     let dpi = unsafe { get_window_dpi(hwnd) };
     let win_w = scale_for_dpi(584, dpi);
-    let win_h = scale_for_dpi(712, dpi);
+    let win_h = scale_for_dpi(786, dpi);
     // SAFETY: `hwnd` is a newly created valid window handle on this UI thread.
     unsafe {
         apply_window_icons(hwnd, dpi);
@@ -187,6 +194,10 @@ pub fn show_settings_window() -> Result<()> {
             caption_font,
             mono_font,
             lang_pill_rect: UiRect::default(),
+            copy_compressed_rect: UiRect::default(),
+            copy_original_rect: UiRect::default(),
+            save_compressed_rect: UiRect::default(),
+            save_original_rect: UiRect::default(),
             shortcut_rects: Vec::new(),
             reset_rect: UiRect::default(),
             cancel_rect: UiRect::default(),
@@ -328,6 +339,18 @@ pub fn destroy_settings_window() {
 fn hit_test_settings(s: &SettingsWindowState, mx: i32, my: i32) -> Option<SettingsHitTarget> {
     if s.lang_pill_rect.contains(mx, my) {
         return Some(SettingsHitTarget::LanguageDropdown);
+    }
+    if s.copy_compressed_rect.contains(mx, my) {
+        return Some(SettingsHitTarget::CopyQuality(OutputQuality::Compressed));
+    }
+    if s.copy_original_rect.contains(mx, my) {
+        return Some(SettingsHitTarget::CopyQuality(OutputQuality::Original));
+    }
+    if s.save_compressed_rect.contains(mx, my) {
+        return Some(SettingsHitTarget::SaveQuality(OutputQuality::Compressed));
+    }
+    if s.save_original_rect.contains(mx, my) {
+        return Some(SettingsHitTarget::SaveQuality(OutputQuality::Original));
     }
     for &(action, rc) in &s.shortcut_rects {
         if rc.contains(mx, my) {
@@ -630,6 +653,28 @@ unsafe extern "system" fn settings_wnd_proc(
                         // SAFETY: Repainting Settings window.
                         unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
                     }
+                }
+                Some(SettingsHitTarget::CopyQuality(q)) => {
+                    SETTINGS_WIN.with(|slot| {
+                        if let Some(s) = slot.borrow_mut().as_mut() {
+                            s.draft.copy_quality = q;
+                            s.recording = None;
+                            s.error_msg = None;
+                        }
+                    });
+                    // SAFETY: Repainting selected quality chip.
+                    unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+                }
+                Some(SettingsHitTarget::SaveQuality(q)) => {
+                    SETTINGS_WIN.with(|slot| {
+                        if let Some(s) = slot.borrow_mut().as_mut() {
+                            s.draft.save_quality = q;
+                            s.recording = None;
+                            s.error_msg = None;
+                        }
+                    });
+                    // SAFETY: Repainting selected quality chip.
+                    unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
                 }
                 Some(SettingsHitTarget::ShortcutPill(action)) => {
                     SETTINGS_WIN.with(|slot| {

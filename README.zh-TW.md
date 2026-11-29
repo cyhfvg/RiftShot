@@ -34,8 +34,9 @@
   - **無任何自動背景偵測或靜默更新**：僅於使用者手動點選「檢查更新...」→「立即更新」（macOS 選單列 / Dock 與 Windows 系統匣）或執行 `RiftShot update --check` / `--apply` 時觸發。
   - 使用作業系統原生 HTTPS（macOS `URLSession`、Windows `WinHTTP`）與純 Rust FIPS 180-4 SHA-256 驗證 `SHA256SUMS.txt`，支援原路徑原子替換與失敗自動回復，零外部動態連結庫。
   - 在 macOS 端，透過固定 Bundle Designated Requirement（`designated => identifier "dev.csan.riftshot"`）或 Apple Developer ID 簽章搭配原地原子替換 `.app`，升級後自動保留系統 TCC 螢幕錄製權限，無需重新授權。
-- **純 Rust 編解碼與命令列模式（CLI）**：
-  - 內建純 Rust PNG、Baseline JPEG 與無損 WebP（`VP8L`）編解碼，支援 GUI 與 CLI（`crop`、`annotate`、`stitch`、`convert`、`info`、`about`、`settings`、`update`）。
+- **純 Rust 編解碼、複製/儲存品質偏好與命令列模式（CLI）**：
+  - 內建純 Rust 無損 RGB/RGBA PNG、保質 256 色索引 PNG8（保留原解析度與文字銳利度）、Baseline JPEG 與無損 WebP（`VP8L`）編解碼，支援 GUI 與 CLI（`crop`、`annotate`、`stitch`、`convert`、`info`、`about`、`settings`、`update`）。
+  - 於「設定」中獨立配置**複製偏好品質**（預設「壓縮複製」）與**儲存偏好品質**（預設「原圖儲存」）：日常點擊零額外操作，按住 **`⌥`（macOS）/ `Alt`（Windows）** 點擊可單次臨時切換，狀態列即時顯示體積回饋，macOS 儲存對話框內建快捷切換。
 
 ## 快速開始
 

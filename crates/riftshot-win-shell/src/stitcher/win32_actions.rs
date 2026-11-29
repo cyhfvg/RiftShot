@@ -3,6 +3,7 @@
 use std::ptr;
 
 use anyhow::Result;
+use riftshot_core::codec::format_byte_size;
 use riftshot_core::image_buf::{RgbaColor, RgbaImage};
 use riftshot_core::stitch::{ResizeStrategy, StitchAlignment, StitchDirection};
 use windows_sys::Win32::Foundation::{HWND, POINT};
@@ -18,8 +19,13 @@ use super::win32::{
 };
 use super::win32_geom::{BgPreset, DropdownField, StepperField, StitchHitTarget};
 use crate::modern_ui::win32::show_modern_dropdown_menu;
-use crate::screen::win32::{copy_image_to_clipboard, open_images_dialog, save_image_dialog};
-use crate::state::{wtr, wtr_args};
+use crate::screen::win32::{
+    copy_image_to_clipboard, is_alt_key_down, open_images_dialog, save_image_dialog,
+};
+use crate::state::{
+    current_copy_quality, current_save_quality, quality_short_label, resolve_effective_quality,
+    wtr, wtr_args,
+};
 use crate::ui::gdi::{choose_color_dialog, show_error_box};
 use crate::ui::scale_for_dpi;
 
@@ -496,14 +502,17 @@ pub(super) fn execute_stitch_target(hwnd: HWND, target: StitchHitTarget) {
         }
         StitchHitTarget::Copy => match current_or_render_stitched() {
             Ok(img) => {
+                let quality = resolve_effective_quality(current_copy_quality(), is_alt_key_down());
                 // SAFETY: `hwnd` is live; no `RefCell` borrow held.
-                match unsafe { copy_image_to_clipboard(hwnd, &img) } {
-                    Ok(()) => {
+                match unsafe { copy_image_to_clipboard(hwnd, &img, quality) } {
+                    Ok(bytes) => {
                         let msg = wtr_args(
-                            "stitch.summary.copied",
+                            "stitch.summary.copied_detail",
                             &[
                                 ("width", &img.width().to_string()),
                                 ("height", &img.height().to_string()),
+                                ("mode", quality_short_label(quality)),
+                                ("size", &format_byte_size(bytes)),
                             ],
                         );
                         STITCHER.with(|slot| {
@@ -539,11 +548,19 @@ pub(super) fn execute_stitch_target(hwnd: HWND, target: StitchHitTarget) {
         },
         StitchHitTarget::Save => match current_or_render_stitched() {
             Ok(img) => {
+                let quality = resolve_effective_quality(current_save_quality(), is_alt_key_down());
                 // SAFETY: `hwnd` is live.
-                match unsafe { save_image_dialog(hwnd, &img, "RiftShot-Stitched.png") } {
-                    Ok(Some(path)) => {
+                match unsafe { save_image_dialog(hwnd, &img, "RiftShot-Stitched.png", quality) } {
+                    Ok(Some((path, bytes))) => {
                         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-                        let msg = wtr_args("stitch.summary.saved", &[("file", name)]);
+                        let msg = wtr_args(
+                            "stitch.summary.saved_detail",
+                            &[
+                                ("mode", quality_short_label(quality)),
+                                ("size", &format_byte_size(bytes)),
+                                ("file", name),
+                            ],
+                        );
                         STITCHER.with(|slot| {
                             let mut rt = slot.borrow_mut();
                             rt.summary_is_error = false;

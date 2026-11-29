@@ -2,6 +2,7 @@
 
 mod jpeg_codec;
 mod png_codec;
+mod png_quant;
 mod webp_codec;
 
 use std::path::Path;
@@ -135,14 +136,138 @@ impl ImageFormat {
     }
 }
 
+/// Output fidelity preference governing lossless vs visually lossless compressed export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutputQuality {
+    /// Original full-fidelity lossless PNG/WebP or high-quality JPEG (`q = 95`).
+    #[default]
+    Original,
+    /// Visually lossless compressed output (256-color edge-preserving PNG8 or JPEG `q = 80`) at original resolution.
+    Compressed,
+}
+
+impl OutputQuality {
+    /// Returns the opposite [`OutputQuality`] variant (used for `⌥`/`Alt` one-shot temporary override).
+    ///
+    /// # Arguments
+    /// * `self` - Active default quality preference.
+    ///
+    /// # Returns
+    /// * [`OutputQuality`] - `Compressed` when `self` is `Original`, or `Original` when `Compressed`.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Infallible toggle.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::codec::OutputQuality;
+    ///
+    /// assert_eq!(OutputQuality::Compressed.toggled(), OutputQuality::Original);
+    /// assert_eq!(OutputQuality::Original.toggled(), OutputQuality::Compressed);
+    /// ```
+    #[must_use]
+    pub const fn toggled(self) -> Self {
+        match self {
+            Self::Original => Self::Compressed,
+            Self::Compressed => Self::Original,
+        }
+    }
+
+    /// Returns the canonical snake-case string representation (`"original"` or `"compressed"`).
+    ///
+    /// # Arguments
+    /// * `self` - Quality variant.
+    ///
+    /// # Returns
+    /// * `&'static str` - Canonical identifier string.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Constant lookup.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::codec::OutputQuality;
+    ///
+    /// assert_eq!(OutputQuality::Compressed.as_str(), "compressed");
+    /// assert_eq!(OutputQuality::Original.as_str(), "original");
+    /// ```
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Original => "original",
+            Self::Compressed => "compressed",
+        }
+    }
+
+    /// Parses an [`OutputQuality`] from a CLI/JSON string (case-insensitive).
+    ///
+    /// # Arguments
+    /// * `raw` - Input string (`"original"` or `"compressed"`).
+    ///
+    /// # Returns
+    /// * `CoreResult<Self>` - Parsed quality variant.
+    ///
+    /// # Errors / Exceptions
+    /// * Returns [`CoreError::InvalidArgument`] if `raw` does not match a known quality mode.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::codec::OutputQuality;
+    ///
+    /// assert_eq!(OutputQuality::parse_str("compressed").unwrap(), OutputQuality::Compressed);
+    /// assert_eq!(OutputQuality::parse_str("ORIGINAL").unwrap(), OutputQuality::Original);
+    /// ```
+    pub fn parse_str(raw: &str) -> CoreResult<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "original" => Ok(Self::Original),
+            "compressed" => Ok(Self::Compressed),
+            other => Err(CoreError::InvalidArgument {
+                detail: format!(
+                    "unknown output quality '{other}' (expected 'compressed' or 'original')"
+                ),
+            }),
+        }
+    }
+
+    /// Returns the default JPEG encoder quality factor (`95` for original, `80` for compressed).
+    ///
+    /// # Arguments
+    /// * `self` - Quality mode.
+    ///
+    /// # Returns
+    /// * `u8` - Recommended JPEG quality (`1..=100`).
+    ///
+    /// # Errors / Exceptions
+    /// * None. Constant lookup.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::codec::OutputQuality;
+    ///
+    /// assert_eq!(OutputQuality::Original.default_jpeg_quality(), 95);
+    /// assert_eq!(OutputQuality::Compressed.default_jpeg_quality(), 80);
+    /// ```
+    #[must_use]
+    pub const fn default_jpeg_quality(self) -> u8 {
+        match self {
+            Self::Original => 95,
+            Self::Compressed => 80,
+        }
+    }
+}
+
 /// Configuration options for encoding an [`RgbaImage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EncodeOptions {
     /// Target output container/codec format.
     pub format: ImageFormat,
-    /// Quality hint (`1..=100`, default `90`); used by JPEG and ignored by lossless PNG/WebP.
+    /// Quality hint (`1..=100`, default `90`); used by JPEG and ignored by lossless WebP.
     #[serde(default = "default_quality")]
     pub quality: u8,
+    /// Output fidelity preference (`original` lossless PNG/WebP vs `compressed` 256-color PNG8 / compact JPEG).
+    #[serde(default)]
+    pub output_quality: OutputQuality,
 }
 
 /// Default encoding quality (`90`).
@@ -165,7 +290,7 @@ const fn default_quality() -> u8 {
 }
 
 impl Default for EncodeOptions {
-    /// Creates default PNG encoding options with quality `90`.
+    /// Creates default PNG encoding options with quality `90` and [`OutputQuality::Original`].
     ///
     /// # Arguments
     /// * None.
@@ -178,22 +303,24 @@ impl Default for EncodeOptions {
     ///
     /// # Examples
     /// ```
-    /// use riftshot_core::codec::{EncodeOptions, ImageFormat};
+    /// use riftshot_core::codec::{EncodeOptions, ImageFormat, OutputQuality};
     ///
     /// let opts = EncodeOptions::default();
     /// assert_eq!(opts.format, ImageFormat::Png);
     /// assert_eq!(opts.quality, 90);
+    /// assert_eq!(opts.output_quality, OutputQuality::Original);
     /// ```
     fn default() -> Self {
         Self {
             format: ImageFormat::Png,
             quality: default_quality(),
+            output_quality: OutputQuality::Original,
         }
     }
 }
 
 impl EncodeOptions {
-    /// Constructs [`EncodeOptions`] for a specific format and quality (`1..=100`).
+    /// Constructs [`EncodeOptions`] for a specific format and quality (`1..=100`) in original fidelity mode.
     ///
     /// # Arguments
     /// * `format` - Target image format.
@@ -217,6 +344,36 @@ impl EncodeOptions {
         Self {
             format,
             quality: quality.clamp(1, 100),
+            output_quality: OutputQuality::Original,
+        }
+    }
+
+    /// Constructs [`EncodeOptions`] tuned for `output_quality` (`Compressed` or `Original`).
+    ///
+    /// # Arguments
+    /// * `format` - Target image format.
+    /// * `output_quality` - Desired output quality mode.
+    ///
+    /// # Returns
+    /// * [`EncodeOptions`] - Encode options with appropriate JPEG quality and PNG8 compression toggle.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Infallible constructor.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::codec::{EncodeOptions, ImageFormat, OutputQuality};
+    ///
+    /// let opts = EncodeOptions::for_output_quality(ImageFormat::Png, OutputQuality::Compressed);
+    /// assert_eq!(opts.output_quality, OutputQuality::Compressed);
+    /// assert_eq!(opts.quality, 80);
+    /// ```
+    #[must_use]
+    pub const fn for_output_quality(format: ImageFormat, output_quality: OutputQuality) -> Self {
+        Self {
+            format,
+            quality: output_quality.default_jpeg_quality(),
+            output_quality,
         }
     }
 }
@@ -279,9 +436,57 @@ pub fn detect_format(bytes: &[u8]) -> CoreResult<ImageFormat> {
 pub fn encode_image(image: &RgbaImage, options: EncodeOptions) -> CoreResult<Vec<u8>> {
     let quality = options.quality.clamp(1, 100);
     match options.format {
-        ImageFormat::Png => png_codec::encode_png(image),
+        ImageFormat::Png => match options.output_quality {
+            OutputQuality::Original => png_codec::encode_png(image),
+            OutputQuality::Compressed => {
+                let quantized = png_quant::encode_png_compressed(image)?;
+                let lossless = png_codec::encode_png(image)?;
+                if quantized.len() < lossless.len() {
+                    Ok(quantized)
+                } else {
+                    Ok(lossless)
+                }
+            }
+        },
         ImageFormat::Jpeg => jpeg_codec::encode_jpeg(image, quality),
         ImageFormat::Webp => webp_codec::encode_webp_lossless(image),
+    }
+}
+
+/// Formats an encoded byte count into a concise human-readable string (`B`, `KB`, or `MB`).
+///
+/// # Arguments
+/// * `bytes` - Encoded payload length in bytes.
+///
+/// # Returns
+/// * `String` - Formatted size string (e.g. `"842 B"`, `"148 KB"`, `"1.24 MB"`).
+///
+/// # Errors / Exceptions
+/// * None. Infallible formatting.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::codec::format_byte_size;
+///
+/// assert_eq!(format_byte_size(512), "512 B");
+/// assert_eq!(format_byte_size(151_552), "148 KB");
+/// assert_eq!(format_byte_size(1_300_234), "1.24 MB");
+/// ```
+#[must_use]
+pub fn format_byte_size(bytes: usize) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if (bytes as f64) < MB {
+        let kb = bytes as f64 / KB;
+        if kb >= 100.0 {
+            format!("{kb:.0} KB")
+        } else {
+            format!("{kb:.1} KB")
+        }
+    } else {
+        format!("{:.2} MB", bytes as f64 / MB)
     }
 }
 
@@ -534,5 +739,78 @@ mod tests {
             format_default_save_filename("   ", ts),
             "RiftShot_20260105_080409"
         );
+    }
+
+    #[test]
+    fn compressed_png8_preserves_dimensions_and_reduces_textured_screenshot_size() {
+        // Simulate a realistic screenshot: crisp flat UI chrome on top + photographic textured canvas below.
+        let mut img = RgbaImage::filled(240, 180, RgbaColor::rgb(245, 245, 247)).expect("valid");
+        let mut seed = 0x1234_5678u32;
+        for y in 40..172 {
+            for x in 12..228 {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let jitter = ((seed >> 24) & 0x0F) as i32 - 8;
+                let r = (((x * 180) / 240) as i32 + jitter).clamp(0, 255) as u8;
+                let g = (((y * 200) / 180) as i32 + jitter).clamp(0, 255) as u8;
+                let b = (140 + ((x + y) / 4) as i32 + jitter).clamp(0, 255) as u8;
+                img.set_pixel(x, y, RgbaColor::rgb(r, g, b));
+            }
+        }
+        let original = encode_image(
+            &img,
+            EncodeOptions::for_output_quality(ImageFormat::Png, OutputQuality::Original),
+        )
+        .expect("lossless png");
+        let compressed = encode_image(
+            &img,
+            EncodeOptions::for_output_quality(ImageFormat::Png, OutputQuality::Compressed),
+        )
+        .expect("compressed png8");
+
+        assert_eq!(
+            detect_format(&compressed).expect("png magic"),
+            ImageFormat::Png
+        );
+        let decoded = decode_image(&compressed).expect("decode png8");
+        assert_eq!((decoded.width(), decoded.height()), (240, 180));
+        assert!(
+            compressed.len() < original.len(),
+            "expected PNG8 ({}) to be smaller than lossless PNG ({})",
+            compressed.len(),
+            original.len()
+        );
+        // Synthetic smooth gradient must never grow under Compressed mode either.
+        let smooth = sample_gradient(120, 90, false);
+        let smooth_orig = encode_image(
+            &smooth,
+            EncodeOptions::for_output_quality(ImageFormat::Png, OutputQuality::Original),
+        )
+        .expect("smooth orig");
+        let smooth_comp = encode_image(
+            &smooth,
+            EncodeOptions::for_output_quality(ImageFormat::Png, OutputQuality::Compressed),
+        )
+        .expect("smooth comp");
+        assert!(smooth_comp.len() <= smooth_orig.len());
+    }
+
+    #[test]
+    fn compressed_png8_preserves_alpha_transparency() {
+        let img = sample_gradient(96, 72, true);
+        let compressed = encode_image(
+            &img,
+            EncodeOptions::for_output_quality(ImageFormat::Png, OutputQuality::Compressed),
+        )
+        .expect("compressed alpha png8");
+        let decoded = decode_image(&compressed).expect("decode alpha png8");
+        assert_eq!((decoded.width(), decoded.height()), (96, 72));
+        let translucent = decoded.pixel(0, 0).expect("pixel");
+        let opaque = decoded.pixel(1, 0).expect("pixel");
+        assert!(
+            translucent.a < 230,
+            "expected alpha preserved, got {}",
+            translucent.a
+        );
+        assert_eq!(opaque.a, 255);
     }
 }

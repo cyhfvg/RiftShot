@@ -180,11 +180,12 @@ pub mod win32 {
     use crate::overlay::win32::{dismiss_active_overlay, start_selection_overlay};
     use crate::screen::to_wide_null;
     use crate::screen::win32::{
-        copy_image_to_clipboard, enable_per_monitor_dpi_aware_v2, open_images_dialog,
-        save_image_dialog,
+        copy_image_to_clipboard, enable_per_monitor_dpi_aware_v2, is_alt_key_down,
+        open_images_dialog, save_image_dialog,
     };
     use crate::state::{
-        current_settings, current_shortcuts, shortcut_badge, switch_language, wtr, wtr_args,
+        current_copy_quality, current_save_quality, current_settings, current_shortcuts,
+        resolve_effective_quality, shortcut_badge, switch_language, wtr, wtr_args,
     };
     use crate::stitcher::win32::{
         append_image_and_show, clear_stitch_queue, destroy_stitcher_window,
@@ -634,15 +635,18 @@ pub mod win32 {
         let owner = tray_owner_hwnd();
         match action {
             WinOverlayAction::Copy => {
+                let quality = resolve_effective_quality(current_copy_quality(), is_alt_key_down());
                 // SAFETY: `owner` is the live tray coordinator window handle.
-                if let Err(err) = unsafe { copy_image_to_clipboard(owner, &img) } {
+                if let Err(err) = unsafe { copy_image_to_clipboard(owner, &img, quality) } {
                     // SAFETY: `owner` is live.
                     unsafe { show_error_box(owner, &err.to_string()) };
                 }
             }
             WinOverlayAction::Save => {
-                // SAFETY: `owner` is live.
-                if let Err(err) = unsafe { save_image_dialog(owner, &img, "RiftShot.png") } {
+                let quality = resolve_effective_quality(current_save_quality(), is_alt_key_down());
+                // SAFETY: `owner` is the live tray coordinator window handle.
+                let res = unsafe { save_image_dialog(owner, &img, "RiftShot.png", quality) };
+                if let Err(err) = res {
                     // SAFETY: `owner` is live.
                     unsafe { show_error_box(owner, &err.to_string()) };
                 }

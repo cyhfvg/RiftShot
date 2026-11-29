@@ -34,8 +34,9 @@
   - **Zero automatic background checks or silent updates**: triggered exclusively via **Check for Updates...** → **Update Now** (macOS menu bar / Dock & Windows system tray) or `RiftShot update --check` / `--apply`.
   - Uses native OS HTTPS (`URLSession` on macOS, `WinHTTP` on Windows) and pure-Rust FIPS 180-4 SHA-256 verification against `SHA256SUMS.txt` with atomic in-place replacement & automatic rollback.
   - On macOS, stable Designated Requirement signing (`designated => identifier "dev.csan.riftshot"`) or Developer ID signing preserves **Screen Recording** TCC permissions across updates so you do not need to re-authorize after upgrading.
-- **Pure-Rust Codecs & Headless CLI**:
-  - Built-in lossless PNG, Baseline DCT JPEG, and lossless WebP (`VP8L`) encoding/decoding exposed through both GUI and CLI (`crop`, `annotate`, `stitch`, `convert`, `info`, `about`, `settings`, `update`).
+- **Pure-Rust Codecs, Output Quality Preferences & Headless CLI**:
+  - Built-in lossless RGB/RGBA PNG, visually lossless 256-color indexed PNG8 (edge-preserving quantization at original resolution), Baseline DCT JPEG, and lossless WebP (`VP8L`) exposed through both GUI and CLI (`crop`, `annotate`, `stitch`, `convert`, `info`, `about`, `settings`, `update`).
+  - Independent **Copy Quality** (defaults to **Compressed Copy**) and **Save Quality** (defaults to **Original Save**) preferences in **Settings**, with zero extra clicks for everyday use, **hold `⌥` (macOS) / `Alt` (Windows) + click** for one-shot override, status-bar size feedback, and an inline quick toggle in the macOS Save panel.
 
 ## Architecture Overview
 

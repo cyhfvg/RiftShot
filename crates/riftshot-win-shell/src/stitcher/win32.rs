@@ -37,7 +37,7 @@ use crate::screen::{
     rgba_to_bgra, to_wide_null,
     win32::{copy_image_to_clipboard, save_image_dialog},
 };
-use crate::state::{wtr, wtr_args};
+use crate::state::{current_copy_quality, current_save_quality, wtr, wtr_args};
 use crate::ui::gdi::{
     UiFontWeight, center_window_on_cursor_monitor, create_ui_font_weighted, get_window_dpi,
 };
@@ -238,9 +238,16 @@ pub fn append_image_and_show(image: RgbaImage, label: Option<String>) -> Result<
 pub unsafe fn export_stitch_queue_direct(owner: HWND) -> Result<()> {
     let rendered = STITCHER.with(|slot| slot.borrow().ctrl.render())?;
     // SAFETY: Caller guarantees `owner` is valid.
-    let _ = unsafe { copy_image_to_clipboard(owner, &rendered) };
+    let _ = unsafe { copy_image_to_clipboard(owner, &rendered, current_copy_quality()) };
     // SAFETY: Caller guarantees `owner` is valid.
-    let _ = unsafe { save_image_dialog(owner, &rendered, "RiftShot-Stitched.png")? };
+    let _ = unsafe {
+        save_image_dialog(
+            owner,
+            &rendered,
+            "RiftShot-Stitched.png",
+            current_save_quality(),
+        )?
+    };
     Ok(())
 }
 

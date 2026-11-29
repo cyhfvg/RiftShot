@@ -854,10 +854,12 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     /// - Throws: Never.
     /// - Example: `handleCapturedImage(img, action: .edit)`
     private func handleCapturedImage(_ image: CoreImageData, action: OverlayConfirmAction) {
+        let optionOverride = AppStateManager.isOptionOverridePressed()
         switch action {
         case .copy:
             do {
-                try MacScreenCapture.copyImageToPasteboard(image)
+                let quality = AppStateManager.shared.effectiveCopyQuality(optionOverride: optionOverride)
+                _ = try MacScreenCapture.copyImageToPasteboard(image, quality: quality)
             } catch {
                 NSAlert(error: error).runModal()
             }
@@ -869,7 +871,8 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
             presentStandaloneWindow(stitcher.window)
         case .save:
             do {
-                _ = try MacScreenCapture.saveImageInteractive(image)
+                let quality = AppStateManager.shared.effectiveSaveQuality(optionOverride: optionOverride)
+                _ = try MacScreenCapture.saveImageInteractive(image, initialQuality: quality)
             } catch {
                 NSAlert(error: error).runModal()
             }
