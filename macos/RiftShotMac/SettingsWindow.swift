@@ -8,8 +8,9 @@ private struct ShortcutRowSpec {
     let isGlobal: Bool
 }
 
-/// Native macOS Settings & Shortcuts window supporting live language (`i18n`) selection
-/// and click-to-record global/editor/overlay shortcut customization.
+/// Native macOS Settings & Shortcuts window built with `DESIGN.md` Parchment (`#f5f5f7`) surfaces,
+/// flat `store-utility-card` (`18px` radius, `1px #e0e0e0` hairline) sections, `configurator-option-chip`
+/// shortcut recorders, and a `floating-sticky-bar` bottom action strip.
 @MainActor
 public final class SettingsWindowController: NSWindowController {
     private let rows: [ShortcutRowSpec] = [
@@ -29,21 +30,29 @@ public final class SettingsWindowController: NSWindowController {
     private var keyMonitor: Any?
     private let onShortcutsApplied: () -> Void
 
+    private let headerTitleLabel = NSTextField(labelWithString: "")
+    private let hintLabel = NSTextField(wrappingLabelWithString: "")
+
     private let generalHeaderLabel = NSTextField(labelWithString: "")
     private let languageTitleLabel = NSTextField(labelWithString: "")
-    private let languagePopup = NSPopUpButton()
+    private let languageDropdown = AppleDropdownChip(size: .regular)
 
     private let globalHeaderLabel = NSTextField(labelWithString: "")
     private let editorHeaderLabel = NSTextField(labelWithString: "")
-    private let hintLabel = NSTextField(wrappingLabelWithString: "")
+
+    private let feedbackBanner = AppleUtilityCard(
+        backgroundColor: DesignColors.surfaceTile1,
+        borderColor: nil,
+        cornerRadius: DesignRadius.md
+    )
     private let feedbackLabel = NSTextField(wrappingLabelWithString: "")
 
     private var rowTitleLabels: [String: NSTextField] = [:]
-    private var rowPillButtons: [String: ShortcutPillButton] = [:]
+    private var rowPillButtons: [String: AppleActionButton] = [:]
 
-    private let resetButton = NSButton()
-    private let cancelButton = NSButton()
-    private let saveButton = NSButton()
+    private let resetButton = AppleActionButton(style: .pearlCapsule, size: .regular)
+    private let cancelButton = AppleActionButton(style: .secondaryPill, size: .regular)
+    private let saveButton = AppleActionButton(style: .primary, size: .regular)
 
     /// Creates the Settings & Shortcuts window controller.
     ///
@@ -57,11 +66,12 @@ public final class SettingsWindowController: NSWindowController {
         self.onShortcutsApplied = onShortcutsApplied
 
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 540, height: 540),
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 676),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
+        DesignWindow.configure(win, backgroundColor: DesignColors.canvasParchment)
         win.center()
         win.isReleasedWhenClosed = false
         super.init(window: win)
@@ -100,8 +110,8 @@ public final class SettingsWindowController: NSWindowController {
     public func reloadFromCurrentState() {
         recordingActionKey = nil
         draftSnapshot = AppStateManager.shared.snapshot
-        feedbackLabel.stringValue = ""
-        populateLanguagePopup()
+        setFeedbackMessage(nil)
+        populateLanguageDropdown()
         refreshLabelsOnly()
     }
 
@@ -116,7 +126,8 @@ public final class SettingsWindowController: NSWindowController {
         raw == "capture_stitch_alias" ? "capture_to_stitch" : raw
     }
 
-    /// Builds the structured Settings & Shortcuts form layout.
+    /// Builds the `DESIGN.md` Parchment configurator layout with flat `18px` white `store-utility-card` groups
+    /// and a persistent `floating-sticky-bar` bottom action footer.
     ///
     /// - Parameters:
     ///   - win: Target `NSWindow`.
@@ -127,175 +138,337 @@ public final class SettingsWindowController: NSWindowController {
         let root = NSView(frame: win.contentView?.bounds ?? .zero)
         root.autoresizingMask = [.width, .height]
 
-        let mainStack = NSStackView()
-        mainStack.orientation = .vertical
-        mainStack.alignment = .leading
-        mainStack.spacing = 10
-        mainStack.edgeInsets = NSEdgeInsets(top: 16, left: 20, bottom: 16, right: 20)
-        mainStack.translatesAutoresizingMaskIntoConstraints = false
+        // 1. Top Sub-Nav Header Band (`sub-nav-frosted` / Pure White light header strip)
+        let headerTile = AppleTileView(
+            backgroundColor: DesignColors.canvas,
+            bottomHairline: DesignColors.hairline
+        )
+        headerTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        hintLabel.translatesAutoresizingMaskIntoConstraints = false
+        hintLabel.maximumNumberOfLines = 2
+        hintLabel.preferredMaxLayoutWidth = 552
 
-        generalHeaderLabel.font = NSFont.systemFont(ofSize: 13, weight: .bold)
-        mainStack.addArrangedSubview(generalHeaderLabel)
+        headerTile.addSubview(headerTitleLabel)
+        headerTile.addSubview(hintLabel)
 
-        languageTitleLabel.font = NSFont.systemFont(ofSize: 13, weight: .regular)
-        languagePopup.target = self
-        languagePopup.action = #selector(languageSelectionChanged(_:))
-        languagePopup.widthAnchor.constraint(equalToConstant: 220).isActive = true
+        // 2. Scrollable Parchment Body (`canvas-parchment` `#f5f5f7`)
+        let bodyScroll = NSScrollView()
+        bodyScroll.translatesAutoresizingMaskIntoConstraints = false
+        bodyScroll.drawsBackground = true
+        bodyScroll.backgroundColor = DesignColors.canvasParchment
+        bodyScroll.borderType = .noBorder
+        bodyScroll.hasVerticalScroller = true
+        bodyScroll.autohidesScrollers = true
 
-        let langRow = NSStackView(views: [languageTitleLabel, NSView(), languagePopup])
-        langRow.orientation = .horizontal
-        langRow.alignment = .centerY
-        langRow.translatesAutoresizingMaskIntoConstraints = false
-        mainStack.addArrangedSubview(langRow)
-        langRow.widthAnchor.constraint(equalToConstant: 500).isActive = true
+        let docView = FlippedContainerView()
+        docView.translatesAutoresizingMaskIntoConstraints = false
 
-        let sep1 = NSBox()
-        sep1.boxType = .separator
-        sep1.translatesAutoresizingMaskIntoConstraints = false
-        sep1.widthAnchor.constraint(equalToConstant: 500).isActive = true
-        mainStack.addArrangedSubview(sep1)
+        let contentStack = NSStackView()
+        contentStack.orientation = .vertical
+        contentStack.alignment = .leading
+        contentStack.spacing = DesignSpacing.sm
+        contentStack.edgeInsets = NSEdgeInsets(top: 16, left: 24, bottom: 16, right: 24)
+        contentStack.translatesAutoresizingMaskIntoConstraints = false
 
-        hintLabel.font = NSFont.systemFont(ofSize: 12)
-        hintLabel.textColor = .secondaryLabelColor
-        hintLabel.preferredMaxLayoutWidth = 500
-        mainStack.addArrangedSubview(hintLabel)
+        // General Section Card
+        generalHeaderLabel.translatesAutoresizingMaskIntoConstraints = false
+        contentStack.addArrangedSubview(generalHeaderLabel)
 
-        globalHeaderLabel.font = NSFont.systemFont(ofSize: 13, weight: .bold)
-        mainStack.addArrangedSubview(globalHeaderLabel)
-
-        for spec in rows where spec.isGlobal {
-            mainStack.addArrangedSubview(makeShortcutRow(spec: spec))
+        let generalCard = AppleUtilityCard()
+        languageTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        languageDropdown.onSelect = { [weak self] _, opt in
+            self?.languageSelected(code: opt.value)
         }
-
-        let sep2 = NSBox()
-        sep2.boxType = .separator
-        sep2.translatesAutoresizingMaskIntoConstraints = false
-        sep2.widthAnchor.constraint(equalToConstant: 500).isActive = true
-        mainStack.addArrangedSubview(sep2)
-
-        editorHeaderLabel.font = NSFont.systemFont(ofSize: 13, weight: .bold)
-        mainStack.addArrangedSubview(editorHeaderLabel)
-
-        for spec in rows where !spec.isGlobal {
-            mainStack.addArrangedSubview(makeShortcutRow(spec: spec))
-        }
-
-        feedbackLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        feedbackLabel.textColor = .systemRed
-        feedbackLabel.preferredMaxLayoutWidth = 500
-        mainStack.addArrangedSubview(feedbackLabel)
-
-        resetButton.bezelStyle = .rounded
-        resetButton.target = self
-        resetButton.action = #selector(resetToDefaults)
-
-        cancelButton.bezelStyle = .rounded
-        cancelButton.keyEquivalent = "\u{1b}"
-        cancelButton.target = self
-        cancelButton.action = #selector(cancelChanges)
-
-        saveButton.bezelStyle = .rounded
-        saveButton.keyEquivalent = "\r"
-        saveButton.target = self
-        saveButton.action = #selector(saveChanges)
-
-        let footer = NSStackView(views: [resetButton, NSView(), cancelButton, saveButton])
-        footer.orientation = .horizontal
-        footer.spacing = 8
-        footer.translatesAutoresizingMaskIntoConstraints = false
-        mainStack.addArrangedSubview(footer)
-        footer.widthAnchor.constraint(equalToConstant: 500).isActive = true
-
-        root.addSubview(mainStack)
+        generalCard.addSubview(languageTitleLabel)
+        generalCard.addSubview(languageDropdown)
         NSLayoutConstraint.activate([
-            mainStack.topAnchor.constraint(equalTo: root.topAnchor),
-            mainStack.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            mainStack.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            mainStack.bottomAnchor.constraint(lessThanOrEqualTo: root.bottomAnchor),
+            generalCard.widthAnchor.constraint(equalToConstant: 552),
+            generalCard.heightAnchor.constraint(equalToConstant: 54),
+
+            languageTitleLabel.leadingAnchor.constraint(equalTo: generalCard.leadingAnchor, constant: 18),
+            languageTitleLabel.centerYAnchor.constraint(equalTo: generalCard.centerYAnchor),
+
+            languageDropdown.trailingAnchor.constraint(equalTo: generalCard.trailingAnchor, constant: -14),
+            languageDropdown.centerYAnchor.constraint(equalTo: generalCard.centerYAnchor),
+            languageDropdown.widthAnchor.constraint(equalToConstant: 236),
         ])
+        contentStack.addArrangedSubview(generalCard)
+
+        // Global Shortcuts Card
+        globalHeaderLabel.translatesAutoresizingMaskIntoConstraints = false
+        contentStack.addArrangedSubview(globalHeaderLabel)
+        let globalCard = buildShortcutCard(specs: rows.filter { $0.isGlobal })
+        contentStack.addArrangedSubview(globalCard)
+
+        // Editor & Overlay Shortcuts Card
+        editorHeaderLabel.translatesAutoresizingMaskIntoConstraints = false
+        contentStack.addArrangedSubview(editorHeaderLabel)
+        let editorCard = buildShortcutCard(specs: rows.filter { !$0.isGlobal })
+        contentStack.addArrangedSubview(editorCard)
+
+        // High-contrast dark tile validation feedback banner (hidden when no error)
+        feedbackLabel.translatesAutoresizingMaskIntoConstraints = false
+        feedbackLabel.maximumNumberOfLines = 3
+        feedbackLabel.preferredMaxLayoutWidth = 520
+        feedbackBanner.addSubview(feedbackLabel)
+        NSLayoutConstraint.activate([
+            feedbackBanner.widthAnchor.constraint(equalToConstant: 552),
+            feedbackLabel.topAnchor.constraint(equalTo: feedbackBanner.topAnchor, constant: 10),
+            feedbackLabel.bottomAnchor.constraint(equalTo: feedbackBanner.bottomAnchor, constant: -10),
+            feedbackLabel.leadingAnchor.constraint(equalTo: feedbackBanner.leadingAnchor, constant: 16),
+            feedbackLabel.trailingAnchor.constraint(equalTo: feedbackBanner.trailingAnchor, constant: -16),
+        ])
+        feedbackBanner.isHidden = true
+        contentStack.addArrangedSubview(feedbackBanner)
+
+        docView.addSubview(contentStack)
+        bodyScroll.documentView = docView
+
+        // 3. Persistent Bottom Action Bar (`floating-sticky-bar`)
+        let footerBar = AppleTileView(
+            backgroundColor: DesignColors.canvasParchment,
+            topHairline: DesignColors.hairline
+        )
+
+        resetButton.onPress = { [weak self] in self?.resetToDefaults() }
+        cancelButton.keyEquivalent = "\u{1b}"
+        cancelButton.onPress = { [weak self] in self?.cancelChanges() }
+        saveButton.keyEquivalent = "\r"
+        saveButton.onPress = { [weak self] in self?.saveChanges() }
+
+        let footerSpacer = NSView()
+        footerSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        let footerRow = NSStackView(views: [resetButton, footerSpacer, cancelButton, saveButton])
+        footerRow.orientation = .horizontal
+        footerRow.alignment = .centerY
+        footerRow.spacing = DesignSpacing.xs
+        footerRow.translatesAutoresizingMaskIntoConstraints = false
+        footerBar.addSubview(footerRow)
+
+        root.addSubview(headerTile)
+        root.addSubview(bodyScroll)
+        root.addSubview(footerBar)
+
+        NSLayoutConstraint.activate([
+            headerTile.topAnchor.constraint(equalTo: root.topAnchor),
+            headerTile.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            headerTile.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+
+            headerTitleLabel.topAnchor.constraint(equalTo: headerTile.topAnchor, constant: 14),
+            headerTitleLabel.leadingAnchor.constraint(equalTo: headerTile.leadingAnchor, constant: 24),
+            headerTitleLabel.trailingAnchor.constraint(equalTo: headerTile.trailingAnchor, constant: -24),
+
+            hintLabel.topAnchor.constraint(equalTo: headerTitleLabel.bottomAnchor, constant: 4),
+            hintLabel.leadingAnchor.constraint(equalTo: headerTile.leadingAnchor, constant: 24),
+            hintLabel.trailingAnchor.constraint(equalTo: headerTile.trailingAnchor, constant: -24),
+            hintLabel.bottomAnchor.constraint(equalTo: headerTile.bottomAnchor, constant: -12),
+
+            bodyScroll.topAnchor.constraint(equalTo: headerTile.bottomAnchor),
+            bodyScroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            bodyScroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            bodyScroll.bottomAnchor.constraint(equalTo: footerBar.topAnchor),
+
+            docView.widthAnchor.constraint(equalTo: bodyScroll.widthAnchor),
+            contentStack.topAnchor.constraint(equalTo: docView.topAnchor),
+            contentStack.leadingAnchor.constraint(equalTo: docView.leadingAnchor),
+            contentStack.trailingAnchor.constraint(equalTo: docView.trailingAnchor),
+            contentStack.bottomAnchor.constraint(equalTo: docView.bottomAnchor),
+
+            footerBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            footerBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            footerBar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            footerBar.heightAnchor.constraint(equalToConstant: 60),
+
+            footerRow.leadingAnchor.constraint(equalTo: footerBar.leadingAnchor, constant: 24),
+            footerRow.trailingAnchor.constraint(equalTo: footerBar.trailingAnchor, constant: -24),
+            footerRow.centerYAnchor.constraint(equalTo: footerBar.centerYAnchor),
+        ])
+
         win.contentView = root
     }
 
-    /// Creates one horizontal row pairing an action label with a clickable `ShortcutPillButton`.
+    /// Constructs a flat `store-utility-card` (`18px` radius, `1px #e0e0e0` hairline) hosting grouped shortcut rows
+    /// separated by `1px #f0f0f0` (`divider-soft`) hairlines.
     ///
     /// - Parameters:
-    ///   - spec: Row descriptor.
-    /// - Returns: Configured `NSStackView`.
+    ///   - specs: Ordered shortcut row descriptors for this section.
+    /// - Returns: Configured `AppleUtilityCard`.
     /// - Throws: Never.
-    /// - Example: `let row = makeShortcutRow(spec: spec)`
-    private func makeShortcutRow(spec: ShortcutRowSpec) -> NSStackView {
-        let key = canonicalKey(spec.actionKey)
-        let lbl = NSTextField(labelWithString: "")
-        lbl.font = NSFont.systemFont(ofSize: 13)
-        rowTitleLabels[key] = lbl
+    /// - Example: `let card = buildShortcutCard(specs: globalSpecs)`
+    private func buildShortcutCard(specs: [ShortcutRowSpec]) -> AppleUtilityCard {
+        let card = AppleUtilityCard()
+        let rowsStack = NSStackView()
+        rowsStack.orientation = .vertical
+        rowsStack.alignment = .leading
+        rowsStack.spacing = 0
+        rowsStack.translatesAutoresizingMaskIntoConstraints = false
 
-        let pill = ShortcutPillButton(actionKey: key, target: self, action: #selector(shortcutPillClicked(_:)))
-        rowPillButtons[key] = pill
+        for (idx, spec) in specs.enumerated() {
+            let key = canonicalKey(spec.actionKey)
+            let rowContainer = NSView()
+            rowContainer.translatesAutoresizingMaskIntoConstraints = false
 
-        let row = NSStackView(views: [lbl, NSView(), pill])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.translatesAutoresizingMaskIntoConstraints = false
-        row.widthAnchor.constraint(equalToConstant: 500).isActive = true
-        return row
+            let lbl = NSTextField(labelWithString: "")
+            lbl.translatesAutoresizingMaskIntoConstraints = false
+            rowTitleLabels[key] = lbl
+
+            let pill = AppleActionButton(
+                title: "",
+                style: .optionChip(selected: false),
+                size: .compact
+            ) { [weak self] in
+                self?.shortcutPillClicked(actionKey: key)
+            }
+            pill.usesMonospacedFont = true
+            pill.minimumWidth = 178
+            rowPillButtons[key] = pill
+
+            rowContainer.addSubview(lbl)
+            rowContainer.addSubview(pill)
+
+            NSLayoutConstraint.activate([
+                rowContainer.widthAnchor.constraint(equalToConstant: 552),
+                rowContainer.heightAnchor.constraint(equalToConstant: 42),
+
+                lbl.leadingAnchor.constraint(equalTo: rowContainer.leadingAnchor, constant: 18),
+                lbl.centerYAnchor.constraint(equalTo: rowContainer.centerYAnchor),
+                lbl.trailingAnchor.constraint(lessThanOrEqualTo: pill.leadingAnchor, constant: -12),
+
+                pill.trailingAnchor.constraint(equalTo: rowContainer.trailingAnchor, constant: -14),
+                pill.centerYAnchor.constraint(equalTo: rowContainer.centerYAnchor),
+            ])
+
+            rowsStack.addArrangedSubview(rowContainer)
+
+            if idx + 1 < specs.count {
+                let divWrap = NSView()
+                divWrap.translatesAutoresizingMaskIntoConstraints = false
+                let div = AppleHairlineView(color: DesignColors.dividerSoft)
+                divWrap.addSubview(div)
+                NSLayoutConstraint.activate([
+                    divWrap.widthAnchor.constraint(equalToConstant: 552),
+                    divWrap.heightAnchor.constraint(equalToConstant: 1),
+                    div.leadingAnchor.constraint(equalTo: divWrap.leadingAnchor, constant: 18),
+                    div.trailingAnchor.constraint(equalTo: divWrap.trailingAnchor, constant: -18),
+                    div.topAnchor.constraint(equalTo: divWrap.topAnchor),
+                    div.bottomAnchor.constraint(equalTo: divWrap.bottomAnchor),
+                ])
+                rowsStack.addArrangedSubview(divWrap)
+            }
+        }
+
+        card.addSubview(rowsStack)
+        NSLayoutConstraint.activate([
+            card.widthAnchor.constraint(equalToConstant: 552),
+            rowsStack.topAnchor.constraint(equalTo: card.topAnchor, constant: 4),
+            rowsStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -4),
+            rowsStack.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            rowsStack.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+        ])
+        return card
     }
 
-    /// Populates `languagePopup` dynamically from all compiled-in locales in `riftshot-core`.
+    /// Populates `languageDropdown` dynamically from all compiled-in locales in `riftshot-core`.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: `populateLanguagePopup()`
-    private func populateLanguagePopup() {
-        languagePopup.removeAllItems()
+    /// - Example: `populateLanguageDropdown()`
+    private func populateLanguageDropdown() {
         let locales = AppStateManager.shared.availableLocales
+        var opts: [AppleDropdownOption] = []
         var selectedIdx = 0
         for (idx, loc) in locales.enumerated() {
             let title = loc.native_name == loc.english_name
                 ? loc.native_name
                 : "\(loc.native_name) (\(loc.english_name))"
-            languagePopup.addItem(withTitle: title)
-            languagePopup.lastItem?.representedObject = loc.code
+            opts.append(AppleDropdownOption(title: title, value: loc.code))
             if loc.code == draftSnapshot.settings.language {
                 selectedIdx = idx
             }
         }
-        if languagePopup.numberOfItems > 0 {
-            languagePopup.selectItem(at: selectedIdx)
+        languageDropdown.setOptions(opts, selectedIndex: selectedIdx)
+    }
+
+    /// Updates the high-contrast validation feedback banner visibility and attributed text.
+    ///
+    /// - Parameters:
+    ///   - message: Error or conflict message, or `nil` to hide the banner.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `setFeedbackMessage(nil)`
+    private func setFeedbackMessage(_ message: String?) {
+        if let msg = message, !msg.isEmpty {
+            feedbackLabel.attributedStringValue = DesignTextStyle.captionStrong.attributed(
+                msg,
+                color: DesignColors.onDark,
+                lineBreakMode: .byWordWrapping
+            )
+            feedbackBanner.isHidden = false
+        } else {
+            feedbackLabel.stringValue = ""
+            feedbackBanner.isHidden = true
         }
     }
 
-    /// Refreshes all localized text labels and shortcut pill captions without discarding draft edits.
+    /// Refreshes all localized text labels and shortcut pill states without discarding draft edits.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: `refreshLabelsOnly()`
     private func refreshLabelsOnly() {
-        window?.title = L.tr("settings.window_title")
-        generalHeaderLabel.stringValue = L.tr("settings.section.general")
-        languageTitleLabel.stringValue = L.tr("settings.language_label")
-        hintLabel.stringValue = L.tr("settings.hint_click_record")
-        globalHeaderLabel.stringValue = L.tr("settings.section.global_shortcuts")
-        editorHeaderLabel.stringValue = L.tr("settings.section.editor_shortcuts")
+        let winTitle = L.tr("settings.window_title")
+        window?.title = winTitle
+        headerTitleLabel.attributedStringValue = DesignTextStyle.tagline.attributed(
+            winTitle,
+            color: DesignColors.ink
+        )
+        hintLabel.attributedStringValue = DesignTextStyle.caption.attributed(
+            L.tr("settings.hint_click_record"),
+            color: DesignColors.inkMuted48,
+            lineBreakMode: .byWordWrapping
+        )
+        generalHeaderLabel.attributedStringValue = DesignTextStyle.captionStrong.attributed(
+            L.tr("settings.section.general"),
+            color: DesignColors.inkMuted80
+        )
+        languageTitleLabel.attributedStringValue = DesignTextStyle.caption.attributed(
+            L.tr("settings.language_label"),
+            color: DesignColors.ink
+        )
+        globalHeaderLabel.attributedStringValue = DesignTextStyle.captionStrong.attributed(
+            L.tr("settings.section.global_shortcuts"),
+            color: DesignColors.inkMuted80
+        )
+        editorHeaderLabel.attributedStringValue = DesignTextStyle.captionStrong.attributed(
+            L.tr("settings.section.editor_shortcuts"),
+            color: DesignColors.inkMuted80
+        )
+
         resetButton.title = L.tr("settings.btn.reset_defaults")
         cancelButton.title = L.tr("settings.btn.cancel")
         saveButton.title = L.tr("settings.btn.save")
 
         for spec in rows {
             let key = canonicalKey(spec.actionKey)
-            rowTitleLabels[key]?.stringValue = L.tr(spec.labelKey)
+            rowTitleLabels[key]?.attributedStringValue = DesignTextStyle.caption.attributed(
+                L.tr(spec.labelKey),
+                color: DesignColors.ink
+            )
             if let pill = rowPillButtons[key] {
                 let isRec = recordingActionKey == key
-                let text = isRec
+                pill.usesMonospacedFont = !isRec
+                pill.buttonStyle = isRec ? .primary : .optionChip(selected: false)
+                pill.title = isRec
                     ? L.tr("settings.recording_prompt")
                     : (draftSnapshot.resolved[key]?.display ?? "")
-                pill.updateState(title: text, isRecording: isRec)
             }
         }
     }
 
-    /// Installs a local key-down event monitor that captures keystrokes while a shortcut pill is recording.
+    /// Installs a local key-down event monitor that captures keystrokes while a shortcut chip is recording.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -306,9 +479,9 @@ public final class SettingsWindowController: NSWindowController {
             guard let self, self.window?.isKeyWindow == true, let actionKey = self.recordingActionKey else {
                 return event
             }
-            if event.keyCode == 53 { // Esc cancels active recording
+            if event.keyCode == 53 {
                 self.recordingActionKey = nil
-                self.feedbackLabel.stringValue = ""
+                self.setFeedbackMessage(nil)
                 self.refreshLabelsOnly()
                 return nil
             }
@@ -321,15 +494,12 @@ public final class SettingsWindowController: NSWindowController {
                 )
                 self.draftSnapshot = updated
                 self.recordingActionKey = nil
-                self.feedbackLabel.textColor = .secondaryLabelColor
-                self.feedbackLabel.stringValue = ""
+                self.setFeedbackMessage(nil)
                 self.refreshLabelsOnly()
             } catch let err as CoreBridgeError {
-                self.feedbackLabel.textColor = .systemRed
-                self.feedbackLabel.stringValue = err.message
+                self.setFeedbackMessage(err.message)
             } catch {
-                self.feedbackLabel.textColor = .systemRed
-                self.feedbackLabel.stringValue = error.localizedDescription
+                self.setFeedbackMessage(error.localizedDescription)
             }
             return nil
         }
@@ -338,31 +508,30 @@ public final class SettingsWindowController: NSWindowController {
     /// Applies the newly chosen language immediately so the user sees live localized labels right away.
     ///
     /// - Parameters:
-    ///   - sender: `NSPopUpButton` emitting selection change.
+    ///   - code: Selected BCP-47 locale identifier.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Wired to `languagePopup`.
-    @objc private func languageSelectionChanged(_ sender: NSPopUpButton) {
-        guard let code = sender.selectedItem?.representedObject as? String else { return }
+    /// - Example: Wired to `languageDropdown.onSelect`.
+    private func languageSelected(code: String) {
         draftSnapshot.settings.language = code
         try? AppStateManager.shared.setLanguage(code)
         refreshLabelsOnly()
     }
 
-    /// Toggles active shortcut recording mode for the clicked `ShortcutPillButton`.
+    /// Toggles active shortcut recording mode for the clicked shortcut chip.
     ///
     /// - Parameters:
-    ///   - sender: Clicked `ShortcutPillButton`.
+    ///   - actionKey: Canonical `ShortcutAction` key.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Wired to each row's pill button.
-    @objc private func shortcutPillClicked(_ sender: ShortcutPillButton) {
-        if recordingActionKey == sender.actionKey {
+    /// - Example: Wired to each row's `AppleActionButton`.
+    private func shortcutPillClicked(actionKey: String) {
+        if recordingActionKey == actionKey {
             recordingActionKey = nil
         } else {
-            recordingActionKey = sender.actionKey
+            recordingActionKey = actionKey
         }
-        feedbackLabel.stringValue = ""
+        setFeedbackMessage(nil)
         refreshLabelsOnly()
     }
 
@@ -372,12 +541,12 @@ public final class SettingsWindowController: NSWindowController {
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Reset Defaults button.
-    @objc private func resetToDefaults() {
+    private func resetToDefaults() {
         recordingActionKey = nil
         if let defaults = try? AppStateManager.shared.defaultSnapshot() {
             draftSnapshot = defaults
-            populateLanguagePopup()
-            feedbackLabel.stringValue = ""
+            populateLanguageDropdown()
+            setFeedbackMessage(nil)
             refreshLabelsOnly()
         }
     }
@@ -387,8 +556,8 @@ public final class SettingsWindowController: NSWindowController {
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Triggered by Cancel button.
-    @objc private func cancelChanges() {
+    /// - Example: Triggered by Cancel button or `Esc`.
+    private func cancelChanges() {
         recordingActionKey = nil
         window?.close()
     }
@@ -399,79 +568,28 @@ public final class SettingsWindowController: NSWindowController {
     /// - Returns: None.
     /// - Throws: Never; validation errors are shown inline.
     /// - Example: Triggered by Save & Apply button.
-    @objc private func saveChanges() {
+    private func saveChanges() {
         recordingActionKey = nil
         do {
             try AppStateManager.shared.saveAndApply(settings: draftSnapshot.settings)
             onShortcutsApplied()
             window?.close()
         } catch let err as CoreBridgeError {
-            feedbackLabel.textColor = .systemRed
-            feedbackLabel.stringValue = err.message
+            setFeedbackMessage(err.message)
         } catch {
-            feedbackLabel.textColor = .systemRed
-            feedbackLabel.stringValue = error.localizedDescription
+            setFeedbackMessage(error.localizedDescription)
         }
     }
 }
 
-/// Styled rounded pill button displaying a shortcut badge or active recording prompt.
+/// Top-left flipped scroll document container so `NSScrollView` starts cleanly at the top edge.
 @MainActor
-private final class ShortcutPillButton: NSButton {
-    let actionKey: String
-
-    /// Creates a shortcut recorder pill button for `actionKey`.
+private final class FlippedContainerView: NSView {
+    /// Uses flipped top-left origin coordinates.
     ///
-    /// - Parameters:
-    ///   - actionKey: Canonical `ShortcutAction` key.
-    ///   - target: Click target.
-    ///   - action: Click selector.
-    /// - Returns: Configured `ShortcutPillButton`.
+    /// - Parameters: None.
+    /// - Returns: Always `true`.
     /// - Throws: Never.
-    /// - Example: `ShortcutPillButton(actionKey: "capture_area", target: self, action: #selector(...))`
-    init(actionKey: String, target: AnyObject?, action: Selector?) {
-        self.actionKey = actionKey
-        super.init(frame: .zero)
-        self.target = target
-        self.action = action
-        self.isBordered = false
-        self.wantsLayer = true
-        self.layer?.cornerRadius = 7
-        self.layer?.borderWidth = 1.0
-        self.translatesAutoresizingMaskIntoConstraints = false
-        self.widthAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
-        self.heightAnchor.constraint(equalToConstant: 26).isActive = true
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        nil
-    }
-
-    /// Updates pill caption, border, and fill colors for normal vs active recording state.
-    ///
-    /// - Parameters:
-    ///   - title: Shortcut badge or recording prompt text.
-    ///   - isRecording: `true` while awaiting user key press.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: `pill.updateState(title: "⌥⌘A", isRecording: false)`
-    func updateState(title: String, isRecording: Bool) {
-        let fg: NSColor = isRecording ? .white : .labelColor
-        let bg: NSColor = isRecording
-            ? NSColor.controlAccentColor
-            : NSColor.controlBackgroundColor
-        let border: NSColor = isRecording
-            ? NSColor.controlAccentColor
-            : NSColor.separatorColor
-        layer?.backgroundColor = bg.cgColor
-        layer?.borderColor = border.cgColor
-        attributedTitle = NSAttributedString(
-            string: "  \(title)  ",
-            attributes: [
-                .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold),
-                .foregroundColor: fg,
-            ]
-        )
-    }
+    /// - Example: Queried automatically by AppKit.
+    override var isFlipped: Bool { true }
 }

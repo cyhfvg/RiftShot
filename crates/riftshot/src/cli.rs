@@ -173,6 +173,22 @@ pub enum Commands {
         #[arg(long)]
         reset: bool,
     },
+
+    /// Manually check GitHub Releases for updates (`--check` default) or verify & apply an in-place upgrade (`--apply`).
+    #[command(
+        about = "Manually check GitHub Releases for updates (--check default) or verify & apply an in-place upgrade (--apply)"
+    )]
+    Update {
+        /// Check for updates and print JSON metadata without downloading (default when `--apply` is omitted).
+        #[arg(long, conflicts_with = "apply")]
+        check: bool,
+        /// Download, verify SHA-256 against `SHA256SUMS.txt`, and install the update in-place.
+        #[arg(long, conflicts_with = "check")]
+        apply: bool,
+        /// Optional custom GitHub Releases API URL (or local `file://` JSON manifest for offline tests).
+        #[arg(long)]
+        api_url: Option<String>,
+    },
 }
 
 /// CLI value enum for stitching direction.
@@ -384,6 +400,11 @@ pub fn execute(cli: Cli) -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&cfg)?);
             Ok(())
         }
+        Some(Commands::Update {
+            check: _,
+            apply,
+            api_url,
+        }) => crate::update_cli::run_update_cli(apply, api_url.as_deref()),
     }
 }
 

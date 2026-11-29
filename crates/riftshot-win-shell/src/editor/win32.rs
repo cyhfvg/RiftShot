@@ -31,13 +31,15 @@ use super::win32_geom::{EditorHitTarget, ModernEditorGeometry, layout_editor_con
 use super::win32_paint::paint_modern_editor_bars;
 use super::{WinEditorTool, WinEditorWorkspace};
 use crate::icons::win32::apply_window_icons;
-use crate::modern_ui::ModernPalette;
+use crate::modern_ui::DesignTokens;
 use crate::modern_ui::win32::{
     WM_MOUSELEAVE_MSG, apply_modern_window_chrome, set_interactive_cursor, track_mouse_leave,
 };
 use crate::screen::{rgba_to_bgra, to_wide_null};
 use crate::state::{shortcut_badge, wtr_args};
-use crate::ui::gdi::{center_window_on_cursor_monitor, create_ui_font, get_window_dpi};
+use crate::ui::gdi::{
+    UiFontWeight, center_window_on_cursor_monitor, create_ui_font_weighted, get_window_dpi,
+};
 use crate::ui::scale_for_dpi;
 
 /// Identifies which toolbar popover dropdown is currently expanded in the Editor window.
@@ -374,12 +376,12 @@ pub fn open_editor_window(image: RgbaImage, title: Option<String>) -> Result<()>
     // SAFETY: `hwnd` is a newly created valid window handle on this UI thread.
     unsafe {
         apply_window_icons(hwnd, dpi);
-        apply_modern_window_chrome(hwnd, false, Some(ModernPalette::BAR_BG));
+        apply_modern_window_chrome(hwnd, true, Some(DesignTokens::SURFACE_BLACK));
         center_window_on_cursor_monitor(hwnd, win_w, win_h);
     }
 
-    let ui_font = create_ui_font(scale_for_dpi(13, dpi), true, false);
-    let status_font = create_ui_font(scale_for_dpi(13, dpi), false, false);
+    let ui_font = create_ui_font_weighted(scale_for_dpi(13, dpi), UiFontWeight::Semibold, false);
+    let status_font = create_ui_font_weighted(scale_for_dpi(13, dpi), UiFontWeight::Regular, false);
 
     let empty = to_wide_null("");
     // SAFETY: Creating scrollable studio canvas child window inside `hwnd`.

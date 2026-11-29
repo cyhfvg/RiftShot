@@ -24,9 +24,14 @@
   - **獨立文字字體與字級設定**：為「文字」工具提供獨立的字體與字級選擇器（支援原生 CoreText / Win32 GDI 中英日韓清晰算繪），並支援選取既有文字標註後即時更改字體、字級與顏色。
   - **拼接器縮圖預覽與無損縮放檢視**：多圖拼接預覽預設依視窗比例以縮圖（適應視窗）顯示，避免長圖或寬圖撐爆視窗；支援 `−`/`+`/`適應`/`100%`/捏合/滾輪縮放與拖曳平移檢視細節，且不影響複製、編輯與儲存時的原始無損畫質。
   - **macOS 獨立視窗單實例 Dock 圖示**：當編輯、拼接、設定、關於等獨立視窗開啟時，以單系統實例於 macOS Dock 與 `⌘Tab` 切換器中顯示且僅顯示一個 RiftShot 圖示（多視窗共用單一圖示，並提供原生「視窗」選單與點擊 Dock 喚回）；所有獨立視窗關閉後自動隱藏 Dock 圖示並維持選單列常駐。
-  - 內建 13 種標註工具（選取、矩形、圓角矩形、橢圓、直線、箭頭、螢光筆、自動遞增序號、文字、矩形/筆刷馬賽克與模糊）、與 macOS 一致的 Windows 次像素抗鋸齒介面、垂直/水平拼接與配置前 **OOM 記憶體安全防護**。
+  - **統一的 Apple 美術館畫廊設計系統（`DESIGN.md`）**：macOS（`DesignTokens.swift` / `DesignComponents.swift`）與 Windows（次像素 SDF `modern_ui`）全介面嚴格遵循統一設計規範——`#ffffff` / `#f5f5f7` / `#272729` / `#000000` 明暗交替畫布、單一主色體系（`#0066cc` / `#2997ff`）、零控制項陰影的 `18px` 扁平功能卡片、僅保留給截圖與圖示的畫廊投影、全膠囊選項晶片與 `scale(0.95)` 按壓回饋。
+  - 內建 13 種標註工具（選取、矩形、圓角矩形、橢圓、直線、箭頭、螢光筆、自動遞增序號、文字、矩形/筆刷馬賽克與模糊）、垂直/水平拼接與配置前 **OOM 記憶體安全防護**。
+- **純手動軟體更新（macOS 螢幕錄製權限免重授 & 純 Rust SHA-256 校驗）**：
+  - **無任何自動背景偵測或靜默更新**：僅於使用者手動點選「檢查更新...」→「立即更新」（macOS 選單列 / Dock 與 Windows 系統匣）或執行 `RiftShot update --check` / `--apply` 時觸發。
+  - 使用作業系統原生 HTTPS（macOS `URLSession`、Windows `WinHTTP`）與純 Rust FIPS 180-4 SHA-256 驗證 `SHA256SUMS.txt`，支援原路徑原子替換與失敗自動回復，零外部動態連結庫。
+  - 在 macOS 端，透過固定 Bundle Designated Requirement（`designated => identifier "dev.csan.riftshot"`）或 Apple Developer ID 簽章搭配原地原子替換 `.app`，升級後自動保留系統 TCC 螢幕錄製權限，無需重新授權。
 - **純 Rust 編解碼與命令列模式（CLI）**：
-  - 內建純 Rust PNG、Baseline JPEG 與無損 WebP（`VP8L`）編解碼，支援 GUI 與 CLI（`crop`、`annotate`、`stitch`、`convert`、`info`、`about`、`settings`）。
+  - 內建純 Rust PNG、Baseline JPEG 與無損 WebP（`VP8L`）編解碼，支援 GUI 與 CLI（`crop`、`annotate`、`stitch`、`convert`、`info`、`about`、`settings`、`update`）。
 
 ## 快速開始
 
@@ -69,6 +74,8 @@ scripts/build_macos_app.sh && open dist/RiftShot.app
 ### CLI 命令列範例
 
 ```bash
+./target/release/RiftShot update --check
+./target/release/RiftShot update --apply
 ./target/release/RiftShot about --lang zh-TW
 ./target/release/RiftShot settings --list-languages
 ./target/release/RiftShot settings --set-language zh-TW --set-shortcut capture-area="Ctrl+Shift+A"
@@ -80,6 +87,7 @@ scripts/build_macos_app.sh && open dist/RiftShot.app
 完整文件索引請參閱 [`docs/index.md`](./docs/index.md)：
 
 - [架構與跨層邊界規範](./docs/architecture.md)
+- [UI 設計系統規範（`DESIGN.md`）](./DESIGN.md)
 - [C ABI 與 JSON 協議規範](./docs/ffi-abi.md)
 - [使用者指南](./docs/user-guide.md)
 - [開發與建置指南](./docs/development.md)

@@ -4,6 +4,7 @@
 
 mod cli;
 mod macos_bridge;
+mod update_cli;
 
 use std::process::ExitCode;
 

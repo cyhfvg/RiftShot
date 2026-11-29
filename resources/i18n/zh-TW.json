@@ -185,6 +185,29 @@
     "perm.required_title": "需要螢幕錄製權限",
     "perm.open_settings": "打開系統設定",
     "perm.guide_bundle": "RiftShot 需要螢幕錄製權限才能擷取螢幕畫面。\n\n1. 打開「系統設定 → 隱私權與安全性 → 螢幕與系統錄音」。\n2. 啟用 RiftShot（若重新編譯打包，請先用「-」移除舊項目再重新加入 RiftShot.app）。\n3. 結束並重新打開 RiftShot。",
-    "perm.guide_cli": "RiftShot 目前由終端機以單一執行檔啟動{host}：\n{path}\n\n在 macOS 中，裸執行檔的螢幕錄製權限歸屬於父層終端機應用程式。\n\n1. 在「系統設定 → 隱私權與安全性 → 螢幕與系統錄音」中啟用目前終端機{host}並重啟終端機。\n2. 或打包並啟動獨立 App：\n   ./scripts/build_macos_app.sh && open dist/RiftShot.app"
+    "perm.guide_cli": "RiftShot 目前由終端機以單一執行檔啟動{host}：\n{path}\n\n在 macOS 中，裸執行檔的螢幕錄製權限歸屬於父層終端機應用程式。\n\n1. 在「系統設定 → 隱私權與安全性 → 螢幕與系統錄音」中啟用目前終端機{host}並重啟終端機。\n2. 或打包並啟動獨立 App：\n   ./scripts/build_macos_app.sh && open dist/RiftShot.app",
+
+    "menu.check_updates": "檢查更新...",
+    "update.window_title": "檢查更新",
+    "update.current_version": "目前版本：v{version}",
+    "update.status.idle": "點擊「重新檢查」手動查詢最新版本。",
+    "update.status.checking": "正在從 GitHub Releases 檢查最新版本...",
+    "update.status.up_to_date": "目前已是最新版本（v{version}）。",
+    "update.status.available": "發現新版本 v{latest}！（目前版本：v{current}）",
+    "update.status.no_asset": "發現新版本 v{latest}，但未找到此平台的安裝封裝，請開啟「發佈頁面」手動下載。",
+    "update.status.downloading": "正在下載 {file}（{pct}%）...",
+    "update.status.downloading_unknown": "正在下載 {file}（{kb} KiB）...",
+    "update.status.verifying": "正在驗證 SHA-256 完整性...",
+    "update.status.installing": "正在安裝更新並重新啟動 RiftShot...",
+    "update.status.failed": "更新失敗：{error}",
+    "update.notes_title": "更新說明",
+    "update.notes_empty": "暫無更新說明。",
+    "update.mac_tcc_preserved": "本次更新採用穩定簽章原地替換，更新後會自動保留螢幕錄製權限，無需重新授權。",
+    "update.mac_tcc_migration": "本次更新將遷移至穩定應用程式簽章；後續手動更新皆會自動保留螢幕錄製權限，無需重複授權。",
+    "update.btn.check_again": "重新檢查",
+    "update.btn.update_now": "立即更新",
+    "update.btn.release_page": "發佈頁面",
+    "update.btn.cancel": "取消",
+    "update.btn.close": "關閉"
   }
 }

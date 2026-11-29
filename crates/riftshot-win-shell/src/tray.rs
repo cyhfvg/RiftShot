@@ -25,6 +25,8 @@ pub enum TrayCommand {
     About = 1008,
     /// Open the Settings & Shortcuts window.
     SettingsShortcuts = 1009,
+    /// Manually open the Software Update window and check GitHub Releases.
+    CheckForUpdates = 1010,
     /// Terminate `RiftShot` cleanly.
     Quit = 1099,
 }
@@ -148,7 +150,7 @@ pub mod win32 {
     use riftshot_core::i18n::available_locales;
     use riftshot_core::image_buf::RgbaImage;
     use riftshot_core::settings::{PlatformKind, ShortcutAction};
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::Graphics::Dwm::DwmFlush;
     use windows_sys::Win32::System::Console::FreeConsole;
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -158,19 +160,16 @@ pub mod win32 {
         Shell_NotifyIconW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-        DispatchMessageW, GetCursorPos, GetMessageW, IsWindow, MF_CHECKED, MF_POPUP, MF_SEPARATOR,
-        MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
-        TPM_BOTTOMALIGN, TPM_LEFTALIGN, TrackPopupMenu, TranslateMessage, WM_APP, WM_COMMAND,
-        WM_DESTROY, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_SYSKEYDOWN,
-        WNDCLASSW,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, IsWindow,
+        MSG, PostQuitMessage, RegisterClassW, TranslateMessage, WM_APP, WM_COMMAND, WM_DESTROY,
+        WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONUP, WM_RBUTTONUP, WM_SYSKEYDOWN, WNDCLASSW,
     };
 
-    use super::{TrayCommand, escape_win32_menu_amp, hotkey_bindings_from_shortcuts};
+    use super::{TrayCommand, hotkey_bindings_from_shortcuts};
     use crate::dialogs::win32::{
-        destroy_about_window, destroy_settings_window, refresh_about_if_open,
-        refresh_settings_if_open, show_about_window, show_settings_window,
-        try_dispatch_settings_recorder,
+        destroy_about_window, destroy_settings_window, destroy_update_window,
+        refresh_about_if_open, refresh_settings_if_open, refresh_update_if_open, show_about_window,
+        show_settings_window, show_update_window, try_dispatch_settings_recorder,
     };
     use crate::editor::win32::{
         close_all_editor_windows, open_editor_window, refresh_all_editors_i18n,
@@ -190,8 +189,9 @@ pub mod win32 {
     use crate::stitcher::win32::{
         append_image_and_show, clear_stitch_queue, destroy_stitcher_window,
         export_stitch_queue_direct, hide_stitcher_for_capture, refresh_stitcher_i18n,
-        replace_images_and_show, show_stitcher_window, stitch_queue_len,
+        replace_images_and_show, show_stitcher_window,
     };
+    use crate::tray_menu::show_tray_context_menu;
     use crate::ui::gdi::{get_window_dpi, show_error_box, show_info_box};
     use crate::ui::scale_for_dpi;
 
@@ -398,6 +398,34 @@ pub mod win32 {
         refresh_stitcher_i18n();
         refresh_about_if_open();
         refresh_settings_if_open();
+        refresh_update_if_open();
+    }
+
+    /// Requests a clean shutdown of the Windows tray shell so an atomic update swap helper can replace `RiftShot.exe`.
+    ///
+    /// # Arguments
+    /// * None.
+    ///
+    /// # Returns
+    /// * `()` - Destroys the hidden tray coordinator window to exit the main message pump cleanly.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// request_quit_for_update();
+    /// ```
+    pub fn request_quit_for_update() {
+        let hwnd = tray_owner_hwnd();
+        if !hwnd.is_null() {
+            // SAFETY: Destroying live tray coordinator window on UI thread triggers `WM_DESTROY` -> `PostQuitMessage(0)`.
+            unsafe {
+                if IsWindow(hwnd) != 0 {
+                    DestroyWindow(hwnd);
+                }
+            }
+        }
     }
 
     /// Runs the persistent Windows `RiftShot` thin shell (Per-Monitor DPI v2, embedded app icon, `i18n`,
@@ -498,6 +526,7 @@ pub mod win32 {
         close_all_editor_windows();
         destroy_stitcher_window();
         destroy_settings_window();
+        destroy_update_window();
         destroy_about_window();
 
         unregister_global_hotkeys(hwnd);
@@ -758,7 +787,7 @@ pub mod win32 {
             WM_TRAY_ICON => {
                 let mouse_msg = lparam as u32;
                 if mouse_msg == WM_RBUTTONUP || mouse_msg == WM_LBUTTONUP {
-                    show_tray_context_menu(hwnd);
+                    show_tray_context_menu(hwnd, ID_LANG_BASE);
                 }
                 0
             }
@@ -820,6 +849,11 @@ pub mod win32 {
                         // SAFETY: `hwnd` is live.
                         unsafe { show_error_box(hwnd, &err.to_string()) };
                     }
+                } else if cmd == TrayCommand::CheckForUpdates as u16 {
+                    if let Err(err) = show_update_window() {
+                        // SAFETY: `hwnd` is live.
+                        unsafe { show_error_box(hwnd, &err.to_string()) };
+                    }
                 } else if cmd == TrayCommand::About as u16 {
                     if let Err(err) = show_about_window() {
                         // SAFETY: `hwnd` is live.
@@ -840,129 +874,6 @@ pub mod win32 {
                 // SAFETY: Default Win32 handler.
                 unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
             }
-        }
-    }
-
-    /// Displays the localized context menu (including dynamic Language submenu & Settings) at the cursor.
-    ///
-    /// # Arguments
-    /// * `hwnd` - Hidden tray coordinator window handle.
-    ///
-    /// # Returns
-    /// * `()` - Pops up the localized tray `HMENU` and destroys it cleanly afterwards.
-    ///
-    /// # Errors / Exceptions
-    /// * None.
-    ///
-    /// # Examples
-    /// ```ignore
-    /// show_tray_context_menu(hwnd);
-    /// ```
-    fn show_tray_context_menu(hwnd: HWND) {
-        // SAFETY: Paired with `DestroyMenu` below (`DestroyMenu` recursively destroys attached submenus).
-        let hmenu = unsafe { CreatePopupMenu() };
-        if hmenu.is_null() {
-            return;
-        }
-        let queued = stitch_queue_len();
-        let open_stitch_lbl = if queued > 0 {
-            wtr_args(
-                "menu.open_stitcher_count",
-                &[("count", &queued.to_string())],
-            )
-        } else {
-            wtr("menu.open_stitcher").to_string()
-        };
-
-        let cap_lbl = wtr_args(
-            "menu.capture_area",
-            &[("shortcut", &shortcut_badge(ShortcutAction::CaptureArea))],
-        );
-        let cap_stitch_lbl = wtr_args(
-            "menu.capture_stitch",
-            &[("shortcut", &shortcut_badge(ShortcutAction::CaptureToStitch))],
-        );
-
-        let add_item = |id: TrayCommand, label: &str| {
-            let escaped = escape_win32_menu_amp(label);
-            let wide = to_wide_null(&escaped);
-            // SAFETY: Valid `hmenu` and NUL-terminated UTF-16 label.
-            unsafe { AppendMenuW(hmenu, MF_STRING, usize::from(id as u16), wide.as_ptr()) };
-        };
-        let add_sep = || {
-            // SAFETY: Valid `hmenu`.
-            unsafe { AppendMenuW(hmenu, MF_SEPARATOR, 0, ptr::null()) };
-        };
-
-        add_item(TrayCommand::CaptureArea, &cap_lbl);
-        add_item(TrayCommand::CaptureToStitch, &cap_stitch_lbl);
-        add_sep();
-        add_item(TrayCommand::OpenStitcher, &open_stitch_lbl);
-        add_item(TrayCommand::OpenImageInEditor, wtr("menu.open_editor"));
-        add_item(
-            TrayCommand::ImportToStitchQueue,
-            wtr("menu.import_to_stitcher"),
-        );
-        add_sep();
-        add_item(
-            TrayCommand::SettingsShortcuts,
-            wtr("menu.settings_shortcuts"),
-        );
-
-        // Dynamic Language submenu populated from all compiled-in `i18n` bundles
-        // SAFETY: Creating submenu attached to `hmenu` (freed automatically when `DestroyMenu(hmenu)` runs).
-        let lang_menu = unsafe { CreatePopupMenu() };
-        if !lang_menu.is_null() {
-            let active_lang = current_settings().language;
-            for (idx, loc) in available_locales().iter().enumerate() {
-                let item_lbl = if loc.native_name == loc.english_name {
-                    loc.native_name.clone()
-                } else {
-                    format!("{} ({})", loc.native_name, loc.english_name)
-                };
-                let wide_item = to_wide_null(&escape_win32_menu_amp(&item_lbl));
-                let flags = MF_STRING
-                    | if loc.code == active_lang {
-                        MF_CHECKED
-                    } else {
-                        0
-                    };
-                let cmd_id = usize::from(ID_LANG_BASE) + idx;
-                // SAFETY: Valid `lang_menu` and NUL-terminated UTF-16 string.
-                unsafe { AppendMenuW(lang_menu, flags, cmd_id, wide_item.as_ptr()) };
-            }
-            let wide_lang_title = to_wide_null(&escape_win32_menu_amp(wtr("menu.language")));
-            // SAFETY: Attaching `lang_menu` popup submenu to `hmenu`.
-            unsafe {
-                AppendMenuW(
-                    hmenu,
-                    MF_POPUP,
-                    lang_menu as usize,
-                    wide_lang_title.as_ptr(),
-                );
-            }
-        }
-
-        add_item(TrayCommand::About, wtr("menu.about"));
-        add_sep();
-        add_item(TrayCommand::Quit, wtr("menu.quit"));
-
-        let mut pt = POINT { x: 0, y: 0 };
-        // SAFETY: Standard Win32 tray menu sequence with `WM_NULL` post to ensure clean dismiss.
-        unsafe {
-            GetCursorPos(&mut pt);
-            SetForegroundWindow(hwnd);
-            TrackPopupMenu(
-                hmenu,
-                TPM_BOTTOMALIGN | TPM_LEFTALIGN,
-                pt.x,
-                pt.y,
-                0,
-                hwnd,
-                ptr::null(),
-            );
-            PostMessageW(hwnd, WM_NULL, 0, 0);
-            DestroyMenu(hmenu);
         }
     }
 }

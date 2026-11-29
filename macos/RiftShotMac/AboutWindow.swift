@@ -1,18 +1,21 @@
 import AppKit
 import Foundation
 
-/// Native macOS About window displaying strictly Software Name, Version, One-Sentence Slogan, Author, and Repository.
+/// Native macOS About window adhering to `DESIGN.md`'s alternating light-hero / parchment-footer rhythm.
+///
+/// Displays strictly Software Name, Version, One-Sentence Slogan, Author, and Repository.
 @MainActor
 public final class AboutWindowController: NSWindowController {
-    private let iconView = NSImageView()
+    private let heroIconView = AppleProductShadowImageView(image: AppIcons.applicationIcon(), size: 84)
     private let nameLabel = NSTextField(labelWithString: "")
     private let versionLabel = NSTextField(labelWithString: "")
     private let sloganLabel = NSTextField(wrappingLabelWithString: "")
+
     private let authorTitleLabel = NSTextField(labelWithString: "")
     private let authorValueLabel = NSTextField(labelWithString: "")
     private let repoTitleLabel = NSTextField(labelWithString: "")
-    private let repoLinkButton = NSButton()
-    private let closeButton = NSButton()
+    private let repoLinkButton = AppleActionButton(style: .textLink(onDark: false), size: .regular)
+    private let closeButton = AppleActionButton(style: .primary, size: .regular)
     private var repoURLString: String = "https://github.com/cyhfvg/RiftShot"
 
     /// Creates a reusable centered About window controller.
@@ -23,11 +26,12 @@ public final class AboutWindowController: NSWindowController {
     /// - Example: `let about = AboutWindowController()`
     public init() {
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 420, height: 300),
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 420),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
+        DesignWindow.configure(win, backgroundColor: DesignColors.canvasParchment)
         win.center()
         win.isReleasedWhenClosed = false
         super.init(window: win)
@@ -50,7 +54,8 @@ public final class AboutWindowController: NSWindowController {
         nil
     }
 
-    /// Constructs the centered vertical layout containing icon, name, version, slogan, author, and repository.
+    /// Builds the alternating `product-tile-light` hero (`#ffffff`) and `product-tile-parchment` footer (`#f5f5f7`)
+    /// housing a `store-utility-card` (`18px` radius, `1px #e0e0e0` hairline, zero shadow) and primary blue pill CTA.
     ///
     /// - Parameters:
     ///   - win: Hosting `NSWindow`.
@@ -61,106 +66,159 @@ public final class AboutWindowController: NSWindowController {
         let root = NSView(frame: win.contentView?.bounds ?? .zero)
         root.autoresizingMask = [.width, .height]
 
-        iconView.image = AppIcons.applicationIcon()
-        iconView.imageScaling = .scaleProportionallyUpOrDown
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-        iconView.widthAnchor.constraint(equalToConstant: 80).isActive = true
-        iconView.heightAnchor.constraint(equalToConstant: 80).isActive = true
+        // 1. Top Hero Tile (`product-tile-light`: pure white `#ffffff`, zero radius)
+        let heroTile = AppleTileView(backgroundColor: DesignColors.canvas)
 
-        nameLabel.font = NSFont.systemFont(ofSize: 20, weight: .bold)
+        nameLabel.translatesAutoresizingMaskIntoConstraints = false
         nameLabel.alignment = .center
 
-        versionLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        versionLabel.textColor = .secondaryLabelColor
+        versionLabel.translatesAutoresizingMaskIntoConstraints = false
         versionLabel.alignment = .center
 
-        sloganLabel.font = NSFont.systemFont(ofSize: 13, weight: .regular)
-        sloganLabel.textColor = .labelColor
+        sloganLabel.translatesAutoresizingMaskIntoConstraints = false
         sloganLabel.alignment = .center
         sloganLabel.maximumNumberOfLines = 2
-        sloganLabel.preferredMaxLayoutWidth = 360
+        sloganLabel.preferredMaxLayoutWidth = 380
 
-        let divider = NSBox()
-        divider.boxType = .separator
-        divider.translatesAutoresizingMaskIntoConstraints = false
-        divider.widthAnchor.constraint(equalToConstant: 340).isActive = true
+        heroTile.addSubview(heroIconView)
+        heroTile.addSubview(nameLabel)
+        heroTile.addSubview(versionLabel)
+        heroTile.addSubview(sloganLabel)
 
-        authorTitleLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        authorTitleLabel.textColor = .secondaryLabelColor
-        authorValueLabel.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        authorValueLabel.textColor = .labelColor
+        // 2. Bottom Metadata & Action Tile (`product-tile-parchment`: `#f5f5f7`, surface shift IS the divider)
+        let footerTile = AppleTileView(backgroundColor: DesignColors.canvasParchment)
+        let infoCard = AppleUtilityCard()
 
-        let authorRow = NSStackView(views: [authorTitleLabel, authorValueLabel])
-        authorRow.orientation = .horizontal
-        authorRow.spacing = 6
+        authorTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        authorValueLabel.translatesAutoresizingMaskIntoConstraints = false
+        repoTitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        repoTitleLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        repoTitleLabel.textColor = .secondaryLabelColor
+        repoLinkButton.underlinesTextLink = false
+        repoLinkButton.onPress = { [weak self] in
+            self?.openRepository()
+        }
 
-        repoLinkButton.isBordered = false
-        repoLinkButton.target = self
-        repoLinkButton.action = #selector(openRepository)
+        let rowDivider = AppleHairlineView(color: DesignColors.dividerSoft)
 
-        let repoRow = NSStackView(views: [repoTitleLabel, repoLinkButton])
-        repoRow.orientation = .horizontal
-        repoRow.spacing = 6
+        infoCard.addSubview(authorTitleLabel)
+        infoCard.addSubview(authorValueLabel)
+        infoCard.addSubview(rowDivider)
+        infoCard.addSubview(repoTitleLabel)
+        infoCard.addSubview(repoLinkButton)
 
-        closeButton.bezelStyle = .rounded
-        closeButton.controlSize = .regular
         closeButton.keyEquivalent = "\r"
-        closeButton.target = self
-        closeButton.action = #selector(closeAbout)
+        closeButton.minimumWidth = 112
+        closeButton.onPress = { [weak self] in
+            self?.closeAbout()
+        }
 
-        let stack = NSStackView(views: [
-            iconView,
-            nameLabel,
-            versionLabel,
-            sloganLabel,
-            divider,
-            authorRow,
-            repoRow,
-            closeButton,
-        ])
-        stack.orientation = .vertical
-        stack.alignment = .centerX
-        stack.spacing = 9
-        stack.edgeInsets = NSEdgeInsets(top: 18, left: 24, bottom: 18, right: 24)
-        stack.translatesAutoresizingMaskIntoConstraints = false
+        footerTile.addSubview(infoCard)
+        footerTile.addSubview(closeButton)
 
-        root.addSubview(stack)
+        root.addSubview(heroTile)
+        root.addSubview(footerTile)
+
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: root.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            stack.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            heroTile.topAnchor.constraint(equalTo: root.topAnchor),
+            heroTile.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            heroTile.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+
+            heroIconView.topAnchor.constraint(equalTo: heroTile.topAnchor, constant: DesignSpacing.lg),
+            heroIconView.centerXAnchor.constraint(equalTo: heroTile.centerXAnchor),
+
+            nameLabel.topAnchor.constraint(equalTo: heroIconView.bottomAnchor, constant: DesignSpacing.sm),
+            nameLabel.leadingAnchor.constraint(equalTo: heroTile.leadingAnchor, constant: DesignSpacing.lg),
+            nameLabel.trailingAnchor.constraint(equalTo: heroTile.trailingAnchor, constant: -DesignSpacing.lg),
+
+            versionLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 2),
+            versionLabel.leadingAnchor.constraint(equalTo: heroTile.leadingAnchor, constant: DesignSpacing.lg),
+            versionLabel.trailingAnchor.constraint(equalTo: heroTile.trailingAnchor, constant: -DesignSpacing.lg),
+
+            sloganLabel.topAnchor.constraint(equalTo: versionLabel.bottomAnchor, constant: DesignSpacing.sm),
+            sloganLabel.leadingAnchor.constraint(equalTo: heroTile.leadingAnchor, constant: DesignSpacing.xl),
+            sloganLabel.trailingAnchor.constraint(equalTo: heroTile.trailingAnchor, constant: -DesignSpacing.xl),
+            sloganLabel.bottomAnchor.constraint(equalTo: heroTile.bottomAnchor, constant: -DesignSpacing.lg),
+
+            footerTile.topAnchor.constraint(equalTo: heroTile.bottomAnchor),
+            footerTile.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            footerTile.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            footerTile.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+
+            infoCard.topAnchor.constraint(equalTo: footerTile.topAnchor, constant: DesignSpacing.md),
+            infoCard.leadingAnchor.constraint(equalTo: footerTile.leadingAnchor, constant: DesignSpacing.lg),
+            infoCard.trailingAnchor.constraint(equalTo: footerTile.trailingAnchor, constant: -DesignSpacing.lg),
+
+            authorTitleLabel.topAnchor.constraint(equalTo: infoCard.topAnchor, constant: DesignSpacing.sm),
+            authorTitleLabel.leadingAnchor.constraint(equalTo: infoCard.leadingAnchor, constant: DesignSpacing.md),
+            authorTitleLabel.widthAnchor.constraint(equalToConstant: 88),
+
+            authorValueLabel.centerYAnchor.constraint(equalTo: authorTitleLabel.centerYAnchor),
+            authorValueLabel.leadingAnchor.constraint(equalTo: authorTitleLabel.trailingAnchor, constant: DesignSpacing.xs),
+            authorValueLabel.trailingAnchor.constraint(lessThanOrEqualTo: infoCard.trailingAnchor, constant: -DesignSpacing.md),
+
+            rowDivider.topAnchor.constraint(equalTo: authorTitleLabel.bottomAnchor, constant: DesignSpacing.sm),
+            rowDivider.leadingAnchor.constraint(equalTo: infoCard.leadingAnchor, constant: DesignSpacing.md),
+            rowDivider.trailingAnchor.constraint(equalTo: infoCard.trailingAnchor, constant: -DesignSpacing.md),
+            rowDivider.heightAnchor.constraint(equalToConstant: 1.0),
+
+            repoTitleLabel.topAnchor.constraint(equalTo: rowDivider.bottomAnchor, constant: DesignSpacing.sm),
+            repoTitleLabel.leadingAnchor.constraint(equalTo: infoCard.leadingAnchor, constant: DesignSpacing.md),
+            repoTitleLabel.widthAnchor.constraint(equalToConstant: 88),
+            repoTitleLabel.bottomAnchor.constraint(equalTo: infoCard.bottomAnchor, constant: -DesignSpacing.sm),
+
+            repoLinkButton.centerYAnchor.constraint(equalTo: repoTitleLabel.centerYAnchor),
+            repoLinkButton.leadingAnchor.constraint(equalTo: repoTitleLabel.trailingAnchor, constant: DesignSpacing.xxs),
+            repoLinkButton.trailingAnchor.constraint(lessThanOrEqualTo: infoCard.trailingAnchor, constant: -DesignSpacing.md),
+
+            closeButton.topAnchor.constraint(greaterThanOrEqualTo: infoCard.bottomAnchor, constant: DesignSpacing.md),
+            closeButton.centerXAnchor.constraint(equalTo: footerTile.centerXAnchor),
+            closeButton.bottomAnchor.constraint(equalTo: footerTile.bottomAnchor, constant: -DesignSpacing.lg),
         ])
+
         win.contentView = root
     }
 
-    /// Refreshes all visible text fields from `AppStateManager.shared` in the active language.
+    /// Refreshes all visible text fields from `AppStateManager.shared` in the active language using `DESIGN.md` typography.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: `refreshLocalizedStrings()`
+    /// - Example: `aboutController.refreshLocalizedStrings()`
     public func refreshLocalizedStrings() {
         let meta = AppStateManager.shared.aboutMetadata()
         window?.title = L.tr("about.window_title")
-        nameLabel.stringValue = meta.name
-        versionLabel.stringValue = "\(L.tr("about.version_label")) \(meta.version)"
-        sloganLabel.stringValue = meta.slogan
-        authorTitleLabel.stringValue = "\(L.tr("about.author_label")):"
-        authorValueLabel.stringValue = meta.author
-        repoTitleLabel.stringValue = "\(L.tr("about.repo_label")):"
-        repoURLString = meta.repository
-        repoLinkButton.attributedTitle = NSAttributedString(
-            string: meta.repository,
-            attributes: [
-                .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-                .foregroundColor: NSColor.linkColor,
-                .underlineStyle: NSUnderlineStyle.single.rawValue,
-            ]
+
+        nameLabel.attributedStringValue = DesignTextStyle.displayMd.attributed(
+            meta.name,
+            color: DesignColors.ink,
+            alignment: .center
         )
+        versionLabel.attributedStringValue = DesignTextStyle.caption.attributed(
+            "\(L.tr("about.version_label")) \(meta.version)",
+            color: DesignColors.inkMuted48,
+            alignment: .center,
+            tabularDigits: true
+        )
+        sloganLabel.attributedStringValue = DesignTextStyle.body.attributed(
+            meta.slogan,
+            color: DesignColors.body,
+            alignment: .center,
+            lineBreakMode: .byWordWrapping
+        )
+        authorTitleLabel.attributedStringValue = DesignTextStyle.caption.attributed(
+            L.tr("about.author_label"),
+            color: DesignColors.inkMuted48
+        )
+        authorValueLabel.attributedStringValue = DesignTextStyle.captionStrong.attributed(
+            meta.author,
+            color: DesignColors.ink
+        )
+        repoTitleLabel.attributedStringValue = DesignTextStyle.caption.attributed(
+            L.tr("about.repo_label"),
+            color: DesignColors.inkMuted48
+        )
+        repoURLString = meta.repository
+        repoLinkButton.title = meta.repository
         closeButton.title = L.tr("about.close")
     }
 
@@ -169,8 +227,8 @@ public final class AboutWindowController: NSWindowController {
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Triggered by clicking the repository link.
-    @objc private func openRepository() {
+    /// - Example: Triggered by clicking the Action Blue repository link.
+    private func openRepository() {
         if let url = URL(string: repoURLString) {
             NSWorkspace.shared.open(url)
         }
@@ -181,8 +239,8 @@ public final class AboutWindowController: NSWindowController {
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Triggered by Close button or `Return`/`Esc`.
-    @objc private func closeAbout() {
+    /// - Example: Triggered by Close button or `Return`.
+    private func closeAbout() {
         window?.close()
     }
 }

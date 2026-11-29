@@ -26,10 +26,10 @@ use super::WinEditorTool;
 use super::win32::{EDITOR, font_family_index_for, font_size_index_for, show_error_box};
 use super::win32_actions::{handle_editor_keydown, refresh_editor_canvas, set_editor_status};
 use super::win32_geom::sync_canvas_scrollbars;
-use crate::modern_ui::ModernPalette;
+use crate::modern_ui::DesignTokens;
 use crate::modern_ui::win32::OffscreenDib;
 use crate::state::{wtr, wtr_args};
-use crate::ui::gdi::{draw_stroked_rect, prompt_text_dialog, rasterize_text_gdi};
+use crate::ui::gdi::{prompt_text_dialog, rasterize_text_gdi};
 use crate::ui::{CanvasViewport, UiRect, rgb_to_colorref, scale_for_dpi};
 
 /// Computes the active [`CanvasViewport`] for `canvas_hwnd` belonging to the single Editor window.
@@ -64,7 +64,7 @@ fn current_canvas_viewport(editor_hwnd: HWND, canvas_hwnd: HWND) -> Option<Canva
         let ed = guard.as_ref().filter(|e| e.hwnd == editor_hwnd)?;
         let tab = ed.workspace.active_tab()?;
         let (iw, ih) = tab.ctrl.image_dimensions();
-        let pad = scale_for_dpi(20, ed.dpi);
+        let pad = scale_for_dpi(28, ed.dpi);
         Some(CanvasViewport::compute(
             cw,
             ch,
@@ -540,7 +540,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 let ed = guard.as_ref().filter(|e| e.hwnd == editor_hwnd)?;
                 let tab = ed.workspace.active_tab()?;
                 let (iw, ih) = tab.ctrl.image_dimensions();
-                let pad = scale_for_dpi(20, ed.dpi);
+                let pad = scale_for_dpi(28, ed.dpi);
                 let vp = CanvasViewport::compute(
                     cw,
                     ch,
@@ -553,6 +553,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 Some((
                     iw as i32,
                     ih as i32,
+                    ed.dpi,
                     ed.rendered_bgra.clone(),
                     ed.stroke_points.clone(),
                     ed.workspace.tool(),
@@ -560,18 +561,16 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 ))
             });
 
-            // SAFETY: Double-buffered studio canvas paint with soft shadow behind image.
+            // SAFETY: Double-buffered `#272729` gallery canvas with THE single signature `DESIGN.md` product drop-shadow.
             if let Some(mut dib) = unsafe { OffscreenDib::create(hdc, cw, ch) } {
                 {
                     let mut surf = dib.surface();
-                    surf.clear(ModernPalette::STUDIO_BG);
-                    if let Some((iw, ih, _, _, _, ref vp)) = paint_data {
-                        surf.draw_soft_shadow(
+                    surf.clear(DesignTokens::SURFACE_TILE_1);
+                    if let Some((iw, ih, dpi, _, _, _, ref vp)) = paint_data {
+                        surf.draw_product_shadow(
                             UiRect::new(vp.origin_x, vp.origin_y, iw, ih),
-                            2.0,
-                            10.0,
-                            4.0,
-                            95,
+                            0.0,
+                            dpi,
                         );
                     }
                 }
@@ -579,7 +578,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 let mem_dc = dib.hdc();
                 // SAFETY: Drawing composited image & live rubber-band preview onto `mem_dc`.
                 unsafe {
-                    if let Some((iw, ih, bgra, preview_pts, active_tool, vp)) = paint_data {
+                    if let Some((iw, ih, _dpi, bgra, preview_pts, active_tool, vp)) = paint_data {
                         let mut bmi: BITMAPINFO = std::mem::zeroed();
                         bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
                         bmi.bmiHeader.biWidth = iw;
@@ -604,13 +603,6 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                             SRCCOPY,
                         );
 
-                        draw_stroked_rect(
-                            mem_dc,
-                            UiRect::new(vp.origin_x - 1, vp.origin_y - 1, iw + 2, ih + 2),
-                            1,
-                            RgbaColor::rgb(64, 72, 84),
-                        );
-
                         if preview_pts.len() >= 2
                             && let (Some(&first), Some(&last)) =
                                 (preview_pts.first(), preview_pts.last())
@@ -618,7 +610,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                             let pen = CreatePen(
                                 PS_DASH,
                                 1,
-                                rgb_to_colorref(RgbaColor::rgb(41, 184, 255)),
+                                rgb_to_colorref(DesignTokens::PRIMARY_ON_DARK),
                             );
                             let old_pen = SelectObject(mem_dc, pen);
                             let old_brush = SelectObject(mem_dc, GetStockObject(NULL_BRUSH));

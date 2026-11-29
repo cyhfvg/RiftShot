@@ -30,9 +30,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 /// Standard Win32 `WM_MOUSELEAVE` window message identifier (`0x02A3`).
 pub const WM_MOUSELEAVE_MSG: u32 = 0x02A3;
 
-use super::{AaSurface, ModernPalette};
+use super::{AaSurface, DesignRadius, DesignTokens};
 use crate::screen::to_wide_null;
-use crate::ui::gdi::{create_ui_font, to_win_rect};
+use crate::ui::gdi::{UiFontWeight, create_ui_font_weighted, to_win_rect};
 use crate::ui::{UiRect, rgb_to_colorref, scale_for_dpi};
 
 /// RAII 32bpp top-down DIB backbuffer exposing both Rust pixel access and Win32 GDI `HDC` text drawing.
@@ -154,7 +154,7 @@ impl OffscreenDib {
     ///
     /// # Examples
     /// ```ignore
-    /// dib.surface().clear(ModernPalette::WINDOW_BG);
+    /// dib.surface().clear(DesignTokens::CANVAS_PARCHMENT);
     /// ```
     pub fn surface(&mut self) -> AaSurface<'_> {
         // SAFETY: `bits_ptr` points to `byte_len` owned bytes and `&mut self` guarantees exclusive access.
@@ -249,7 +249,7 @@ impl Drop for OffscreenDib {
 ///
 /// # Examples
 /// ```ignore
-/// unsafe { draw_left_label(hdc, rc, "Direction", font, ModernPalette::TEXT_PRIMARY) };
+/// unsafe { draw_left_label(hdc, rc, "Direction", font, DesignTokens::INK) };
 /// ```
 pub unsafe fn draw_left_label(hdc: HDC, rect: UiRect, text: &str, font: HFONT, color: RgbaColor) {
     const DT_END_ELLIPSIS_FLAG: u32 = 0x0000_8000;
@@ -297,7 +297,7 @@ pub unsafe fn draw_left_label(hdc: HDC, rect: UiRect, text: &str, font: HFONT, c
 ///
 /// # Examples
 /// ```ignore
-/// unsafe { apply_modern_window_chrome(hwnd, false, Some(ModernPalette::BAR_BG)) };
+/// unsafe { apply_modern_window_chrome(hwnd, false, Some(DesignTokens::CANVAS_PARCHMENT)) };
 /// ```
 pub unsafe fn apply_modern_window_chrome(
     hwnd: HWND,
@@ -435,7 +435,7 @@ thread_local! {
 /// Opens a sleek macOS-style floating popover menu anchored at `anchor_client_rect` inside `owner`
 /// and returns the newly selected zero-based item index (or `None` if dismissed).
 ///
-/// Replaces legacy Win32 `COMBOBOX` controls with smooth rounded rows, `#0A84FF` hover highlights,
+/// Replaces legacy Win32 `COMBOBOX` controls with full-pill rows, `#0066cc` Action Blue highlights,
 /// `✓` active checkmarks, keyboard navigation (`↑`, `↓`, `Enter`, `Esc`), and click-outside dismiss.
 ///
 /// # Arguments
@@ -523,7 +523,7 @@ pub unsafe fn show_modern_dropdown_menu(
         }
     }
 
-    let font = create_ui_font(scale_for_dpi(14, dpi), false, false);
+    let font = create_ui_font_weighted(scale_for_dpi(14, dpi), UiFontWeight::Regular, false);
     let empty = to_wide_null("");
     // SAFETY: Creating topmost popup menu window.
     let hwnd = unsafe {
@@ -819,12 +819,12 @@ unsafe extern "system" fn popover_menu_wnd_proc(
                 if let Some(mut dib) = unsafe { OffscreenDib::create(hdc, cw, ch) } {
                     {
                         let mut surf = dib.surface();
-                        surf.clear(ModernPalette::CARD_BG);
+                        surf.clear(DesignTokens::CANVAS);
                         surf.draw_rounded_rect(
                             UiRect::new(0, 0, cw, ch),
-                            scale_for_dpi(8, dpi) as f32,
-                            ModernPalette::CARD_BG,
-                            Some((ModernPalette::PILL_BORDER, 1.0)),
+                            scale_for_dpi(DesignRadius::MD, dpi) as f32,
+                            DesignTokens::CANVAS,
+                            Some((DesignTokens::HAIRLINE, 1.0)),
                         );
 
                         let check_w = scale_for_dpi(22, dpi);
@@ -839,16 +839,16 @@ unsafe extern "system" fn popover_menu_wnd_proc(
                             if is_hov {
                                 surf.draw_rounded_rect(
                                     row_rc,
-                                    scale_for_dpi(6, dpi) as f32,
-                                    ModernPalette::ACCENT,
+                                    DesignRadius::pill_radius(row_rc.height),
+                                    DesignTokens::PRIMARY,
                                     None,
                                 );
                             }
                             if idx == selected_idx {
                                 let chk_col = if is_hov {
-                                    RgbaColor::white()
+                                    DesignTokens::ON_PRIMARY
                                 } else {
-                                    ModernPalette::ACCENT
+                                    DesignTokens::PRIMARY
                                 };
                                 surf.draw_checkmark(
                                     UiRect::new(
@@ -867,9 +867,9 @@ unsafe extern "system" fn popover_menu_wnd_proc(
                     for (idx, label) in items.iter().enumerate() {
                         let is_hov = hovered_idx == Some(idx);
                         let fg = if is_hov {
-                            RgbaColor::white()
+                            DesignTokens::ON_PRIMARY
                         } else {
-                            ModernPalette::TEXT_PRIMARY
+                            DesignTokens::INK
                         };
                         let text_rc = UiRect::new(
                             pad + check_w,

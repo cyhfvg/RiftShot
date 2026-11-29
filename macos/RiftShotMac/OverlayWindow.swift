@@ -444,33 +444,33 @@ private final class OverlayView: NSView {
         ctx.draw(display.cgImage, in: bounds)
         ctx.restoreGState()
 
-        // Dim exterior using even-odd fill around selection cutout
+        // Dim exterior using pure black `#000000` even-odd mask around selection cutout
         let maskPath = CGMutablePath()
         maskPath.addRect(bounds)
         if hasSelection && selection.width > 0 && selection.height > 0 {
             maskPath.addRect(selection)
         }
         ctx.saveGState()
-        ctx.setFillColor(NSColor(white: 0.0, alpha: 0.45).cgColor)
+        ctx.setFillColor(DesignColors.surfaceBlack.withAlphaComponent(0.45).cgColor)
         ctx.addPath(maskPath)
         ctx.fillPath(using: .evenOdd)
         ctx.restoreGState()
 
         if hasSelection && selection.width > 0 && selection.height > 0 {
-            // Crisp cyan selection outline
-            NSColor(srgbRed: 0.16, green: 0.72, blue: 1.0, alpha: 1.0).setStroke()
+            // Sky Link Blue (`#2997ff` `primary-on-dark`) selection outline over dark photographic overlay
+            DesignColors.primaryOnDark.setStroke()
             let border = NSBezierPath(rect: selection)
             border.lineWidth = 1.5
             border.stroke()
 
-            // Eight corner and edge handles
+            // Eight circular (`rounded.full`) pure white handles with `#2997ff` stroke
             for handle in HandleKind.allCases {
                 let rect = handleRect(for: handle)
-                NSColor.white.setFill()
-                NSColor(srgbRed: 0.16, green: 0.72, blue: 1.0, alpha: 1.0).setStroke()
-                let path = NSBezierPath(rect: rect)
+                DesignColors.canvas.setFill()
+                DesignColors.primaryOnDark.setStroke()
+                let path = NSBezierPath(ovalIn: rect)
                 path.fill()
-                path.lineWidth = 1.0
+                path.lineWidth = 1.5
                 path.stroke()
             }
 
@@ -484,8 +484,8 @@ private final class OverlayView: NSView {
         }
     }
 
-    /// Draws the physical pixel size pill (`W × H px`) above the selection rectangle in matching frosted styling,
-    /// shifting cleanly inside top-left if the floating toolbar flipped above a narrow bottom-edge selection.
+    /// Draws the physical pixel size pill (`W × H px`) above the selection rectangle using `DESIGN.md`
+    /// Parchment full-pill styling (`#f5f5f7`, `1px rgba(0,0,0,0.08)` hairline, `#1d1d1f` tabular digits, zero shadow).
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -496,13 +496,15 @@ private final class OverlayView: NSView {
         let pw = Int((Double(selection.width) * scale).rounded())
         let ph = Int((Double(selection.height) * scale).rounded())
         let text = "\(pw) × \(ph) px"
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold),
-            .foregroundColor: NSColor(srgbRed: 0.12, green: 0.14, blue: 0.18, alpha: 1.0),
-        ]
-        let size = (text as NSString).size(withAttributes: attrs)
-        let pillW = size.width + 16
-        let pillH = size.height + 8
+        let attrStr = DesignTextStyle.navLinkStrong.attributed(
+            text,
+            color: DesignColors.ink,
+            alignment: .center,
+            tabularDigits: true
+        )
+        let size = attrStr.size()
+        let pillW = ceil(size.width + 20)
+        let pillH = ceil(size.height + 10)
         let px = max(8, min(bounds.width - pillW - 8, selection.minX))
         var py = selection.minY >= pillH + 10 ? selection.minY - pillH - 8 : selection.minY + 8
         var pill = NSRect(x: px, y: py, width: pillW, height: pillH)
@@ -512,16 +514,18 @@ private final class OverlayView: NSView {
             pill = NSRect(x: px, y: py, width: pillW, height: pillH)
         }
 
-        let path = NSBezierPath(roundedRect: pill, xRadius: 6, yRadius: 6)
-        NSColor(srgbRed: 0.97, green: 0.98, blue: 0.99, alpha: 0.94).setFill()
+        let r = DesignRadius.pillRadius(forHeight: pill.height)
+        let path = NSBezierPath(roundedRect: pill, xRadius: r, yRadius: r)
+        DesignColors.canvasParchment.withAlphaComponent(0.92).setFill()
         path.fill()
-        NSColor(white: 0.0, alpha: 0.14).setStroke()
+        DesignColors.hairlineTranslucent.setStroke()
         path.lineWidth = 1.0
         path.stroke()
-        (text as NSString).draw(at: NSPoint(x: px + 8, y: py + 4), withAttributes: attrs)
+        attrStr.draw(at: NSPoint(x: px + (pillW - size.width) * 0.5, y: py + (pillH - size.height) * 0.5))
     }
 
-    /// Draws a 9×9 zoomed magnifier loupe and RGB/HEX color readout near the cursor.
+    /// Draws a 9×9 zoomed magnifier loupe and RGB/HEX color readout near the cursor using `DESIGN.md`
+    /// Pure White card (`#ffffff`, `1px #e0e0e0` hairline, `rounded.md` `11px`, zero shadow).
     ///
     /// - Parameters:
     ///   - ctx: Active CoreGraphics drawing context.
@@ -529,9 +533,9 @@ private final class OverlayView: NSView {
     /// - Throws: Never.
     /// - Example: Called from `draw(_:)`.
     private func drawMagnifierLoupe(in ctx: CGContext) {
-        let loupeW: CGFloat = 126
+        let loupeW: CGFloat = 132
         let gridH: CGFloat = 108
-        let infoH: CGFloat = 44
+        let infoH: CGFloat = 46
         let totalH = gridH + infoH
 
         var lx = cursorPoint.x + 22
@@ -546,8 +550,8 @@ private final class OverlayView: NSView {
         let pxY = max(0, min(Int(display.image.height) - 1, Int((Double(cursorPoint.y) * scale).rounded())))
 
         let cardRect = NSRect(x: lx, y: ly, width: loupeW, height: totalH)
-        let cardPath = NSBezierPath(roundedRect: cardRect, xRadius: 8, yRadius: 8)
-        NSColor(srgbRed: 0.97, green: 0.98, blue: 0.99, alpha: 0.95).setFill()
+        let cardPath = NSBezierPath(roundedRect: cardRect, xRadius: DesignRadius.md, yRadius: DesignRadius.md)
+        DesignColors.canvas.setFill()
         cardPath.fill()
 
         // 9x9 zoomed pixel cells clipped to the top rounded corners of the card
@@ -581,40 +585,45 @@ private final class OverlayView: NSView {
         }
         ctx.restoreGState()
 
-        // Subtle separator between zoomed grid and color footer
-        NSColor(white: 0.0, alpha: 0.12).setFill()
+        // 1px `#e0e0e0` hairline separator between zoomed grid and color footer
+        DesignColors.hairline.setFill()
         NSRect(x: lx, y: ly + gridH, width: loupeW, height: 1).fill()
 
-        // Center pixel crosshair highlight
+        // Center pixel crosshair highlight in Sky Link Blue (`#2997ff`) with white inner contrast ring
         let centerRect = NSRect(
             x: lx + CGFloat(half) * cellSize,
             y: ly + CGFloat(half) * cellH,
             width: cellSize,
             height: cellH
         )
-        NSColor(srgbRed: 0.08, green: 0.50, blue: 0.98, alpha: 1.0).setStroke()
+        DesignColors.canvas.setStroke()
+        let innerCross = NSBezierPath(rect: centerRect.insetBy(dx: 1.0, dy: 1.0))
+        innerCross.lineWidth = 1.0
+        innerCross.stroke()
+
+        DesignColors.primaryOnDark.setStroke()
         let cross = NSBezierPath(rect: centerRect)
         cross.lineWidth = 1.5
         cross.stroke()
 
-        // Crisp card border
-        NSColor(white: 0.0, alpha: 0.16).setStroke()
+        // 1px `#e0e0e0` card hairline border
+        DesignColors.hairline.setStroke()
         cardPath.lineWidth = 1.0
         cardPath.stroke()
 
-        // Live color swatch + readout
+        // Live color swatch (`rounded.xs` `5px`) + readout
         let centerColor = pixelAt(x: pxX, y: pxY)
-        let swatchRect = NSRect(x: lx + 8, y: ly + gridH + 7, width: 10, height: 10)
+        let swatchRect = NSRect(x: lx + 8, y: ly + gridH + 8, width: 11, height: 11)
         NSColor(
             srgbRed: CGFloat(centerColor.r) / 255.0,
             green: CGFloat(centerColor.g) / 255.0,
             blue: CGFloat(centerColor.b) / 255.0,
             alpha: 1.0
         ).setFill()
-        let swatchPath = NSBezierPath(roundedRect: swatchRect, xRadius: 2, yRadius: 2)
+        let swatchPath = NSBezierPath(roundedRect: swatchRect, xRadius: DesignRadius.xs, yRadius: DesignRadius.xs)
         swatchPath.fill()
-        NSColor(white: 0.0, alpha: 0.2).setStroke()
-        swatchPath.lineWidth = 0.75
+        DesignColors.hairline.setStroke()
+        swatchPath.lineWidth = 1.0
         swatchPath.stroke()
 
         let hex = String(format: "#%02X%02X%02X", centerColor.r, centerColor.g, centerColor.b)
@@ -622,15 +631,15 @@ private final class OverlayView: NSView {
         let topLine = copiedHexFeedback ?? "\(hex) [\(copyBadge)]"
         let rgb = "RGB(\(centerColor.r),\(centerColor.g),\(centerColor.b))"
         let hexAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .semibold),
-            .foregroundColor: NSColor(srgbRed: 0.12, green: 0.14, blue: 0.18, alpha: 1.0),
+            .font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .semibold),
+            .foregroundColor: DesignColors.ink,
         ]
         let rgbAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 9.5, weight: .regular),
-            .foregroundColor: NSColor(srgbRed: 0.34, green: 0.37, blue: 0.42, alpha: 1.0),
+            .font: DesignTextStyle.microLegal.font(monospaced: true),
+            .foregroundColor: DesignColors.inkMuted48,
         ]
-        (topLine as NSString).draw(at: NSPoint(x: lx + 23, y: ly + gridH + 5), withAttributes: hexAttrs)
-        (rgb as NSString).draw(at: NSPoint(x: lx + 8, y: ly + gridH + 23), withAttributes: rgbAttrs)
+        (topLine as NSString).draw(at: NSPoint(x: lx + 24, y: ly + gridH + 6), withAttributes: hexAttrs)
+        (rgb as NSString).draw(at: NSPoint(x: lx + 8, y: ly + gridH + 25), withAttributes: rgbAttrs)
     }
 
     /// Reads an RGBA pixel from `display.image` clamped to valid bounds.

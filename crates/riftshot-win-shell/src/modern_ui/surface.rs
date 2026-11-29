@@ -1,9 +1,14 @@
-//! Pure-Rust sub-pixel anti-aliased SDF surface renderer (`AaSurface`).
+//! Pure-Rust sub-pixel anti-aliased SDF surface renderer (`AaSurface`) implementing `DESIGN.md`.
+//!
+//! Renders flat `store-utility-card` containers (zero chrome shadow), full-pill and capsule buttons
+//! with centered `transform: scale(0.95)` press feedback, `configurator-option-chip` dropdowns and
+//! steppers with `2px #0071e3` active focus rings, and THE single system product-imagery drop-shadow
+//! (`rgba(0, 0, 0, 0.22) 3px 5px 30px`).
 
 use riftshot_core::image_buf::{RgbaColor, RgbaImage};
 
-use super::{ModernPalette, PillVisualStyle};
-use crate::ui::UiRect;
+use super::{ButtonVisualStyle, DesignRadius, DesignTokens};
+use crate::ui::{UiRect, scale_for_dpi};
 
 /// Pure-Rust sub-pixel anti-aliased renderer targeting a top-down 32bpp `BGRA` DIB buffer.
 #[derive(Debug)]
@@ -73,8 +78,8 @@ impl<'a> AaSurface<'a> {
     /// use riftshot_win_shell::modern_ui::AaSurface;
     ///
     /// let mut buf = vec![0u8; 16];
-    /// AaSurface::new(2, 2, &mut buf).unwrap().clear(RgbaColor::rgb(10, 20, 30));
-    /// assert_eq!(&buf[0..4], &[30, 20, 10, 255]);
+    /// AaSurface::new(2, 2, &mut buf).unwrap().clear(RgbaColor::rgb(245, 245, 247));
+    /// assert_eq!(&buf[0..4], &[247, 245, 245, 255]);
     /// ```
     pub fn clear(&mut self, color: RgbaColor) {
         let pat = [color.b, color.g, color.r, 255];
@@ -104,7 +109,7 @@ impl<'a> AaSurface<'a> {
     ///
     /// let mut buf = vec![0u8; 10 * 10 * 4];
     /// let mut surf = AaSurface::new(10, 10, &mut buf).unwrap();
-    /// surf.fill_rect(UiRect::new(2, 2, 4, 4), RgbaColor::rgb(255, 0, 0));
+    /// surf.fill_rect(UiRect::new(2, 2, 4, 4), RgbaColor::rgb(0, 102, 204));
     /// ```
     pub fn fill_rect(&mut self, rect: UiRect, color: RgbaColor) {
         if color.a == 0 || rect.width <= 0 || rect.height <= 0 {
@@ -136,52 +141,50 @@ impl<'a> AaSurface<'a> {
         }
     }
 
-    /// Renders a soft downward elevation shadow behind `rect` with corner radius `radius`.
+    /// Renders THE ONE signature `DESIGN.md` product-imagery drop-shadow (`rgba(0, 0, 0, 0.22) 3px 5px 30px`).
+    ///
+    /// Reserved exclusively for photographic/product renders resting on a surface (screenshots in the
+    /// Editor, stitched previews in the Stitcher, and the app icon hero in About/Update) — never for
+    /// UI cards, buttons, toolbars, or text.
     ///
     /// # Arguments
     /// * `&mut self` - Target surface.
-    /// * `rect` - Card or pill rectangle casting the shadow.
-    /// * `radius` - Corner radius in pixels.
-    /// * `blur_px` - Shadow softness radius in pixels (`1..=16`).
-    /// * `offset_y` - Downward shadow shift in pixels.
-    /// * `max_alpha` - Peak shadow opacity (`0..=255`, typically `14`–`28` for macOS subtlety).
+    /// * `rect` - Product image bounding rectangle casting the shadow.
+    /// * `radius` - Corner radius of the image (`0.0` for rectangular screenshots, or icon radius).
+    /// * `dpi` - Effective monitor DPI (`96` = 100%).
     ///
     /// # Returns
-    /// * `()` - Alpha-blends soft shadow onto the surface.
+    /// * `()` - Alpha-blends the signature product shadow onto the surface.
     ///
     /// # Errors / Exceptions
     /// * None.
     ///
     /// # Examples
     /// ```
-    /// use riftshot_core::image_buf::RgbaColor;
     /// use riftshot_win_shell::modern_ui::AaSurface;
     /// use riftshot_win_shell::ui::UiRect;
     ///
-    /// let mut buf = vec![255u8; 40 * 40 * 4];
-    /// let mut s = AaSurface::new(40, 40, &mut buf).unwrap();
-    /// s.draw_soft_shadow(UiRect::new(8, 8, 24, 16), 6.0, 4.0, 2.0, 22);
+    /// let mut buf = vec![255u8; 80 * 80 * 4];
+    /// let mut s = AaSurface::new(80, 80, &mut buf).unwrap();
+    /// s.draw_product_shadow(UiRect::new(20, 20, 40, 30), 0.0, 96);
     /// ```
-    pub fn draw_soft_shadow(
-        &mut self,
-        rect: UiRect,
-        radius: f32,
-        blur_px: f32,
-        offset_y: f32,
-        max_alpha: u8,
-    ) {
-        if rect.width <= 0 || rect.height <= 0 || max_alpha == 0 || blur_px <= 0.0 {
+    pub fn draw_product_shadow(&mut self, rect: UiRect, radius: f32, dpi: u32) {
+        if rect.width <= 0 || rect.height <= 0 {
             return;
         }
-        let blur = blur_px.clamp(1.0, 20.0);
-        let pad = blur.ceil() as i32 + 2;
-        let x0 = (rect.x - pad).max(0);
-        let y0 = ((rect.y as f32 + offset_y).floor() as i32 - pad).max(0);
-        let x1 = (rect.right() + pad).min(self.width);
-        let y1 = ((rect.bottom() as f32 + offset_y).ceil() as i32 + pad).min(self.height);
+        let ox = scale_for_dpi(3, dpi) as f32;
+        let oy = scale_for_dpi(5, dpi) as f32;
+        let blur = (scale_for_dpi(30, dpi) as f32).clamp(8.0, 48.0);
+        let max_alpha: f32 = 56.0; // 0.22 * 255
 
-        let cx = rect.x as f32 + rect.width as f32 * 0.5;
-        let cy = rect.y as f32 + offset_y + rect.height as f32 * 0.5;
+        let pad = blur.ceil() as i32 + 2;
+        let x0 = ((rect.x as f32 + ox).floor() as i32 - pad).max(0);
+        let y0 = ((rect.y as f32 + oy).floor() as i32 - pad).max(0);
+        let x1 = ((rect.right() as f32 + ox).ceil() as i32 + pad).min(self.width);
+        let y1 = ((rect.bottom() as f32 + oy).ceil() as i32 + pad).min(self.height);
+
+        let cx = rect.x as f32 + ox + rect.width as f32 * 0.5;
+        let cy = rect.y as f32 + oy + rect.height as f32 * 0.5;
         let hx = rect.width as f32 * 0.5;
         let hy = rect.height as f32 * 0.5;
         let r = radius.clamp(0.0, hx.min(hy));
@@ -193,9 +196,9 @@ impl<'a> AaSurface<'a> {
                 let dist = rounded_box_sdf(fx - cx, fy - cy, hx, hy, r);
                 if dist < blur {
                     let t = (1.0 - (dist.max(0.0) / blur)).clamp(0.0, 1.0);
-                    let a = ((t * t) * f32::from(max_alpha)).round() as u8;
+                    let a = (t * t * max_alpha).round() as u8;
                     if a > 0 {
-                        self.blend_pixel(px, py, RgbaColor::new(15, 23, 42, a));
+                        self.blend_pixel(px, py, RgbaColor::new(0, 0, 0, a));
                     }
                 }
             }
@@ -219,13 +222,12 @@ impl<'a> AaSurface<'a> {
     ///
     /// # Examples
     /// ```
-    /// use riftshot_core::image_buf::RgbaColor;
-    /// use riftshot_win_shell::modern_ui::AaSurface;
+    /// use riftshot_win_shell::modern_ui::{AaSurface, DesignTokens};
     /// use riftshot_win_shell::ui::UiRect;
     ///
     /// let mut buf = vec![255u8; 40 * 24 * 4];
     /// let mut s = AaSurface::new(40, 24, &mut buf).unwrap();
-    /// s.draw_rounded_rect(UiRect::new(2, 2, 36, 20), 7.0, RgbaColor::rgb(10, 132, 255), None);
+    /// s.draw_rounded_rect(UiRect::new(2, 2, 36, 20), 10.0, DesignTokens::PRIMARY, None);
     /// ```
     pub fn draw_rounded_rect(
         &mut self,
@@ -256,7 +258,6 @@ impl<'a> AaSurface<'a> {
             let dy_abs = (py as f32 + 0.5 - cy).abs();
             for px in x0..x1 {
                 let dx_abs = (px as f32 + 0.5 - cx).abs();
-                // Fast interior path for large cards/panels away from edges & rounded corners
                 if dx_abs <= hx - border_margin && dy_abs <= hy - border_margin {
                     if fill.a == 255 {
                         let idx = ((py * self.width + px) as usize) * 4;
@@ -296,15 +297,15 @@ impl<'a> AaSurface<'a> {
         }
     }
 
-    /// Draws an elevated macOS-style white rounded section card with soft shadow and hairline border.
+    /// Draws a flat `DESIGN.md` `store-utility-card` (`#ffffff`, `1px #e0e0e0` hairline, `18px` radius, zero shadow).
     ///
     /// # Arguments
     /// * `&mut self` - Target surface.
     /// * `rect` - Card bounds.
-    /// * `radius` - Corner radius in pixels.
+    /// * `radius` - Corner radius in pixels (typically `scale_for_dpi(DesignRadius::LG, dpi) as f32`).
     ///
     /// # Returns
-    /// * `()` - Draws shadow + rounded card.
+    /// * `()` - Draws crisp zero-shadow utility card.
     ///
     /// # Errors / Exceptions
     /// * None.
@@ -315,138 +316,133 @@ impl<'a> AaSurface<'a> {
     /// use riftshot_win_shell::ui::UiRect;
     ///
     /// let mut buf = vec![245u8; 80 * 60 * 4];
-    /// AaSurface::new(80, 60, &mut buf).unwrap().draw_elevated_card(UiRect::new(8, 8, 64, 44), 10.0);
+    /// AaSurface::new(80, 60, &mut buf).unwrap().draw_utility_card(UiRect::new(8, 8, 64, 44), 18.0);
     /// ```
-    pub fn draw_elevated_card(&mut self, rect: UiRect, radius: f32) {
-        self.draw_soft_shadow(rect, radius, 5.0, 2.0, 16);
+    pub fn draw_utility_card(&mut self, rect: UiRect, radius: f32) {
         self.draw_rounded_rect(
             rect,
             radius,
-            ModernPalette::CARD_BG,
-            Some((ModernPalette::CARD_BORDER, 1.0)),
+            DesignTokens::CANVAS,
+            Some((DesignTokens::HAIRLINE, 1.0)),
         );
     }
 
-    /// Renders a modern macOS-style pill button background and returns the foreground text ink color.
+    /// Renders a zero-shadow `DESIGN.md` button or option chip with `scale(0.95)` active press feedback
+    /// and returns the recommended foreground label ink color.
     ///
     /// # Arguments
     /// * `&mut self` - Target surface.
-    /// * `rect` - Pill bounding box.
-    /// * `radius` - Corner radius in pixels (typically `7.0` scaled by DPI).
-    /// * `style` - Visual style (`Secondary`, `Primary`, `Segment`, `Destructive`).
-    /// * `hovered` - Whether mouse hovers this pill.
-    /// * `pressed` - Whether mouse button is pressed on this pill.
+    /// * `rect` - Resting button bounding box.
+    /// * `dpi` - Effective monitor DPI (`96` = 100%).
+    /// * `style` - Component grammar from [`ButtonVisualStyle`].
+    /// * `pressed` - When `true`, applies `DESIGN.md`'s system-wide centered `scale(0.95)` shrink.
     ///
     /// # Returns
-    /// * [`RgbaColor`] - Recommended foreground label/icon color for contrast.
+    /// * [`RgbaColor`] - Exact foreground label/icon ink token from [`DesignTokens`].
     ///
     /// # Errors / Exceptions
     /// * None.
     ///
     /// # Examples
     /// ```
-    /// use riftshot_win_shell::modern_ui::{AaSurface, PillVisualStyle};
+    /// use riftshot_win_shell::modern_ui::{AaSurface, ButtonVisualStyle, DesignTokens};
     /// use riftshot_win_shell::ui::UiRect;
     ///
-    /// let mut buf = vec![245u8; 80 * 32 * 4];
-    /// let mut s = AaSurface::new(80, 32, &mut buf).unwrap();
-    /// let fg = s.draw_pill(UiRect::new(4, 2, 72, 28), 7.0, PillVisualStyle::Primary, false, false);
-    /// assert_eq!(fg.r, 255);
+    /// let mut buf = vec![245u8; 100 * 36 * 4];
+    /// let mut s = AaSurface::new(100, 36, &mut buf).unwrap();
+    /// let fg = s.draw_button(UiRect::new(6, 3, 88, 30), 96, ButtonVisualStyle::Primary, false);
+    /// assert_eq!(fg, DesignTokens::ON_PRIMARY);
     /// ```
-    pub fn draw_pill(
+    pub fn draw_button(
         &mut self,
         rect: UiRect,
-        radius: f32,
-        style: PillVisualStyle,
-        hovered: bool,
+        dpi: u32,
+        style: ButtonVisualStyle,
         pressed: bool,
     ) -> RgbaColor {
+        let target = if pressed && style != ButtonVisualStyle::Disabled {
+            scale_rect_centered(rect, 0.95)
+        } else {
+            rect
+        };
+        let pill_r = DesignRadius::pill_radius(target.height);
+        let md_r = scale_for_dpi(DesignRadius::MD, dpi) as f32;
+        let sm_r = scale_for_dpi(DesignRadius::SM, dpi) as f32;
+
         match style {
-            PillVisualStyle::Primary => {
-                let fill = if pressed {
-                    ModernPalette::ACCENT_PRESS
-                } else if hovered {
-                    ModernPalette::ACCENT_HOVER
-                } else {
-                    ModernPalette::ACCENT
-                };
-                self.draw_soft_shadow(rect, radius, 3.5, 1.0, 24);
-                self.draw_rounded_rect(rect, radius, fill, None);
-                RgbaColor::white()
+            ButtonVisualStyle::Primary => {
+                self.draw_rounded_rect(target, pill_r, DesignTokens::PRIMARY, None);
+                DesignTokens::ON_PRIMARY
             }
-            PillVisualStyle::Segment { selected: true } => {
-                let fill = if pressed {
-                    ModernPalette::ACCENT_PRESS
-                } else if hovered {
-                    ModernPalette::ACCENT_HOVER
-                } else {
-                    ModernPalette::ACCENT
-                };
-                self.draw_soft_shadow(rect, radius, 2.5, 1.0, 20);
-                self.draw_rounded_rect(rect, radius, fill, None);
-                RgbaColor::white()
-            }
-            PillVisualStyle::Segment { selected: false } => {
-                if pressed {
-                    self.draw_rounded_rect(rect, radius, RgbaColor::new(15, 23, 42, 26), None);
-                } else if hovered {
-                    self.draw_rounded_rect(rect, radius, RgbaColor::new(255, 255, 255, 210), None);
-                }
-                ModernPalette::TEXT_PRIMARY
-            }
-            PillVisualStyle::Destructive if hovered || pressed => {
-                let fill = if pressed {
-                    ModernPalette::DANGER_PRESS_BG
-                } else {
-                    ModernPalette::DANGER_HOVER_BG
-                };
+            ButtonVisualStyle::SecondaryPill => {
                 self.draw_rounded_rect(
-                    rect,
-                    radius,
-                    fill,
-                    Some((ModernPalette::DANGER_BORDER, 1.0)),
+                    target,
+                    pill_r,
+                    DesignTokens::CANVAS,
+                    Some((DesignTokens::PRIMARY, 1.0)),
                 );
-                ModernPalette::DANGER_TEXT
+                DesignTokens::PRIMARY
             }
-            PillVisualStyle::Secondary | PillVisualStyle::Destructive => {
-                let (fill, border) = if pressed {
-                    (
-                        ModernPalette::PILL_PRESS_BG,
-                        ModernPalette::PILL_HOVER_BORDER,
-                    )
-                } else if hovered {
-                    (
-                        ModernPalette::PILL_HOVER_BG,
-                        ModernPalette::PILL_HOVER_BORDER,
-                    )
-                } else {
-                    (ModernPalette::PILL_BG, ModernPalette::PILL_BORDER)
-                };
-                self.draw_soft_shadow(rect, radius, 2.5, 1.0, 12);
-                self.draw_rounded_rect(rect, radius, fill, Some((border, 1.0)));
-                ModernPalette::TEXT_PRIMARY
-            }
-            PillVisualStyle::Disabled => {
+            ButtonVisualStyle::PearlCapsule => {
                 self.draw_rounded_rect(
-                    rect,
-                    radius,
-                    ModernPalette::SEGMENT_TRACK,
-                    Some((ModernPalette::CARD_BORDER, 1.0)),
+                    target,
+                    md_r,
+                    DesignTokens::SURFACE_PEARL,
+                    Some((DesignTokens::DIVIDER_SOFT, 2.0)),
                 );
-                ModernPalette::TEXT_MUTED
+                DesignTokens::INK_MUTED_80
+            }
+            ButtonVisualStyle::DarkUtility => {
+                self.draw_rounded_rect(target, sm_r, DesignTokens::INK, None);
+                DesignTokens::ON_DARK
+            }
+            ButtonVisualStyle::OptionChip { selected: true } => {
+                self.draw_rounded_rect(
+                    target,
+                    pill_r,
+                    DesignTokens::CANVAS,
+                    Some((DesignTokens::PRIMARY_FOCUS, 2.0)),
+                );
+                DesignTokens::PRIMARY
+            }
+            ButtonVisualStyle::OptionChip { selected: false } => {
+                self.draw_rounded_rect(
+                    target,
+                    pill_r,
+                    DesignTokens::CANVAS,
+                    Some((DesignTokens::HAIRLINE, 1.0)),
+                );
+                DesignTokens::INK
+            }
+            ButtonVisualStyle::CircularIcon => {
+                self.draw_rounded_rect(
+                    target,
+                    pill_r,
+                    DesignTokens::SURFACE_CHIP_TRANSLUCENT_ALPHA,
+                    None,
+                );
+                DesignTokens::INK
+            }
+            ButtonVisualStyle::Disabled => {
+                self.draw_rounded_rect(
+                    target,
+                    pill_r,
+                    DesignTokens::CANVAS_PARCHMENT,
+                    Some((DesignTokens::HAIRLINE, 1.0)),
+                );
+                DesignTokens::INK_MUTED_48
             }
         }
     }
 
-    /// Draws a sleek macOS-style dropdown selector pill with right-side chevron `▾` and returns the text box.
+    /// Draws a full-pill `configurator-option-chip` dropdown selector with crisp downward chevron `▾`
+    /// and returns the inner text box rectangle.
     ///
     /// # Arguments
     /// * `&mut self` - Target surface.
-    /// * `rect` - Full dropdown pill bounds.
-    /// * `radius` - Corner radius in pixels.
-    /// * `hovered` - Whether pointer hovers the dropdown.
-    /// * `active` - Whether the dropdown menu is currently open.
-    /// * `chevron_pad` - Width reserved on the right for the `▾` chevron in pixels.
+    /// * `rect` - Full dropdown chip bounds.
+    /// * `active` - `true` while popover menu is expanded (upgrades border to `2px #0071e3`).
+    /// * `chevron_pad` - Right-side chevron width in pixels.
     ///
     /// # Returns
     /// * `UiRect` - Inner left-aligned label rectangle for `DrawTextW`.
@@ -461,47 +457,32 @@ impl<'a> AaSurface<'a> {
     ///
     /// let mut buf = vec![245u8; 120 * 32 * 4];
     /// let mut s = AaSurface::new(120, 32, &mut buf).unwrap();
-    /// let text_rc = s.draw_dropdown_pill(UiRect::new(4, 2, 112, 28), 7.0, false, false, 24);
+    /// let text_rc = s.draw_dropdown_chip(UiRect::new(4, 2, 112, 28), false, 24);
     /// assert!(text_rc.width > 60);
     /// ```
-    pub fn draw_dropdown_pill(
-        &mut self,
-        rect: UiRect,
-        radius: f32,
-        hovered: bool,
-        active: bool,
-        chevron_pad: i32,
-    ) -> UiRect {
-        let fill = if hovered {
-            ModernPalette::PILL_HOVER_BG
-        } else {
-            ModernPalette::PILL_BG
-        };
+    pub fn draw_dropdown_chip(&mut self, rect: UiRect, active: bool, chevron_pad: i32) -> UiRect {
+        let radius = DesignRadius::pill_radius(rect.height);
         let (border, bw) = if active {
-            (ModernPalette::ACCENT, 1.5)
-        } else if hovered {
-            (ModernPalette::PILL_HOVER_BORDER, 1.0)
+            (DesignTokens::PRIMARY_FOCUS, 2.0)
         } else {
-            (ModernPalette::PILL_BORDER, 1.0)
+            (DesignTokens::HAIRLINE, 1.0)
         };
-        self.draw_soft_shadow(rect, radius, 2.5, 1.0, 10);
-        self.draw_rounded_rect(rect, radius, fill, Some((border, bw)));
+        self.draw_rounded_rect(rect, radius, DesignTokens::CANVAS, Some((border, bw)));
 
-        // Subtle capsule badge on right holding crisp downward chevron
         let cx = rect.right() - chevron_pad / 2 - 2;
         let cy = rect.y + rect.height / 2;
-        let chev_r = (rect.height as f32 * 0.14).clamp(3.0, 6.0);
+        let chev_r = (rect.height as f32 * 0.14).clamp(3.0, 5.5);
         let chev_col = if active {
-            ModernPalette::ACCENT
+            DesignTokens::PRIMARY
         } else {
-            ModernPalette::TEXT_SECONDARY
+            DesignTokens::INK_MUTED_48
         };
         self.draw_aa_line(
             cx as f32 - chev_r,
             cy as f32 - chev_r * 0.45,
             cx as f32,
             cy as f32 + chev_r * 0.55,
-            1.6,
+            1.5,
             chev_col,
         );
         self.draw_aa_line(
@@ -509,11 +490,11 @@ impl<'a> AaSurface<'a> {
             cy as f32 + chev_r * 0.55,
             cx as f32 + chev_r,
             cy as f32 - chev_r * 0.45,
-            1.6,
+            1.5,
             chev_col,
         );
 
-        let left_pad = (chevron_pad / 2).max(8);
+        let left_pad = (chevron_pad / 2).max(10);
         UiRect::new(
             rect.x + left_pad,
             rect.y,
@@ -522,14 +503,13 @@ impl<'a> AaSurface<'a> {
         )
     }
 
-    /// Draws a modern rounded numeric stepper control (`[ − ]  value  [ + ]`) and returns `(minus_rect, center_rect, plus_rect)`.
+    /// Draws a full-pill numeric stepper (`[ − | value | + ]`) conforming to `configurator-option-chip`
+    /// and returns `(minus_rect, center_rect, plus_rect)`.
     ///
     /// # Arguments
     /// * `&mut self` - Target surface.
     /// * `rect` - Full stepper bounds.
-    /// * `radius` - Outer corner radius in pixels.
-    /// * `hovered_part` - `Some(-1)` for minus, `Some(0)` for center text, `Some(1)` for plus, or `None`.
-    /// * `focused` - Whether keyboard digit entry is focused on this stepper.
+    /// * `focused` - Upgrades border to `2px #0071e3` when keyboard digit entry is active.
     ///
     /// # Returns
     /// * `(UiRect, UiRect, UiRect)` - Hit/label rectangles for `(minus_btn, value_box, plus_btn)`.
@@ -544,17 +524,12 @@ impl<'a> AaSurface<'a> {
     ///
     /// let mut buf = vec![245u8; 120 * 30 * 4];
     /// let mut s = AaSurface::new(120, 30, &mut buf).unwrap();
-    /// let (m, c, p) = s.draw_stepper_pill(UiRect::new(4, 2, 112, 26), 7.0, None, false);
+    /// let (m, c, p) = s.draw_stepper_chip(UiRect::new(4, 2, 112, 26), false);
     /// assert!(m.width > 16 && c.width > 20 && p.width > 16);
     /// ```
-    pub fn draw_stepper_pill(
-        &mut self,
-        rect: UiRect,
-        radius: f32,
-        hovered_part: Option<i8>,
-        focused: bool,
-    ) -> (UiRect, UiRect, UiRect) {
-        let btn_w = rect.height.clamp(22, (rect.width / 3).max(22));
+    pub fn draw_stepper_chip(&mut self, rect: UiRect, focused: bool) -> (UiRect, UiRect, UiRect) {
+        let radius = DesignRadius::pill_radius(rect.height);
+        let btn_w = rect.height.clamp(24, (rect.width / 3).max(24));
         let minus_rc = UiRect::new(rect.x, rect.y, btn_w, rect.height);
         let plus_rc = UiRect::new(rect.right() - btn_w, rect.y, btn_w, rect.height);
         let center_rc = UiRect::new(
@@ -565,75 +540,44 @@ impl<'a> AaSurface<'a> {
         );
 
         let (border, bw) = if focused {
-            (ModernPalette::ACCENT, 1.5)
-        } else if hovered_part.is_some() {
-            (ModernPalette::PILL_HOVER_BORDER, 1.0)
+            (DesignTokens::PRIMARY_FOCUS, 2.0)
         } else {
-            (ModernPalette::PILL_BORDER, 1.0)
+            (DesignTokens::HAIRLINE, 1.0)
         };
-        self.draw_soft_shadow(rect, radius, 2.5, 1.0, 10);
-        self.draw_rounded_rect(rect, radius, ModernPalette::PILL_BG, Some((border, bw)));
+        self.draw_rounded_rect(rect, radius, DesignTokens::CANVAS, Some((border, bw)));
 
-        if hovered_part == Some(-1) {
-            self.fill_rect(minus_rc.inset(2, 2), ModernPalette::PILL_HOVER_BG);
-        } else if hovered_part == Some(1) {
-            self.fill_rect(plus_rc.inset(2, 2), ModernPalette::PILL_HOVER_BG);
-        }
-
-        // Hairline separators around center numeric readout
+        // Subtle soft dividers flanking the numeric readout
         self.fill_rect(
-            UiRect::new(minus_rc.right(), rect.y + 4, 1, (rect.height - 8).max(1)),
-            ModernPalette::CARD_BORDER,
+            UiRect::new(minus_rc.right(), rect.y + 5, 1, (rect.height - 10).max(1)),
+            DesignTokens::DIVIDER_SOFT,
         );
         self.fill_rect(
-            UiRect::new(plus_rc.x, rect.y + 4, 1, (rect.height - 8).max(1)),
-            ModernPalette::CARD_BORDER,
+            UiRect::new(plus_rc.x, rect.y + 5, 1, (rect.height - 10).max(1)),
+            DesignTokens::DIVIDER_SOFT,
         );
 
-        let arm = (rect.height as f32 * 0.18).clamp(3.5, 6.0);
+        let arm = (rect.height as f32 * 0.18).clamp(3.5, 5.5);
         let mcx = minus_rc.x as f32 + minus_rc.width as f32 * 0.5;
         let mcy = minus_rc.y as f32 + minus_rc.height as f32 * 0.5;
-        self.draw_aa_line(
-            mcx - arm,
-            mcy,
-            mcx + arm,
-            mcy,
-            1.6,
-            ModernPalette::TEXT_PRIMARY,
-        );
+        self.draw_aa_line(mcx - arm, mcy, mcx + arm, mcy, 1.5, DesignTokens::INK);
 
         let pcx = plus_rc.x as f32 + plus_rc.width as f32 * 0.5;
         let pcy = plus_rc.y as f32 + plus_rc.height as f32 * 0.5;
-        self.draw_aa_line(
-            pcx - arm,
-            pcy,
-            pcx + arm,
-            pcy,
-            1.6,
-            ModernPalette::TEXT_PRIMARY,
-        );
-        self.draw_aa_line(
-            pcx,
-            pcy - arm,
-            pcx,
-            pcy + arm,
-            1.6,
-            ModernPalette::TEXT_PRIMARY,
-        );
+        self.draw_aa_line(pcx - arm, pcy, pcx + arm, pcy, 1.5, DesignTokens::INK);
+        self.draw_aa_line(pcx, pcy - arm, pcx, pcy + arm, 1.5, DesignTokens::INK);
 
         (minus_rc, center_rc, plus_rc)
     }
 
-    /// Draws a modern rounded color picker pill with a circular/rounded swatch dot and optional right text rect.
+    /// Draws a full-pill `configurator-option-chip` color swatch selector and returns the optional text box.
     ///
     /// # Arguments
     /// * `&mut self` - Target surface.
     /// * `rect` - Button bounds.
-    /// * `radius` - Outer pill corner radius.
+    /// * `dpi` - Effective monitor DPI.
     /// * `swatch` - Active RGBA color.
-    /// * `has_label` - `true` to reserve text space to the right of the swatch dot.
-    /// * `hovered` - Hover state.
-    /// * `pressed` - Press state.
+    /// * `has_label` - `true` to reserve text space to the right of the circular swatch dot.
+    /// * `pressed` - Applies centered `scale(0.95)` shrink while pressed.
     ///
     /// # Returns
     /// * `UiRect` - Text rectangle to the right of the swatch (empty if `!has_label`).
@@ -649,43 +593,56 @@ impl<'a> AaSurface<'a> {
     ///
     /// let mut buf = vec![245u8; 80 * 30 * 4];
     /// let mut s = AaSurface::new(80, 30, &mut buf).unwrap();
-    /// let lbl = s.draw_color_pill(UiRect::new(2, 2, 76, 26), 7.0, RgbaColor::rgb(235, 55, 50), true, false, false);
+    /// let lbl = s.draw_color_chip(UiRect::new(2, 2, 76, 26), 96, RgbaColor::rgb(0, 102, 204), true, false);
     /// assert!(lbl.width > 20);
     /// ```
-    pub fn draw_color_pill(
+    pub fn draw_color_chip(
         &mut self,
         rect: UiRect,
-        radius: f32,
+        dpi: u32,
         swatch: RgbaColor,
         has_label: bool,
-        hovered: bool,
         pressed: bool,
     ) -> UiRect {
-        let _ = self.draw_pill(rect, radius, PillVisualStyle::Secondary, hovered, pressed);
-        let pad = (rect.height / 5).max(4);
-        let dot_size = (rect.height - pad * 2).max(10);
-        let dot_rect = if has_label {
-            UiRect::new(rect.x + pad + 2, rect.y + pad, dot_size, dot_size)
+        let _ = self.draw_button(
+            rect,
+            dpi,
+            ButtonVisualStyle::OptionChip { selected: false },
+            pressed,
+        );
+        let target = if pressed {
+            scale_rect_centered(rect, 0.95)
         } else {
-            let w = (rect.width - pad * 2).max(10);
-            UiRect::new(rect.x + (rect.width - w) / 2, rect.y + pad, w, dot_size)
+            rect
+        };
+        let pad = (target.height / 5).max(4);
+        let dot_size = (target.height - pad * 2).max(10);
+        let dot_rect = if has_label {
+            UiRect::new(target.x + pad + 3, target.y + pad, dot_size, dot_size)
+        } else {
+            UiRect::new(
+                target.x + (target.width - dot_size) / 2,
+                target.y + pad,
+                dot_size,
+                dot_size,
+            )
         };
         let opaque_swatch = RgbaColor::rgb(swatch.r, swatch.g, swatch.b);
         self.draw_rounded_rect(
             dot_rect,
-            (dot_size as f32 * 0.35).min(6.0),
+            DesignRadius::pill_radius(dot_size),
             opaque_swatch,
-            Some((RgbaColor::new(15, 23, 42, 60), 1.0)),
+            Some((DesignTokens::HAIRLINE, 1.0)),
         );
         if has_label {
             UiRect::new(
-                dot_rect.right() + 4,
-                rect.y,
-                (rect.right() - dot_rect.right() - 8).max(1),
-                rect.height,
+                dot_rect.right() + 5,
+                target.y,
+                (target.right() - dot_rect.right() - 10).max(1),
+                target.height,
             )
         } else {
-            UiRect::new(rect.x, rect.y, 0, 0)
+            UiRect::new(target.x, target.y, 0, 0)
         }
     }
 
@@ -704,12 +661,11 @@ impl<'a> AaSurface<'a> {
     ///
     /// # Examples
     /// ```
-    /// use riftshot_core::image_buf::RgbaColor;
-    /// use riftshot_win_shell::modern_ui::AaSurface;
+    /// use riftshot_win_shell::modern_ui::{AaSurface, DesignTokens};
     /// use riftshot_win_shell::ui::UiRect;
     ///
     /// let mut buf = vec![255u8; 24 * 24 * 4];
-    /// AaSurface::new(24, 24, &mut buf).unwrap().draw_checkmark(UiRect::new(2, 2, 20, 20), RgbaColor::rgb(10, 132, 255));
+    /// AaSurface::new(24, 24, &mut buf).unwrap().draw_checkmark(UiRect::new(2, 2, 20, 20), DesignTokens::PRIMARY);
     /// ```
     pub fn draw_checkmark(&mut self, rect: UiRect, color: RgbaColor) {
         let cx = rect.x as f32 + rect.width as f32 * 0.5;
@@ -812,7 +768,7 @@ impl<'a> AaSurface<'a> {
     /// use riftshot_win_shell::modern_ui::AaSurface;
     ///
     /// let mut buf = vec![255u8; 32 * 32 * 4];
-    /// let icon = RgbaImage::filled(16, 16, RgbaColor::new(10, 132, 255, 180)).unwrap();
+    /// let icon = RgbaImage::filled(16, 16, RgbaColor::new(0, 102, 204, 180)).unwrap();
     /// AaSurface::new(32, 32, &mut buf).unwrap().blit_rgba(8, 8, &icon);
     /// ```
     pub fn blit_rgba(&mut self, dst_x: i32, dst_y: i32, img: &RgbaImage) {
@@ -882,6 +838,31 @@ impl<'a> AaSurface<'a> {
         self.bgra[idx + 2] = ((u16::from(src.r) * sa + dr * inv + 127) / 255) as u8;
         self.bgra[idx + 3] = 255;
     }
+}
+
+/// Scales `rect` symmetrically around its center by `factor` (e.g. `0.95` for active button press).
+///
+/// # Arguments
+/// * `rect` - Source bounding rectangle.
+/// * `factor` - Scale multiplier (`0.0..=1.0`).
+///
+/// # Returns
+/// * [`UiRect`] - Centered scaled rectangle with dimensions clamped to `>= 2`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let pressed_rc = scale_rect_centered(btn_rc, 0.95);
+/// ```
+#[inline]
+fn scale_rect_centered(rect: UiRect, factor: f32) -> UiRect {
+    let nw = ((rect.width as f32) * factor).round().max(2.0) as i32;
+    let nh = ((rect.height as f32) * factor).round().max(2.0) as i32;
+    let nx = rect.x + (rect.width - nw) / 2;
+    let ny = rect.y + (rect.height - nh) / 2;
+    UiRect::new(nx, ny, nw, nh)
 }
 
 /// Signed distance from `(dx, dy)` relative to center to a rounded box of half-size `(hx, hy)` and corner `r`.

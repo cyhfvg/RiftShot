@@ -116,20 +116,20 @@ impl ModernStitchGeometry {
     /// ```
     pub(super) fn compute(cw: i32, ch: i32, dpi: u32) -> Self {
         let base = StitcherLayout::compute(cw, ch, dpi);
-        let pad = scale_for_dpi(10, dpi);
-        let inner_pad = scale_for_dpi(12, dpi);
-        let pill_h = scale_for_dpi(26, dpi);
-        let form_row_h = scale_for_dpi(31, dpi);
+        let pad = scale_for_dpi(12, dpi);
+        let inner_pad = scale_for_dpi(14, dpi);
+        let pill_h = scale_for_dpi(28, dpi);
+        let form_row_h = scale_for_dpi(33, dpi);
 
         // Parameter card anchored at bottom of left sidebar
-        let param_h = scale_for_dpi(34, dpi) + form_row_h * 6 + scale_for_dpi(8, dpi);
+        let param_h = scale_for_dpi(38, dpi) + form_row_h * 6 + scale_for_dpi(10, dpi);
         let sidebar_x = pad;
         let sidebar_w = (base.sidebar.width - pad).max(scale_for_dpi(220, dpi));
         let param_y = (ch - pad - param_h).max(scale_for_dpi(210, dpi));
         let param_card = UiRect::new(sidebar_x, param_y, sidebar_w, param_h);
 
         // Queue card fills top of left sidebar above parameter card
-        let queue_h = (param_card.y - pad - scale_for_dpi(8, dpi)).max(scale_for_dpi(180, dpi));
+        let queue_h = (param_card.y - pad - scale_for_dpi(10, dpi)).max(scale_for_dpi(180, dpi));
         let queue_card = UiRect::new(sidebar_x, pad, sidebar_w, queue_h);
 
         let badge_w = scale_for_dpi(30, dpi);
@@ -205,10 +205,10 @@ impl ModernStitchGeometry {
             pill_h,
         );
 
-        // Right pane: Summary card, Dark studio thumbnail preview card, Zoom controls, and Export pill bar
+        // Right pane: Summary card, Dark gallery preview card, Zoom controls, and Export pill bar
         let summary_card = base.summary;
-        let zoom_h = scale_for_dpi(26, dpi);
-        let zoom_gap = scale_for_dpi(6, dpi);
+        let zoom_h = scale_for_dpi(28, dpi);
+        let zoom_gap = scale_for_dpi(8, dpi);
         let preview_h = (base.preview.height - zoom_h - zoom_gap).max(scale_for_dpi(120, dpi));
         let preview_card = UiRect::new(
             base.preview.x,
@@ -218,12 +218,12 @@ impl ModernStitchGeometry {
         );
 
         let zy = preview_card.bottom() + zoom_gap;
-        let z_gap = scale_for_dpi(5, dpi);
-        let z_btn_w = scale_for_dpi(28, dpi);
-        let z_readout_w = scale_for_dpi(88, dpi);
-        let z_fit_w = scale_for_dpi(estimate_pill_width_96(wtr("stitch.zoom.fit"), 18, 46), dpi);
+        let z_gap = scale_for_dpi(6, dpi);
+        let z_btn_w = zoom_h; // True circular icon (`button-icon-circular`)
+        let z_readout_w = scale_for_dpi(90, dpi);
+        let z_fit_w = scale_for_dpi(estimate_pill_width_96(wtr("stitch.zoom.fit"), 22, 48), dpi);
         let z_actual_w = scale_for_dpi(
-            estimate_pill_width_96(wtr("stitch.zoom.actual"), 18, 52),
+            estimate_pill_width_96(wtr("stitch.zoom.actual"), 22, 54),
             dpi,
         );
         let btn_zoom_out = UiRect::new(preview_card.x, zy, z_btn_w, zoom_h);
@@ -235,7 +235,7 @@ impl ModernStitchGeometry {
         let zoom_hint_rect =
             UiRect::new(hint_x, zy, (preview_card.right() - hint_x).max(0), zoom_h);
 
-        let exp_h = scale_for_dpi(30, dpi);
+        let exp_h = scale_for_dpi(32, dpi);
         let exp_y = base.export_bar.y + (base.export_bar.height - exp_h) / 2;
         let exp_gap = scale_for_dpi(8, dpi);
 
@@ -375,7 +375,7 @@ impl ModernStitchGeometry {
             (self.step_pad, StepperField::Padding),
         ] {
             if rc.contains(mx, my) {
-                let btn_w = rc.height.clamp(22, (rc.width / 3).max(22));
+                let btn_w = rc.height.clamp(24, (rc.width / 3).max(24));
                 if mx < rc.x + btn_w {
                     return Some(StitchHitTarget::StepperMinus(field));
                 }

@@ -239,6 +239,41 @@ public struct HistoryActionResultDTO: Codable, Sendable {
     public let next_step_number: UInt32
 }
 
+/// Configuration returned by `riftshot_update_config_json`.
+public struct UpdateConfigDTO: Codable, Sendable {
+    public let current_version: String
+    public let api_url: String
+    public let releases_url: String
+    public let target_triple: String
+}
+
+/// Matched downloadable release archive metadata returned by `riftshot_update_evaluate_release_json`.
+public struct ReleaseAssetDTO: Codable, Sendable {
+    public let name: String
+    public let download_url: String
+    public let size: UInt64
+}
+
+/// Evaluated manual update check result returned by `riftshot_update_evaluate_release_json`.
+public struct UpdateCheckResultDTO: Codable, Sendable {
+    public let current_version: String
+    public let latest_version: String
+    public let tag_name: String
+    public let has_update: Bool
+    public let release_notes: String
+    public let html_url: String
+    public let published_at: String?
+    public let asset: ReleaseAssetDTO?
+    public let checksums_url: String?
+    public let target_triple: String
+}
+
+/// SHA-256 verification confirmation returned by `riftshot_update_verify_sha256`.
+public struct Sha256VerifiedDTO: Codable, Sendable {
+    public let sha256: String
+    public let verified: Bool
+}
+
 /// Memory-safe namespace bridging Swift calls to the `riftshot-core` C ABI.
 public enum CoreBridge {
     /// Returns the semantic version string of the linked `riftshot-core` static library.
@@ -413,6 +448,66 @@ public enum CoreBridge {
                 return try consumeImageResult(raw)
             }
         }
+    }
+
+    /// Returns manual update configuration (`current_version`, `api_url`, `releases_url`, `target_triple`).
+    ///
+    /// - Parameters: None.
+    /// - Returns: Decoded `UpdateConfigDTO`.
+    /// - Throws: `CoreBridgeError` if decoding fails.
+    /// - Example: `let cfg = try CoreBridge.updateConfig()`
+    public static func updateConfig() throws -> UpdateConfigDTO {
+        let data = try consumeResult(riftshot_update_config_json())
+        return try decodeJSON(UpdateConfigDTO.self, from: data)
+    }
+
+    /// Evaluates a GitHub Releases API JSON response against `currentVersion` and `targetTriple`.
+    ///
+    /// - Parameters:
+    ///   - currentVersion: Running version string (e.g. `"0.1.5"`).
+    ///   - targetTriple: Target platform identifier (e.g. `"aarch64-apple-darwin"`).
+    ///   - releaseJSON: Raw UTF-8 JSON body from GitHub's `/releases/latest` endpoint.
+    /// - Returns: Evaluated `UpdateCheckResultDTO`.
+    /// - Throws: `CoreBridgeError` if parsing or SemVer evaluation fails.
+    /// - Example: `let check = try CoreBridge.evaluateUpdateRelease(currentVersion: "0.1.5", targetTriple: "aarch64-apple-darwin", releaseJSON: body)`
+    public static func evaluateUpdateRelease(
+        currentVersion: String,
+        targetTriple: String,
+        releaseJSON: String
+    ) throws -> UpdateCheckResultDTO {
+        let data = try currentVersion.withCString { vPtr in
+            try targetTriple.withCString { tPtr in
+                try releaseJSON.withCString { jPtr in
+                    try consumeResult(riftshot_update_evaluate_release_json(vPtr, tPtr, jPtr))
+                }
+            }
+        }
+        return try decodeJSON(UpdateCheckResultDTO.self, from: data)
+    }
+
+    /// Verifies downloaded release archive bytes against `SHA256SUMS.txt` using pure-Rust SHA-256 in `riftshot-core`.
+    ///
+    /// - Parameters:
+    ///   - archiveData: Downloaded `.tar.gz` bytes.
+    ///   - manifestText: UTF-8 contents of `SHA256SUMS.txt`.
+    ///   - assetName: Expected filename inside `SHA256SUMS.txt`.
+    /// - Returns: Verified `Sha256VerifiedDTO`.
+    /// - Throws: `CoreBridgeError` if the asset is missing from `manifestText` or the SHA-256 digest mismatches.
+    /// - Example: `let ok = try CoreBridge.verifyUpdateSHA256(archiveData: data, manifestText: sums, assetName: name)`
+    public static func verifyUpdateSHA256(
+        archiveData: Data,
+        manifestText: String,
+        assetName: String
+    ) throws -> Sha256VerifiedDTO {
+        let data: Data = try archiveData.withUnsafeBytes { rawBuf in
+            let bytePtr = rawBuf.bindMemory(to: UInt8.self).baseAddress
+            return try manifestText.withCString { mPtr in
+                try assetName.withCString { aPtr in
+                    try consumeResult(riftshot_update_verify_sha256(bytePtr, archiveData.count, mPtr, aPtr))
+                }
+            }
+        }
+        return try decodeJSON(Sha256VerifiedDTO.self, from: data)
     }
 
     /// Consumes a `RiftShotResult`, freeing Rust-owned heap memory unconditionally before returning or throwing.

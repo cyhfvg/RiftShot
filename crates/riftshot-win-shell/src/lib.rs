@@ -1,6 +1,6 @@
 //! `riftshot-win-shell`: Thin native Windows shell (Win32 / Per-Monitor DPI v2 / GDI capture /
 //! tray / customizable global & editor hotkeys / `i18n` / modern macOS-aligned overlay, editor,
-//! stitcher, About, and Settings windows) backed by `riftshot-core`.
+//! stitcher, About, Settings, and manual Software Update windows) backed by `riftshot-core`.
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
@@ -13,7 +13,10 @@ pub mod screen;
 pub mod state;
 pub mod stitcher;
 pub mod tray;
+#[cfg(windows)]
+mod tray_menu;
 pub mod ui;
+pub mod update;
 
 use anyhow::Result;
 

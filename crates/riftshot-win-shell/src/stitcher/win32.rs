@@ -29,7 +29,7 @@ use super::win32_geom::{
 };
 use super::win32_paint::paint_modern_stitcher;
 use crate::icons::win32::apply_window_icons;
-use crate::modern_ui::ModernPalette;
+use crate::modern_ui::DesignTokens;
 use crate::modern_ui::win32::{
     WM_MOUSELEAVE_MSG, apply_modern_window_chrome, set_interactive_cursor, track_mouse_leave,
 };
@@ -38,10 +38,12 @@ use crate::screen::{
     win32::{copy_image_to_clipboard, save_image_dialog},
 };
 use crate::state::{wtr, wtr_args};
-use crate::ui::gdi::{center_window_on_cursor_monitor, create_ui_font, get_window_dpi};
+use crate::ui::gdi::{
+    UiFontWeight, center_window_on_cursor_monitor, create_ui_font_weighted, get_window_dpi,
+};
 use crate::ui::{StitchPreviewZoom, scale_for_dpi};
 
-pub(super) const DARK_GRAY_BG: RgbaColor = RgbaColor::rgb(32, 34, 37);
+pub(super) const DARK_GRAY_BG: RgbaColor = DesignTokens::SURFACE_TILE_1;
 /// Persistent stitcher state shared between the tray menu, overlay, editor, and stitcher panel.
 pub(super) struct StitcherRuntime {
     pub(super) ctrl: WinStitchController,
@@ -496,13 +498,13 @@ fn create_stitcher_window() -> Result<()> {
     // SAFETY: `hwnd` is a newly created valid window handle on this UI thread.
     unsafe {
         apply_window_icons(hwnd, dpi);
-        apply_modern_window_chrome(hwnd, false, Some(ModernPalette::WINDOW_BG));
+        apply_modern_window_chrome(hwnd, false, Some(DesignTokens::CANVAS_PARCHMENT));
         center_window_on_cursor_monitor(hwnd, win_w, win_h);
     }
 
-    let ui_font = create_ui_font(scale_for_dpi(13, dpi), false, false);
-    let bold_font = create_ui_font(scale_for_dpi(13, dpi), true, false);
-    let mono_font = create_ui_font(scale_for_dpi(13, dpi), true, true);
+    let ui_font = create_ui_font_weighted(scale_for_dpi(13, dpi), UiFontWeight::Regular, false);
+    let bold_font = create_ui_font_weighted(scale_for_dpi(13, dpi), UiFontWeight::Semibold, false);
+    let mono_font = create_ui_font_weighted(scale_for_dpi(13, dpi), UiFontWeight::Semibold, true);
 
     STITCHER.with(|slot| {
         let mut rt = slot.borrow_mut();

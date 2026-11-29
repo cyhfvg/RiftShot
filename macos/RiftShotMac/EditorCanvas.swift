@@ -27,7 +27,8 @@ final class EditorTabItem {
     }
 }
 
-/// Horizontal scrollable panel tab bar rendered at the top of the single macOS Editor window.
+/// Pure-black (`#000000` `surface-black`) `global-nav` horizontal tab strip (`44px` height, `rounded.none`)
+/// pinned to the top edge of the single macOS Editor window.
 @MainActor
 final class EditorTabBarView: NSView {
     var onSelectTab: ((UUID) -> Void)?
@@ -35,9 +36,8 @@ final class EditorTabBarView: NSView {
 
     private let scrollView = NSScrollView()
     private let stackView = NSStackView()
-    private let bottomHairline = NSView()
 
-    /// Initializes the panel tab bar with a clean hairline divider and horizontal overflow scrolling.
+    /// Initializes the `global-nav` pure-black tab bar with horizontal overflow scrolling.
     ///
     /// - Parameters:
     ///   - frameRect: Initial frame rectangle.
@@ -91,7 +91,7 @@ final class EditorTabBarView: NSView {
         }
     }
 
-    /// Builds the scroll container, horizontal tab stack, and bottom hairline separator.
+    /// Configures the pure-black (`#000000`) `global-nav` strip at exact `44px` height.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -99,12 +99,12 @@ final class EditorTabBarView: NSView {
     /// - Example: Called from `init(frame:)`.
     private func setupView() {
         wantsLayer = true
-        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        layer?.backgroundColor = DesignColors.surfaceBlack.cgColor
 
         stackView.orientation = .horizontal
         stackView.alignment = .centerY
-        stackView.spacing = 6
-        stackView.edgeInsets = NSEdgeInsets(top: 5, left: 8, bottom: 5, right: 8)
+        stackView.spacing = DesignSpacing.xs
+        stackView.edgeInsets = NSEdgeInsets(top: 7, left: 12, bottom: 7, right: 12)
         stackView.translatesAutoresizingMaskIntoConstraints = false
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -114,39 +114,29 @@ final class EditorTabBarView: NSView {
         scrollView.hasVerticalScroller = false
         scrollView.documentView = stackView
 
-        bottomHairline.translatesAutoresizingMaskIntoConstraints = false
-        bottomHairline.wantsLayer = true
-        bottomHairline.layer?.backgroundColor = NSColor.separatorColor.cgColor
-
         addSubview(scrollView)
-        addSubview(bottomHairline)
 
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 36),
+            heightAnchor.constraint(equalToConstant: 44),
 
             scrollView.topAnchor.constraint(equalTo: topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: bottomHairline.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
             stackView.heightAnchor.constraint(equalTo: scrollView.heightAnchor),
-
-            bottomHairline.leadingAnchor.constraint(equalTo: leadingAnchor),
-            bottomHairline.trailingAnchor.constraint(equalTo: trailingAnchor),
-            bottomHairline.bottomAnchor.constraint(equalTo: bottomAnchor),
-            bottomHairline.heightAnchor.constraint(equalToConstant: 1),
         ])
     }
 }
 
-/// Individual clickable tab pill with title caption and `×` close button inside `EditorTabBarView`.
+/// Full-pill clickable tab inside the `#000000` `EditorTabBarView` (`#0066cc` active / `#272729` inactive).
 @MainActor
 private final class EditorTabPillView: NSView {
     private let tabID: UUID
     private let onSelect: (UUID) -> Void
     private let onClose: (UUID) -> Void
 
-    /// Constructs a rounded pill representing one open Editor panel tab.
+    /// Constructs a full-pill tab representing one open Editor panel tab.
     ///
     /// - Parameters:
     ///   - tabID: Tab unique identifier.
@@ -174,28 +164,17 @@ private final class EditorTabPillView: NSView {
         wantsLayer = true
         toolTip = tooltip
 
-        layer?.cornerRadius = 6
-        layer?.borderWidth = 1
-        if isSelected {
-            layer?.backgroundColor = NSColor.controlAccentColor.cgColor
-            layer?.borderColor = NSColor.controlAccentColor.cgColor
-        } else {
-            layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
-            layer?.borderColor = NSColor.separatorColor.cgColor
-        }
+        let pillH: CGFloat = 28.0
+        layer?.cornerRadius = DesignRadius.pillRadius(forHeight: pillH)
+        layer?.backgroundColor = (isSelected ? DesignColors.primary : DesignColors.surfaceTile1).cgColor
 
-        let fgColor: NSColor = isSelected ? .white : .labelColor
+        let titleStyle: DesignTextStyle = isSelected ? .navLinkStrong : .navLink
+        let fgColor: NSColor = isSelected ? DesignColors.onPrimary : DesignColors.bodyMuted
         let titleBtn = NSButton()
         titleBtn.isBordered = false
         titleBtn.target = self
         titleBtn.action = #selector(selectClicked)
-        titleBtn.attributedTitle = NSAttributedString(
-            string: title,
-            attributes: [
-                .font: NSFont.systemFont(ofSize: 12, weight: isSelected ? .semibold : .regular),
-                .foregroundColor: fgColor,
-            ]
-        )
+        titleBtn.attributedTitle = titleStyle.attributed(title, color: fgColor)
         titleBtn.lineBreakMode = .byTruncatingTail
         titleBtn.translatesAutoresizingMaskIntoConstraints = false
 
@@ -203,12 +182,9 @@ private final class EditorTabPillView: NSView {
         closeBtn.isBordered = false
         closeBtn.target = self
         closeBtn.action = #selector(closeClicked)
-        closeBtn.attributedTitle = NSAttributedString(
-            string: "×",
-            attributes: [
-                .font: NSFont.systemFont(ofSize: 13, weight: .bold),
-                .foregroundColor: isSelected ? NSColor.white.withAlphaComponent(0.9) : NSColor.secondaryLabelColor,
-            ]
+        closeBtn.attributedTitle = DesignTextStyle.navLinkStrong.attributed(
+            "×",
+            color: isSelected ? DesignColors.onPrimary.withAlphaComponent(0.9) : DesignColors.bodyMuted
         )
         closeBtn.translatesAutoresizingMaskIntoConstraints = false
 
@@ -216,14 +192,14 @@ private final class EditorTabPillView: NSView {
         addSubview(closeBtn)
 
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 24),
-            widthAnchor.constraint(lessThanOrEqualToConstant: 210),
+            heightAnchor.constraint(equalToConstant: pillH),
+            widthAnchor.constraint(lessThanOrEqualToConstant: 224),
 
-            titleBtn.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 9),
+            titleBtn.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             titleBtn.centerYAnchor.constraint(equalTo: centerYAnchor),
 
-            closeBtn.leadingAnchor.constraint(equalTo: titleBtn.trailingAnchor, constant: 5),
-            closeBtn.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            closeBtn.leadingAnchor.constraint(equalTo: titleBtn.trailingAnchor, constant: 6),
+            closeBtn.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             closeBtn.centerYAnchor.constraint(equalTo: centerYAnchor),
             closeBtn.widthAnchor.constraint(equalToConstant: 16),
             closeBtn.heightAnchor.constraint(equalToConstant: 16),
@@ -235,7 +211,18 @@ private final class EditorTabPillView: NSView {
         nil
     }
 
-    /// Invokes `onSelect` when the tab title is clicked.
+    /// Shows pointing-hand cursor over clickable tab pills.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit.
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    /// Invokes `onSelect` with `scale(0.95)` pulse when the tab title is clicked.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -256,9 +243,14 @@ private final class EditorTabPillView: NSView {
     }
 }
 
-/// Interactive flipped `NSView` rendering the composited bitmap and live rubber-band gesture preview.
+/// Interactive flipped `NSView` rendering the screenshot artifact on a `#272729` (`surface-tile-1`) museum gallery
+/// pedestal with the ONE signature `DESIGN.md` product drop-shadow (`rgba(0,0,0,0.22) 3px 5px 30px`) and
+/// `#2997ff` (`primary-on-dark`) rubber-band gesture preview.
 @MainActor
 final class EditorCanvasView: NSView {
+    /// Generous gallery whitespace pedestal framing the screenshot so the product shadow breathes cleanly.
+    private static let pedestalPadding: CGFloat = 28.0
+
     var displayImage: CGImage?
     var activeTool: EditorTool = .arrow
 
@@ -273,11 +265,12 @@ final class EditorCanvasView: NSView {
     var onSendToStitchShortcut: (() -> Void)?
     var onCloseTabShortcut: (() -> Void)?
 
+    private var imageSize: NSSize
     private var strokePoints: [CGPoint] = []
     private var draggingSelection: Bool = false
     private var lastSelectDragPt: CGPoint = .zero
 
-    /// Creates a canvas view sized to the pixel dimensions of the screenshot.
+    /// Creates a canvas view sized to the pixel dimensions of the screenshot plus gallery pedestal padding.
     ///
     /// - Parameters:
     ///   - imageWidth: Screenshot width in pixels.
@@ -286,7 +279,11 @@ final class EditorCanvasView: NSView {
     /// - Throws: Never.
     /// - Example: `EditorCanvasView(imageWidth: 800, imageHeight: 600)`
     init(imageWidth: Int, imageHeight: Int) {
-        super.init(frame: NSRect(x: 0, y: 0, width: max(1, imageWidth), height: max(1, imageHeight)))
+        let w = CGFloat(max(1, imageWidth))
+        let h = CGFloat(max(1, imageHeight))
+        self.imageSize = NSSize(width: w, height: h)
+        let pad = Self.pedestalPadding
+        super.init(frame: NSRect(x: 0, y: 0, width: w + pad * 2, height: h + pad * 2))
     }
 
     @available(*, unavailable)
@@ -307,7 +304,11 @@ final class EditorCanvasView: NSView {
         strokePoints.removeAll()
         draggingSelection = false
         displayImage = image
-        frame = NSRect(x: 0, y: 0, width: max(1, width), height: max(1, height))
+        let w = CGFloat(max(1, width))
+        let h = CGFloat(max(1, height))
+        imageSize = NSSize(width: w, height: h)
+        let pad = Self.pedestalPadding
+        frame = NSRect(x: 0, y: 0, width: w + pad * 2, height: h + pad * 2)
         needsDisplay = true
     }
 
@@ -327,7 +328,8 @@ final class EditorCanvasView: NSView {
     /// - Example: Queried automatically by AppKit.
     override var acceptsFirstResponder: Bool { true }
 
-    /// Draws the composited image and any in-progress drag preview outline.
+    /// Draws the `#272729` dark gallery background, signature product drop-shadow under the screenshot,
+    /// crisp composited bitmap, and `#2997ff` live rubber-band gesture preview.
     ///
     /// - Parameters:
     ///   - dirtyRect: Redraw rectangle.
@@ -335,39 +337,78 @@ final class EditorCanvasView: NSView {
     /// - Throws: Never.
     /// - Example: Invoked automatically by AppKit.
     override func draw(_ dirtyRect: NSRect) {
+        DesignColors.surfaceTile1.setFill()
+        dirtyRect.fill()
+
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let pad = Self.pedestalPadding
+        let imgRect = NSRect(x: pad, y: pad, width: imageSize.width, height: imageSize.height)
+
         if let cg = displayImage {
+            // Single signature `DESIGN.md` product drop-shadow (`rgba(0,0,0,0.22) 3px 5px 30px`)
             ctx.saveGState()
-            ctx.translateBy(x: 0, y: bounds.height)
+            DesignShadow.applyProductShadow(in: ctx, isFlipped: true)
+            ctx.setFillColor(DesignColors.surfaceTile3.cgColor)
+            ctx.fill(imgRect)
+            ctx.restoreGState()
+
+            ctx.saveGState()
+            ctx.translateBy(x: imgRect.minX, y: imgRect.maxY)
             ctx.scaleBy(x: 1, y: -1)
-            ctx.draw(cg, in: bounds)
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: imgRect.width, height: imgRect.height))
             ctx.restoreGState()
         }
 
         if strokePoints.count >= 2, let first = strokePoints.first, let last = strokePoints.last {
-            NSColor.systemCyan.setStroke()
+            DesignColors.primaryOnDark.setStroke()
             let path = NSBezierPath()
             path.lineWidth = 1.5
             let dash: [CGFloat] = [5, 3]
             path.setLineDash(dash, count: 2, phase: 0)
+            let p0 = NSPoint(x: first.x + pad, y: first.y + pad)
+            let p1 = NSPoint(x: last.x + pad, y: last.y + pad)
             switch activeTool {
             case .highlighter, .mosaicBrush, .blurBrush:
-                path.move(to: first)
-                for p in strokePoints.dropFirst() { path.line(to: p) }
+                path.move(to: p0)
+                for p in strokePoints.dropFirst() {
+                    path.line(to: NSPoint(x: p.x + pad, y: p.y + pad))
+                }
             case .line, .arrow:
-                path.move(to: first)
-                path.line(to: last)
+                path.move(to: p0)
+                path.line(to: p1)
             default:
                 let r = NSRect(
-                    x: min(first.x, last.x),
-                    y: min(first.y, last.y),
-                    width: abs(last.x - first.x),
-                    height: abs(last.y - first.y)
+                    x: min(p0.x, p1.x),
+                    y: min(p0.y, p1.y),
+                    width: abs(p1.x - p0.x),
+                    height: abs(p1.y - p0.y)
                 )
                 path.appendRect(r)
             }
             path.stroke()
         }
+    }
+
+    /// Converts an `NSEvent` location into image-space pixel coordinates accounting for gallery pedestal padding.
+    ///
+    /// - Parameters:
+    ///   - event: Incoming mouse event.
+    ///   - clampToImage: Clamps coordinates into `0...imageSize` when `true`.
+    /// - Returns: Image-space `CGPoint`.
+    /// - Throws: Never.
+    /// - Example: `let pt = imagePoint(from: event, clampToImage: true)`
+    private func imagePoint(from event: NSEvent, clampToImage: Bool) -> CGPoint {
+        let local = convert(event.locationInWindow, from: nil)
+        let pad = Self.pedestalPadding
+        let ix = local.x - pad
+        let iy = local.y - pad
+        if clampToImage {
+            return CGPoint(
+                x: max(0, min(imageSize.width, ix)),
+                y: max(0, min(imageSize.height, iy))
+            )
+        }
+        return CGPoint(x: ix, y: iy)
     }
 
     /// Begins an annotation stroke or selects an existing annotation under the cursor.
@@ -379,12 +420,16 @@ final class EditorCanvasView: NSView {
     /// - Example: Delivered automatically by AppKit.
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        let pt = convert(event.locationInWindow, from: nil)
+        let rawPt = imagePoint(from: event, clampToImage: false)
         if activeTool == .select {
-            draggingSelection = onSelectHitTest?(pt) ?? false
-            lastSelectDragPt = pt
+            draggingSelection = onSelectHitTest?(rawPt) ?? false
+            lastSelectDragPt = rawPt
             return
         }
+        guard rawPt.x >= -12, rawPt.x <= imageSize.width + 12,
+              rawPt.y >= -12, rawPt.y <= imageSize.height + 12
+        else { return }
+        let pt = imagePoint(from: event, clampToImage: true)
         strokePoints = [pt]
         needsDisplay = true
     }
@@ -397,8 +442,8 @@ final class EditorCanvasView: NSView {
     /// - Throws: Never.
     /// - Example: Delivered automatically by AppKit.
     override func mouseDragged(with event: NSEvent) {
-        let pt = convert(event.locationInWindow, from: nil)
         if activeTool == .select {
+            let pt = imagePoint(from: event, clampToImage: false)
             if draggingSelection {
                 let dx = pt.x - lastSelectDragPt.x
                 let dy = pt.y - lastSelectDragPt.y
@@ -407,6 +452,8 @@ final class EditorCanvasView: NSView {
             }
             return
         }
+        guard !strokePoints.isEmpty else { return }
+        let pt = imagePoint(from: event, clampToImage: true)
         switch activeTool {
         case .highlighter, .mosaicBrush, .blurBrush:
             strokePoints.append(pt)
@@ -420,7 +467,7 @@ final class EditorCanvasView: NSView {
         needsDisplay = true
     }
 
-    /// Finishes the current stroke and forwards points to the editor controller.
+    /// Finishes the current stroke and forwards image-space points to the editor controller.
     ///
     /// - Parameters:
     ///   - event: AppKit mouse-up event.
@@ -455,8 +502,7 @@ final class EditorCanvasView: NSView {
         return dispatchEditorShortcut(event) ? true : super.performKeyEquivalent(with: event)
     }
 
-    /// Dispatches user-customizable editor shortcuts (`editor_undo`, `editor_redo`, `editor_copy`,
-    /// `editor_save`, `editor_send_to_stitch`, `editor_delete`) plus `⌘W` to close the active panel tab.
+    /// Dispatches user-customizable editor shortcuts plus `⌘W` to close the active panel tab.
     ///
     /// - Parameters:
     ///   - event: AppKit key-down event.

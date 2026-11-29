@@ -68,15 +68,26 @@ scripts/local_build.sh --release
 # Verify zero third-party dynamic libraries on macOS
 otool -L target/release/RiftShot
 
-# Package macOS dist/RiftShot.app (bundles Info.plist + resources/macOS/AppIcon.icns + ad-hoc codesign)
+# Package macOS dist/RiftShot.app (bundles Info.plist + AppIcon.icns + stable TCC Designated Requirement)
 scripts/build_macos_app.sh
+
+# Verify stable macOS Designated Requirement (no volatile cdhash) and strict signature integrity
+codesign -dv -r - dist/RiftShot.app
+codesign --verify --deep --strict dist/RiftShot.app
 ```
 
+> **macOS Signing & TCC Permission Preservation**:
+> - By default, `scripts/build_macos_app.sh` and `.github/workflows/release.yml` sign ad-hoc builds with `--identifier "dev.csan.riftshot" -r='designated => identifier "dev.csan.riftshot"'` so macOS TCC (`kTCCServiceScreenCapture`) preserves Screen Recording permissions across updates and rebuilds.
+> - To sign locally with an Apple Developer ID or self-signed Keychain certificate instead, set `RIFTSHOT_CODESIGN_IDENTITY="<Certificate Name>"` before running `scripts/build_macos_app.sh`.
+> - In GitHub Actions releases, configure repository secrets `MACOS_SIGNING_CERT_P12` (base64 PKCS#12), `MACOS_SIGNING_CERT_PASSWORD`, and `MACOS_SIGNING_IDENTITY` to enable hardened-runtime Developer ID signing (`--options runtime --timestamp`).
+> - You can override the manual update API endpoint during local testing via `RIFTSHOT_UPDATE_API_URL` or `RiftShot update --check --api-url <URL>`.
+>
 > **macOS symbol stripping note**: `[profile.release]` sets `debug = false` and `strip = "none"` rather than Cargo's `strip = true`, and `crates/riftshot/build.rs` passes `-Wl,-S` and `-Wl,-x` directly to Apple `ld64` in release builds. This keeps the single-file binary stripped while avoiding `rust-objcopy` `libLLVM.dylib` issues under wrapper environments.
 
 ## 6. Engineering & Documentation Standards (`AGENTS.md`)
 
-- **Modular `<1000`-line limit**: Every Rust `.rs` source file must remain **`<= 1000` lines** after `cargo fmt --all`. Split cohesive subsystems into focused module directories (`annotate/`, `codec/`, `ffi/`, `settings/`, `dialogs/`, `modern_ui/`, `overlay/`, `editor/`, `stitcher/`, `ui/`).
+- **Modular `<1000`-line limit**: Every Rust `.rs` source file must remain **`<= 1000` lines** after `cargo fmt --all`. Split cohesive subsystems into focused module directories (`annotate/`, `codec/`, `ffi/`, `settings/`, `update/`, `dialogs/`, `modern_ui/`, `overlay/`, `editor/`, `stitcher/`, `ui/`).
+- **Strict `DESIGN.md` UI conformance**: All macOS (`DesignTokens.swift`, `DesignComponents.swift`) and Windows (`modern_ui::DesignTokens`, `DesignRadius`, `ButtonVisualStyle`, `AaSurface`) UI surfaces must draw exclusively from `DESIGN.md` color tokens (`#0066cc` / `#0071e3` / `#2997ff` single brand accent, `#ffffff` / `#f5f5f7` / `#fafafc` light surfaces, `#272729` / `#2a2a2c` / `#252527` / `#000000` dark tiles), the `300/400/600/700` weight ladder (no weight `500`), zero chrome drop-shadows (product-render shadow only), and `scale(0.95)` press feedback.
 - **Complete English function signatures & docs**: Every Rust and Swift function must provide up-to-date English documentation specifying purpose, arguments/parameters, return value, errors/exceptions (`# Safety` for `unsafe fn`), and a call example.
 - **No `unwrap()` in production code**: Workspace Clippy lints enforce `unwrap_used = "deny"`, `undocumented_unsafe_blocks = "deny"`, and `unsafe_op_in_unsafe_fn = "deny"`.
 - **Single-file binary, zero external dynamic libraries, no vendor patches**: Prefer mature pure-Rust crates (`png`, `serde`, `thiserror`, `clap`) or pure-Rust implementations.

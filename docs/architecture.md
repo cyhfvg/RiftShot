@@ -9,7 +9,7 @@ RiftShot adopts a **"Thin Native Shell + Shared Pure-Rust Core Library"** archit
 |                    Unified Single-File Binary: RiftShot                |
 |  - No subcommand / `gui` -> launches platform native thin shell        |
 |  - `crop` / `annotate` / `stitch` / `convert` / `info`                 |
-|  - `about` / `settings` -> localized metadata & shortcut CLI           |
+|  - `about` / `settings` / `update` -> metadata, shortcuts & manual upd.|
 +-----------------------------------+-----------------------------------+
                                     |
         +---------------------------+---------------------------+
@@ -40,6 +40,7 @@ RiftShot adopts a **"Thin Native Shell + Shared Pure-Rust Core Library"** archit
 |  - `i18n`:         Compile-time embedded locale catalog + `"en"` base  |
 |  - `icons`:        Compile-time embedded multi-DPI macOS & Win PNGs    |
 |  - `settings/`:    Language & customizable shortcut persistence/checks |
+|  - `update/`:      SemVer 2.0.0 release matching & pure-Rust SHA-256   |
 |  - `ffi/`:         Panic-safe C ABI exports & explicit free functions  |
 |  - `error`:        `thiserror` domain errors -> stable `FfiErrorCode`  |
 +-----------------------------------------------------------------------+
@@ -67,7 +68,7 @@ RiftShot adopts a **"Thin Native Shell + Shared Pure-Rust Core Library"** archit
    - `crates/riftshot/build.rs` compiles `macos/RiftShotMac/*.swift` via `swiftc -parse-as-library -emit-object` against `crates/riftshot-core/include/riftshot_core.h`, archives `libriftshot_mac_shell.a`, and statically links it alongside `riftshot-core` into the single Mach-O executable `RiftShot`.
    - `otool -L target/release/RiftShot` depends exclusively on built-in macOS `/System/Library/Frameworks/*` and `/usr/lib/*`.
 4. **Windows (`x86_64-pc-windows-msvc`)**:
-   - `riftshot-win-shell` and `riftshot-core` link statically into one standalone `RiftShot.exe`, depending exclusively on built-in Windows OS DLLs (`user32`, `gdi32`, `shell32`, `comdlg32`, `dwmapi`, `api-ms-win-shcore-scaling-l1-1-1`).
+   - `riftshot-win-shell` and `riftshot-core` link statically into one standalone `RiftShot.exe`, depending exclusively on built-in Windows OS DLLs (`user32`, `gdi32`, `shell32`, `comdlg32`, `dwmapi`, `winhttp`, `api-ms-win-shcore-scaling-l1-1-1`).
 
 ## 4. Compile-Time `i18n` Catalog & Future Language Reservation
 
@@ -88,12 +89,22 @@ RiftShot adopts a **"Thin Native Shell + Shared Pure-Rust Core Library"** archit
   - **Global**: `CaptureArea` (`⌥⌘A` / `Ctrl+Alt+A`), `CaptureToStitch` (`⌥⌘S` / `Ctrl+Alt+S`) — require at least one modifier (`Ctrl`/`Alt`/`Shift`/`Cmd`/`Win`) unless bound to `F1`–`F12`.
   - **Editor & Overlay**: `EditorUndo`, `EditorRedo`, `EditorCopy`, `EditorSave`, `EditorSendToStitch`, `EditorDelete`, `OverlayCopyColor` — validated for platform-reserved keys (`Esc`, `Return`, `Space`, arrow keys) and intra-scope conflicts, and hot-rebound live when saved in Settings.
 
-## 6. Modernized macOS-Aligned Windows UI (`modern_ui`)
+## 6. Unified `DESIGN.md` Apple Museum-Gallery UI System (macOS & Windows)
 
-While preserving the Windows post-selection floating overlay action bar, both the Windows **Annotation Editor** and **Multi-Image Stitcher** (plus **About** and **Settings & Shortcuts**) use a flicker-free sub-pixel anti-aliased renderer (`crates/riftshot-win-shell/src/modern_ui/`):
+Both native thin shells implement the canonical Apple museum-gallery design specification in [`DESIGN.md`](../DESIGN.md) with zero divergence across **Capture Overlay**, **Annotation Editor**, **Multi-Image Stitcher**, **Settings & Shortcuts**, **Software Update**, and **About**:
 
-- **`OffscreenDib` + `AaSurface`**: Renders elevated white cards (`#FFFFFF`) over a clean neutral surface (`#F4F5F8`), subtle `1px` hairline borders, soft drop shadows, recessed segmented tool capsules (`#E5E7EC` track with elevated white active pill), rounded action pills (`#0A84FF` primary, neutral secondary, soft red destructive hover), custom anchored popover dropdowns (`show_modern_dropdown_menu`), `[ - | value | + ]` numeric steppers, drag-and-drop reorderable Stitcher queue rows, and a `#1E2127` dark studio canvas/preview card matching the macOS design language.
-- **Windows 11 DWM Integration**: Applies `DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND` and matching light caption colors (`DWMWA_CAPTION_COLOR`), degrading gracefully on Windows 10.
+- **Strict Color Token Grammar (Single Brand Accent)**:
+  - **Light Surfaces**: Pure White (`#ffffff`), Parchment (`#f5f5f7`, `rgba(245, 245, 247, 0.80)` on frosted floating HUD bars), Pearl (`#fafafc`), Hairline (`#e0e0e0` / `rgba(0, 0, 0, 0.08)`), Divider Soft (`#f0f0f0`), Near-Black Ink (`#1d1d1f`), Muted Ink (`#333333` / `#7a7a7a`).
+  - **Dark Gallery Tiles**: Near-Black Tile 1 (`#272729` for Editor canvas, Stitcher preview pedestal, Update hero, and high-contrast validation/OOM notices), Tile 2 (`#2a2a2c`), Tile 3 (`#252527`), Pure Black (`#000000` reserved exclusively for the `44px` Editor `global-nav` tab bar and overlay dim mask), and Translucent Chip Gray (`rgba(210, 210, 215, 0.64)` for circular `−`/`+` controls).
+  - **Single Brand Accent**: Action Blue (`#0066cc`) on light surfaces, Focus Blue (`#0071e3`) for `2px` focus/selected rings, and Sky Link Blue (`#2997ff`) strictly on dark tiles and the dark capture overlay — zero second accent colors, zero decorative gradients, and zero Tailwind reds on destructive/cancel chrome.
+- **Typography, Radii, Elevation & Motion**:
+  - **Weight Ladder**: Strict `300 / 400 / 600 / 700` ladder (`SF Pro Display` / `SF Pro Text` on macOS; `Segoe UI` / `Consolas` via `UiFontWeight` on Windows) — weight `500` (`.medium`) is deliberately omitted.
+  - **Strict Radius Grammar**: `0px` (full-bleed tiles/nav bands), `5px` (swatches), `8px` (`button-dark-utility`), `11px` (`button-pearl-capsule`, loupe card, popovers), `18px` (`store-utility-card`), full pill (`height / 2` for primary/secondary pills, configurator option chips, and floating HUD bars), and `50%` (`button-icon-circular`).
+  - **Flat Chrome + Single Product Shadow**: Zero drop-shadows on cards, toolbars, buttons, or text; elevation is communicated strictly through `#000000` ↔ `#f5f5f7` ↔ `#ffffff` ↔ `#272729` surface alternation and `1px` hairlines. The single system drop-shadow (`rgba(0, 0, 0, 0.22) 3px 5px 30px`) is reserved exclusively for photographic/product renders resting on a surface (Editor screenshot, Stitcher preview image, and About/Update app icon).
+  - **Press Feedback**: System-wide centered `scale(0.95)` active press transform on all interactive buttons.
+- **Native Shell Implementation Modules**:
+  - **macOS (`macos/RiftShotMac/`)**: `DesignTokens.swift` (`DesignColors`, `DesignRadius`, `DesignSpacing`, `DesignShadow`, `DesignTextStyle`), `DesignComponents.swift` (`AppleActionButton`, `AppleUtilityCard`, `AppleTileView`, `AppleFrostedBarView`, `AppleDropdownChip`, `ApplePillInputView`, `AppleProductShadowImageView`, `AppleProgressBarView`), and `EditorTextPrompt.swift` (custom modal text sheet with live font preview).
+  - **Windows (`crates/riftshot-win-shell/src/modern_ui/`)**: `DesignTokens`, `DesignRadius`, `ButtonVisualStyle`, `OffscreenDib`, pure-Rust sub-pixel SDF `AaSurface` (`draw_utility_card`, `draw_button`, `draw_dropdown_chip`, `draw_stepper_chip`, `draw_color_chip`, `draw_product_shadow`), anchored popover menus (`show_modern_dropdown_menu`), and Windows 11 DWM rounded corners (`DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND`) with surface-matched caption colors (`#000000` for Editor, `#272729` for Update, `#ffffff` / `#f5f5f7` for light windows).
 
 ## 7. Multi-Monitor & High-DPI Coordinate Contract
 
@@ -127,3 +138,19 @@ To prevent offset or blurry selections on macOS Retina (`2.0x`/`3.0x`) and Windo
 
 - **Annotation Burn-In**: `AnnotationSession` retains an immutable `base_image`, ordered `Vec<AnnotationItem>`, auto-incrementing `next_step_number`, and 50-step `undo_stack` / `redo_stack`. On export (`render_composited`), `MosaicRect`, `MosaicBrush`, `BlurRect`, and `BlurBrush` overwrite underlying pixels irreversibly in the output RGBA buffer.
 - **Stitcher OOM Safety Guard**: Before allocating any stitched output buffer, `plan_stitch` evaluates cross-axis scaling, overflow-safe `u64` dimensions, and `StitchMemoryLimits` (`16384 px` max axis, `64 MP`, `256 MiB`), returning `CoreError::StitchMemoryLimitExceeded` (`FfiErrorCode = 12`) immediately before allocation if exceeded.
+
+## 10. Manual-Only Software Update & macOS TCC Permission Preservation
+
+RiftShot deliberately performs **zero automatic background update checks** and **zero silent installs**; network activity occurs strictly when the user clicks **Check for Updates...** → **Update Now** or runs `RiftShot update`:
+
+1. **Shared Pure-Rust Update Engine (`crates/riftshot-core/src/update/`)**:
+   - Implements `SemVer` 2.0.0 comparison, GitHub Releases JSON parsing & platform asset matching (`aarch64-apple-darwin` `.tar.gz`, `x86_64-pc-windows-msvc` `.zip`, plus mandatory `SHA256SUMS.txt`), strict URL scheme validation (`https://`, or `http://127.0.0.1`/`http://localhost` for tests), and a zero-dependency **FIPS 180-4 SHA-256** verifier with constant-time digest comparison (`sha256.rs`).
+   - Exposed to the macOS thin shell over C ABI (`riftshot_update_config_json`, `riftshot_update_evaluate_release_json`, `riftshot_update_verify_sha256`).
+2. **macOS TCC Screen Recording Permission Preservation (`UpdateManager.swift`, `scripts/build_macos_app.sh`, `.github/workflows/release.yml`, `crates/riftshot/src/update_cli.rs`)**:
+   - **Why standard ad-hoc updates lose Screen Recording permission**: macOS TCC (`kTCCServiceScreenCapture`) matches a bundle's **Designated Requirement (DR)**, not just its path. Default `codesign --sign -` binds the DR to a volatile `cdhash` that changes on every rebuild, invalidating TCC authorization after every update.
+   - **Stable Signature Policy**:
+     - When Apple Developer ID credentials (`MACOS_SIGNING_CERT_P12` + `MACOS_SIGNING_IDENTITY` in CI, or `RIFTSHOT_CODESIGN_IDENTITY` locally) are configured, bundles are signed with hardened runtime (`--options runtime --timestamp`) and preserved verbatim during updates.
+     - For ad-hoc signed builds (`--sign -`), both CI and local packaging explicitly pin the Designated Requirement to `-r='designated => identifier "dev.csan.riftshot"'` (validated via `codesign --verify --deep --strict`). If an existing install was signed with a local Keychain certificate, the updater re-signs the staged bundle with that same certificate before swapping.
+   - **Atomic In-Place Bundle Replacement**: Downloads via native `URLSession` (or `/usr/bin/curl` in CLI), verifies SHA-256 via `riftshot-core`, unpacks `/usr/bin/tar -xzf`, clears `com.apple.quarantine`, stabilizes & strictly verifies the signature, atomically swaps the `.app` bundle (or bare binary) at the exact same path with automatic rollback on failure (falling back to an elevated admin prompt if `/Applications` is not user-writable), and cleanly relaunches the updated bundle.
+3. **Windows Manual Update (`crates/riftshot-win-shell/src/update/`, `dialogs/update_win.rs`, `dialogs/update_paint.rs`)**:
+   - Uses built-in Windows `WinHTTP` (`winhttp.dll` with `WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY` and native OS TLS — zero OpenSSL or third-party DLLs), pure-Rust SHA-256 verification, built-in `tar.exe` / PowerShell `Expand-Archive` extraction, and a self-cleaning detached `.cmd` swap helper that waits for the running PID to exit, atomically swaps `RiftShot.exe` with rollback on failure, and relaunches into the system tray.

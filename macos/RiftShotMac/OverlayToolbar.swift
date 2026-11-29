@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import QuartzCore
 
 /// Action callback bundle connecting `OverlayActionBarView` buttons to the owning `OverlayView`.
 @MainActor
@@ -16,20 +17,20 @@ private struct OverlayActionItemSpec {
     let i18nKey: String
     let symbolName: String
     let confirmAction: OverlayConfirmAction?
-    let isDestructive: Bool
+    let isCancel: Bool
 }
 
-/// Frosted floating HUD toolbar displayed beneath (or above) a completed rectangular capture selection.
+/// Frosted full-pill floating HUD toolbar (`floating-sticky-bar` grammar) displayed beneath (or above)
+/// a completed rectangular capture selection.
 ///
-/// Uses deterministic pixel-aligned button sizing and layout instead of Auto Layout gravity areas so
-/// icons, localized labels, separators, and outer margins remain symmetrically aligned across all locales
-/// and Retina scale factors.
+/// Follows `DESIGN.md` strictly: `#f5f5f7` at 80% opacity over `NSVisualEffectView` backdrop blur,
+/// `1px` soft hairline (`rgba(0, 0, 0, 0.08)`), zero drop-shadow on chrome, concentric full-pill geometry,
+/// single Action Blue (`#0066cc`) primary CTA, and `transform: scale(0.95)` active press feedback.
 @MainActor
 final class OverlayActionBarView: NSView {
-    private static let cornerRadius: CGFloat = 10.0
     private static let paddingH: CGFloat = 6.0
-    private static let paddingV: CGFloat = 5.0
-    private static let buttonHeight: CGFloat = 28.0
+    private static let paddingV: CGFloat = 6.0
+    private static let buttonHeight: CGFloat = 32.0
     private static let buttonGap: CGFloat = 4.0
     private static let dividerGap: CGFloat = 6.0
     private static let dividerWidth: CGFloat = 1.0
@@ -46,10 +47,10 @@ final class OverlayActionBarView: NSView {
     private let dividerView = NSView()
     private var buttons: [OverlayToolbarButton] = []
 
-    /// Creates a floating capture action toolbar configured with `defaultAction` primary styling.
+    /// Creates a floating capture action toolbar configured with `defaultAction` Action Blue primary styling.
     ///
     /// - Parameters:
-    ///   - defaultAction: Primary confirm action highlighted in accent blue.
+    ///   - defaultAction: Primary confirm action highlighted in Action Blue (`#0066cc`).
     ///   - handlers: Confirm and cancel action callbacks.
     /// - Returns: Initialized `OverlayActionBarView` (hidden until a selection gesture completes).
     /// - Throws: Never.
@@ -85,7 +86,7 @@ final class OverlayActionBarView: NSView {
     /// - Example: Queried automatically by AppKit.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    /// Displays the standard arrow cursor over non-button padding/divider regions of the HUD card.
+    /// Displays the standard arrow cursor over non-button padding/divider regions of the HUD bar.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -131,7 +132,6 @@ final class OverlayActionBarView: NSView {
     /// - Example: Invoked automatically by AppKit layout pass.
     override func layout() {
         super.layout()
-        updateShadowGeometry()
         layoutControls()
     }
 
@@ -150,7 +150,7 @@ final class OverlayActionBarView: NSView {
 
     /// Computes the exact pixel-aligned frame for the floating toolbar relative to `selection` inside `containerBounds`.
     ///
-    /// Right-aligns the toolbar card with `selection.maxX`, places it below `selection` when space permits,
+    /// Right-aligns the toolbar capsule with `selection.maxX`, places it below `selection` when space permits,
     /// flips cleanly above `selection` near the bottom screen edge, and falls back inside the bottom-right
     /// corner of `selection` for full-height captures so it never collides with the top-left dimension pill.
     ///
@@ -179,7 +179,6 @@ final class OverlayActionBarView: NSView {
         } else if aboveY >= containerBounds.minY + margin {
             by = aboveY
         } else {
-            // Full-height selection: anchor inside bottom-right near cursor and away from top-left size badge.
             bx = min(maxX, max(minX, selection.maxX - barSize.width - margin))
             by = min(maxY, max(containerBounds.minY + margin, selection.maxY - barSize.height - gap))
         }
@@ -190,8 +189,7 @@ final class OverlayActionBarView: NSView {
         return NSRect(origin: NSPoint(x: snappedX, y: snappedY), size: barSize)
     }
 
-    /// Configures the shadow-casting outer container, clipped frosted `NSVisualEffectView`, hairline border,
-    /// separator line, and five localized `OverlayToolbarButton` controls.
+    /// Configures the zero-shadow frosted Parchment container, hairline border, divider, and five pill buttons.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -200,30 +198,22 @@ final class OverlayActionBarView: NSView {
     private func setupLayersAndControls() {
         wantsLayer = true
         layer?.masksToBounds = false
-        layer?.shadowColor = NSColor.black.cgColor
-        layer?.shadowOpacity = 0.22
-        layer?.shadowRadius = 10.0
-        updateShadowGeometry()
 
         backdropView.material = .popover
         backdropView.blendingMode = .withinWindow
         backdropView.state = .active
         backdropView.appearance = NSAppearance(named: .aqua)
         backdropView.wantsLayer = true
-        backdropView.layer?.cornerRadius = Self.cornerRadius
         backdropView.layer?.masksToBounds = true
         addSubview(backdropView)
 
         tintSurfaceView.wantsLayer = true
-        tintSurfaceView.layer?.cornerRadius = Self.cornerRadius
         tintSurfaceView.layer?.masksToBounds = true
-        tintSurfaceView.layer?.backgroundColor = NSColor(
-            srgbRed: 0.97, green: 0.98, blue: 0.99, alpha: 0.92
-        ).cgColor
+        tintSurfaceView.layer?.backgroundColor = DesignColors.canvasParchmentFrosted.cgColor
         addSubview(tintSurfaceView)
 
         dividerView.wantsLayer = true
-        dividerView.layer?.backgroundColor = NSColor(srgbRed: 0.08, green: 0.12, blue: 0.18, alpha: 0.14).cgColor
+        dividerView.layer?.backgroundColor = DesignColors.hairline.cgColor
         addSubview(dividerView)
 
         let specs: [OverlayActionItemSpec] = [
@@ -231,31 +221,31 @@ final class OverlayActionBarView: NSView {
                 i18nKey: "overlay.edit",
                 symbolName: "pencil.tip.crop.circle",
                 confirmAction: .edit,
-                isDestructive: false
+                isCancel: false
             ),
             OverlayActionItemSpec(
                 i18nKey: "overlay.copy",
                 symbolName: "doc.on.doc",
                 confirmAction: .copy,
-                isDestructive: false
+                isCancel: false
             ),
             OverlayActionItemSpec(
                 i18nKey: "overlay.stitch_add",
                 symbolName: "rectangle.stack.badge.plus",
                 confirmAction: .addToStitch,
-                isDestructive: false
+                isCancel: false
             ),
             OverlayActionItemSpec(
                 i18nKey: "overlay.save",
                 symbolName: "square.and.arrow.down",
                 confirmAction: .save,
-                isDestructive: false
+                isCancel: false
             ),
             OverlayActionItemSpec(
                 i18nKey: "overlay.cancel",
                 symbolName: "xmark",
                 confirmAction: nil,
-                isDestructive: true
+                isCancel: true
             ),
         ]
 
@@ -265,7 +255,7 @@ final class OverlayActionBarView: NSView {
                 i18nKey: spec.i18nKey,
                 symbolName: spec.symbolName,
                 isPrimary: isPrimary,
-                isDestructive: spec.isDestructive
+                isCancel: spec.isCancel
             ) { [weak self] in
                 guard let self else { return }
                 if let confirm = spec.confirmAction {
@@ -279,36 +269,13 @@ final class OverlayActionBarView: NSView {
         }
 
         borderOverlayView.wantsLayer = true
-        borderOverlayView.layer?.cornerRadius = Self.cornerRadius
         borderOverlayView.layer?.masksToBounds = true
         borderOverlayView.layer?.borderWidth = 1.0
-        borderOverlayView.layer?.borderColor = NSColor(
-            srgbRed: 0.74, green: 0.79, blue: 0.86, alpha: 0.85
-        ).cgColor
+        borderOverlayView.layer?.borderColor = DesignColors.hairlineTranslucent.cgColor
         addSubview(borderOverlayView)
     }
 
-    /// Keeps the elevation drop shadow pointing downward regardless of layer geometry flip state.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: `updateShadowGeometry()`
-    private func updateShadowGeometry() {
-        guard let layer else { return }
-        let downY: CGFloat = layer.isGeometryFlipped ? 3.0 : -3.0
-        layer.shadowOffset = NSSize(width: 0, height: downY)
-        if bounds.width > 0 && bounds.height > 0 {
-            layer.shadowPath = CGPath(
-                roundedRect: bounds,
-                cornerWidth: Self.cornerRadius,
-                cornerHeight: Self.cornerRadius,
-                transform: nil
-            )
-        }
-    }
-
-    /// Computes the exact outer `NSSize` required to house all buttons, symmetric gaps, and the vertical divider.
+    /// Computes the exact outer `NSSize` required to house all pills, symmetric gaps, and the vertical divider.
     ///
     /// - Parameters: None.
     /// - Returns: Exact `NSSize` with zero trailing slack space.
@@ -330,7 +297,7 @@ final class OverlayActionBarView: NSView {
         return NSSize(width: ceil(totalW), height: totalH)
     }
 
-    /// Positions the clipped backdrop, border ring, vertical divider, and every `OverlayToolbarButton` deterministically.
+    /// Positions the concentric full-pill backdrop, border ring, vertical divider, and every pill button.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -339,9 +306,14 @@ final class OverlayActionBarView: NSView {
     private func layoutControls() {
         let size = bounds.width > 0 && bounds.height > 0 ? bounds.size : preferredBarSize()
         let fullRect = NSRect(origin: .zero, size: size)
+        let outerRadius = DesignRadius.pillRadius(forHeight: size.height)
+
         backdropView.frame = fullRect
+        backdropView.layer?.cornerRadius = outerRadius
         tintSurfaceView.frame = fullRect
+        tintSurfaceView.layer?.cornerRadius = outerRadius
         borderOverlayView.frame = fullRect
+        borderOverlayView.layer?.cornerRadius = outerRadius
 
         var cursorX = Self.paddingH
         let buttonY = (size.height - Self.buttonHeight) * 0.5
@@ -381,60 +353,54 @@ final class OverlayActionBarView: NSView {
     }
 }
 
-/// Custom-drawn rounded pill button with optically centered SF Symbol icon and localized caption.
-///
-/// Renders directly in `draw(_:)` without `NSButtonCell` bezel/title-rect heuristics so every button
-/// maintains identical vertical alignment and symmetric horizontal padding.
+/// Custom-drawn full-pill button inside `OverlayActionBarView` with `DESIGN.md` colors,
+/// SF Pro Text typography (strict `400 / 600` weight ladder), and `transform: scale(0.95)` press feedback.
 @MainActor
 private final class OverlayToolbarButton: NSControl {
-    private static let pillCornerRadius: CGFloat = 7.0
-    private static let horizontalPadding: CGFloat = 11.0
+    private static let horizontalPadding: CGFloat = 13.0
     private static let iconTitleGap: CGFloat = 5.0
-    private static let maxIconDimension: CGFloat = 14.5
-    private static let minPillWidth: CGFloat = 64.0
+    private static let maxIconDimension: CGFloat = 14.0
+    private static let minPillWidth: CGFloat = 68.0
 
     private let i18nKey: String
     private let symbolName: String
     private let isPrimary: Bool
-    private let isDestructive: Bool
+    private let isCancel: Bool
     private let onActivate: () -> Void
 
     private var titleText: String
-    private let labelFont: NSFont
+    private let textStyle: DesignTextStyle
     private let symbolImage: NSImage?
-
-    private var isHovered: Bool = false
     private var isPressed: Bool = false
-    private var hoverTrackingArea: NSTrackingArea?
 
-    /// Creates a custom-drawn floating toolbar pill button.
+    /// Creates a custom-drawn floating toolbar pill button conforming to `DESIGN.md`.
     ///
     /// - Parameters:
     ///   - i18nKey: Translation key for the button caption (e.g. `"overlay.edit"`).
     ///   - symbolName: macOS SF Symbol identifier.
-    ///   - isPrimary: Highlights the button with system accent blue when `true`.
-    ///   - isDestructive: Applies subtle red destructive hover/press styling when `true`.
+    ///   - isPrimary: Renders as `button-primary` (`#0066cc` Action Blue) when `true`.
+    ///   - isCancel: Renders as quiet dark-ink / muted utility dismiss pill when `true`.
     ///   - onActivate: Closure invoked when clicked and released inside bounds.
     /// - Returns: Initialized `OverlayToolbarButton`.
     /// - Throws: Never.
-    /// - Example: `OverlayToolbarButton(i18nKey: "overlay.copy", symbolName: "doc.on.doc", isPrimary: false, isDestructive: false) { ... }`
+    /// - Example: `OverlayToolbarButton(i18nKey: "overlay.copy", symbolName: "doc.on.doc", isPrimary: false, isCancel: false) { ... }`
     init(
         i18nKey: String,
         symbolName: String,
         isPrimary: Bool,
-        isDestructive: Bool,
+        isCancel: Bool,
         onActivate: @escaping () -> Void
     ) {
         self.i18nKey = i18nKey
         self.symbolName = symbolName
         self.isPrimary = isPrimary
-        self.isDestructive = isDestructive
+        self.isCancel = isCancel
         self.onActivate = onActivate
         self.titleText = L.tr(i18nKey)
-        self.labelFont = NSFont.systemFont(ofSize: 12, weight: isPrimary ? .semibold : .medium)
+        self.textStyle = isPrimary ? .captionStrong : .buttonUtility
 
         if let baseSym = NSImage(systemSymbolName: symbolName, accessibilityDescription: self.titleText) {
-            let cfg = NSImage.SymbolConfiguration(pointSize: 12, weight: isPrimary ? .semibold : .medium)
+            let cfg = NSImage.SymbolConfiguration(pointSize: 12.5, weight: self.textStyle.weight)
             self.symbolImage = baseSym.withSymbolConfiguration(cfg)
         } else {
             self.symbolImage = nil
@@ -442,6 +408,7 @@ private final class OverlayToolbarButton: NSControl {
 
         super.init(frame: .zero)
         self.wantsLayer = true
+        self.layer?.masksToBounds = false
         self.setAccessibilityRole(.button)
         self.setAccessibilityLabel(self.titleText)
     }
@@ -459,7 +426,7 @@ private final class OverlayToolbarButton: NSControl {
     /// - Example: Queried automatically by AppKit.
     override var isFlipped: Bool { true }
 
-    /// Forces AppKit to invoke `draw(_:)` rather than `updateLayer()` for crisp CoreGraphics text and symbol rendering.
+    /// Forces AppKit to invoke `draw(_:)` for crisp CoreGraphics text and symbol rendering.
     ///
     /// - Parameters: None.
     /// - Returns: Always `false`.
@@ -512,61 +479,7 @@ private final class OverlayToolbarButton: NSControl {
         return max(Self.minPillWidth, ceil(contentWidth + Self.horizontalPadding * 2.0))
     }
 
-    /// Updates hover tracking area and synchronizes hover state if the cursor is already inside `bounds`.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Invoked automatically by AppKit when frame changes.
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let existing = hoverTrackingArea {
-            removeTrackingArea(existing)
-        }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        hoverTrackingArea = area
-
-        if let win = window {
-            let localPt = convert(win.mouseLocationOutsideOfEventStream, from: nil)
-            let nowHovered = bounds.contains(localPt)
-            if isHovered != nowHovered {
-                isHovered = nowHovered
-                needsDisplay = true
-            }
-        }
-    }
-
-    /// Highlights the pill background when the pointer enters the button.
-    ///
-    /// - Parameters:
-    ///   - event: AppKit mouse-entered event.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Delivered automatically by AppKit.
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        needsDisplay = true
-    }
-
-    /// Restores resting pill styling when the pointer exits the button.
-    ///
-    /// - Parameters:
-    ///   - event: AppKit mouse-exited event.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Delivered automatically by AppKit.
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        needsDisplay = true
-    }
-
-    /// Enters tactile pressed state when the left mouse button goes down inside the button.
+    /// Enters `transform: scale(0.95)` tactile pressed state on mouse down.
     ///
     /// - Parameters:
     ///   - event: AppKit mouse-down event.
@@ -575,6 +488,7 @@ private final class OverlayToolbarButton: NSControl {
     /// - Example: Delivered automatically by AppKit.
     override func mouseDown(with event: NSEvent) {
         isPressed = true
+        applyApplePressScale(to: self, pressed: true)
         needsDisplay = true
     }
 
@@ -589,11 +503,12 @@ private final class OverlayToolbarButton: NSControl {
         let inside = bounds.contains(convert(event.locationInWindow, from: nil))
         if isPressed != inside {
             isPressed = inside
+            applyApplePressScale(to: self, pressed: inside)
             needsDisplay = true
         }
     }
 
-    /// Fires `onActivate` if the mouse button is released inside `bounds`.
+    /// Restores identity scale and fires `onActivate` if released inside `bounds`.
     ///
     /// - Parameters:
     ///   - event: AppKit mouse-up event.
@@ -604,7 +519,7 @@ private final class OverlayToolbarButton: NSControl {
         let inside = bounds.contains(convert(event.locationInWindow, from: nil))
         let shouldTrigger = isPressed && inside
         isPressed = false
-        isHovered = inside
+        applyApplePressScale(to: self, pressed: false)
         needsDisplay = true
         if shouldTrigger {
             onActivate()
@@ -622,7 +537,7 @@ private final class OverlayToolbarButton: NSControl {
         return true
     }
 
-    /// Renders the anti-aliased pill background, monochrome-tinted SF Symbol, and centered localized title.
+    /// Renders the concentric full-pill surface, monochrome-tinted SF Symbol, and centered localized title.
     ///
     /// - Parameters:
     ///   - dirtyRect: Region marked for redraw.
@@ -631,21 +546,29 @@ private final class OverlayToolbarButton: NSControl {
     /// - Example: Invoked automatically by AppKit display cycle.
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let (bgColor, fgColor) = resolvedColors()
+        let (bgColor, borderColor, fgColor) = resolvedColors()
+        let radius = DesignRadius.pillRadius(forHeight: bounds.height)
 
         if bgColor.alphaComponent > 0.001 {
-            let pillPath = NSBezierPath(
-                roundedRect: bounds,
-                xRadius: Self.pillCornerRadius,
-                yRadius: Self.pillCornerRadius
-            )
+            let pillPath = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
             bgColor.setFill()
             pillPath.fill()
+        }
+        if let border = borderColor {
+            let insetRect = bounds.insetBy(dx: 0.5, dy: 0.5)
+            let borderPath = NSBezierPath(roundedRect: insetRect, xRadius: radius, yRadius: radius)
+            border.setStroke()
+            borderPath.lineWidth = 1.0
+            borderPath.stroke()
         }
 
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
         let iconSize = fittedIconSize()
-        let textSize = measuredTitleSize()
+        let attrStr = NSAttributedString(
+            string: titleText,
+            attributes: textStyle.attributes(color: fgColor, alignment: .center, lineBreakMode: .byClipping)
+        )
+        let textSize = attrStr.size()
         let hasIcon = symbolImage != nil && iconSize.width > 0
         let totalContentW = (hasIcon ? iconSize.width + Self.iconTitleGap : 0) + textSize.width
         let startX = OverlayActionBarView.snapToPixel((bounds.width - totalContentW) * 0.5, scale: scale)
@@ -675,11 +598,7 @@ private final class OverlayToolbarButton: NSControl {
         }
 
         let textY = OverlayActionBarView.snapToPixel((bounds.height - textSize.height) * 0.5, scale: scale)
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: labelFont,
-            .foregroundColor: fgColor,
-        ]
-        (titleText as NSString).draw(at: NSPoint(x: textX, y: textY), withAttributes: attrs)
+        attrStr.draw(at: NSPoint(x: textX, y: textY))
     }
 
     /// Computes aspect-preserving draw dimensions for `symbolImage` bounded to `maxIconDimension`.
@@ -699,61 +618,30 @@ private final class OverlayToolbarButton: NSControl {
         return NSSize(width: sym.size.width * ratio, height: sym.size.height * ratio)
     }
 
-    /// Measures the single-line typographic bounding size of `titleText` using `labelFont`.
+    /// Measures the single-line typographic bounding size of `titleText` using `textStyle`.
     ///
     /// - Parameters: None.
     /// - Returns: Measured `NSSize`.
     /// - Throws: Never.
     /// - Example: `let textSz = measuredTitleSize()`
     private func measuredTitleSize() -> NSSize {
-        (titleText as NSString).size(withAttributes: [.font: labelFont])
+        let attrs = textStyle.attributes(color: DesignColors.ink, alignment: .center, lineBreakMode: .byClipping)
+        return NSAttributedString(string: titleText, attributes: attrs).size()
     }
 
-    /// Resolves `(backgroundColor, foregroundColor)` for resting, hovered, and pressed visual states.
+    /// Resolves `(backgroundColor, borderColor, foregroundColor)` strictly from `DesignColors`.
     ///
     /// - Parameters: None.
-    /// - Returns: Tuple of `(pillBackground, contentForeground)`.
+    /// - Returns: Tuple of `(pillBackground, optionalBorder, contentForeground)`.
     /// - Throws: Never.
-    /// - Example: `let (bg, fg) = resolvedColors()`
-    private func resolvedColors() -> (NSColor, NSColor) {
+    /// - Example: `let (bg, border, fg) = resolvedColors()`
+    private func resolvedColors() -> (NSColor, NSColor?, NSColor) {
         if isPrimary {
-            let bg: NSColor
-            if isPressed {
-                bg = NSColor(srgbRed: 0.03, green: 0.38, blue: 0.82, alpha: 1.0)
-            } else if isHovered {
-                bg = NSColor(srgbRed: 0.05, green: 0.45, blue: 0.93, alpha: 1.0)
-            } else {
-                bg = NSColor(srgbRed: 0.08, green: 0.50, blue: 0.98, alpha: 1.0)
-            }
-            return (bg, .white)
+            return (DesignColors.primary, nil, DesignColors.onPrimary)
         }
-
-        if isDestructive {
-            if isPressed {
-                return (
-                    NSColor(srgbRed: 0.90, green: 0.20, blue: 0.18, alpha: 0.24),
-                    NSColor(srgbRed: 0.72, green: 0.10, blue: 0.10, alpha: 1.0)
-                )
-            }
-            if isHovered {
-                return (
-                    NSColor(srgbRed: 0.92, green: 0.24, blue: 0.22, alpha: 0.15),
-                    NSColor(srgbRed: 0.80, green: 0.14, blue: 0.14, alpha: 1.0)
-                )
-            }
-            return (
-                .clear,
-                NSColor(srgbRed: 0.28, green: 0.31, blue: 0.36, alpha: 1.0)
-            )
+        if isCancel {
+            return (.clear, nil, DesignColors.inkMuted80)
         }
-
-        let fg = NSColor(srgbRed: 0.13, green: 0.15, blue: 0.20, alpha: 1.0)
-        if isPressed {
-            return (NSColor(srgbRed: 0.06, green: 0.08, blue: 0.12, alpha: 0.14), fg)
-        }
-        if isHovered {
-            return (NSColor(srgbRed: 0.06, green: 0.08, blue: 0.12, alpha: 0.08), fg)
-        }
-        return (.clear, fg)
+        return (DesignColors.surfacePearl, DesignColors.dividerSoft, DesignColors.ink)
     }
 }

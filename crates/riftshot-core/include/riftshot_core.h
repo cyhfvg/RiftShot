@@ -258,6 +258,24 @@ RiftShotResult riftshot_settings_set_shortcut_macos_json(
     uint16_t carbon_modifiers
 );
 
+/** Returns manual update config JSON (current_version, api_url, releases_url, target_triple). */
+RiftShotResult riftshot_update_config_json(void);
+
+/** Evaluates GitHub Releases API JSON against current_version and platform_target. */
+RiftShotResult riftshot_update_evaluate_release_json(
+    const char *current_version,
+    const char *platform_target,
+    const char *github_release_json
+);
+
+/** Verifies downloaded archive bytes against SHA256SUMS.txt manifest text for asset_name. */
+RiftShotResult riftshot_update_verify_sha256(
+    const uint8_t *data_ptr,
+    size_t data_len,
+    const char *manifest_text,
+    const char *asset_name
+);
+
 #ifdef __cplusplus
 }
 #endif

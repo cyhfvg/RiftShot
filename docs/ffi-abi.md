@@ -86,6 +86,11 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 - `RiftShotResult riftshot_settings_save_json(const char *platform, const char *settings_json)` — Validates and persists `AppSettings` atomically for `platform`, returning the normalized `FfiSettingsSnapshot` JSON.
 - `RiftShotResult riftshot_settings_set_shortcut_macos_json(const char *settings_json, const char *action_name, uint16_t key_code, uint16_t carbon_modifiers)` — Validates a recorded macOS `NSEvent.keyCode` (`kVK_*`) + Carbon modifier bitmask against `settings_json` and returns updated `FfiSettingsSnapshot` JSON without writing to disk yet (or a localized error message on `FfiErrorCode::InvalidArgument`).
 
+### Manual Software Update & Pure-Rust SHA-256 Verification
+- `RiftShotResult riftshot_update_config_json(void)` — Returns manual update metadata JSON (`current_version`, `api_url` honoring `RIFTSHOT_UPDATE_API_URL`, `releases_url`, `target_triple`).
+- `RiftShotResult riftshot_update_evaluate_release_json(const char *current_version, const char *platform_target, const char *github_release_json)` — Evaluates a GitHub Releases API JSON payload against `current_version` and `platform_target` (`"aarch64-apple-darwin"` / `"x86_64-pc-windows-msvc"`), returning `UpdateCheckResult` JSON (`has_update`, matched platform `asset`, `checksums_url`, `release_notes`).
+- `RiftShotResult riftshot_update_verify_sha256(const uint8_t *data_ptr, size_t data_len, const char *manifest_text, const char *asset_name)` — Computes a pure-Rust FIPS 180-4 SHA-256 digest over `(data_ptr, data_len)` and constant-time verifies it against the entry for `asset_name` in `SHA256SUMS.txt` (`manifest_text`), returning `{"sha256":"<hex>"}` on match or `FfiErrorCode::InvalidArgument` on mismatch/missing entry.
+
 ## 4. JSON Payload Schemas
 
 ### `DisplayGeometry` & `LogicalRect`
@@ -111,7 +116,7 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 ```json
 {
   "name": "RiftShot",
-  "version": "0.1.3",
+  "version": "0.1.5",
   "slogan": "Capture, annotate, and stitch screenshots with native speed.",
   "author": "cSan",
   "repository": "https://github.com/cyhfvg/RiftShot"
@@ -187,3 +192,33 @@ Supported `"type"` variants:
 }
 ```
 `resize_strategy.mode`: `"none"`, `"match_max"`, `"match_min"`, `"match_first"`, or `{"mode": "fixed_cross_axis", "target": 1280}`.
+
+### `UpdateConfig` & `UpdateCheckResult`
+`riftshot_update_config_json()` returns:
+```json
+{
+  "current_version": "0.1.5",
+  "api_url": "https://api.github.com/repos/cyhfvg/RiftShot/releases/latest",
+  "releases_url": "https://github.com/cyhfvg/RiftShot/releases",
+  "target_triple": "aarch64-apple-darwin"
+}
+```
+`riftshot_update_evaluate_release_json(...)` returns:
+```json
+{
+  "current_version": "0.1.5",
+  "latest_version": "0.1.6",
+  "tag_name": "v0.1.6",
+  "has_update": true,
+  "release_notes": "### Highlights\n...",
+  "html_url": "https://github.com/cyhfvg/RiftShot/releases/tag/v0.1.6",
+  "published_at": "2026-11-30T00:00:00Z",
+  "asset": {
+    "name": "RiftShot-v0.1.6-aarch64-apple-darwin.tar.gz",
+    "download_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.1.6/RiftShot-v0.1.6-aarch64-apple-darwin.tar.gz",
+    "size": 4194304
+  },
+  "checksums_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.1.6/SHA256SUMS.txt",
+  "target_triple": "aarch64-apple-darwin"
+}
+```

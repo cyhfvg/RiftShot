@@ -24,9 +24,14 @@
   - **独立文字字体与字号设置**：为「文字」工具提供独立的字体族与字号选择器（支持原生 CoreText / Win32 GDI 中英日韩高清渲染），并支持在选中已有文字标注后实时修改字体、字号与颜色。
   - **拼接器缩略图预览与无损缩放查看**：多图拼接预览默认按窗口比例以缩略图（Fit）适配显示，不再因长图/宽图撑爆窗口；支持 `−`/`+`/`适应`/`100%`/捏合/滚轮缩放及拖拽平移查看细节，且不影响复制、编辑与保存时的原始无损画质。
   - **macOS 独立窗口单实例 Dock 图标**：当编辑、拼接、设置、关于等独立窗口开启时，系统以单实例方式在 macOS Dock 栏与 `⌘Tab` 切换器中提供且仅提供一个 RiftShot 应用图标（多窗口共享同一图标，并支持原生「窗口」菜单与点击 Dock 一键唤回）；全部独立窗口关闭后自动收回 Dock 图标并保持菜单栏常驻。
-  - 13 种标注工具（选择、矩形、圆角矩形、椭圆、直线、箭头、荧光笔、自增序号、文字、矩形/画笔马赛克与模糊）、与 macOS 视觉对齐的 Windows 亚像素抗锯齿现代界面、垂直/水平多图拼接与分配前 **OOM 内存安全守卫**。
+  - **统一的 Apple 美术馆画廊设计体系（`DESIGN.md`）**：macOS（`DesignTokens.swift` / `DesignComponents.swift`）与 Windows（亚像素 SDF `modern_ui`）全界面严格遵循统一设计规范——`#ffffff` / `#f5f5f7` / `#272729` / `#000000` 明暗交替画布、单一主色体系（`#0066cc` / `#2997ff`）、零控件阴影的 `18px` 扁平功能卡片、仅用于截图与图标的画廊质感投影、全胶囊选项芯片与 `scale(0.95)` 按压反馈。
+  - 13 种标注工具（选择、矩形、圆角矩形、椭圆、直线、箭头、荧光笔、自增序号、文字、矩形/画笔马赛克与模糊）、垂直/水平多图拼接与分配前 **OOM 内存安全守卫**。
+- **纯手动软件更新（macOS 屏幕录制权限免重授 & 纯 Rust SHA-256 校验）**：
+  - **无任何自动后台检测与静默更新**：仅在用户手动点击「检查更新...」→「立即更新」（macOS 菜单栏/Dock 与 Windows 系统托盘）或执行 `RiftShot update --check` / `--apply` 时触发。
+  - 使用系统原生 HTTPS（macOS `URLSession`、Windows `WinHTTP`）与纯 Rust FIPS 180-4 SHA-256 校验 `SHA256SUMS.txt`，采用同路径原子替换与失败自动回滚，零第三方动态库依赖。
+  - 在 macOS 端，通过固定 Bundle Designated Requirement（`designated => identifier "dev.csan.riftshot"`）或 Apple Developer ID 签名配合原地原子替换 `.app`，升级后自动保留系统 TCC「屏幕录制」授权，无需重新授权。
 - **纯 Rust 编解码与命令行模式（CLI）**：
-  - 内置纯 Rust PNG、Baseline JPEG 与无损 WebP（`VP8L`）编解码，支持原生 GUI 与无头 CLI（`crop`、`annotate`、`stitch`、`convert`、`info`、`about`、`settings`）。
+  - 内置纯 Rust PNG、Baseline JPEG 与无损 WebP（`VP8L`）编解码，支持原生 GUI 与无头 CLI（`crop`、`annotate`、`stitch`、`convert`、`info`、`about`、`settings`、`update`）。
 
 ## 架构总览
 
@@ -40,7 +45,7 @@
                                   v
 +-------------------------------------------------------------------+
 |                   共享纯 Rust 核心库 (`riftshot-core`)              |
-|  capture_math | annotate | stitch | codec | i18n | settings | ffi |
+| capture_math | annotate | stitch | codec | i18n | settings | update | ffi |
 +-------------------------------------------------------------------+
 ```
 
@@ -92,6 +97,10 @@ rustup target add x86_64-pc-windows-msvc && cargo clippy --locked --all-targets 
 ### CLI 命令行示例
 
 ```bash
+# 手动检测更新或校验并原地安装更新（绝不自动后台更新）
+./target/release/RiftShot update --check
+./target/release/RiftShot update --apply
+
 # 查看关于信息与管理多语言/快捷键配置
 ./target/release/RiftShot about --lang zh-CN
 ./target/release/RiftShot settings --list-languages
@@ -121,6 +130,7 @@ rustup target add x86_64-pc-windows-msvc && cargo clippy --locked --all-targets 
 完整文档索引请查看 [`docs/index.md`](./docs/index.md)：
 
 - [架构与跨层边界协议](./docs/architecture.md)
+- [UI 设计系统规范（`DESIGN.md`）](./DESIGN.md)
 - [C ABI 与 JSON 协议规范](./docs/ffi-abi.md)
 - [用户使用指南（macOS / Windows / 快捷键 / 多语言 / CLI）](./docs/user-guide.md)
 - [开发、测试与构建指南](./docs/development.md)

@@ -36,7 +36,7 @@ Run the single-file `RiftShot` binary with no arguments (or `RiftShot gui`):
 ./RiftShot
 ```
 
-- **macOS**: Resides in the top menu bar with the embedded RiftShot icon. Whenever any standalone window (**Editor**, **Stitcher**, **Settings**, or **About**) is open or minimized, RiftShot dynamically displays **one single application icon** in the macOS Dock and `⌘Tab` app switcher (plus a native `Window` menu and Dock right-click menu) so switching back from other applications is effortless; closing all standalone windows hides the Dock icon again while keeping RiftShot active in the menu bar. Launching RiftShot while it is already running activates the existing single system instance automatically.
+- **macOS**: Resides in the top menu bar with the embedded RiftShot icon. Whenever any standalone window (**Editor**, **Stitcher**, **Settings**, **Software Update**, or **About**) is open or minimized, RiftShot dynamically displays **one single application icon** in the macOS Dock and `⌘Tab` app switcher (plus a native `Window` menu and Dock right-click menu) so switching back from other applications is effortless; closing all standalone windows hides the Dock icon again while keeping RiftShot active in the menu bar. Launching RiftShot while it is already running activates the existing single system instance automatically.
   - **Screen Recording Permission Note (Terminal Launches)**: Running `./target/release/RiftShot` directly from a terminal attributes Screen Recording permission to the **parent terminal app** (Terminal / iTerm2 / Ghostty / Warp / VS Code). Grant Screen Recording permission to that terminal app, or launch `dist/RiftShot.app` via `./scripts/build_macos_app.sh && open dist/RiftShot.app` so RiftShot runs under its own TCC bundle (`dev.csan.riftshot`).
 - **Windows**: Resides in the Windows notification area (system tray) with the embedded RiftShot icon and Per-Monitor DPI Aware v2 enabled.
 
@@ -95,22 +95,41 @@ Open **Settings & Shortcuts...** from the macOS menu bar or Windows tray menu, c
 
 ## 7. Modern Multi-Image Stitcher with Zoomable Thumbnail Preview (macOS & Windows)
 
-- **Scaled Thumbnail Preview (Full Export Quality)**: The right dark `#1E2127` studio preview canvas always fits tall or wide multi-image stitches as a proportional thumbnail (**Fit**) by default so the Stitcher window never stretches off-screen. Inspect details at any magnification using `−`, `+`, **Fit**, **100%**, trackpad pinch / `⌘`+scroll (macOS), mouse wheel over preview (Windows), `⌘+`/`⌘-`/`⌘0`/`⌘1`, and drag-to-pan when zoomed in. Zooming affects preview display only — **Copy**, **Open in Editor**, and **Save...** always export at full lossless pixel resolution.
+- **Scaled Thumbnail Preview (Full Export Quality)**: The right dark `#272729` gallery preview pedestal renders stitched imagery with the system's signature gallery drop-shadow and always fits tall or wide multi-image stitches as a proportional thumbnail (**Fit**) by default so the Stitcher window never stretches off-screen. Inspect details at any magnification using translucent circular `−` / `+` buttons, **Fit** / **100%** option chips, trackpad pinch / `⌘`+scroll (macOS), mouse wheel over preview (Windows), `⌘+`/`⌘-`/`⌘0`/`⌘1`, and drag-to-pan when zoomed in. Zooming affects preview display only — **Copy**, **Open in Editor**, and **Save...** always export at full lossless pixel resolution.
 - **Queue Management**: Continuous `Capture+` (temporarily hides the Stitcher window while capturing on Windows), multi-file import, direct intake from Editor's **Stitch Tabs**, **pointer drag-and-drop row reordering** (plus **Up** / **Down** buttons), remove, and clear.
 - **Modern Popover & Stepper Controls**: Direction (`Vertical` / `Horizontal`), Alignment (`Start` / `Center` / `End`), Cross-Axis Resize (`Original` / `Match Max` / `Match Min` / `Match First`), `[ - | px | + ]` steppers for `Gap` and `Padding` (click the center readout to type exact pixel values), Background preset + custom color swatch (with transparency checkerboard), and pre-allocation **OOM memory guard**.
 
-## 8. About RiftShot
+## 8. Manual Software Updates (No Auto-Update)
+
+RiftShot **never checks for or installs updates automatically**. Network requests are made strictly when you initiate a manual check or install:
+
+- **GUI (macOS & Windows)**:
+  1. Choose **Check for Updates...** from the macOS menu bar / app menu / Dock menu, or from the Windows system tray context menu.
+  2. Review the latest version status and release notes in the **Software Update** window (or click **Release Page** to open GitHub Releases in your browser).
+  3. Click **Update Now** to download the platform release archive, verify its **SHA-256** digest against `SHA256SUMS.txt` in pure Rust, replace the installed app atomically in-place (rolling back automatically if anything fails), and relaunch RiftShot.
+- **macOS Screen Recording Permission Preservation**:
+  - Releases and local builds signed with a stable bundle Designated Requirement (`designated => identifier "dev.csan.riftshot"`) or an Apple Developer ID certificate preserve macOS **Screen Recording** TCC authorization across manual in-place updates without requiring you to re-authorize RiftShot in System Settings.
+  - **One-time migration note**: If you are upgrading from an older ad-hoc build whose signature was bound to a volatile `cdhash`, the Software Update window displays a migration notice; after that one upgrade, all subsequent updates preserve Screen Recording permission seamlessly.
+- **Windows In-Place Update**:
+  - Uses Windows built-in `WinHTTP` (respecting system proxy & TLS) and a self-cleaning atomic swap helper to replace `RiftShot.exe` cleanly and relaunch in the system tray.
+
+## 9. About RiftShot
 
 Choosing **About RiftShot** from the menu bar / system tray (or running `RiftShot about`) displays the application icon and strictly the 5 core project fields:
 - **Software Name**: `RiftShot`
-- **Version**: `0.1.3`
+- **Version**: `0.1.5`
 - **Slogan**: Localized one-sentence slogan
 - **Author**: `cSan`
 - **Repository**: Clickable link to `https://github.com/cyhfvg/RiftShot`
 
-## 9. Headless CLI Reference
+## 10. Headless CLI Reference
 
 ```bash
+# Manually check for updates (JSON output, no download) or verify & apply in-place
+RiftShot update --check
+RiftShot update --apply
+RiftShot update --check --api-url https://api.github.com/repos/cyhfvg/RiftShot/releases/latest
+
 # Display About metadata (localized)
 RiftShot about --lang zh-CN
 

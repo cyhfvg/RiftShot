@@ -185,6 +185,29 @@
     "perm.required_title": "画面収録の権限が必要です",
     "perm.open_settings": "システム設定を開く",
     "perm.guide_bundle": "画面をキャプチャするには画面収録の権限が必要です。\n\n1.「システム設定 → プライバシーとセキュリティ → 画面収録」を開きます。\n2. RiftShot を有効にします（再ビルドした場合は「-」で削除して再追加してください）。\n3. RiftShot を再起動します。",
-    "perm.guide_cli": "RiftShot はターミナル{host}から単一バイナリとして起動されました:\n{path}\n\nmacOS では単体バイナリの画面収録権限は親ターミナルアプリに帰属します。\n\n1.「システム設定 → プライバシーとセキュリティ → 画面収録」でターミナル{host}を有効にし、再起動してください。\n2. または .app バンドルとして起動してください:\n   ./scripts/build_macos_app.sh && open dist/RiftShot.app"
+    "perm.guide_cli": "RiftShot はターミナル{host}から単一バイナリとして起動されました:\n{path}\n\nmacOS では単体バイナリの画面収録権限は親ターミナルアプリに帰属します。\n\n1.「システム設定 → プライバシーとセキュリティ → 画面収録」でターミナル{host}を有効にし、再起動してください。\n2. または .app バンドルとして起動してください:\n   ./scripts/build_macos_app.sh && open dist/RiftShot.app",
+
+    "menu.check_updates": "アップデートを確認...",
+    "update.window_title": "ソフトウェアアップデート",
+    "update.current_version": "現在のバージョン: v{version}",
+    "update.status.idle": "「再確認」をクリックして最新リリースを手動で確認します。",
+    "update.status.checking": "GitHub Releases で最新バージョンを確認中...",
+    "update.status.up_to_date": "RiftShot v{version} は最新です。",
+    "update.status.available": "新しいバージョン v{latest} が利用可能です！（現在: v{current}）",
+    "update.status.no_asset": "新しいバージョン v{latest} が見つかりましたが、この環境向けのパッケージがありません。「リリースページ」から手動でダウンロードしてください。",
+    "update.status.downloading": "{file} をダウンロード中（{pct}%）...",
+    "update.status.downloading_unknown": "{file} をダウンロード中（{kb} KiB）...",
+    "update.status.verifying": "SHA-256 チェックサムを検証中...",
+    "update.status.installing": "アップデートを適用して RiftShot を再起動中...",
+    "update.status.failed": "アップデートに失敗しました: {error}",
+    "update.notes_title": "リリースノート",
+    "update.notes_empty": "リリースノートはありません。",
+    "update.mac_tcc_preserved": "安定したバンドル署名で上書き更新するため、更新後も画面収録の権限が自動的に維持されます。",
+    "update.mac_tcc_migration": "この更新で安定したバンドル署名へ移行します。以降のアップデートでは画面収録の権限再許可は不要になります。",
+    "update.btn.check_again": "再確認",
+    "update.btn.update_now": "今すぐ更新",
+    "update.btn.release_page": "リリースページ",
+    "update.btn.cancel": "キャンセル",
+    "update.btn.close": "閉じる"
   }
 }

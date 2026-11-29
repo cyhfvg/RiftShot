@@ -39,14 +39,13 @@ pub(super) enum EditorHitTarget {
     Save,
 }
 
-/// Computed modern geometry for the Editor window's tab strip, top toolbar, canvas, and bottom bar.
+/// Computed `DESIGN.md` geometry for the Editor window's `global-nav` tab strip, Parchment `sub-nav` toolbar, canvas, and bottom bar.
 #[derive(Clone, Default)]
 pub(super) struct ModernEditorGeometry {
     pub(super) tab_bar: UiRect,
     pub(super) tab_pills: Vec<(UiRect, UiRect)>,
     pub(super) top_bar: UiRect,
     pub(super) bottom_bar: UiRect,
-    pub(super) segment_tracks: Vec<UiRect>,
     pub(super) tool_pills: Vec<(WinEditorTool, UiRect)>,
     pub(super) color_pill: UiRect,
     pub(super) stroke_pill: UiRect,
@@ -210,35 +209,34 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
     let cw = (rc.right - rc.left).max(1);
     let ch = (rc.bottom - rc.top).max(1);
 
-    let pad = scale_for_dpi(10, dpi);
-    let seg_gap = scale_for_dpi(2, dpi);
-    let group_gap = scale_for_dpi(8, dpi);
-    let seg_h = scale_for_dpi(26, dpi);
-    let pill_h = scale_for_dpi(28, dpi);
-    let row_step = scale_for_dpi(34, dpi);
-    let track_pad = scale_for_dpi(3, dpi);
+    let pad = scale_for_dpi(12, dpi);
+    let chip_gap = scale_for_dpi(4, dpi);
+    let group_gap = scale_for_dpi(10, dpi);
+    let chip_h = scale_for_dpi(28, dpi);
+    let pill_h = scale_for_dpi(30, dpi);
+    let row_step = scale_for_dpi(36, dpi);
     let max_x = (cw - pad).max(pad + 80);
 
-    // 1. Panel Tab Strip (always at top of single Editor window)
-    let tab_bar_h = scale_for_dpi(36, dpi);
+    // 1. Canonical `44px` `#000000` `global-nav` panel tab strip at top of single Editor window
+    let tab_bar_h = scale_for_dpi(44, dpi);
     let tab_bar = UiRect::new(0, 0, cw, tab_bar_h);
     let mut tab_pills = Vec::with_capacity(tab_count);
     if tab_count > 0 {
-        let tab_gap = scale_for_dpi(6, dpi);
-        let avail_w = (cw - pad * 2 - tab_gap * (tab_count as i32 - 1)).max(scale_for_dpi(64, dpi));
-        let max_tab_w = scale_for_dpi(196, dpi);
-        let min_tab_w = scale_for_dpi(72, dpi);
+        let tab_gap = scale_for_dpi(8, dpi);
+        let avail_w = (cw - pad * 2 - tab_gap * (tab_count as i32 - 1)).max(scale_for_dpi(72, dpi));
+        let max_tab_w = scale_for_dpi(208, dpi);
+        let min_tab_w = scale_for_dpi(80, dpi);
         let tab_w = (avail_w / tab_count as i32)
             .clamp(min_tab_w, max_tab_w)
             .min(avail_w.max(min_tab_w));
-        let tab_h = scale_for_dpi(26, dpi);
+        let tab_h = scale_for_dpi(28, dpi);
         let tab_y = (tab_bar_h - tab_h) / 2;
-        let close_sz = scale_for_dpi(16, dpi);
+        let close_sz = scale_for_dpi(18, dpi);
         let close_pad = scale_for_dpi(6, dpi);
 
         let mut tx = pad;
         for _ in 0..tab_count {
-            let clamped_w = tab_w.min((cw - pad - tx).max(scale_for_dpi(48, dpi)));
+            let clamped_w = tab_w.min((cw - pad - tx).max(scale_for_dpi(54, dpi)));
             let t_rc = UiRect::new(tx, tab_y, clamped_w, tab_h);
             let c_rc = UiRect::new(
                 t_rc.right() - close_pad - close_sz,
@@ -254,66 +252,51 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
         }
     }
 
-    // 2. Flow-wrapped tool segments inside recessed capsule track(s)
+    // 2. Flow-wrapped full-pill `configurator-option-chip` tool selector on Parchment `sub-nav`
     let mut tool_pills = Vec::with_capacity(WinEditorTool::all().len());
-    let mut segment_tracks = Vec::new();
-    let mut x = pad + track_pad;
-    let mut y = tab_bar.bottom() + scale_for_dpi(9, dpi);
-    let mut row_start_x = x;
+    let mut x = pad;
+    let mut y = tab_bar.bottom() + scale_for_dpi(10, dpi);
     let mut row_end_x = x;
 
     for &tool in WinEditorTool::all() {
-        let bw = scale_for_dpi(tool_segment_width_96(tool), dpi);
-        if x + bw + track_pad > max_x && x > pad + track_pad {
-            segment_tracks.push(UiRect::new(
-                row_start_x - track_pad,
-                y - track_pad,
-                (row_end_x - row_start_x) + track_pad * 2,
-                seg_h + track_pad * 2,
-            ));
-            x = pad + track_pad;
+        let bw = scale_for_dpi(tool_segment_width_96(tool) + 4, dpi);
+        if x + bw > max_x && x > pad {
+            x = pad;
             y += row_step;
-            row_start_x = x;
         }
-        let r = UiRect::new(x, y, bw, seg_h);
+        let r = UiRect::new(x, y, bw, chip_h);
         tool_pills.push((tool, r));
         row_end_x = r.right();
-        x += bw + seg_gap;
+        x += bw + chip_gap;
     }
-    segment_tracks.push(UiRect::new(
-        row_start_x - track_pad,
-        y - track_pad,
-        (row_end_x - row_start_x) + track_pad * 2,
-        seg_h + track_pad * 2,
-    ));
 
     // 3. Independent style bar: Color + Stroke Width + Font Family + Font Size
     let style_gap = scale_for_dpi(6, dpi);
-    let color_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.color"), 36, 72), dpi);
-    let stroke_w = scale_for_dpi(72, dpi);
-    let font_fam_w = scale_for_dpi(148, dpi);
-    let font_sz_w = scale_for_dpi(74, dpi);
+    let color_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.color"), 38, 76), dpi);
+    let stroke_w = scale_for_dpi(74, dpi);
+    let font_fam_w = scale_for_dpi(152, dpi);
+    let font_sz_w = scale_for_dpi(76, dpi);
     let total_style_w = color_w + stroke_w + font_fam_w + font_sz_w + style_gap * 3;
 
-    let mut style_x = row_end_x + track_pad + group_gap;
-    let mut style_y = y - scale_for_dpi(1, dpi);
+    let mut style_x = row_end_x + group_gap;
+    let mut style_y = y;
     if style_x + total_style_w > max_x {
         style_x = pad;
-        style_y = y + row_step - scale_for_dpi(1, dpi);
+        style_y = y + row_step;
     }
-    let color_pill = UiRect::new(style_x, style_y, color_w, pill_h);
-    let stroke_pill = UiRect::new(color_pill.right() + style_gap, style_y, stroke_w, pill_h);
+    let color_pill = UiRect::new(style_x, style_y, color_w, chip_h);
+    let stroke_pill = UiRect::new(color_pill.right() + style_gap, style_y, stroke_w, chip_h);
     let font_family_pill =
-        UiRect::new(stroke_pill.right() + style_gap, style_y, font_fam_w, pill_h);
+        UiRect::new(stroke_pill.right() + style_gap, style_y, font_fam_w, chip_h);
     let font_size_pill = UiRect::new(
         font_family_pill.right() + style_gap,
         style_y,
         font_sz_w,
-        pill_h,
+        chip_h,
     );
 
-    let needed_top_h = font_size_pill.bottom() + scale_for_dpi(8, dpi);
-    let bottom_h = scale_for_dpi(44, dpi);
+    let needed_top_h = font_size_pill.bottom() + scale_for_dpi(10, dpi);
+    let bottom_h = scale_for_dpi(54, dpi);
     let canvas_h = (ch - needed_top_h - bottom_h).max(1);
     let top_bar = UiRect::new(0, 0, cw, needed_top_h);
     let canvas = UiRect::new(0, needed_top_h, cw, canvas_h);
@@ -329,25 +312,25 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
     let btn_gap = scale_for_dpi(6, dpi);
     let mut lx = pad;
     let mk_left = |lx_ref: &mut i32, key: &'static str, min_w: i32| -> UiRect {
-        let bw = scale_for_dpi(estimate_pill_width_96(wtr(key), 20, min_w), dpi);
+        let bw = scale_for_dpi(estimate_pill_width_96(wtr(key), 22, min_w), dpi);
         let r = UiRect::new(*lx_ref, by, bw, pill_h);
         *lx_ref += bw + btn_gap;
         r
     };
-    let undo_pill = mk_left(&mut lx, "editor.undo", 52);
-    let redo_pill = mk_left(&mut lx, "editor.redo", 52);
-    let delete_pill = mk_left(&mut lx, "editor.delete", 58);
-    let front_pill = mk_left(&mut lx, "editor.front", 52);
-    let back_pill = mk_left(&mut lx, "editor.back", 52);
+    let undo_pill = mk_left(&mut lx, "editor.undo", 54);
+    let redo_pill = mk_left(&mut lx, "editor.redo", 54);
+    let delete_pill = mk_left(&mut lx, "editor.delete", 60);
+    let front_pill = mk_left(&mut lx, "editor.front", 54);
+    let back_pill = mk_left(&mut lx, "editor.back", 54);
 
     let stitch_tabs_lbl = stitch_tabs_button_label(tab_count);
-    let save_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.save"), 24, 74), dpi);
-    let stitch_tabs_w = scale_for_dpi(estimate_pill_width_96(&stitch_tabs_lbl, 22, 96), dpi);
+    let save_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.save"), 28, 80), dpi);
+    let stitch_tabs_w = scale_for_dpi(estimate_pill_width_96(&stitch_tabs_lbl, 26, 102), dpi);
     let stitch_w = scale_for_dpi(
-        estimate_pill_width_96(wtr("editor.send_to_stitch"), 22, 102),
+        estimate_pill_width_96(wtr("editor.send_to_stitch"), 24, 106),
         dpi,
     );
-    let copy_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.copy"), 22, 62), dpi);
+    let copy_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.copy"), 24, 66), dpi);
 
     let save_pill = UiRect::new(cw - pad - save_w, by, save_w, pill_h);
     let stitch_tabs_pill = UiRect::new(
@@ -377,7 +360,6 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
                 tab_pills,
                 top_bar,
                 bottom_bar,
-                segment_tracks,
                 tool_pills,
                 color_pill,
                 stroke_pill,
@@ -457,7 +439,7 @@ pub(super) fn sync_canvas_scrollbars(editor_hwnd: HWND) {
     unsafe { GetClientRect(canvas_hwnd, &mut rc) };
     let cw = (rc.right - rc.left).max(1);
     let ch = (rc.bottom - rc.top).max(1);
-    let pad = scale_for_dpi(20, dpi);
+    let pad = scale_for_dpi(28, dpi);
     let vp = CanvasViewport::compute(cw, ch, img_w, img_h, cur_sx, cur_sy, pad);
 
     EDITOR.with(|slot| {

@@ -305,13 +305,23 @@ public enum MacScreenCapture {
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
 
-        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 290, height: 34))
-        let label = NSTextField(labelWithString: L.tr("dialog.format_label"))
-        label.frame = NSRect(x: 8, y: 8, width: 68, height: 20)
-        let popup = NSPopUpButton(frame: NSRect(x: 78, y: 5, width: 196, height: 26), pullsDown: false)
-        popup.addItems(withTitles: ["PNG (Lossless)", "JPEG (Quality 90)", "WebP (Lossless)"])
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 42))
+        let label = NSTextField(labelWithString: "")
+        label.attributedStringValue = DesignTextStyle.caption.attributed(
+            L.tr("dialog.format_label"),
+            color: DesignColors.inkMuted80
+        )
+        label.frame = NSRect(x: 8, y: 11, width: 68, height: 20)
+        let formatChip = AppleDropdownChip(size: .compact)
+        formatChip.translatesAutoresizingMaskIntoConstraints = true
+        formatChip.frame = NSRect(x: 80, y: 8, width: 204, height: 26)
+        formatChip.setOptions([
+            AppleDropdownOption(title: "PNG (Lossless)", value: "png"),
+            AppleDropdownOption(title: "JPEG (Quality 90)", value: "jpeg"),
+            AppleDropdownOption(title: "WebP (Lossless)", value: "webp"),
+        ], selectedIndex: 0)
         accessory.addSubview(label)
-        accessory.addSubview(popup)
+        accessory.addSubview(formatChip)
         panel.accessoryView = accessory
 
         let response = panel.runModal()
@@ -332,7 +342,7 @@ public enum MacScreenCapture {
             format = "png"
             ext = "png"
         } else {
-            switch popup.indexOfSelectedItem {
+            switch formatChip.selectedIndex {
             case 1:
                 format = "jpeg"
                 ext = "jpg"

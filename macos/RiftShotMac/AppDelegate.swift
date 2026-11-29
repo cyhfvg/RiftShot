@@ -59,6 +59,7 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     private var stitchController: StitchWindowController?
     private var aboutController: AboutWindowController?
     private var settingsController: SettingsWindowController?
+    private var updateController: UpdateWindowController?
     private var hotKeyRefs: [EventHotKeyRef] = []
     private var eventHandlerRef: EventHandlerRef?
 
@@ -164,6 +165,14 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         )
         settingsItem.target = self
         menu.addItem(settingsItem)
+
+        let updateItem = NSMenuItem(
+            title: L.tr("menu.check_updates"),
+            action: #selector(checkForUpdatesMenuAction),
+            keyEquivalent: ""
+        )
+        updateItem.target = self
+        menu.addItem(updateItem)
 
         return menu
     }
@@ -288,6 +297,7 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
             stitchController?.window,
             settingsController?.window,
             aboutController?.window,
+            updateController?.window,
         ].compactMap { $0 }
     }
 
@@ -410,6 +420,14 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         let aboutItem = NSMenuItem(title: L.tr("menu.about"), action: #selector(showAbout), keyEquivalent: "")
         aboutItem.target = self
         appMenu.addItem(aboutItem)
+
+        let updateAppItem = NSMenuItem(
+            title: L.tr("menu.check_updates"),
+            action: #selector(checkForUpdatesMenuAction),
+            keyEquivalent: ""
+        )
+        updateAppItem.target = self
+        appMenu.addItem(updateAppItem)
         appMenu.addItem(.separator())
 
         let settingsItem = NSMenuItem(
@@ -605,6 +623,14 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         )
         permItem.target = self
         menu.addItem(permItem)
+
+        let checkUpdatesItem = NSMenuItem(
+            title: L.tr("menu.check_updates"),
+            action: #selector(checkForUpdatesMenuAction),
+            keyEquivalent: ""
+        )
+        checkUpdatesItem.target = self
+        menu.addItem(checkUpdatesItem)
 
         let aboutItem = NSMenuItem(
             title: L.tr("menu.about"),
@@ -978,6 +1004,22 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
                 MacScreenCapture.presentPermissionGuide()
             }
         }
+    }
+
+    /// Presents the manual Software Update window and triggers a one-shot release check.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to Menu Bar, Application menu, and Dock menu.
+    @objc private func checkForUpdatesMenuAction() {
+        if updateController == nil {
+            updateController = UpdateWindowController()
+        }
+        guard let ctrl = updateController else { return }
+        ctrl.refreshLocalizedStrings()
+        presentStandaloneWindow(ctrl.window)
+        ctrl.beginManualCheck()
     }
 
     /// Presents the clean About standalone window (Software Name, Version, Slogan, Author, Repository).

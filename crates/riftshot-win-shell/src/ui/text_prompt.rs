@@ -24,8 +24,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::gdi::{
-    apply_control_font, center_window_on_cursor_monitor, create_ui_font, draw_centered_label,
-    read_window_text,
+    UiFontWeight, apply_control_font, center_window_on_cursor_monitor, create_ui_font_weighted,
+    draw_centered_label, read_window_text,
 };
 use super::{UiRect, estimate_pill_width_96, rgb_to_colorref, scale_for_dpi};
 use crate::icons::win32::apply_window_icons;
@@ -33,7 +33,7 @@ use crate::modern_ui::win32::{
     OffscreenDib, WM_MOUSELEAVE_MSG, apply_modern_window_chrome, draw_left_label,
     set_interactive_cursor, track_mouse_leave,
 };
-use crate::modern_ui::{ModernPalette, PillVisualStyle};
+use crate::modern_ui::{ButtonVisualStyle, DesignRadius, DesignTokens};
 use crate::screen::to_wide_null;
 use crate::state::wtr;
 
@@ -139,7 +139,7 @@ pub unsafe fn prompt_text_dialog(owner: HWND, dpi: u32) -> Option<String> {
     // SAFETY: Applying app icon, Windows 11 DWM rounded corners, and monitor centering.
     unsafe {
         apply_window_icons(dlg_hwnd, dpi);
-        apply_modern_window_chrome(dlg_hwnd, false, Some(ModernPalette::WINDOW_BG));
+        apply_modern_window_chrome(dlg_hwnd, false, Some(DesignTokens::CANVAS_PARCHMENT));
         center_window_on_cursor_monitor(dlg_hwnd, dlg_w, dlg_h);
     }
 
@@ -154,28 +154,28 @@ pub unsafe fn prompt_text_dialog(owner: HWND, dpi: u32) -> Option<String> {
     let client_w = (client_rc.right - client_rc.left).max(160);
     let client_h = (client_rc.bottom - client_rc.top).max(120);
 
-    let font = create_ui_font(scale_for_dpi(14, dpi), false, false);
-    let bold_font = create_ui_font(scale_for_dpi(13, dpi), true, false);
+    let font = create_ui_font_weighted(scale_for_dpi(14, dpi), UiFontWeight::Regular, false);
+    let bold_font = create_ui_font_weighted(scale_for_dpi(13, dpi), UiFontWeight::Semibold, false);
     // SAFETY: Creating pure white brush for borderless `EDIT` control interior.
-    let white_brush = unsafe { CreateSolidBrush(rgb_to_colorref(ModernPalette::CARD_BG)) };
+    let white_brush = unsafe { CreateSolidBrush(rgb_to_colorref(DesignTokens::CANVAS)) };
 
-    let pad = scale_for_dpi(16, dpi);
+    let pad = scale_for_dpi(20, dpi);
     let lbl_h = scale_for_dpi(20, dpi);
-    let btn_h = scale_for_dpi(30, dpi);
+    let btn_h = scale_for_dpi(34, dpi);
     let add_w = scale_for_dpi(
-        estimate_pill_width_96(wtr("editor.text_prompt.add"), 28, 86),
+        estimate_pill_width_96(wtr("editor.text_prompt.add"), 32, 92),
         dpi,
     );
     let cancel_w = scale_for_dpi(
-        estimate_pill_width_96(wtr("editor.text_prompt.cancel"), 28, 86),
+        estimate_pill_width_96(wtr("editor.text_prompt.cancel"), 32, 92),
         dpi,
     );
-    let hint_rect = UiRect::new(pad, scale_for_dpi(12, dpi), client_w - pad * 2, lbl_h);
-    let card_y = hint_rect.bottom() + scale_for_dpi(6, dpi);
-    let btn_y = (client_h - scale_for_dpi(14, dpi) - btn_h).max(card_y + scale_for_dpi(48, dpi));
-    let card_h = (btn_y - card_y - scale_for_dpi(12, dpi)).max(scale_for_dpi(42, dpi));
+    let hint_rect = UiRect::new(pad, scale_for_dpi(14, dpi), client_w - pad * 2, lbl_h);
+    let card_y = hint_rect.bottom() + scale_for_dpi(8, dpi);
+    let btn_y = (client_h - scale_for_dpi(16, dpi) - btn_h).max(card_y + scale_for_dpi(54, dpi));
+    let card_h = (btn_y - card_y - scale_for_dpi(14, dpi)).max(scale_for_dpi(48, dpi));
     let card_rect = UiRect::new(pad, card_y, client_w - pad * 2, card_h);
-    let inner_edit = card_rect.inset(scale_for_dpi(8, dpi), scale_for_dpi(6, dpi));
+    let inner_edit = card_rect.inset(scale_for_dpi(12, dpi), scale_for_dpi(10, dpi));
 
     let add_rect = UiRect::new(client_w - pad - add_w, btn_y, add_w, btn_h);
     let cancel_rect = UiRect::new(
@@ -463,10 +463,10 @@ unsafe extern "system" fn text_prompt_wnd_proc(
                     .map_or(ptr::null_mut(), |s| s.white_brush)
             });
             if !hdc_edit.is_null() && !brush.is_null() {
-                // SAFETY: Styling borderless `EDIT` control with crisp white background and dark primary ink.
+                // SAFETY: Styling borderless `EDIT` control with crisp white background and Near-Black Ink.
                 unsafe {
-                    SetBkColor(hdc_edit, rgb_to_colorref(ModernPalette::CARD_BG));
-                    SetTextColor(hdc_edit, rgb_to_colorref(ModernPalette::TEXT_PRIMARY));
+                    SetBkColor(hdc_edit, rgb_to_colorref(DesignTokens::CANVAS));
+                    SetTextColor(hdc_edit, rgb_to_colorref(DesignTokens::INK));
                 }
                 return brush as LRESULT;
             }
@@ -591,28 +591,24 @@ unsafe extern "system" fn text_prompt_wnd_proc(
                     let add_fg;
                     {
                         let mut surf = dib.surface();
-                        surf.clear(ModernPalette::WINDOW_BG);
-                        let card_r = scale_for_dpi(8, s.dpi) as f32;
-                        let pill_r = scale_for_dpi(7, s.dpi) as f32;
-                        surf.draw_soft_shadow(s.card_rect, card_r, 4.0, 1.5, 16);
+                        surf.clear(DesignTokens::CANVAS_PARCHMENT);
+                        let card_r = scale_for_dpi(DesignRadius::LG, s.dpi) as f32;
                         surf.draw_rounded_rect(
                             s.card_rect,
                             card_r,
-                            ModernPalette::CARD_BG,
-                            Some((ModernPalette::ACCENT, 1.5)),
+                            DesignTokens::CANVAS,
+                            Some((DesignTokens::PRIMARY_FOCUS, 2.0)),
                         );
-                        cancel_fg = surf.draw_pill(
+                        cancel_fg = surf.draw_button(
                             s.cancel_rect,
-                            pill_r,
-                            PillVisualStyle::Secondary,
-                            s.hovered == Some(TextPromptBtn::Cancel),
+                            s.dpi,
+                            ButtonVisualStyle::SecondaryPill,
                             s.pressed == Some(TextPromptBtn::Cancel),
                         );
-                        add_fg = surf.draw_pill(
+                        add_fg = surf.draw_button(
                             s.add_rect,
-                            pill_r,
-                            PillVisualStyle::Primary,
-                            s.hovered == Some(TextPromptBtn::Add),
+                            s.dpi,
+                            ButtonVisualStyle::Primary,
                             s.pressed == Some(TextPromptBtn::Add),
                         );
                     }
@@ -624,13 +620,13 @@ unsafe extern "system" fn text_prompt_wnd_proc(
                             s.hint_rect,
                             wtr("editor.text_prompt.hint_win"),
                             s.font,
-                            ModernPalette::TEXT_SECONDARY,
+                            DesignTokens::INK_MUTED_48,
                         );
                         draw_centered_label(
                             dc,
                             s.cancel_rect,
                             wtr("editor.text_prompt.cancel"),
-                            s.bold_font,
+                            s.font,
                             cancel_fg,
                         );
                         draw_centered_label(

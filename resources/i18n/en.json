@@ -185,6 +185,29 @@
     "perm.required_title": "Screen Recording Permission Required",
     "perm.open_settings": "Open System Settings",
     "perm.guide_bundle": "RiftShot requires Screen Recording access to capture your displays.\n\n1. Open System Settings → Privacy & Security → Screen Recording.\n2. Enable RiftShot (if rebuilt, remove old entry with '-' and re-add RiftShot.app).\n3. Quit and reopen RiftShot.",
-    "perm.guide_cli": "RiftShot was launched as a CLI binary from a terminal{host}:\n{path}\n\nOn macOS, Screen Recording permission for bare binaries belongs to the parent terminal app.\n\n1. Enable your terminal app{host} in System Settings → Privacy & Security → Screen Recording, then restart the terminal.\n2. Or launch the packaged app bundle:\n   ./scripts/build_macos_app.sh && open dist/RiftShot.app"
+    "perm.guide_cli": "RiftShot was launched as a CLI binary from a terminal{host}:\n{path}\n\nOn macOS, Screen Recording permission for bare binaries belongs to the parent terminal app.\n\n1. Enable your terminal app{host} in System Settings → Privacy & Security → Screen Recording, then restart the terminal.\n2. Or launch the packaged app bundle:\n   ./scripts/build_macos_app.sh && open dist/RiftShot.app",
+
+    "menu.check_updates": "Check for Updates...",
+    "update.window_title": "Software Update",
+    "update.current_version": "Current Version: v{version}",
+    "update.status.idle": "Click \"Check Again\" to check manually for the latest release.",
+    "update.status.checking": "Checking GitHub Releases for updates...",
+    "update.status.up_to_date": "RiftShot v{version} is up to date.",
+    "update.status.available": "New version v{latest} is available! (Current: v{current})",
+    "update.status.no_asset": "New version v{latest} is available, but no installer package was found for this platform. Open the Release Page to download manually.",
+    "update.status.downloading": "Downloading {file} ({pct}%)...",
+    "update.status.downloading_unknown": "Downloading {file} ({kb} KiB)...",
+    "update.status.verifying": "Verifying SHA-256 checksum...",
+    "update.status.installing": "Installing update and restarting RiftShot...",
+    "update.status.failed": "Update failed: {error}",
+    "update.notes_title": "Release Notes",
+    "update.notes_empty": "No release notes provided.",
+    "update.mac_tcc_preserved": "Screen Recording permission is preserved automatically across updates.",
+    "update.mac_tcc_migration": "This upgrade migrates to a stable bundle signature so future updates preserve Screen Recording permission without re-authorizing.",
+    "update.btn.check_again": "Check Again",
+    "update.btn.update_now": "Update Now",
+    "update.btn.release_page": "Release Page",
+    "update.btn.cancel": "Cancel",
+    "update.btn.close": "Close"
   }
 }

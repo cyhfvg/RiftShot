@@ -67,12 +67,31 @@ main() {
     # Dereference symlinks (e.g. mbx-managed target/release/RiftShot) into a real standalone binary inside the bundle.
     cp -L "${bin_path}" "${BUNDLE_DIR}/Contents/MacOS/${BIN_NAME}"
     cp "${PROJECT_ROOT}/macos/RiftShotMac/Info.plist" "${BUNDLE_DIR}/Contents/Info.plist"
+
+    # Keep Info.plist CFBundleShortVersionString synchronized with Cargo.toml workspace version.
+    local pkg_ver
+    pkg_ver="$(awk -F'"' '/^version = "/ { print $2; exit }' "${PROJECT_ROOT}/Cargo.toml")"
+    if [[ -n "${pkg_ver}" ]] && command -v /usr/libexec/PlistBuddy >/dev/null 2>&1; then
+        /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${pkg_ver}" "${BUNDLE_DIR}/Contents/Info.plist"
+    fi
+
     if [[ -f "${PROJECT_ROOT}/resources/macOS/AppIcon.icns" ]]; then
         cp "${PROJECT_ROOT}/resources/macOS/AppIcon.icns" "${BUNDLE_DIR}/Contents/Resources/AppIcon.icns"
     fi
 
     if command -v codesign >/dev/null 2>&1; then
-        codesign --force --deep --sign - --identifier "dev.csan.riftshot" "${BUNDLE_DIR}"
+        local sign_identity="${RIFTSHOT_CODESIGN_IDENTITY:--}"
+        if [[ "${sign_identity}" == "-" ]]; then
+            # Pin the Designated Requirement to the bundle identifier rather than a volatile cdhash so
+            # macOS TCC Screen Recording permissions survive subsequent in-place updates.
+            codesign --force --deep --sign - --identifier "dev.csan.riftshot" \
+                -r='designated => identifier "dev.csan.riftshot"' \
+                "${BUNDLE_DIR}"
+        else
+            codesign --force --deep --options runtime --sign "${sign_identity}" \
+                --identifier "dev.csan.riftshot" "${BUNDLE_DIR}"
+        fi
+        codesign --verify --deep --strict "${BUNDLE_DIR}"
     fi
 
     printf "[build_macos_app] packaged %s\n" "${BUNDLE_DIR}"

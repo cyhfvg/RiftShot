@@ -1,4 +1,4 @@
-//! Flicker-free `OffscreenDib` + `AaSurface` card renderer for the Windows Settings & Shortcuts window.
+//! Flicker-free `OffscreenDib` + `AaSurface` renderer for the `DESIGN.md` Windows Settings & Shortcuts window.
 
 use riftshot_core::i18n::available_locales;
 use riftshot_core::image_buf::RgbaColor;
@@ -8,12 +8,16 @@ use windows_sys::Win32::Graphics::Gdi::HDC;
 use super::SETTINGS_SHORTCUT_ROWS;
 use super::settings_win::{SettingsHitTarget, SettingsWindowState};
 use crate::modern_ui::win32::{OffscreenDib, draw_left_label};
-use crate::modern_ui::{ModernPalette, PillVisualStyle};
+use crate::modern_ui::{ButtonVisualStyle, DesignRadius, DesignTokens};
 use crate::state::wtr;
 use crate::ui::gdi::draw_centered_label;
 use crate::ui::{UiRect, scale_for_dpi};
 
-/// Computes card/pill bounds on `s` and renders the Settings & Shortcuts window onto `hdc`.
+/// Computes card/pill bounds on `s` and renders the `DESIGN.md` Settings & Shortcuts window onto `hdc`.
+///
+/// Uses an alternating Pure White (`#ffffff`) header band over a Parchment (`#f5f5f7`) body with
+/// flat `18px` `store-utility-card` containers, soft `#f0f0f0` row dividers, full-pill
+/// `configurator-option-chip` shortcut recorders, and a high-contrast `#272729` validation banner.
 ///
 /// # Arguments
 /// * `hdc` - Active paint DC from `BeginPaint`.
@@ -36,66 +40,68 @@ use crate::ui::{UiRect, scale_for_dpi};
 /// ```
 pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState, cw: i32, ch: i32) {
     let dpi = s.dpi;
-    let pad = scale_for_dpi(16, dpi);
-    let card_w = (cw - pad * 2).max(120);
-    let row_h = scale_for_dpi(32, dpi);
-    let pill_w = scale_for_dpi(210, dpi);
-    let pill_h = scale_for_dpi(26, dpi);
-    let card_r = scale_for_dpi(10, dpi) as f32;
-    let pill_r = scale_for_dpi(7, dpi) as f32;
+    let pad = scale_for_dpi(20, dpi);
+    let card_w = (cw - pad * 2).max(160);
+    let row_h = scale_for_dpi(34, dpi);
+    let pill_w = scale_for_dpi(220, dpi);
+    let pill_h = scale_for_dpi(28, dpi);
+    let card_r = scale_for_dpi(DesignRadius::LG, dpi) as f32;
 
-    // General section card
-    let mut y = scale_for_dpi(12, dpi);
+    // 1. Alternating Pure White header strip (`#ffffff`) with 1px `#e0e0e0` bottom hairline
+    let header_h = scale_for_dpi(66, dpi);
+    let header_rc = UiRect::new(0, 0, cw, header_h);
+    let title_rc = UiRect::new(pad, scale_for_dpi(12, dpi), card_w, scale_for_dpi(26, dpi));
+    let hint_rc = UiRect::new(
+        pad,
+        title_rc.bottom() + scale_for_dpi(2, dpi),
+        card_w,
+        scale_for_dpi(18, dpi),
+    );
+
+    // 2. General section card
+    let mut y = header_rc.bottom() + scale_for_dpi(14, dpi);
     let gen_hdr_rc = UiRect::new(
         pad + scale_for_dpi(4, dpi),
         y,
         card_w,
         scale_for_dpi(20, dpi),
     );
-    y = gen_hdr_rc.bottom() + scale_for_dpi(4, dpi);
-    let gen_card = UiRect::new(pad, y, card_w, scale_for_dpi(42, dpi));
+    y = gen_hdr_rc.bottom() + scale_for_dpi(6, dpi);
+    let gen_card = UiRect::new(pad, y, card_w, scale_for_dpi(48, dpi));
     let lang_lbl_rc = UiRect::new(
-        gen_card.x + scale_for_dpi(14, dpi),
+        gen_card.x + scale_for_dpi(16, dpi),
         gen_card.y,
-        (gen_card.width - pill_w - scale_for_dpi(34, dpi)).max(60),
+        (gen_card.width - pill_w - scale_for_dpi(38, dpi)).max(60),
         gen_card.height,
     );
     let lang_pill_rc = UiRect::new(
-        gen_card.right() - pill_w - scale_for_dpi(12, dpi),
+        gen_card.right() - pill_w - scale_for_dpi(14, dpi),
         gen_card.y + (gen_card.height - pill_h) / 2,
         pill_w,
         pill_h,
     );
     s.lang_pill_rect = lang_pill_rc;
 
-    y = gen_card.bottom() + scale_for_dpi(8, dpi);
-    let hint_rc = UiRect::new(
-        pad + scale_for_dpi(4, dpi),
-        y,
-        card_w,
-        scale_for_dpi(18, dpi),
-    );
-
-    // Global shortcuts card (2 rows)
-    y = hint_rc.bottom() + scale_for_dpi(6, dpi);
+    // 3. Global shortcuts card (2 rows)
+    y = gen_card.bottom() + scale_for_dpi(14, dpi);
     let glob_hdr_rc = UiRect::new(
         pad + scale_for_dpi(4, dpi),
         y,
         card_w,
         scale_for_dpi(20, dpi),
     );
-    y = glob_hdr_rc.bottom() + scale_for_dpi(4, dpi);
+    y = glob_hdr_rc.bottom() + scale_for_dpi(6, dpi);
     let glob_card = UiRect::new(pad, y, card_w, row_h * 2 + scale_for_dpi(8, dpi));
 
-    // Editor & Overlay shortcuts card (7 rows)
-    y = glob_card.bottom() + scale_for_dpi(10, dpi);
+    // 4. Editor & Overlay shortcuts card (7 rows)
+    y = glob_card.bottom() + scale_for_dpi(14, dpi);
     let ed_hdr_rc = UiRect::new(
         pad + scale_for_dpi(4, dpi),
         y,
         card_w,
         scale_for_dpi(20, dpi),
     );
-    y = ed_hdr_rc.bottom() + scale_for_dpi(4, dpi);
+    y = ed_hdr_rc.bottom() + scale_for_dpi(6, dpi);
     let ed_card = UiRect::new(pad, y, card_w, row_h * 7 + scale_for_dpi(8, dpi));
 
     s.shortcut_rects.clear();
@@ -107,7 +113,7 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         };
         let ry = base_card.y + scale_for_dpi(4, dpi) + local_idx * row_h;
         let prc = UiRect::new(
-            base_card.right() - pill_w - scale_for_dpi(12, dpi),
+            base_card.right() - pill_w - scale_for_dpi(14, dpi),
             ry + (row_h - pill_h) / 2,
             pill_w,
             pill_h,
@@ -115,27 +121,30 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         s.shortcut_rects.push((act, prc));
     }
 
-    // Footer buttons + optional error banner
-    let btn_h = scale_for_dpi(30, dpi);
-    let footer_y =
-        (ch - scale_for_dpi(14, dpi) - btn_h).max(ed_card.bottom() + scale_for_dpi(12, dpi));
-    let reset_w = scale_for_dpi(118, dpi);
-    let cancel_w = scale_for_dpi(92, dpi);
-    let save_w = scale_for_dpi(122, dpi);
+    // 5. Sticky bottom action bar (`#ffffff` with 1px `#e0e0e0` top hairline) + optional dark error banner
+    let footer_h = scale_for_dpi(58, dpi);
+    let footer_bar_rc = UiRect::new(0, (ch - footer_h).max(ed_card.bottom() + 8), cw, footer_h);
+    let btn_h = scale_for_dpi(34, dpi);
+    let footer_y = footer_bar_rc.y + (footer_bar_rc.height - btn_h) / 2;
+    let reset_w = scale_for_dpi(132, dpi);
+    let cancel_w = scale_for_dpi(96, dpi);
+    let save_w = scale_for_dpi(134, dpi);
     s.reset_rect = UiRect::new(pad, footer_y, reset_w, btn_h);
     s.save_rect = UiRect::new(cw - pad - save_w, footer_y, save_w, btn_h);
     s.cancel_rect = UiRect::new(
-        s.save_rect.x - scale_for_dpi(8, dpi) - cancel_w,
+        s.save_rect.x - scale_for_dpi(10, dpi) - cancel_w,
         footer_y,
         cancel_w,
         btn_h,
     );
 
+    let err_banner_h = (footer_bar_rc.y - ed_card.bottom() - scale_for_dpi(14, dpi))
+        .clamp(scale_for_dpi(26, dpi), scale_for_dpi(34, dpi));
     let err_banner_rc = UiRect::new(
         pad,
-        ed_card.bottom() + scale_for_dpi(6, dpi),
+        ed_card.bottom() + scale_for_dpi(8, dpi),
         card_w,
-        (footer_y - ed_card.bottom() - scale_for_dpi(12, dpi)).max(scale_for_dpi(22, dpi)),
+        err_banner_h,
     );
 
     // SAFETY: Rendering complete frame into offscreen 32bpp DIB.
@@ -152,85 +161,96 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
 
     {
         let mut surf = dib.surface();
-        surf.clear(ModernPalette::WINDOW_BG);
-        surf.draw_elevated_card(gen_card, card_r);
-        surf.draw_elevated_card(glob_card, card_r);
-        surf.draw_elevated_card(ed_card, card_r);
+        surf.clear(DesignTokens::CANVAS_PARCHMENT);
 
+        // Alternating Pure White top header & bottom footer bands
+        surf.fill_rect(header_rc, DesignTokens::CANVAS);
+        surf.fill_rect(
+            UiRect::new(0, header_rc.bottom() - 1, cw, 1),
+            DesignTokens::HAIRLINE,
+        );
+        surf.fill_rect(footer_bar_rc, DesignTokens::CANVAS);
+        surf.fill_rect(
+            UiRect::new(0, footer_bar_rc.y, cw, 1),
+            DesignTokens::HAIRLINE,
+        );
+
+        // Flat zero-shadow `18px` `store-utility-card` sections
+        surf.draw_utility_card(gen_card, card_r);
+        surf.draw_utility_card(glob_card, card_r);
+        surf.draw_utility_card(ed_card, card_r);
+
+        // Subtle `#f0f0f0` row dividers inside shortcut cards
+        let div_inset = scale_for_dpi(16, dpi);
         surf.fill_rect(
             UiRect::new(
-                glob_card.x + scale_for_dpi(12, dpi),
+                glob_card.x + div_inset,
                 glob_card.y + scale_for_dpi(4, dpi) + row_h,
-                card_w - scale_for_dpi(24, dpi),
+                card_w - div_inset * 2,
                 1,
             ),
-            ModernPalette::CARD_BORDER,
+            DesignTokens::DIVIDER_SOFT,
         );
         for r in 1..7 {
             surf.fill_rect(
                 UiRect::new(
-                    ed_card.x + scale_for_dpi(12, dpi),
+                    ed_card.x + div_inset,
                     ed_card.y + scale_for_dpi(4, dpi) + r * row_h,
-                    card_w - scale_for_dpi(24, dpi),
+                    card_w - div_inset * 2,
                     1,
                 ),
-                ModernPalette::CARD_BORDER,
+                DesignTokens::DIVIDER_SOFT,
             );
         }
 
-        lang_txt_rc = surf.draw_dropdown_pill(
-            lang_pill_rc,
-            pill_r,
-            s.hovered == Some(SettingsHitTarget::LanguageDropdown),
-            s.dropdown_open,
-            scale_for_dpi(24, dpi),
-        );
+        // Full-pill Language configurator chip
+        lang_txt_rc =
+            surf.draw_dropdown_chip(lang_pill_rc, s.dropdown_open, scale_for_dpi(26, dpi));
 
+        // Full-pill Shortcut recorder chips (`OptionChip` idle, `Primary` while recording)
         for &(act, prc) in &s.shortcut_rects {
             let is_rec = s.recording == Some(act);
             let style = if is_rec {
-                PillVisualStyle::Primary
+                ButtonVisualStyle::Primary
             } else {
-                PillVisualStyle::Secondary
+                ButtonVisualStyle::OptionChip { selected: false }
             };
-            let fg = surf.draw_pill(
+            let fg = surf.draw_button(
                 prc,
-                pill_r,
+                dpi,
                 style,
-                s.hovered == Some(SettingsHitTarget::ShortcutPill(act)),
                 s.pressed == Some(SettingsHitTarget::ShortcutPill(act)),
             );
             pill_fgs.push((act, prc, fg));
         }
 
+        // High-contrast `#272729` dark tile banner for validation errors (zero red accent)
         if s.error_msg.is_some() {
             surf.draw_rounded_rect(
                 err_banner_rc,
-                scale_for_dpi(6, dpi) as f32,
-                ModernPalette::ERROR_BANNER_BG,
-                Some((ModernPalette::ERROR_BANNER_BORDER, 1.0)),
+                scale_for_dpi(DesignRadius::MD, dpi) as f32,
+                DesignTokens::SURFACE_TILE_1,
+                None,
             );
         }
 
-        reset_fg = surf.draw_pill(
+        // Footer actions (`PearlCapsule` Reset, `SecondaryPill` Cancel, `Primary` Save)
+        reset_fg = surf.draw_button(
             s.reset_rect,
-            pill_r,
-            PillVisualStyle::Secondary,
-            s.hovered == Some(SettingsHitTarget::ResetDefaults),
+            dpi,
+            ButtonVisualStyle::PearlCapsule,
             s.pressed == Some(SettingsHitTarget::ResetDefaults),
         );
-        cancel_fg = surf.draw_pill(
+        cancel_fg = surf.draw_button(
             s.cancel_rect,
-            pill_r,
-            PillVisualStyle::Secondary,
-            s.hovered == Some(SettingsHitTarget::Cancel),
+            dpi,
+            ButtonVisualStyle::SecondaryPill,
             s.pressed == Some(SettingsHitTarget::Cancel),
         );
-        save_fg = surf.draw_pill(
+        save_fg = surf.draw_button(
             s.save_rect,
-            pill_r,
-            PillVisualStyle::Primary,
-            s.hovered == Some(SettingsHitTarget::SaveApply),
+            dpi,
+            ButtonVisualStyle::Primary,
             s.pressed == Some(SettingsHitTarget::SaveApply),
         );
     }
@@ -255,45 +275,54 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     unsafe {
         draw_left_label(
             dc,
+            title_rc,
+            wtr("settings.window_title"),
+            s.title_font,
+            DesignTokens::INK,
+        );
+        draw_left_label(
+            dc,
+            hint_rc,
+            wtr("settings.hint_click_record"),
+            s.caption_font,
+            DesignTokens::INK_MUTED_48,
+        );
+
+        draw_left_label(
+            dc,
             gen_hdr_rc,
             wtr("settings.section.general"),
             s.sec_font,
-            ModernPalette::TEXT_PRIMARY,
+            DesignTokens::INK,
         );
         draw_left_label(
             dc,
             lang_lbl_rc,
             wtr("settings.language_label"),
             s.body_font,
-            ModernPalette::TEXT_PRIMARY,
+            DesignTokens::BODY,
         );
         draw_left_label(
             dc,
             lang_txt_rc,
             &cur_lang_label,
             s.body_font,
-            ModernPalette::TEXT_PRIMARY,
+            DesignTokens::INK,
         );
-        draw_left_label(
-            dc,
-            hint_rc,
-            wtr("settings.hint_click_record"),
-            s.body_font,
-            ModernPalette::TEXT_SECONDARY,
-        );
+
         draw_left_label(
             dc,
             glob_hdr_rc,
             wtr("settings.section.global_shortcuts"),
             s.sec_font,
-            ModernPalette::TEXT_PRIMARY,
+            DesignTokens::INK,
         );
         draw_left_label(
             dc,
             ed_hdr_rc,
             wtr("settings.section.editor_shortcuts"),
             s.sec_font,
-            ModernPalette::TEXT_PRIMARY,
+            DesignTokens::INK,
         );
 
         for (idx, &(act, prc, fg)) in pill_fgs.iter().enumerate() {
@@ -304,9 +333,9 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
             };
             let ry = base_card.y + scale_for_dpi(4, dpi) + local_idx * row_h;
             let lbl_rc = UiRect::new(
-                base_card.x + scale_for_dpi(14, dpi),
+                base_card.x + scale_for_dpi(16, dpi),
                 ry,
-                (prc.x - base_card.x - scale_for_dpi(20, dpi)).max(40),
+                (prc.x - base_card.x - scale_for_dpi(24, dpi)).max(40),
                 row_h,
             );
             draw_left_label(
@@ -314,7 +343,7 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
                 lbl_rc,
                 wtr(act.i18n_key()),
                 s.body_font,
-                ModernPalette::TEXT_PRIMARY,
+                DesignTokens::BODY,
             );
 
             let badge = if s.recording == Some(act) {
@@ -326,7 +355,7 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
                     .display_for_platform(PlatformKind::Windows)
             };
             let font_for_pill = if s.recording == Some(act) {
-                s.body_font
+                s.sec_font
             } else {
                 s.mono_font
             };
@@ -336,10 +365,10 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         if let Some(ref err_txt) = s.error_msg {
             draw_left_label(
                 dc,
-                err_banner_rc.inset(scale_for_dpi(10, dpi), 0),
+                err_banner_rc.inset(scale_for_dpi(12, dpi), 0),
                 err_txt,
-                s.body_font,
-                ModernPalette::DANGER_TEXT,
+                s.sec_font,
+                DesignTokens::ON_DARK,
             );
         }
 

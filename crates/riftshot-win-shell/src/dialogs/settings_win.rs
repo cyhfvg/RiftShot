@@ -24,14 +24,16 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use super::settings_paint::paint_settings_frame;
 use crate::icons::win32::apply_window_icons;
-use crate::modern_ui::ModernPalette;
+use crate::modern_ui::DesignTokens;
 use crate::modern_ui::win32::{
     WM_MOUSELEAVE_MSG, apply_modern_window_chrome, set_interactive_cursor,
     show_modern_dropdown_menu, track_mouse_leave,
 };
 use crate::screen::to_wide_null;
 use crate::state::{apply_and_save_settings, current_settings, switch_language, wtr};
-use crate::ui::gdi::{center_window_on_cursor_monitor, create_ui_font, get_window_dpi};
+use crate::ui::gdi::{
+    UiFontWeight, center_window_on_cursor_monitor, create_ui_font_weighted, get_window_dpi,
+};
 use crate::ui::{UiRect, scale_for_dpi};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -52,8 +54,10 @@ pub(super) struct SettingsWindowState {
     pub(super) hovered: Option<SettingsHitTarget>,
     pub(super) pressed: Option<SettingsHitTarget>,
     pub(super) dropdown_open: bool,
+    pub(super) title_font: HFONT,
     pub(super) sec_font: HFONT,
     pub(super) body_font: HFONT,
+    pub(super) caption_font: HFONT,
     pub(super) mono_font: HFONT,
     pub(super) lang_pill_rect: UiRect,
     pub(super) shortcut_rects: Vec<(ShortcutAction, UiRect)>,
@@ -137,8 +141,8 @@ pub fn show_settings_window() -> Result<()> {
             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
             100,
             100,
-            560,
-            570,
+            584,
+            712,
             ptr::null_mut(),
             ptr::null_mut(),
             hinstance,
@@ -151,18 +155,21 @@ pub fn show_settings_window() -> Result<()> {
 
     // SAFETY: Querying DPI, attaching icons, rounding corners, and centering.
     let dpi = unsafe { get_window_dpi(hwnd) };
-    let win_w = scale_for_dpi(560, dpi);
-    let win_h = scale_for_dpi(584, dpi);
+    let win_w = scale_for_dpi(584, dpi);
+    let win_h = scale_for_dpi(712, dpi);
     // SAFETY: `hwnd` is a newly created valid window handle on this UI thread.
     unsafe {
         apply_window_icons(hwnd, dpi);
-        apply_modern_window_chrome(hwnd, false, Some(ModernPalette::WINDOW_BG));
+        apply_modern_window_chrome(hwnd, false, Some(DesignTokens::CANVAS));
         center_window_on_cursor_monitor(hwnd, win_w, win_h);
     }
 
-    let sec_font = create_ui_font(scale_for_dpi(14, dpi), true, false);
-    let body_font = create_ui_font(scale_for_dpi(13, dpi), false, false);
-    let mono_font = create_ui_font(scale_for_dpi(13, dpi), true, true);
+    let title_font = create_ui_font_weighted(scale_for_dpi(21, dpi), UiFontWeight::Semibold, false);
+    let sec_font = create_ui_font_weighted(scale_for_dpi(14, dpi), UiFontWeight::Semibold, false);
+    let body_font = create_ui_font_weighted(scale_for_dpi(14, dpi), UiFontWeight::Regular, false);
+    let caption_font =
+        create_ui_font_weighted(scale_for_dpi(12, dpi), UiFontWeight::Regular, false);
+    let mono_font = create_ui_font_weighted(scale_for_dpi(13, dpi), UiFontWeight::Semibold, true);
 
     SETTINGS_WIN.with(|slot| {
         *slot.borrow_mut() = Some(SettingsWindowState {
@@ -174,8 +181,10 @@ pub fn show_settings_window() -> Result<()> {
             hovered: None,
             pressed: None,
             dropdown_open: false,
+            title_font,
             sec_font,
             body_font,
+            caption_font,
             mono_font,
             lang_pill_rect: UiRect::default(),
             shortcut_rects: Vec::new(),
@@ -284,7 +293,13 @@ pub fn destroy_settings_window() {
             if IsWindow(s.hwnd) != 0 {
                 DestroyWindow(s.hwnd);
             }
-            for f in [s.sec_font, s.body_font, s.mono_font] {
+            for f in [
+                s.title_font,
+                s.sec_font,
+                s.body_font,
+                s.caption_font,
+                s.mono_font,
+            ] {
                 if !f.is_null() {
                     DeleteObject(f);
                 }

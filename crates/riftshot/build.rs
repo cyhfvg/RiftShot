@@ -11,15 +11,20 @@ use std::process::Command;
 const MACOS_SWIFT_SOURCES: &[&str] = &[
     "CoreBridge.swift",
     "AppLocalization.swift",
+    "DesignTokens.swift",
+    "DesignComponents.swift",
     "ScreenCapture.swift",
     "OverlayToolbar.swift",
     "OverlayWindow.swift",
+    "EditorTextPrompt.swift",
     "EditorCanvas.swift",
     "EditorView.swift",
     "StitchPreviewView.swift",
     "StitchPanel.swift",
     "AboutWindow.swift",
     "SettingsWindow.swift",
+    "UpdateManager.swift",
+    "UpdateWindow.swift",
     "AppDelegate.swift",
 ];
 

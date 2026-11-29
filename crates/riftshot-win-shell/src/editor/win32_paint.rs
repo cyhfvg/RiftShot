@@ -1,4 +1,4 @@
-//! Flicker-free `OffscreenDib` + `AaSurface` renderer for the modern Editor tab strip, top toolbar, and bottom bar.
+//! Flicker-free `OffscreenDib` + `AaSurface` renderer for the `DESIGN.md` Editor `global-nav` tab bar, Parchment `sub-nav`, and bottom bar.
 
 use riftshot_core::image_buf::RgbaColor;
 use windows_sys::Win32::Graphics::Gdi::HDC;
@@ -8,12 +8,12 @@ use super::tool::{FONT_SIZE_PRESETS, WINDOWS_FONT_FAMILIES};
 use super::win32::{EditorDropdown, EditorWindowState};
 use super::win32_geom::{EditorHitTarget, STROKE_LABELS, stitch_tabs_button_label};
 use crate::modern_ui::win32::{OffscreenDib, draw_left_label};
-use crate::modern_ui::{ModernPalette, PillVisualStyle};
+use crate::modern_ui::{ButtonVisualStyle, DesignRadius, DesignTokens};
 use crate::state::wtr;
 use crate::ui::gdi::draw_centered_label;
 use crate::ui::{UiRect, scale_for_dpi};
 
-/// Renders the panel tab strip, top segmented toolbar with font controls, and bottom action bar onto `hdc`.
+/// Renders the `#000000` `global-nav` tab strip, `#f5f5f7` Parchment `sub-nav` tool/style bar, and bottom action bar onto `hdc`.
 ///
 /// # Arguments
 /// * `hdc` - Active paint DC for the top-level Editor window.
@@ -22,7 +22,7 @@ use crate::ui::{UiRect, scale_for_dpi};
 /// * `ch` - Client height in pixels.
 ///
 /// # Returns
-/// * `()` - Blits sub-pixel anti-aliased tab strip, top toolbar, and bottom bar onto `hdc`.
+/// * `()` - Blits sub-pixel anti-aliased bars with zero chrome drop-shadows onto `hdc`.
 ///
 /// # Safety
 /// * `hdc` and `ed`'s `HFONT` handles must be valid live GDI handles.
@@ -46,14 +46,11 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
     let active_color = ed.workspace.color();
     let active_tab_idx = ed.workspace.active_index();
     let can_stitch_tabs = ed.workspace.can_stitch_tabs();
-    let track_r = scale_for_dpi(8, dpi) as f32;
-    let seg_r = scale_for_dpi(6, dpi) as f32;
-    let pill_r = scale_for_dpi(7, dpi) as f32;
-    let chev_w = scale_for_dpi(20, dpi);
+    let chev_w = scale_for_dpi(22, dpi);
 
-    let mut tool_fgs: Vec<(WinEditorTool, UiRect, RgbaColor)> =
+    let mut tool_fgs: Vec<(WinEditorTool, UiRect, bool, RgbaColor)> =
         Vec::with_capacity(g.tool_pills.len());
-    let mut tab_draw_info: Vec<(UiRect, UiRect, String, bool, bool)> =
+    let mut tab_draw_info: Vec<(UiRect, UiRect, String, bool)> =
         Vec::with_capacity(g.tab_pills.len());
     let color_txt_rc;
     let stroke_txt_rc;
@@ -71,54 +68,29 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
 
     {
         let mut surf = dib.surface();
-        surf.clear(ModernPalette::BAR_BG);
+        surf.clear(DesignTokens::CANVAS_PARCHMENT);
 
-        // 1. Panel Tab Strip background + bottom divider
-        surf.fill_rect(g.tab_bar, ModernPalette::SEGMENT_TRACK);
-        surf.fill_rect(
-            UiRect::new(0, (g.tab_bar.bottom() - 1).max(0), g.tab_bar.width, 1),
-            ModernPalette::DIVIDER,
-        );
+        // 1. Canonical `#000000` (`global-nav`) Panel Tab Strip
+        surf.fill_rect(g.tab_bar, DesignTokens::SURFACE_BLACK);
 
         for (idx, &(tab_rc, close_rc)) in g.tab_pills.iter().enumerate() {
             let is_active = idx == active_tab_idx;
-            let is_hov = ed.hovered == Some(EditorHitTarget::Tab(idx));
-            let is_close_hov = ed.hovered == Some(EditorHitTarget::TabClose(idx));
             let is_close_prs = ed.pressed == Some(EditorHitTarget::TabClose(idx));
-
-            let (bg, border) = if is_active {
-                (ModernPalette::CARD_BG, Some((ModernPalette::ACCENT, 1.25)))
-            } else if is_hov {
-                (
-                    ModernPalette::PILL_HOVER_BG,
-                    Some((ModernPalette::PILL_HOVER_BORDER, 1.0)),
-                )
+            let pill_r = DesignRadius::pill_radius(tab_rc.height);
+            let bg = if is_active {
+                DesignTokens::PRIMARY
             } else {
-                (
-                    ModernPalette::BAR_BG,
-                    Some((ModernPalette::CARD_BORDER, 1.0)),
-                )
+                DesignTokens::SURFACE_TILE_1
             };
-            surf.draw_rounded_rect(tab_rc, seg_r, bg, border);
-            if is_active {
-                let ind_h = scale_for_dpi(2, dpi).max(2);
-                surf.fill_rect(
-                    UiRect::new(
-                        tab_rc.x + scale_for_dpi(8, dpi),
-                        tab_rc.bottom() - ind_h - 1,
-                        (tab_rc.width - scale_for_dpi(16, dpi)).max(4),
-                        ind_h,
-                    ),
-                    ModernPalette::ACCENT,
+            surf.draw_rounded_rect(tab_rc, pill_r, bg, None);
+
+            if is_close_prs {
+                surf.draw_rounded_rect(
+                    close_rc,
+                    DesignRadius::pill_radius(close_rc.height),
+                    DesignTokens::SURFACE_TILE_2,
+                    None,
                 );
-            }
-            if is_close_hov || is_close_prs {
-                let cbg = if is_close_prs {
-                    ModernPalette::DANGER_PRESS_BG
-                } else {
-                    ModernPalette::DANGER_HOVER_BG
-                };
-                surf.draw_rounded_rect(close_rc, close_rc.height as f32 * 0.5, cbg, None);
             }
 
             let title = ed
@@ -126,134 +98,109 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
                 .tabs()
                 .get(idx)
                 .map_or_else(String::new, |t| t.title.clone());
-            tab_draw_info.push((
-                tab_rc,
-                close_rc,
-                title,
-                is_active,
-                is_close_hov || is_close_prs,
-            ));
+            tab_draw_info.push((tab_rc, close_rc, title, is_active));
         }
 
-        // Top & bottom 1px hairline dividers
+        // Top `sub-nav` bottom hairline & bottom bar top hairline (`1px #e0e0e0`)
         surf.fill_rect(
             UiRect::new(0, (g.top_bar.bottom() - 1).max(0), g.top_bar.width, 1),
-            ModernPalette::DIVIDER,
+            DesignTokens::HAIRLINE,
         );
         surf.fill_rect(
             UiRect::new(0, g.bottom_bar.y, g.bottom_bar.width, 1),
-            ModernPalette::DIVIDER,
+            DesignTokens::HAIRLINE,
         );
 
-        // 2. Recessed macOS segmented capsule track(s) & individual tool segments
-        for &trk in &g.segment_tracks {
-            surf.draw_rounded_rect(
-                trk,
-                track_r,
-                ModernPalette::SEGMENT_TRACK,
-                Some((ModernPalette::SEGMENT_BORDER, 1.0)),
-            );
-        }
+        // 2. Full-pill `configurator-option-chip` tool selector (no recessed track)
         for &(tool, rc) in &g.tool_pills {
             let target = EditorHitTarget::Tool(tool);
-            let fg = surf.draw_pill(
+            let selected = tool == active_tool;
+            let fg = surf.draw_button(
                 rc,
-                seg_r,
-                PillVisualStyle::Segment {
-                    selected: tool == active_tool,
-                },
-                ed.hovered == Some(target),
+                dpi,
+                ButtonVisualStyle::OptionChip { selected },
                 ed.pressed == Some(target),
             );
-            tool_fgs.push((tool, rc, fg));
+            tool_fgs.push((tool, rc, selected, fg));
         }
 
         // 3. Independent style controls: Color + Stroke + Font Family + Font Size
-        color_txt_rc = surf.draw_color_pill(
+        color_txt_rc = surf.draw_color_chip(
             g.color_pill,
-            pill_r,
+            dpi,
             active_color,
             true,
-            ed.hovered == Some(EditorHitTarget::ColorPicker),
             ed.pressed == Some(EditorHitTarget::ColorPicker),
         );
-        stroke_txt_rc = surf.draw_dropdown_pill(
+        stroke_txt_rc = surf.draw_dropdown_chip(
             g.stroke_pill,
-            pill_r,
-            ed.hovered == Some(EditorHitTarget::StrokeDropdown),
             ed.active_dropdown == Some(EditorDropdown::Stroke),
             chev_w,
         );
-        font_fam_txt_rc = surf.draw_dropdown_pill(
+        font_fam_txt_rc = surf.draw_dropdown_chip(
             g.font_family_pill,
-            pill_r,
-            ed.hovered == Some(EditorHitTarget::FontFamilyDropdown),
             ed.active_dropdown == Some(EditorDropdown::FontFamily),
             chev_w,
         );
-        font_sz_txt_rc = surf.draw_dropdown_pill(
+        font_sz_txt_rc = surf.draw_dropdown_chip(
             g.font_size_pill,
-            pill_r,
-            ed.hovered == Some(EditorHitTarget::FontSizeDropdown),
             ed.active_dropdown == Some(EditorDropdown::FontSize),
             chev_w,
         );
 
-        // 4. Bottom action pills (Stitch Tabs disabled when < 2 tabs)
-        let mut mk = |rc: UiRect, tgt: EditorHitTarget, style: PillVisualStyle| -> RgbaColor {
-            surf.draw_pill(
-                rc,
-                pill_r,
-                style,
-                ed.hovered == Some(tgt),
-                ed.pressed == Some(tgt),
-            )
+        // 4. Bottom action pills (`PearlCapsule` utilities, `SecondaryPill` Stitch Tabs, `Primary` Save)
+        let mut mk = |rc: UiRect, tgt: EditorHitTarget, style: ButtonVisualStyle| -> RgbaColor {
+            surf.draw_button(rc, dpi, style, ed.pressed == Some(tgt))
         };
         undo_fg = mk(
             g.undo_pill,
             EditorHitTarget::Undo,
-            PillVisualStyle::Secondary,
+            ButtonVisualStyle::PearlCapsule,
         );
         redo_fg = mk(
             g.redo_pill,
             EditorHitTarget::Redo,
-            PillVisualStyle::Secondary,
+            ButtonVisualStyle::PearlCapsule,
         );
         delete_fg = mk(
             g.delete_pill,
             EditorHitTarget::Delete,
-            PillVisualStyle::Destructive,
+            ButtonVisualStyle::PearlCapsule,
         );
         front_fg = mk(
             g.front_pill,
             EditorHitTarget::Front,
-            PillVisualStyle::Secondary,
+            ButtonVisualStyle::PearlCapsule,
         );
         back_fg = mk(
             g.back_pill,
             EditorHitTarget::Back,
-            PillVisualStyle::Secondary,
+            ButtonVisualStyle::PearlCapsule,
         );
         copy_fg = mk(
             g.copy_pill,
             EditorHitTarget::Copy,
-            PillVisualStyle::Secondary,
+            ButtonVisualStyle::PearlCapsule,
         );
         stitch_fg = mk(
             g.stitch_pill,
             EditorHitTarget::SendToStitch,
-            PillVisualStyle::Secondary,
+            ButtonVisualStyle::PearlCapsule,
         );
         stitch_tabs_fg = mk(
             g.stitch_tabs_pill,
             EditorHitTarget::StitchAllTabs,
             if can_stitch_tabs {
-                PillVisualStyle::Secondary
+                ButtonVisualStyle::SecondaryPill
             } else {
-                PillVisualStyle::Disabled
+                ButtonVisualStyle::Disabled
             },
         );
-        save_fg = mk(g.save_pill, EditorHitTarget::Save, PillVisualStyle::Primary);
+        save_fg = mk(
+            g.save_pill,
+            EditorHitTarget::Save,
+            ButtonVisualStyle::Primary,
+        );
     }
 
     let dc = dib.hdc();
@@ -271,13 +218,18 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
 
     // SAFETY: Rendering ClearType labels onto `dc` and blitting completed frame to `hdc`.
     unsafe {
-        for (tab_rc, close_rc, title, is_active, close_hot) in tab_draw_info {
+        for (tab_rc, close_rc, title, is_active) in tab_draw_info {
             let lbl_rc = UiRect::new(
-                tab_rc.x + scale_for_dpi(8, dpi),
+                tab_rc.x + scale_for_dpi(12, dpi),
                 tab_rc.y,
-                (close_rc.x - tab_rc.x - scale_for_dpi(10, dpi)).max(12),
+                (close_rc.x - tab_rc.x - scale_for_dpi(14, dpi)).max(12),
                 tab_rc.height,
             );
+            let fg = if is_active {
+                DesignTokens::ON_PRIMARY
+            } else {
+                DesignTokens::BODY_MUTED
+            };
             draw_left_label(
                 dc,
                 lbl_rc,
@@ -287,90 +239,83 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
                 } else {
                     ed.status_font
                 },
-                if is_active {
-                    ModernPalette::TEXT_PRIMARY
-                } else {
-                    ModernPalette::TEXT_SECONDARY
-                },
+                fg,
             );
-            draw_centered_label(
-                dc,
-                close_rc,
-                "×",
-                ed.ui_font,
-                if close_hot {
-                    ModernPalette::DANGER_TEXT
-                } else {
-                    ModernPalette::TEXT_MUTED
-                },
-            );
+            draw_centered_label(dc, close_rc, "×", ed.status_font, fg);
         }
 
-        for (tool, rc, fg) in tool_fgs {
-            draw_centered_label(dc, rc, tool.localized_label(), ed.ui_font, fg);
+        for (tool, rc, selected, fg) in tool_fgs {
+            let f = if selected { ed.ui_font } else { ed.status_font };
+            draw_centered_label(dc, rc, tool.localized_label(), f, fg);
         }
         draw_left_label(
             dc,
             color_txt_rc,
             wtr("editor.color"),
-            ed.ui_font,
-            ModernPalette::TEXT_PRIMARY,
+            ed.status_font,
+            DesignTokens::INK,
         );
         draw_left_label(
             dc,
             stroke_txt_rc,
             stroke_lbl,
-            ed.ui_font,
-            ModernPalette::TEXT_PRIMARY,
+            ed.status_font,
+            DesignTokens::INK,
         );
         draw_left_label(
             dc,
             font_fam_txt_rc,
             font_fam_lbl,
             ed.status_font,
-            ModernPalette::TEXT_PRIMARY,
+            DesignTokens::INK,
         );
         draw_left_label(
             dc,
             font_sz_txt_rc,
             &font_sz_lbl,
-            ed.ui_font,
-            ModernPalette::TEXT_PRIMARY,
+            ed.status_font,
+            DesignTokens::INK,
         );
 
-        draw_centered_label(dc, g.undo_pill, wtr("editor.undo"), ed.ui_font, undo_fg);
-        draw_centered_label(dc, g.redo_pill, wtr("editor.redo"), ed.ui_font, redo_fg);
+        draw_centered_label(dc, g.undo_pill, wtr("editor.undo"), ed.status_font, undo_fg);
+        draw_centered_label(dc, g.redo_pill, wtr("editor.redo"), ed.status_font, redo_fg);
         draw_centered_label(
             dc,
             g.delete_pill,
             wtr("editor.delete"),
-            ed.ui_font,
+            ed.status_font,
             delete_fg,
         );
-        draw_centered_label(dc, g.front_pill, wtr("editor.front"), ed.ui_font, front_fg);
-        draw_centered_label(dc, g.back_pill, wtr("editor.back"), ed.ui_font, back_fg);
+        draw_centered_label(
+            dc,
+            g.front_pill,
+            wtr("editor.front"),
+            ed.status_font,
+            front_fg,
+        );
+        draw_centered_label(dc, g.back_pill, wtr("editor.back"), ed.status_font, back_fg);
 
         draw_left_label(
             dc,
             g.status_rect,
             &ed.status_text,
             ed.status_font,
-            ModernPalette::TEXT_SECONDARY,
+            DesignTokens::INK_MUTED_48,
         );
 
-        draw_centered_label(dc, g.copy_pill, wtr("editor.copy"), ed.ui_font, copy_fg);
+        draw_centered_label(dc, g.copy_pill, wtr("editor.copy"), ed.status_font, copy_fg);
         draw_centered_label(
             dc,
             g.stitch_pill,
             wtr("editor.send_to_stitch"),
-            ed.ui_font,
+            ed.status_font,
             stitch_fg,
         );
         draw_centered_label(
             dc,
             g.stitch_tabs_pill,
             &stitch_tabs_lbl,
-            ed.ui_font,
+            ed.status_font,
             stitch_tabs_fg,
         );
         draw_centered_label(dc, g.save_pill, wtr("editor.save"), ed.ui_font, save_fg);

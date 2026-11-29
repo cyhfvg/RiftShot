@@ -220,3 +220,70 @@ fn ffi_i18n_about_icon_and_settings_round_trip() {
     // Reset global locale back to canonical English default
     set_locale("en");
 }
+
+#[test]
+fn ffi_update_evaluate_and_verify_sha256_round_trip() {
+    use crate::update::{UpdateCheckResult, sha256_hex};
+
+    let cfg_bytes = take_ok_bytes(riftshot_update_config_json());
+    let cfg_val: serde_json::Value =
+        serde_json::from_slice(&cfg_bytes).expect("update config JSON");
+    assert!(cfg_val["api_url"].as_str().is_some());
+    assert!(cfg_val["current_version"].as_str().is_some());
+
+    let cur = CString::new("0.1.5").expect("cstr");
+    let target = CString::new("aarch64-apple-darwin").expect("cstr");
+    let payload_json = CString::new(
+        r#"{
+          "tag_name": "v0.1.6",
+          "body": "Manual update support",
+          "html_url": "https://github.com/cyhfvg/RiftShot/releases/tag/v0.1.6",
+          "assets": [
+            {"name": "RiftShot-v0.1.6-aarch64-apple-darwin.tar.gz", "browser_download_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.1.6/RiftShot-v0.1.6-aarch64-apple-darwin.tar.gz", "size": 512},
+            {"name": "SHA256SUMS.txt", "browser_download_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.1.6/SHA256SUMS.txt", "size": 128}
+          ]
+        }"#,
+    )
+    .expect("cstr");
+
+    // SAFETY: All pointers are valid NUL-terminated C strings.
+    let eval_bytes = take_ok_bytes(unsafe {
+        riftshot_update_evaluate_release_json(cur.as_ptr(), target.as_ptr(), payload_json.as_ptr())
+    });
+    let eval: UpdateCheckResult = serde_json::from_slice(&eval_bytes).expect("eval result");
+    assert!(eval.has_update);
+    assert_eq!(eval.latest_version, "0.1.6");
+
+    let archive = b"mock-tar-gz-bytes";
+    let manifest_str = format!(
+        "{}  RiftShot-v0.1.6-aarch64-apple-darwin.tar.gz\n",
+        sha256_hex(archive)
+    );
+    let manifest_c = CString::new(manifest_str).expect("cstr");
+    let asset_c = CString::new("RiftShot-v0.1.6-aarch64-apple-darwin.tar.gz").expect("cstr");
+    // SAFETY: Valid slice and C strings.
+    let ok_bytes = take_ok_bytes(unsafe {
+        riftshot_update_verify_sha256(
+            archive.as_ptr(),
+            archive.len(),
+            manifest_c.as_ptr(),
+            asset_c.as_ptr(),
+        )
+    });
+    let ok_val: serde_json::Value = serde_json::from_slice(&ok_bytes).expect("sha ok json");
+    assert_eq!(ok_val["verified"].as_bool(), Some(true));
+
+    let bad = b"corrupted";
+    // SAFETY: Valid slice and C strings.
+    let err_res = unsafe {
+        riftshot_update_verify_sha256(
+            bad.as_ptr(),
+            bad.len(),
+            manifest_c.as_ptr(),
+            asset_c.as_ptr(),
+        )
+    };
+    assert_eq!(err_res.code, FfiErrorCode::InvalidArgument.as_i32());
+    // SAFETY: Returned by `riftshot-core`.
+    unsafe { riftshot_free_result(err_res) };
+}

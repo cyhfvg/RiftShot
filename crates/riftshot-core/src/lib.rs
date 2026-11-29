@@ -18,6 +18,7 @@ pub mod image_buf;
 pub mod settings;
 pub mod stitch;
 pub mod text_render;
+pub mod update;
 
 pub use annotate::{
     AnnotationItem, AnnotationKind, AnnotationSession, DEFAULT_MAX_HISTORY, LayerOrderOp, Point2D,
@@ -47,4 +48,10 @@ pub use stitch::{
     DEFAULT_STITCH_MAX_BYTES, DEFAULT_STITCH_MAX_DIMENSION, DEFAULT_STITCH_MAX_PIXELS,
     ResizeStrategy, StitchAlignment, StitchConfig, StitchDirection, StitchMemoryLimits,
     StitchPlacement, StitchPlan, StitchQueue, plan_stitch, stitch_images,
+};
+pub use update::{
+    DEFAULT_LATEST_RELEASE_API_URL, DEFAULT_RELEASES_PAGE_URL, ReleaseAsset, SHA256SUMS_ASSET_NAME,
+    SemVer, Sha256, UpdateCheckResult, UpdateTarget, evaluate_github_release_json,
+    is_safe_update_url, latest_release_api_url, parse_sha256_manifest, sha256_hex,
+    verify_asset_sha256,
 };

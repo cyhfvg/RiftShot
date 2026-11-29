@@ -61,6 +61,9 @@ jobs:
           TARGET: ${{ matrix.target }}
           ARCHIVE_EXT: ${{ matrix.archive_ext }}
           ASSET_SUFFIX: ${{ matrix.asset_suffix }}
+          MACOS_SIGNING_CERT_P12: ${{ secrets.MACOS_SIGNING_CERT_P12 }}
+          MACOS_SIGNING_CERT_PASSWORD: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
         run: |
           set -euo pipefail
 
@@ -79,7 +82,32 @@ jobs:
             cp macos/RiftShotMac/Info.plist "${BUNDLE}/Contents/Info.plist"
             cp resources/macOS/AppIcon.icns "${BUNDLE}/Contents/Resources/AppIcon.icns"
             /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${BUNDLE}/Contents/Info.plist"
-            codesign --force --deep --sign - --identifier "dev.csan.riftshot" "${BUNDLE}"
+
+            if [ -n "${MACOS_SIGNING_CERT_P12:-}" ] && [ -n "${MACOS_SIGNING_IDENTITY:-}" ]; then
+              KEYCHAIN_PATH="${RUNNER_TEMP}/riftshot-signing.keychain-db"
+              KEYCHAIN_PASS="riftshot-ci-keychain"
+              CERT_PATH="${RUNNER_TEMP}/riftshot-cert.p12"
+              printf '%s' "${MACOS_SIGNING_CERT_P12}" | base64 --decode > "${CERT_PATH}"
+              security create-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+              security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+              security unlock-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+              security import "${CERT_PATH}" -P "${MACOS_SIGNING_CERT_PASSWORD:-}" -A -t cert -f pkcs12 -k "${KEYCHAIN_PATH}"
+              security set-key-partition-list -S apple-tool:,apple: -k "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+              security list-keychain -d user -s "${KEYCHAIN_PATH}"
+              codesign --force --deep --options runtime --timestamp \
+                --sign "${MACOS_SIGNING_IDENTITY}" \
+                --identifier "dev.csan.riftshot" \
+                "${BUNDLE}"
+              rm -f "${CERT_PATH}"
+            else
+              # Pin Designated Requirement to the stable bundle identifier instead of volatile cdhash so
+              # macOS TCC Screen Recording permissions are preserved across manual in-place updates.
+              codesign --force --deep --sign - \
+                --identifier "dev.csan.riftshot" \
+                -r='designated => identifier "dev.csan.riftshot"' \
+                "${BUNDLE}"
+            fi
+            codesign --verify --deep --strict "${BUNDLE}"
 
             tar -C dist -czf "${ASSET_BASENAME}.tar.gz" \
               "${BINARY_NAME}.app" README.md README.zh-CN.md README.zh-TW.md README.ja.md LICENSE

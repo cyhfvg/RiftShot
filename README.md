@@ -24,9 +24,14 @@
   - **Dedicated Text Font Family & Font Size**: Independent Font Family and Font Size selectors (`12px`–`72px` + custom entry on macOS) for crisp native CoreText / Win32 GDI ASCII & CJK text rendering, including live re-styling of selected Text annotations.
   - **Zoomable Stitcher Thumbnail Preview (No Quality Loss)**: Displays multi-image stitches as a proportional **Fit** thumbnail by default so tall/wide stitches never stretch the window, with `−`/`+`/`Fit`/`100%`/pinch/wheel zoom and drag-pan while preserving full lossless pixel resolution on Copy, Edit, and Save.
   - **macOS Single-Instance Dynamic Dock Icon**: Shows **strictly one** RiftShot icon in the macOS Dock & `⌘Tab` switcher whenever standalone windows (Editor, Stitcher, Settings, About) are open, complete with native `Window` menu and Dock reopen, and hides again once all standalone windows close while staying resident in the menu bar.
-  - 13 annotation tools (`Select`, `Rect`, `Round`, `Ellipse`, `Line`, `Arrow`, `Highlighter`, `1,2,3`, `Text`, `Mosaic Rect/Brush`, `Blur Rect/Brush`), macOS-aligned sub-pixel anti-aliased Windows UI, vertical/horizontal stitching with cross-axis scaling, and **pre-allocation OOM memory guard**.
+  - **Unified Apple Museum-Gallery UI (`DESIGN.md`)**: Every macOS (`DesignTokens.swift` / `DesignComponents.swift`) and Windows (`modern_ui` SDF `AaSurface`) surface shares one strict design language — alternating `#ffffff` / `#f5f5f7` / `#272729` / `#000000` tiles, single Action Blue accent (`#0066cc` / `#2997ff`), flat `18px` utility cards with zero chrome shadows, signature product-imagery shadow on screenshots & icons, full-pill configurator chips, and `scale(0.95)` press feedback.
+  - 13 annotation tools (`Select`, `Rect`, `Round`, `Ellipse`, `Line`, `Arrow`, `Highlighter`, `1,2,3`, `Text`, `Mosaic Rect/Brush`, `Blur Rect/Brush`), vertical/horizontal stitching with cross-axis scaling, and **pre-allocation OOM memory guard**.
+- **Manual-Only Software Updates (macOS TCC Permission Preservation & Pure-Rust SHA-256)**:
+  - **Zero automatic background checks or silent updates**: triggered exclusively via **Check for Updates...** → **Update Now** (macOS menu bar / Dock & Windows system tray) or `RiftShot update --check` / `--apply`.
+  - Uses native OS HTTPS (`URLSession` on macOS, `WinHTTP` on Windows) and pure-Rust FIPS 180-4 SHA-256 verification against `SHA256SUMS.txt` with atomic in-place replacement & automatic rollback.
+  - On macOS, stable Designated Requirement signing (`designated => identifier "dev.csan.riftshot"`) or Developer ID signing preserves **Screen Recording** TCC permissions across updates so you do not need to re-authorize after upgrading.
 - **Pure-Rust Codecs & Headless CLI**:
-  - Built-in lossless PNG, Baseline DCT JPEG, and lossless WebP (`VP8L`) encoding/decoding exposed through both GUI and CLI (`crop`, `annotate`, `stitch`, `convert`, `info`, `about`, `settings`).
+  - Built-in lossless PNG, Baseline DCT JPEG, and lossless WebP (`VP8L`) encoding/decoding exposed through both GUI and CLI (`crop`, `annotate`, `stitch`, `convert`, `info`, `about`, `settings`, `update`).
 
 ## Architecture Overview
 
@@ -40,7 +45,7 @@
                                   v
 +-------------------------------------------------------------------+
 |                Shared Pure-Rust Core (`riftshot-core`)            |
-|  capture_math | annotate | stitch | codec | i18n | settings | ffi |
+| capture_math | annotate | stitch | codec | i18n | settings | update | ffi |
 +-------------------------------------------------------------------+
 ```
 
@@ -92,6 +97,10 @@ rustup target add x86_64-pc-windows-msvc && cargo clippy --locked --all-targets 
 ### Headless CLI Examples
 
 ```bash
+# Manually check for updates or verify & apply in-place (never automatic)
+./target/release/RiftShot update --check
+./target/release/RiftShot update --apply
+
 # Display About info & manage language/shortcut settings
 ./target/release/RiftShot about --lang en
 ./target/release/RiftShot settings --list-languages
@@ -121,6 +130,7 @@ rustup target add x86_64-pc-windows-msvc && cargo clippy --locked --all-targets 
 Browse the full documentation index in [`docs/index.md`](./docs/index.md):
 
 - [Architecture & Cross-Layer Contract](./docs/architecture.md)
+- [Design System Specification (`DESIGN.md`)](./DESIGN.md)
 - [C ABI & JSON Protocol Specification](./docs/ffi-abi.md)
 - [User Guide (macOS, Windows, Shortcuts, i18n, CLI)](./docs/user-guide.md)
 - [Development & Build Guide](./docs/development.md)

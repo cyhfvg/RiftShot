@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-/// Single queued image entry managed by the macOS FastStone-style multi-image stitcher panel.
+/// Single queued image entry managed by the macOS multi-image stitcher panel.
 public struct StitchQueueEntry: Sendable {
     /// Display label shown in the queue table (e.g. `"Capture #1"` or imported filename).
     public let label: String
@@ -9,7 +9,9 @@ public struct StitchQueueEntry: Sendable {
     public let image: CoreImageData
 }
 
-/// FastStone Capture-style multi-image stitching panel backed by `CoreBridge.stitchEstimate` and `CoreBridge.stitch`.
+/// Multi-image stitching panel adhering to `DESIGN.md`: Parchment (`#f5f5f7`) configurator column with flat
+/// `18px` `store-utility-card` containers and `configurator-option-chip` controls paired with a `#272729`
+/// dark-gallery preview canvas and Action Blue (`#0066cc`) primary CTA.
 @MainActor
 public final class StitchWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
     private var entries: [StitchQueueEntry] = []
@@ -17,23 +19,37 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     private let onOpenInEditor: (CoreImageData) -> Void
 
     private let queueTitleLabel = NSTextField(labelWithString: "")
+    private let queueCountChip = AppleUtilityCard(
+        backgroundColor: DesignColors.canvasParchment,
+        borderColor: nil,
+        cornerRadius: 10
+    )
+    private let queueCountLabel = NSTextField(labelWithString: "0")
     private let tableView = NSTableView()
-    private let previewView = StitchPreviewView()
-    private let summaryLabel = NSTextField(labelWithString: "")
 
-    private let btnZoomOut = NSButton()
+    private let paramSectionLabel = NSTextField(labelWithString: "")
+    private let summaryCard = AppleUtilityCard()
+    private let summaryLabel = NSTextField(labelWithString: "")
+    private let previewView = StitchPreviewView()
+
+    private let btnZoomOut = AppleActionButton(title: "−", style: .circularIcon, size: .circular(diameter: 28))
+    private let zoomBadgeCard = AppleUtilityCard(
+        backgroundColor: DesignColors.canvas,
+        borderColor: DesignColors.hairline,
+        cornerRadius: 14
+    )
     private let zoomReadoutLabel = NSTextField(labelWithString: "")
-    private let btnZoomIn = NSButton()
-    private let btnZoomFit = NSButton()
-    private let btnZoomActual = NSButton()
+    private let btnZoomIn = AppleActionButton(title: "+", style: .circularIcon, size: .circular(diameter: 28))
+    private let btnZoomFit = AppleActionButton(style: .optionChip(selected: true), size: .compact)
+    private let btnZoomActual = AppleActionButton(style: .optionChip(selected: false), size: .compact)
     private let zoomHintLabel = NSTextField(labelWithString: "")
 
-    private let btnCaptureAdd = NSButton()
-    private let btnImport = NSButton()
-    private let btnClear = NSButton()
-    private let btnUp = NSButton()
-    private let btnDown = NSButton()
-    private let btnRemove = NSButton()
+    private let btnCaptureAdd = AppleActionButton(style: .primary, size: .compact)
+    private let btnImport = AppleActionButton(style: .pearlCapsule, size: .compact)
+    private let btnClear = AppleActionButton(style: .pearlCapsule, size: .compact)
+    private let btnUp = AppleActionButton(style: .pearlCapsule, size: .compact)
+    private let btnDown = AppleActionButton(style: .pearlCapsule, size: .compact)
+    private let btnRemove = AppleActionButton(style: .pearlCapsule, size: .compact)
 
     private let dirLabel = NSTextField(labelWithString: "")
     private let alignLabel = NSTextField(labelWithString: "")
@@ -42,18 +58,18 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     private let padLabel = NSTextField(labelWithString: "")
     private let bgLabel = NSTextField(labelWithString: "")
 
-    private let directionPopup = NSPopUpButton()
-    private let alignmentPopup = NSPopUpButton()
-    private let resizePopup = NSPopUpButton()
-    private let gapField = NSTextField(string: "8")
-    private let paddingField = NSTextField(string: "12")
-    private let bgPopup = NSPopUpButton()
+    private let directionDropdown = AppleDropdownChip(size: .compact)
+    private let alignmentDropdown = AppleDropdownChip(size: .compact)
+    private let resizeDropdown = AppleDropdownChip(size: .compact)
+    private let gapField = ApplePillInputView(initialText: "8", placeholder: "0", height: 26, textStyle: .navLink, tabularDigits: true)
+    private let paddingField = ApplePillInputView(initialText: "12", placeholder: "0", height: 26, textStyle: .navLink, tabularDigits: true)
+    private let bgDropdown = AppleDropdownChip(size: .compact)
     private let customBgWell = NSColorWell()
 
-    private let btnRefresh = NSButton()
-    private let btnCopy = NSButton()
-    private let btnOpenEditor = NSButton()
-    private let btnSave = NSButton()
+    private let btnRefresh = AppleActionButton(style: .pearlCapsule, size: .regular)
+    private let btnCopy = AppleActionButton(style: .pearlCapsule, size: .regular)
+    private let btnOpenEditor = AppleActionButton(style: .secondaryPill, size: .regular)
+    private let btnSave = AppleActionButton(style: .primary, size: .regular)
 
     private var lastRendered: CoreImageData?
     private let dragPasteboardType = NSPasteboard.PasteboardType("com.riftshot.stitch.row")
@@ -74,15 +90,16 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         self.onOpenInEditor = onOpenInEditor
 
         let screenSize = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1280, height: 800)
-        let initW = min(980, max(820, screenSize.width - 80))
-        let initH = min(660, max(560, screenSize.height - 80))
+        let initW = min(1040, max(880, screenSize.width - 80))
+        let initH = min(700, max(600, screenSize.height - 80))
         let win = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: initW, height: initH),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
-        win.minSize = NSSize(width: 820, height: 560)
+        DesignWindow.configure(win, backgroundColor: DesignColors.canvasParchment)
+        win.minSize = NSSize(width: 860, height: 590)
         win.center()
         win.isReleasedWhenClosed = false
         super.init(window: win)
@@ -119,6 +136,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         let name = label ?? L.tr("stitch.capture_item", ["index": "\(entries.count + 1)"])
         entries.append(StitchQueueEntry(label: name, image: image))
         tableView.reloadData()
+        refreshQueueCountBadge()
         refreshEstimateAndPreview()
     }
 
@@ -134,10 +152,12 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         entries = items.map { StitchQueueEntry(label: $0.label, image: $0.image) }
         previewView.zoomToFit()
         tableView.reloadData()
+        refreshQueueCountBadge()
         refreshEstimateAndPreview()
     }
 
-    /// Constructs the two-column stitcher UI (left queue + parameters, right live preview + export bar).
+    /// Constructs the two-column `DESIGN.md` layout: Parchment configurator sidebar with two `18px`
+    /// `store-utility-card` surfaces on the left and a `#272729` gallery preview + zoom/export bars on the right.
     ///
     /// - Parameters:
     ///   - win: Target `NSWindow`.
@@ -145,112 +165,213 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     /// - Throws: Never.
     /// - Example: Called from `init`.
     private func setupUI(in win: NSWindow) {
-        let root = NSView(frame: win.contentView?.bounds ?? .zero)
+        let root = AppleTileView(backgroundColor: DesignColors.canvasParchment)
+        root.translatesAutoresizingMaskIntoConstraints = true
+        root.frame = win.contentView?.bounds ?? .zero
         root.autoresizingMask = [.width, .height]
 
-        let leftPane = NSStackView()
-        leftPane.orientation = .vertical
-        leftPane.alignment = .leading
-        leftPane.spacing = 8
-        leftPane.edgeInsets = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
-        leftPane.translatesAutoresizingMaskIntoConstraints = false
+        // Left Configurator Column
+        let leftCol = NSView()
+        leftCol.translatesAutoresizingMaskIntoConstraints = false
 
-        queueTitleLabel.font = NSFont.boldSystemFont(ofSize: 12)
-        leftPane.addArrangedSubview(queueTitleLabel)
+        // Card 1: Image Queue (`store-utility-card`)
+        let queueCard = AppleUtilityCard()
+        queueTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        queueTitleLabel.lineBreakMode = .byTruncatingTail
 
+        queueCountLabel.translatesAutoresizingMaskIntoConstraints = false
+        queueCountLabel.alignment = .center
+        queueCountChip.addSubview(queueCountLabel)
+        NSLayoutConstraint.activate([
+            queueCountChip.widthAnchor.constraint(greaterThanOrEqualToConstant: 28),
+            queueCountChip.heightAnchor.constraint(equalToConstant: 20),
+            queueCountLabel.leadingAnchor.constraint(equalTo: queueCountChip.leadingAnchor, constant: 8),
+            queueCountLabel.trailingAnchor.constraint(equalTo: queueCountChip.trailingAnchor, constant: -8),
+            queueCountLabel.centerYAnchor.constraint(equalTo: queueCountChip.centerYAnchor),
+        ])
+
+        let queueWell = AppleUtilityCard(
+            backgroundColor: DesignColors.surfacePearl,
+            borderColor: DesignColors.hairline,
+            cornerRadius: DesignRadius.md
+        )
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("item"))
-        col.width = 250
+        col.width = 258
         tableView.addTableColumn(col)
         tableView.headerView = nil
+        tableView.backgroundColor = DesignColors.surfacePearl
+        tableView.rowHeight = 28
+        tableView.selectionHighlightStyle = .regular
         tableView.dataSource = self
         tableView.delegate = self
         tableView.registerForDraggedTypes([dragPasteboardType])
 
         let tableScroll = NSScrollView()
-        tableScroll.documentView = tableView
-        tableScroll.hasVerticalScroller = true
         tableScroll.translatesAutoresizingMaskIntoConstraints = false
-        tableScroll.widthAnchor.constraint(equalToConstant: 278).isActive = true
-        tableScroll.heightAnchor.constraint(equalToConstant: 230).isActive = true
-        leftPane.addArrangedSubview(tableScroll)
+        tableScroll.borderType = .noBorder
+        tableScroll.drawsBackground = true
+        tableScroll.backgroundColor = DesignColors.surfacePearl
+        tableScroll.hasVerticalScroller = true
+        tableScroll.autohidesScrollers = true
+        tableScroll.documentView = tableView
+        queueWell.addSubview(tableScroll)
+        NSLayoutConstraint.activate([
+            tableScroll.topAnchor.constraint(equalTo: queueWell.topAnchor, constant: 4),
+            tableScroll.leadingAnchor.constraint(equalTo: queueWell.leadingAnchor, constant: 4),
+            tableScroll.trailingAnchor.constraint(equalTo: queueWell.trailingAnchor, constant: -4),
+            tableScroll.bottomAnchor.constraint(equalTo: queueWell.bottomAnchor, constant: -4),
+        ])
 
-        configureButton(btnCaptureAdd, action: #selector(requestCapture))
-        configureButton(btnImport, action: #selector(importFiles))
-        configureButton(btnClear, action: #selector(clearQueue))
+        btnCaptureAdd.onPress = { [weak self] in self?.requestCapture() }
+        btnImport.onPress = { [weak self] in self?.importFiles() }
+        btnClear.onPress = { [weak self] in self?.clearQueue() }
+        btnUp.onPress = { [weak self] in self?.moveSelectedUp() }
+        btnDown.onPress = { [weak self] in self?.moveSelectedDown() }
+        btnRemove.onPress = { [weak self] in self?.removeSelected() }
+
         let addRow = NSStackView(views: [btnCaptureAdd, btnImport, btnClear])
         addRow.orientation = .horizontal
+        addRow.distribution = .fillEqually
         addRow.spacing = 6
-        leftPane.addArrangedSubview(addRow)
+        addRow.translatesAutoresizingMaskIntoConstraints = false
 
-        configureButton(btnUp, action: #selector(moveSelectedUp))
-        configureButton(btnDown, action: #selector(moveSelectedDown))
-        configureButton(btnRemove, action: #selector(removeSelected))
         let orderRow = NSStackView(views: [btnUp, btnDown, btnRemove])
         orderRow.orientation = .horizontal
+        orderRow.distribution = .fillEqually
         orderRow.spacing = 6
-        leftPane.addArrangedSubview(orderRow)
+        orderRow.translatesAutoresizingMaskIntoConstraints = false
 
-        directionPopup.target = self
-        directionPopup.action = #selector(configChanged)
-        alignmentPopup.target = self
-        alignmentPopup.action = #selector(configChanged)
-        resizePopup.target = self
-        resizePopup.action = #selector(configChanged)
-        bgPopup.target = self
-        bgPopup.action = #selector(configChanged)
+        queueCard.addSubview(queueTitleLabel)
+        queueCard.addSubview(queueCountChip)
+        queueCard.addSubview(queueWell)
+        queueCard.addSubview(addRow)
+        queueCard.addSubview(orderRow)
 
-        customBgWell.color = .white
+        NSLayoutConstraint.activate([
+            queueTitleLabel.topAnchor.constraint(equalTo: queueCard.topAnchor, constant: 14),
+            queueTitleLabel.leadingAnchor.constraint(equalTo: queueCard.leadingAnchor, constant: 16),
+            queueTitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: queueCountChip.leadingAnchor, constant: -8),
+
+            queueCountChip.centerYAnchor.constraint(equalTo: queueTitleLabel.centerYAnchor),
+            queueCountChip.trailingAnchor.constraint(equalTo: queueCard.trailingAnchor, constant: -14),
+
+            queueWell.topAnchor.constraint(equalTo: queueTitleLabel.bottomAnchor, constant: 10),
+            queueWell.leadingAnchor.constraint(equalTo: queueCard.leadingAnchor, constant: 14),
+            queueWell.trailingAnchor.constraint(equalTo: queueCard.trailingAnchor, constant: -14),
+            queueWell.bottomAnchor.constraint(equalTo: addRow.topAnchor, constant: -10),
+
+            addRow.leadingAnchor.constraint(equalTo: queueCard.leadingAnchor, constant: 14),
+            addRow.trailingAnchor.constraint(equalTo: queueCard.trailingAnchor, constant: -14),
+            addRow.bottomAnchor.constraint(equalTo: orderRow.topAnchor, constant: -6),
+
+            orderRow.leadingAnchor.constraint(equalTo: queueCard.leadingAnchor, constant: 14),
+            orderRow.trailingAnchor.constraint(equalTo: queueCard.trailingAnchor, constant: -14),
+            orderRow.bottomAnchor.constraint(equalTo: queueCard.bottomAnchor, constant: -14),
+        ])
+
+        // Card 2: Layout & Background Configurator (`store-utility-card`)
+        let paramCard = AppleUtilityCard()
+        paramSectionLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        directionDropdown.onSelect = { [weak self] _, _ in self?.configChanged() }
+        alignmentDropdown.onSelect = { [weak self] _, _ in self?.configChanged() }
+        resizeDropdown.onSelect = { [weak self] _, _ in self?.configChanged() }
+        bgDropdown.onSelect = { [weak self] _, _ in self?.configChanged() }
+        gapField.onCommit = { [weak self] _ in self?.configChanged() }
+        paddingField.onCommit = { [weak self] _ in self?.configChanged() }
+
+        customBgWell.color = DesignColors.canvas
         customBgWell.target = self
-        customBgWell.action = #selector(configChanged)
-        customBgWell.widthAnchor.constraint(equalToConstant: 36).isActive = true
+        customBgWell.action = #selector(colorWellChanged)
+        customBgWell.translatesAutoresizingMaskIntoConstraints = false
+        customBgWell.widthAnchor.constraint(equalToConstant: 32).isActive = true
+        customBgWell.heightAnchor.constraint(equalToConstant: 26).isActive = true
 
-        gapField.target = self
-        gapField.action = #selector(configChanged)
-        paddingField.target = self
-        paddingField.action = #selector(configChanged)
+        let bgControlRow = NSStackView(views: [bgDropdown, customBgWell])
+        bgControlRow.orientation = .horizontal
+        bgControlRow.alignment = .centerY
+        bgControlRow.spacing = 6
+        bgControlRow.translatesAutoresizingMaskIntoConstraints = false
 
-        leftPane.addArrangedSubview(makeParamRow(dirLabel, directionPopup))
-        leftPane.addArrangedSubview(makeParamRow(alignLabel, alignmentPopup))
-        leftPane.addArrangedSubview(makeParamRow(resizeLabel, resizePopup))
-        leftPane.addArrangedSubview(makeParamRow(gapLabel, gapField))
-        leftPane.addArrangedSubview(makeParamRow(padLabel, paddingField))
+        let paramRowsStack = NSStackView(views: [
+            makeParamRow(dirLabel, directionDropdown),
+            makeParamRow(alignLabel, alignmentDropdown),
+            makeParamRow(resizeLabel, resizeDropdown),
+            makeParamRow(gapLabel, gapField),
+            makeParamRow(padLabel, paddingField),
+            makeParamRow(bgLabel, bgControlRow),
+        ])
+        paramRowsStack.orientation = .vertical
+        paramRowsStack.alignment = .leading
+        paramRowsStack.spacing = 8
+        paramRowsStack.translatesAutoresizingMaskIntoConstraints = false
 
-        bgLabel.widthAnchor.constraint(equalToConstant: 92).isActive = true
-        bgPopup.widthAnchor.constraint(equalToConstant: 132).isActive = true
-        let bgRow = NSStackView(views: [bgLabel, bgPopup, customBgWell])
-        bgRow.orientation = .horizontal
-        bgRow.spacing = 6
-        leftPane.addArrangedSubview(bgRow)
+        paramCard.addSubview(paramSectionLabel)
+        paramCard.addSubview(paramRowsStack)
 
-        let rightPane = NSView()
-        rightPane.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            paramSectionLabel.topAnchor.constraint(equalTo: paramCard.topAnchor, constant: 14),
+            paramSectionLabel.leadingAnchor.constraint(equalTo: paramCard.leadingAnchor, constant: 16),
+            paramSectionLabel.trailingAnchor.constraint(equalTo: paramCard.trailingAnchor, constant: -16),
 
-        summaryLabel.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .medium)
+            paramRowsStack.topAnchor.constraint(equalTo: paramSectionLabel.bottomAnchor, constant: 12),
+            paramRowsStack.leadingAnchor.constraint(equalTo: paramCard.leadingAnchor, constant: 14),
+            paramRowsStack.trailingAnchor.constraint(equalTo: paramCard.trailingAnchor, constant: -14),
+            paramRowsStack.bottomAnchor.constraint(equalTo: paramCard.bottomAnchor, constant: -14),
+        ])
+
+        leftCol.addSubview(queueCard)
+        leftCol.addSubview(paramCard)
+        NSLayoutConstraint.activate([
+            queueCard.topAnchor.constraint(equalTo: leftCol.topAnchor),
+            queueCard.leadingAnchor.constraint(equalTo: leftCol.leadingAnchor),
+            queueCard.trailingAnchor.constraint(equalTo: leftCol.trailingAnchor),
+            queueCard.bottomAnchor.constraint(equalTo: paramCard.topAnchor, constant: -12),
+
+            paramCard.leadingAnchor.constraint(equalTo: leftCol.leadingAnchor),
+            paramCard.trailingAnchor.constraint(equalTo: leftCol.trailingAnchor),
+            paramCard.bottomAnchor.constraint(equalTo: leftCol.bottomAnchor),
+        ])
+
+        // Right Gallery Column
+        let rightCol = NSView()
+        rightCol.translatesAutoresizingMaskIntoConstraints = false
+
         summaryLabel.lineBreakMode = .byWordWrapping
         summaryLabel.maximumNumberOfLines = 2
         summaryLabel.translatesAutoresizingMaskIntoConstraints = false
         summaryLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        summaryCard.addSubview(summaryLabel)
+        NSLayoutConstraint.activate([
+            summaryCard.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            summaryLabel.topAnchor.constraint(equalTo: summaryCard.topAnchor, constant: 11),
+            summaryLabel.bottomAnchor.constraint(equalTo: summaryCard.bottomAnchor, constant: -11),
+            summaryLabel.leadingAnchor.constraint(equalTo: summaryCard.leadingAnchor, constant: 16),
+            summaryLabel.trailingAnchor.constraint(equalTo: summaryCard.trailingAnchor, constant: -16),
+        ])
 
         previewView.translatesAutoresizingMaskIntoConstraints = false
         previewView.onZoomChanged = { [weak self] text in
-            self?.zoomReadoutLabel.stringValue = text
+            self?.updateZoomReadout(text)
             self?.updateZoomControlStates()
         }
 
-        configureButton(btnZoomOut, action: #selector(zoomOutPreview))
-        btnZoomOut.title = "−"
-        configureButton(btnZoomIn, action: #selector(zoomInPreview))
-        btnZoomIn.title = "+"
-        configureButton(btnZoomFit, action: #selector(zoomFitPreview))
-        configureButton(btnZoomActual, action: #selector(zoomActualPreview))
+        btnZoomOut.onPress = { [weak self] in self?.previewView.zoomOut() }
+        btnZoomIn.onPress = { [weak self] in self?.previewView.zoomIn() }
+        btnZoomFit.onPress = { [weak self] in self?.previewView.zoomToFit() }
+        btnZoomActual.onPress = { [weak self] in self?.previewView.zoomToActualSize() }
 
-        zoomReadoutLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
-        zoomReadoutLabel.alignment = .center
         zoomReadoutLabel.translatesAutoresizingMaskIntoConstraints = false
-        zoomReadoutLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 74).isActive = true
+        zoomReadoutLabel.alignment = .center
+        zoomBadgeCard.addSubview(zoomReadoutLabel)
+        NSLayoutConstraint.activate([
+            zoomBadgeCard.heightAnchor.constraint(equalToConstant: 28),
+            zoomBadgeCard.widthAnchor.constraint(greaterThanOrEqualToConstant: 84),
+            zoomReadoutLabel.leadingAnchor.constraint(equalTo: zoomBadgeCard.leadingAnchor, constant: 12),
+            zoomReadoutLabel.trailingAnchor.constraint(equalTo: zoomBadgeCard.trailingAnchor, constant: -12),
+            zoomReadoutLabel.centerYAnchor.constraint(equalTo: zoomBadgeCard.centerYAnchor),
+        ])
 
-        zoomHintLabel.font = NSFont.systemFont(ofSize: 11)
-        zoomHintLabel.textColor = .secondaryLabelColor
         zoomHintLabel.lineBreakMode = .byTruncatingTail
         zoomHintLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
@@ -258,7 +379,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         zoomSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let zoomRow = NSStackView(views: [
             btnZoomOut,
-            zoomReadoutLabel,
+            zoomBadgeCard,
             btnZoomIn,
             btnZoomFit,
             btnZoomActual,
@@ -270,10 +391,11 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         zoomRow.spacing = 6
         zoomRow.translatesAutoresizingMaskIntoConstraints = false
 
-        configureButton(btnRefresh, action: #selector(configChanged))
-        configureButton(btnCopy, action: #selector(copyStitched))
-        configureButton(btnOpenEditor, action: #selector(editStitched))
-        configureButton(btnSave, action: #selector(saveStitched))
+        btnRefresh.onPress = { [weak self] in self?.configChanged() }
+        btnCopy.onPress = { [weak self] in self?.copyStitched() }
+        btnOpenEditor.onPress = { [weak self] in self?.editStitched() }
+        btnSave.keyEquivalent = "\r"
+        btnSave.onPress = { [weak self] in self?.saveStitched() }
 
         let exportSpacer = NSView()
         exportSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -289,41 +411,41 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         exportRow.spacing = 8
         exportRow.translatesAutoresizingMaskIntoConstraints = false
 
-        rightPane.addSubview(summaryLabel)
-        rightPane.addSubview(previewView)
-        rightPane.addSubview(zoomRow)
-        rightPane.addSubview(exportRow)
+        rightCol.addSubview(summaryCard)
+        rightCol.addSubview(previewView)
+        rightCol.addSubview(zoomRow)
+        rightCol.addSubview(exportRow)
 
-        root.addSubview(leftPane)
-        root.addSubview(rightPane)
+        root.addSubview(leftCol)
+        root.addSubview(rightCol)
 
         NSLayoutConstraint.activate([
-            leftPane.topAnchor.constraint(equalTo: root.topAnchor),
-            leftPane.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            leftPane.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            leftPane.widthAnchor.constraint(equalToConstant: 300),
+            leftCol.topAnchor.constraint(equalTo: root.topAnchor, constant: 16),
+            leftCol.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+            leftCol.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
+            leftCol.widthAnchor.constraint(equalToConstant: 326),
 
-            rightPane.topAnchor.constraint(equalTo: root.topAnchor),
-            rightPane.leadingAnchor.constraint(equalTo: leftPane.trailingAnchor),
-            rightPane.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            rightPane.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            rightCol.topAnchor.constraint(equalTo: root.topAnchor, constant: 16),
+            rightCol.leadingAnchor.constraint(equalTo: leftCol.trailingAnchor, constant: 16),
+            rightCol.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
+            rightCol.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
 
-            summaryLabel.topAnchor.constraint(equalTo: rightPane.topAnchor, constant: 10),
-            summaryLabel.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor, constant: 6),
-            summaryLabel.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor, constant: -10),
+            summaryCard.topAnchor.constraint(equalTo: rightCol.topAnchor),
+            summaryCard.leadingAnchor.constraint(equalTo: rightCol.leadingAnchor),
+            summaryCard.trailingAnchor.constraint(equalTo: rightCol.trailingAnchor),
 
-            previewView.topAnchor.constraint(equalTo: summaryLabel.bottomAnchor, constant: 8),
-            previewView.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor, constant: 6),
-            previewView.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor, constant: -10),
-            previewView.bottomAnchor.constraint(equalTo: zoomRow.topAnchor, constant: -8),
+            previewView.topAnchor.constraint(equalTo: summaryCard.bottomAnchor, constant: 12),
+            previewView.leadingAnchor.constraint(equalTo: rightCol.leadingAnchor),
+            previewView.trailingAnchor.constraint(equalTo: rightCol.trailingAnchor),
+            previewView.bottomAnchor.constraint(equalTo: zoomRow.topAnchor, constant: -10),
 
-            zoomRow.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor, constant: 6),
-            zoomRow.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor, constant: -10),
-            zoomRow.bottomAnchor.constraint(equalTo: exportRow.topAnchor, constant: -8),
+            zoomRow.leadingAnchor.constraint(equalTo: rightCol.leadingAnchor),
+            zoomRow.trailingAnchor.constraint(equalTo: rightCol.trailingAnchor),
+            zoomRow.bottomAnchor.constraint(equalTo: exportRow.topAnchor, constant: -10),
 
-            exportRow.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor, constant: 6),
-            exportRow.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor, constant: -10),
-            exportRow.bottomAnchor.constraint(equalTo: rightPane.bottomAnchor, constant: -10),
+            exportRow.leadingAnchor.constraint(equalTo: rightCol.leadingAnchor),
+            exportRow.trailingAnchor.constraint(equalTo: rightCol.trailingAnchor),
+            exportRow.bottomAnchor.constraint(equalTo: rightCol.bottomAnchor),
         ])
 
         win.contentView = root
@@ -337,7 +459,16 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     /// - Example: `refreshLocalizedStrings()`
     private func refreshLocalizedStrings() {
         window?.title = L.tr("stitch.window_title")
-        queueTitleLabel.stringValue = L.tr("stitch.queue_title")
+        queueTitleLabel.attributedStringValue = DesignTextStyle.captionStrong.attributed(
+            L.tr("stitch.queue_title"),
+            color: DesignColors.ink
+        )
+        refreshQueueCountBadge()
+        paramSectionLabel.attributedStringValue = DesignTextStyle.captionStrong.attributed(
+            L.tr("stitch.param.section"),
+            color: DesignColors.ink
+        )
+
         btnCaptureAdd.title = L.tr("stitch.btn.capture_add")
         btnImport.title = L.tr("stitch.btn.import")
         btnClear.title = L.tr("stitch.btn.clear")
@@ -345,36 +476,36 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         btnDown.title = L.tr("stitch.btn.down")
         btnRemove.title = L.tr("stitch.btn.remove")
 
-        dirLabel.stringValue = "\(L.tr("stitch.param.direction")):"
-        alignLabel.stringValue = "\(L.tr("stitch.param.alignment")):"
-        resizeLabel.stringValue = "\(L.tr("stitch.param.resize")):"
-        gapLabel.stringValue = "\(L.tr("stitch.param.gap")):"
-        padLabel.stringValue = "\(L.tr("stitch.param.padding")):"
-        bgLabel.stringValue = "\(L.tr("stitch.param.background")):"
+        dirLabel.attributedStringValue = DesignTextStyle.navLink.attributed(L.tr("stitch.param.direction"), color: DesignColors.inkMuted48)
+        alignLabel.attributedStringValue = DesignTextStyle.navLink.attributed(L.tr("stitch.param.alignment"), color: DesignColors.inkMuted48)
+        resizeLabel.attributedStringValue = DesignTextStyle.navLink.attributed(L.tr("stitch.param.resize"), color: DesignColors.inkMuted48)
+        gapLabel.attributedStringValue = DesignTextStyle.navLink.attributed(L.tr("stitch.param.gap"), color: DesignColors.inkMuted48)
+        padLabel.attributedStringValue = DesignTextStyle.navLink.attributed(L.tr("stitch.param.padding"), color: DesignColors.inkMuted48)
+        bgLabel.attributedStringValue = DesignTextStyle.navLink.attributed(L.tr("stitch.param.background"), color: DesignColors.inkMuted48)
 
-        repopulatePopup(directionPopup, titles: [
-            L.tr("stitch.dir.vertical"),
-            L.tr("stitch.dir.horizontal"),
+        repopulateDropdown(directionDropdown, options: [
+            AppleDropdownOption(title: L.tr("stitch.dir.vertical"), value: "vertical"),
+            AppleDropdownOption(title: L.tr("stitch.dir.horizontal"), value: "horizontal"),
         ], defaultIndex: 0)
 
-        repopulatePopup(alignmentPopup, titles: [
-            L.tr("stitch.align.start"),
-            L.tr("stitch.align.center"),
-            L.tr("stitch.align.end"),
+        repopulateDropdown(alignmentDropdown, options: [
+            AppleDropdownOption(title: L.tr("stitch.align.start"), value: "start"),
+            AppleDropdownOption(title: L.tr("stitch.align.center"), value: "center"),
+            AppleDropdownOption(title: L.tr("stitch.align.end"), value: "end"),
         ], defaultIndex: 1)
 
-        repopulatePopup(resizePopup, titles: [
-            L.tr("stitch.resize.none"),
-            L.tr("stitch.resize.match_max"),
-            L.tr("stitch.resize.match_min"),
-            L.tr("stitch.resize.match_first"),
+        repopulateDropdown(resizeDropdown, options: [
+            AppleDropdownOption(title: L.tr("stitch.resize.none"), value: "none"),
+            AppleDropdownOption(title: L.tr("stitch.resize.match_max"), value: "match_max"),
+            AppleDropdownOption(title: L.tr("stitch.resize.match_min"), value: "match_min"),
+            AppleDropdownOption(title: L.tr("stitch.resize.match_first"), value: "match_first"),
         ], defaultIndex: 0)
 
-        repopulatePopup(bgPopup, titles: [
-            L.tr("stitch.bg.white"),
-            L.tr("stitch.bg.dark_gray"),
-            L.tr("stitch.bg.transparent"),
-            L.tr("stitch.bg.custom"),
+        repopulateDropdown(bgDropdown, options: [
+            AppleDropdownOption(title: L.tr("stitch.bg.white"), value: "white"),
+            AppleDropdownOption(title: L.tr("stitch.bg.dark_gray"), value: "dark_gray"),
+            AppleDropdownOption(title: L.tr("stitch.bg.transparent"), value: "transparent"),
+            AppleDropdownOption(title: L.tr("stitch.bg.custom"), value: "custom"),
         ], defaultIndex: 0)
 
         btnRefresh.title = L.tr("stitch.btn.refresh")
@@ -383,13 +514,48 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         btnSave.title = L.tr("stitch.btn.save")
         btnZoomFit.title = L.tr("stitch.zoom.fit")
         btnZoomActual.title = L.tr("stitch.zoom.actual")
-        zoomHintLabel.stringValue = L.tr("stitch.zoom.hint")
+        zoomHintLabel.attributedStringValue = DesignTextStyle.finePrint.attributed(
+            L.tr("stitch.zoom.hint"),
+            color: DesignColors.inkMuted48
+        )
         previewView.setEmptyPlaceholder(L.tr("stitch.preview.empty"))
-        zoomReadoutLabel.stringValue = previewView.zoomStatusText()
+        updateZoomReadout(previewView.zoomStatusText())
         updateZoomControlStates()
     }
 
-    /// Updates enabled state of preview zoom and export controls depending on whether a stitched image is loaded.
+    /// Refreshes the tabular queue entry count chip.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `refreshQueueCountBadge()`
+    private func refreshQueueCountBadge() {
+        queueCountLabel.attributedStringValue = DesignTextStyle.navLinkStrong.attributed(
+            "\(entries.count)",
+            color: DesignColors.inkMuted80,
+            alignment: .center,
+            tabularDigits: true
+        )
+    }
+
+    /// Updates the zoom percentage readout chip text with tabular numerals.
+    ///
+    /// - Parameters:
+    ///   - text: Formatted zoom status text.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `updateZoomReadout("Fit (50%)")`
+    private func updateZoomReadout(_ text: String) {
+        let ready = lastRendered != nil && previewView.hasImage
+        zoomReadoutLabel.attributedStringValue = DesignTextStyle.navLinkStrong.attributed(
+            text,
+            color: ready ? DesignColors.ink : DesignColors.inkMuted48,
+            alignment: .center,
+            tabularDigits: true
+        )
+    }
+
+    /// Updates enabled & selected chip states for preview zoom and export controls.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -401,44 +567,32 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         btnZoomIn.isEnabled = ready
         btnZoomFit.isEnabled = ready
         btnZoomActual.isEnabled = ready
+        btnZoomFit.buttonStyle = .optionChip(selected: ready && previewView.isInFitMode)
+        btnZoomActual.buttonStyle = .optionChip(selected: ready && previewView.isActualSize)
         btnCopy.isEnabled = ready
         btnOpenEditor.isEnabled = ready
         btnSave.isEnabled = ready
     }
 
-    /// Replaces `popup` item titles while preserving the active index (or selecting `defaultIndex` on first load).
+    /// Replaces `dropdown` options while preserving the active index (or selecting `defaultIndex` on first load).
     ///
     /// - Parameters:
-    ///   - popup: Target `NSPopUpButton`.
-    ///   - titles: Localized item labels.
-    ///   - defaultIndex: Initial index when `popup` was empty.
+    ///   - dropdown: Target `AppleDropdownChip`.
+    ///   - options: Localized option items.
+    ///   - defaultIndex: Initial index when empty.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: `repopulatePopup(directionPopup, titles: [...], defaultIndex: 0)`
-    private func repopulatePopup(_ popup: NSPopUpButton, titles: [String], defaultIndex: Int) {
-        let prev = popup.numberOfItems > 0 ? popup.indexOfSelectedItem : defaultIndex
-        popup.removeAllItems()
-        popup.addItems(withTitles: titles)
-        let clamped = max(0, min(titles.count - 1, prev))
-        popup.selectItem(at: clamped)
+    /// - Example: `repopulateDropdown(directionDropdown, options: [...], defaultIndex: 0)`
+    private func repopulateDropdown(
+        _ dropdown: AppleDropdownChip,
+        options: [AppleDropdownOption],
+        defaultIndex: Int
+    ) {
+        let idx = dropdown.selectedOption == nil ? defaultIndex : dropdown.selectedIndex
+        dropdown.setOptions(options, selectedIndex: idx)
     }
 
-    /// Configures a compact rounded `NSButton` bound to `self`.
-    ///
-    /// - Parameters:
-    ///   - btn: Button instance.
-    ///   - action: Target selector.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: `configureButton(btnCopy, action: #selector(copyStitched))`
-    private func configureButton(_ btn: NSButton, action: Selector) {
-        btn.target = self
-        btn.action = action
-        btn.bezelStyle = .rounded
-        btn.controlSize = .small
-    }
-
-    /// Creates a labeled horizontal parameter row.
+    /// Creates a labeled horizontal parameter row inside the Layout & Background `store-utility-card`.
     ///
     /// - Parameters:
     ///   - label: Parameter label field.
@@ -447,10 +601,13 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     /// - Throws: Never.
     /// - Example: `makeParamRow(gapLabel, gapField)`
     private func makeParamRow(_ label: NSTextField, _ control: NSView) -> NSStackView {
-        label.widthAnchor.constraint(equalToConstant: 92).isActive = true
-        control.widthAnchor.constraint(equalToConstant: 174).isActive = true
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.widthAnchor.constraint(equalToConstant: 96).isActive = true
+        control.translatesAutoresizingMaskIntoConstraints = false
+        control.widthAnchor.constraint(equalToConstant: 196).isActive = true
         let row = NSStackView(views: [label, control])
         row.orientation = .horizontal
+        row.alignment = .centerY
         row.spacing = 6
         return row
     }
@@ -462,25 +619,25 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     /// - Throws: Never.
     /// - Example: `let cfg = currentConfig()`
     private func currentConfig() -> StitchConfigDTO {
-        let direction = directionPopup.indexOfSelectedItem == 1 ? "horizontal" : "vertical"
+        let direction = directionDropdown.selectedIndex == 1 ? "horizontal" : "vertical"
         let alignment: String
-        switch alignmentPopup.indexOfSelectedItem {
+        switch alignmentDropdown.selectedIndex {
         case 0: alignment = "start"
         case 2: alignment = "end"
         default: alignment = "center"
         }
         let resize: ResizeStrategyDTO
-        switch resizePopup.indexOfSelectedItem {
+        switch resizeDropdown.selectedIndex {
         case 1: resize = ResizeStrategyDTO(mode: "match_max", target: nil)
         case 2: resize = ResizeStrategyDTO(mode: "match_min", target: nil)
         case 3: resize = ResizeStrategyDTO(mode: "match_first", target: nil)
         default: resize = ResizeStrategyDTO(mode: "none", target: nil)
         }
-        let gap = UInt32(max(0, Int(gapField.stringValue) ?? 0))
-        let padding = UInt32(max(0, Int(paddingField.stringValue) ?? 0))
+        let gap = UInt32(max(0, Int(gapField.textField.stringValue) ?? 0))
+        let padding = UInt32(max(0, Int(paddingField.textField.stringValue) ?? 0))
         let bg: RgbaColorDTO
-        switch bgPopup.indexOfSelectedItem {
-        case 1: bg = RgbaColorDTO(r: 32, g: 34, b: 37, a: 255)
+        switch bgDropdown.selectedIndex {
+        case 1: bg = RgbaColorDTO(r: 39, g: 39, b: 41, a: 255)
         case 2: bg = RgbaColorDTO(r: 0, g: 0, b: 0, a: 0)
         case 3: bg = RgbaColorDTO.from(nsColor: customBgWell.color)
         default: bg = RgbaColorDTO(r: 255, g: 255, b: 255, a: 255)
@@ -502,18 +659,49 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         )
     }
 
+    /// Updates `summaryCard` and `summaryLabel` with normal utility-card or dark-tile alert styling.
+    ///
+    /// - Parameters:
+    ///   - text: Localized summary message.
+    ///   - isMuted: Uses muted ink when queue is empty.
+    ///   - isBlocked: Switches to dark `surfaceTile1` (`#272729`) high-contrast banner when safety limit blocks.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `setSummary("Output: 800 × 600 px", isMuted: false, isBlocked: false)`
+    private func setSummary(_ text: String, isMuted: Bool = false, isBlocked: Bool = false) {
+        if isBlocked {
+            summaryCard.setSurface(backgroundColor: DesignColors.surfaceTile1, borderColor: nil)
+            summaryLabel.attributedStringValue = DesignTextStyle.captionStrong.attributed(
+                text,
+                color: DesignColors.onDark,
+                lineBreakMode: .byWordWrapping,
+                tabularDigits: true
+            )
+        } else {
+            summaryCard.setSurface(backgroundColor: DesignColors.canvas, borderColor: DesignColors.hairline)
+            let style: DesignTextStyle = isMuted ? .caption : .captionStrong
+            let ink = isMuted ? DesignColors.inkMuted48 : DesignColors.ink
+            summaryLabel.attributedStringValue = style.attributed(
+                text,
+                color: ink,
+                lineBreakMode: .byWordWrapping,
+                tabularDigits: true
+            )
+        }
+    }
+
     /// Recomputes live output dimensions/memory guard via `CoreBridge.stitchEstimate` and updates preview.
     ///
     /// - Parameters: None.
     /// - Returns: None.
-    /// - Throws: Never; memory-limit or layout errors are shown directly in `summaryLabel`.
+    /// - Throws: Never; memory-limit or layout errors are shown directly in `summaryCard`.
     /// - Example: `refreshEstimateAndPreview()`
     private func refreshEstimateAndPreview() {
         guard !entries.isEmpty else {
             lastRendered = nil
             previewView.setImage(nil, hasTransparency: false)
-            summaryLabel.textColor = .secondaryLabelColor
-            summaryLabel.stringValue = L.tr("stitch.summary.empty")
+            setSummary(L.tr("stitch.summary.empty"), isMuted: true, isBlocked: false)
+            updateZoomReadout(previewView.zoomStatusText())
             updateZoomControlStates()
             return
         }
@@ -523,60 +711,47 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         do {
             let plan = try CoreBridge.stitchEstimate(dimensions: dims, config: cfg)
             let mb = String(format: "%.2f", Double(plan.estimated_bytes) / (1024.0 * 1024.0))
-            summaryLabel.textColor = .labelColor
-            summaryLabel.stringValue = L.tr(
-                "stitch.summary.output",
-                [
-                    "width": "\(plan.output_width)",
-                    "height": "\(plan.output_height)",
-                    "mb": mb,
-                    "count": "\(entries.count)",
-                ]
+            setSummary(
+                L.tr(
+                    "stitch.summary.output",
+                    [
+                        "width": "\(plan.output_width)",
+                        "height": "\(plan.output_height)",
+                        "mb": mb,
+                        "count": "\(entries.count)",
+                    ]
+                ),
+                isMuted: false,
+                isBlocked: false
             )
             let rendered = try CoreBridge.stitch(images: entries.map(\.image), config: cfg)
             lastRendered = rendered
             previewView.setImage(rendered.toCGImage(), hasTransparency: cfg.background.a < 255)
+            updateZoomReadout(previewView.zoomStatusText())
             updateZoomControlStates()
         } catch {
             lastRendered = nil
             previewView.setImage(nil, hasTransparency: false)
-            summaryLabel.textColor = .systemRed
-            summaryLabel.stringValue = L.tr("stitch.summary.blocked", ["error": error.localizedDescription])
+            setSummary(
+                L.tr("stitch.summary.blocked", ["error": error.localizedDescription]),
+                isMuted: false,
+                isBlocked: true
+            )
+            updateZoomReadout(previewView.zoomStatusText())
             updateZoomControlStates()
         }
     }
 
-    /// Zooms the stitched thumbnail preview out by one step without altering full-resolution export data.
+    /// Recomputes layout when the custom background `NSColorWell` changes.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Wired to `−` zoom button.
-    @objc private func zoomOutPreview() { previewView.zoomOut() }
-
-    /// Zooms the stitched thumbnail preview in by one step without altering full-resolution export data.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Wired to `+` zoom button.
-    @objc private func zoomInPreview() { previewView.zoomIn() }
-
-    /// Resets the stitched preview to proportional Fit (thumbnail) scale.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Wired to `Fit` button.
-    @objc private func zoomFitPreview() { previewView.zoomToFit() }
-
-    /// Sets the stitched preview to 100% actual pixel scale for detailed inspection.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Wired to `100%` button.
-    @objc private func zoomActualPreview() { previewView.zoomToActualSize() }
+    /// - Example: Wired to `customBgWell`.
+    @objc private func colorWellChanged() {
+        bgDropdown.select(index: 3)
+        refreshEstimateAndPreview()
+    }
 
     /// Recomputes layout when any stitch parameter control changes.
     ///
@@ -584,7 +759,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by UI controls.
-    @objc private func configChanged() { refreshEstimateAndPreview() }
+    private func configChanged() { refreshEstimateAndPreview() }
 
     /// Triggers a new capture-to-stitch selection session.
     ///
@@ -592,7 +767,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Capture+ button.
-    @objc private func requestCapture() { onRequestCapture() }
+    private func requestCapture() { onRequestCapture() }
 
     /// Imports external PNG/JPEG/WebP files into the stitch queue via `NSOpenPanel`.
     ///
@@ -600,13 +775,14 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     /// - Returns: None.
     /// - Throws: Never; decode errors are shown via `NSAlert`.
     /// - Example: Triggered by Import... button.
-    @objc private func importFiles() {
+    private func importFiles() {
         do {
             let loaded = try MacScreenCapture.openImagesInteractive(allowMultiple: true)
             for (name, img) in loaded {
                 entries.append(StitchQueueEntry(label: name, image: img))
             }
             tableView.reloadData()
+            refreshQueueCountBadge()
             refreshEstimateAndPreview()
         } catch {
             NSAlert(error: error).runModal()
@@ -619,7 +795,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Up button.
-    @objc private func moveSelectedUp() {
+    private func moveSelectedUp() {
         let row = tableView.selectedRow
         guard row > 0 && row < entries.count else { return }
         entries.swapAt(row, row - 1)
@@ -634,7 +810,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Down button.
-    @objc private func moveSelectedDown() {
+    private func moveSelectedDown() {
         let row = tableView.selectedRow
         guard row >= 0 && row + 1 < entries.count else { return }
         entries.swapAt(row, row + 1)
@@ -649,11 +825,12 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Remove button.
-    @objc private func removeSelected() {
+    private func removeSelected() {
         let row = tableView.selectedRow
         guard row >= 0 && row < entries.count else { return }
         entries.remove(at: row)
         tableView.reloadData()
+        refreshQueueCountBadge()
         refreshEstimateAndPreview()
     }
 
@@ -663,9 +840,10 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Clear button.
-    @objc private func clearQueue() {
+    private func clearQueue() {
         entries.removeAll()
         tableView.reloadData()
+        refreshQueueCountBadge()
         refreshEstimateAndPreview()
     }
 
@@ -675,26 +853,25 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Copy button.
-    @objc private func copyStitched() {
+    private func copyStitched() {
         guard let img = lastRendered else { return }
         do {
             try MacScreenCapture.copyImageToPasteboard(img)
-            summaryLabel.stringValue = L.tr(
-                "stitch.summary.copied",
-                ["width": "\(img.width)", "height": "\(img.height)"]
+            setSummary(
+                L.tr("stitch.summary.copied", ["width": "\(img.width)", "height": "\(img.height)"])
             )
         } catch {
             NSAlert(error: error).runModal()
         }
     }
 
-    /// Opens the stitched image inside the FastStone-style annotation editor.
+    /// Opens the stitched image inside the annotation editor.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Open in Editor button.
-    @objc private func editStitched() {
+    private func editStitched() {
         guard let img = lastRendered else { return }
         onOpenInEditor(img)
     }
@@ -705,11 +882,11 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Save... button.
-    @objc private func saveStitched() {
+    private func saveStitched() {
         guard let img = lastRendered else { return }
         do {
             if let url = try MacScreenCapture.saveImageInteractive(img, defaultName: "RiftShot-Stitched", parentWindow: window) {
-                summaryLabel.stringValue = L.tr("stitch.summary.saved", ["file": url.lastPathComponent])
+                setSummary(L.tr("stitch.summary.saved", ["file": url.lastPathComponent]))
             }
         } catch {
             NSAlert(error: error).runModal()
@@ -740,11 +917,13 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     /// - Example: Queried automatically by AppKit.
     public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let entry = entries[row]
-        let cell = NSTextField(
-            labelWithString: "\(row + 1). \(entry.label)  (\(entry.image.width)×\(entry.image.height))"
+        let cell = NSTextField(labelWithString: "")
+        cell.attributedStringValue = DesignTextStyle.navLink.attributed(
+            "\(row + 1). \(entry.label)  (\(entry.image.width)×\(entry.image.height))",
+            color: DesignColors.ink,
+            lineBreakMode: .byTruncatingMiddle,
+            tabularDigits: true
         )
-        cell.lineBreakMode = .byTruncatingMiddle
-        cell.font = NSFont.systemFont(ofSize: 12)
         return cell
     }
 

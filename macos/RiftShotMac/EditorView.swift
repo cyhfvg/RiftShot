@@ -42,13 +42,12 @@ public enum EditorTool: String, CaseIterable, Sendable {
     }
 }
 
-/// Shared single-window, multi-tab FastStone Capture-style annotation editor backed by `AnnotationSessionBridge`.
-///
-/// Manages multiple open screenshots as independent panel tabs inside one window instance, provides
-/// dedicated font family and font size controls for Text annotations (including live re-styling of
-/// selected text callouts), and offers a `Stitch Tabs` button enabled whenever 2+ tabs are open.
+/// Shared single-window, multi-tab annotation editor adhering to `DESIGN.md`:
+/// pure-black `global-nav` tab strip (`#000000`, `44px`) → Parchment `sub-nav` (`#f5f5f7`) hosting
+/// `configurator-option-chip` tool/style selectors → dark-gallery `#272729` stage with signature
+/// product drop-shadow → Parchment `floating-sticky-bar` footer with Action Blue primary Save pill.
 @MainActor
-public final class EditorWindowController: NSWindowController, NSWindowDelegate, NSComboBoxDelegate {
+public final class EditorWindowController: NSWindowController, NSWindowDelegate {
     private static let strokePresets: [Float] = [2, 3, 5, 8, 14, 22]
     private static let fontSizePresets: [Int] = [12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64, 72]
 
@@ -72,24 +71,31 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     private let canvasView = EditorCanvasView(imageWidth: 640, imageHeight: 400)
     private let statusLabel = NSTextField(labelWithString: "")
 
-    private var toolButtons: [EditorTool: NSButton] = [:]
+    private var toolButtons: [EditorTool: AppleActionButton] = [:]
     private let colorWell = NSColorWell()
     private let strokeLabel = NSTextField(labelWithString: "")
-    private let strokePopup = NSPopUpButton()
+    private let strokeDropdown = AppleDropdownChip(size: .compact)
     private let fontLabel = NSTextField(labelWithString: "")
-    private let fontFamilyPopup = NSPopUpButton()
+    private let fontFamilyDropdown = AppleDropdownChip(size: .compact)
     private let fontSizeLabel = NSTextField(labelWithString: "")
-    private let fontSizeCombo = NSComboBox()
+    private let fontSizeDropdown = AppleDropdownChip(size: .compact)
+    private let fontSizeInput = ApplePillInputView(
+        initialText: "20",
+        placeholder: "20",
+        height: 26,
+        textStyle: .navLink,
+        tabularDigits: true
+    )
 
-    private let undoBtn = NSButton()
-    private let redoBtn = NSButton()
-    private let delBtn = NSButton()
-    private let frontBtn = NSButton()
-    private let backBtn = NSButton()
-    private let copyBtn = NSButton()
-    private let stitchBtn = NSButton()
-    private let stitchTabsBtn = NSButton()
-    private let saveBtn = NSButton()
+    private let undoBtn = AppleActionButton(style: .pearlCapsule, size: .compact)
+    private let redoBtn = AppleActionButton(style: .pearlCapsule, size: .compact)
+    private let delBtn = AppleActionButton(style: .pearlCapsule, size: .compact)
+    private let frontBtn = AppleActionButton(style: .pearlCapsule, size: .compact)
+    private let backBtn = AppleActionButton(style: .pearlCapsule, size: .compact)
+    private let copyBtn = AppleActionButton(style: .pearlCapsule, size: .compact)
+    private let stitchBtn = AppleActionButton(style: .pearlCapsule, size: .compact)
+    private let stitchTabsBtn = AppleActionButton(style: .secondaryPill, size: .compact)
+    private let saveBtn = AppleActionButton(style: .primary, size: .regular)
 
     /// Creates the single shared multi-tab editor window controller.
     ///
@@ -108,12 +114,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         self.installedFontFamilies = MacScreenCapture.availableFontFamilies()
 
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1020, height: 660),
+            contentRect: NSRect(x: 0, y: 0, width: 1080, height: 700),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
-        win.minSize = NSSize(width: 860, height: 520)
+        DesignWindow.configure(win, backgroundColor: DesignColors.canvasParchment)
+        win.minSize = NSSize(width: 900, height: 540)
         win.center()
         win.isReleasedWhenClosed = false
 
@@ -200,8 +207,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
         if isFirstTab, let win = window {
             let screenSize = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1280, height: 800)
-            let winW = max(960, min(screenSize.width - 80, CGFloat(image.width) + 64))
-            let winH = max(580, min(screenSize.height - 80, CGFloat(image.height) + 204))
+            let winW = max(1000, min(screenSize.width - 80, CGFloat(image.width) + 96))
+            let winH = max(620, min(screenSize.height - 80, CGFloat(image.height) + 244))
             win.setContentSize(NSSize(width: winW, height: winH))
             win.center()
         }
@@ -211,9 +218,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         updateWindowTitleAndStitchTabsState()
 
         if tabs.count > 1 {
-            statusLabel.stringValue = L.tr(
-                "editor.status.tab_added",
-                ["title": tabTitle, "count": "\(tabs.count)"]
+            setStatusText(
+                L.tr("editor.status.tab_added", ["title": tabTitle, "count": "\(tabs.count)"])
             )
         } else {
             refreshReadyStatusLabel()
@@ -250,7 +256,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         return tabs.first
     }
 
-    /// Builds the panel tab bar, 13-tool bar, dedicated stroke/font style bar, scrollable canvas, and bottom action bar.
+    /// Builds the `global-nav` black tab bar, Parchment `sub-nav` tool/style surface, `#272729` gallery canvas,
+    /// and Parchment `floating-sticky-bar` bottom action bar.
     ///
     /// - Parameters:
     ///   - win: Target `NSWindow`.
@@ -258,209 +265,251 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// - Throws: Never.
     /// - Example: Called from `init`.
     private func setupUI(in win: NSWindow) {
-        let root = NSView(frame: win.contentView?.bounds ?? .zero)
+        let root = AppleTileView(backgroundColor: DesignColors.canvasParchment)
+        root.translatesAutoresizingMaskIntoConstraints = true
+        root.frame = win.contentView?.bounds ?? .zero
         root.autoresizingMask = [.width, .height]
 
         tabBar.translatesAutoresizingMaskIntoConstraints = false
+
+        // Row 2: Parchment `sub-nav` hosting 13 `configurator-option-chip` tools + independent style controls
+        let subNavTile = AppleTileView(
+            backgroundColor: DesignColors.canvasParchment,
+            bottomHairline: DesignColors.hairline
+        )
 
         let toolBar = NSStackView()
         toolBar.orientation = .horizontal
         toolBar.alignment = .centerY
         toolBar.spacing = 4
-        toolBar.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 4, right: 8)
+        toolBar.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 4, right: 12)
         toolBar.translatesAutoresizingMaskIntoConstraints = false
 
         for tool in EditorTool.allCases {
-            let btn = NSButton(title: L.tr(tool.i18nKey), target: self, action: #selector(selectToolButton(_:)))
-            btn.bezelStyle = .rounded
-            btn.controlSize = .small
-            btn.setButtonType(.pushOnPushOff)
-            btn.state = tool == activeTool ? .on : .off
-            btn.identifier = NSUserInterfaceItemIdentifier(tool.rawValue)
+            let btn = AppleActionButton(
+                title: L.tr(tool.i18nKey),
+                style: .optionChip(selected: tool == activeTool),
+                size: .compact
+            ) { [weak self] in
+                self?.selectTool(tool)
+            }
             toolButtons[tool] = btn
             toolBar.addArrangedSubview(btn)
         }
+
+        let toolScroll = NSScrollView()
+        toolScroll.translatesAutoresizingMaskIntoConstraints = false
+        toolScroll.drawsBackground = false
+        toolScroll.borderType = .noBorder
+        toolScroll.hasHorizontalScroller = false
+        toolScroll.hasVerticalScroller = false
+        toolScroll.documentView = toolBar
 
         let styleBar = NSStackView()
         styleBar.orientation = .horizontal
         styleBar.alignment = .centerY
         styleBar.spacing = 8
-        styleBar.edgeInsets = NSEdgeInsets(top: 2, left: 10, bottom: 6, right: 10)
+        styleBar.edgeInsets = NSEdgeInsets(top: 4, left: 12, bottom: 8, right: 12)
         styleBar.translatesAutoresizingMaskIntoConstraints = false
 
         colorWell.color = activeColor
         colorWell.target = self
         colorWell.action = #selector(colorChanged(_:))
         colorWell.translatesAutoresizingMaskIntoConstraints = false
-        colorWell.widthAnchor.constraint(equalToConstant: 32).isActive = true
-        colorWell.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        colorWell.widthAnchor.constraint(equalToConstant: 34).isActive = true
+        colorWell.heightAnchor.constraint(equalToConstant: 24).isActive = true
 
-        strokeLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
-        strokeLabel.textColor = .secondaryLabelColor
-        strokePopup.addItems(withTitles: ["2px", "3px", "5px", "8px", "14px", "22px"])
-        strokePopup.selectItem(at: 1)
-        strokePopup.controlSize = .small
-        strokePopup.target = self
-        strokePopup.action = #selector(strokeSizeChanged(_:))
+        strokeDropdown.setOptions(
+            Self.strokePresets.map { AppleDropdownOption(title: "\(Int($0))px", value: "\(Int($0))") },
+            selectedIndex: 1
+        )
+        strokeDropdown.widthAnchor.constraint(equalToConstant: 72).isActive = true
+        strokeDropdown.onSelect = { [weak self] idx, _ in
+            guard let self else { return }
+            let clamped = max(0, min(Self.strokePresets.count - 1, idx))
+            self.strokeSize = Self.strokePresets[clamped]
+            self.window?.makeFirstResponder(self.canvasView)
+        }
 
-        let styleSep = NSBox()
-        styleSep.boxType = .separator
-        styleSep.translatesAutoresizingMaskIntoConstraints = false
+        let styleSep = AppleHairlineView(color: DesignColors.hairline)
         styleSep.widthAnchor.constraint(equalToConstant: 1).isActive = true
         styleSep.heightAnchor.constraint(equalToConstant: 18).isActive = true
 
-        fontLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
-        fontLabel.textColor = .secondaryLabelColor
+        fontFamilyDropdown.widthAnchor.constraint(equalToConstant: 184).isActive = true
+        populateFontFamilyDropdown(selectedFamily: activeFontFamily)
+        fontFamilyDropdown.onSelect = { [weak self] _, opt in
+            guard let self else { return }
+            self.activeFontFamily = opt.value.isEmpty ? nil : opt.value
+            self.updateSelectedTextAnnotationIfNeeded()
+            self.window?.makeFirstResponder(self.canvasView)
+        }
 
-        fontFamilyPopup.controlSize = .small
-        fontFamilyPopup.target = self
-        fontFamilyPopup.action = #selector(fontFamilyChanged(_:))
-        fontFamilyPopup.translatesAutoresizingMaskIntoConstraints = false
-        fontFamilyPopup.widthAnchor.constraint(equalToConstant: 184).isActive = true
-        populateFontFamilyPopup(fontFamilyPopup, selectedFamily: activeFontFamily)
+        fontSizeDropdown.setOptions(
+            Self.fontSizePresets.map { AppleDropdownOption(title: "\($0)px", value: "\($0)") },
+            selectedIndex: Self.nearestFontSizePresetIndex(for: fontSize)
+        )
+        fontSizeDropdown.widthAnchor.constraint(equalToConstant: 72).isActive = true
+        fontSizeDropdown.onSelect = { [weak self] idx, _ in
+            guard let self, idx >= 0, idx < Self.fontSizePresets.count else { return }
+            self.fontSize = Float(Self.fontSizePresets[idx])
+            self.fontSizeInput.textField.stringValue = "\(Self.fontSizePresets[idx])"
+            self.updateSelectedTextAnnotationIfNeeded()
+            self.window?.makeFirstResponder(self.canvasView)
+        }
 
-        fontSizeLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
-        fontSizeLabel.textColor = .secondaryLabelColor
-
-        fontSizeCombo.controlSize = .small
-        fontSizeCombo.isEditable = true
-        fontSizeCombo.completes = false
-        fontSizeCombo.usesDataSource = false
-        fontSizeCombo.addItems(withObjectValues: Self.fontSizePresets.map { "\($0)" })
-        fontSizeCombo.stringValue = "\(Int(fontSize))"
-        fontSizeCombo.delegate = self
-        fontSizeCombo.target = self
-        fontSizeCombo.action = #selector(fontSizeEdited(_:))
-        fontSizeCombo.translatesAutoresizingMaskIntoConstraints = false
-        fontSizeCombo.widthAnchor.constraint(equalToConstant: 66).isActive = true
+        fontSizeInput.widthAnchor.constraint(equalToConstant: 52).isActive = true
+        fontSizeInput.onCommit = { [weak self] raw in
+            guard let self else { return }
+            self.applyFontSizeString(raw)
+            self.window?.makeFirstResponder(self.canvasView)
+        }
 
         let styleSpacer = NSView()
         styleSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         styleBar.addArrangedSubview(colorWell)
         styleBar.addArrangedSubview(strokeLabel)
-        styleBar.addArrangedSubview(strokePopup)
+        styleBar.addArrangedSubview(strokeDropdown)
         styleBar.addArrangedSubview(styleSep)
         styleBar.addArrangedSubview(fontLabel)
-        styleBar.addArrangedSubview(fontFamilyPopup)
+        styleBar.addArrangedSubview(fontFamilyDropdown)
         styleBar.addArrangedSubview(fontSizeLabel)
-        styleBar.addArrangedSubview(fontSizeCombo)
+        styleBar.addArrangedSubview(fontSizeDropdown)
+        styleBar.addArrangedSubview(fontSizeInput)
         styleBar.addArrangedSubview(styleSpacer)
 
+        subNavTile.addSubview(toolScroll)
+        subNavTile.addSubview(styleBar)
+
+        NSLayoutConstraint.activate([
+            toolScroll.topAnchor.constraint(equalTo: subNavTile.topAnchor),
+            toolScroll.leadingAnchor.constraint(equalTo: subNavTile.leadingAnchor),
+            toolScroll.trailingAnchor.constraint(equalTo: subNavTile.trailingAnchor),
+            toolScroll.heightAnchor.constraint(equalToConstant: 38),
+            toolBar.heightAnchor.constraint(equalTo: toolScroll.heightAnchor),
+
+            styleBar.topAnchor.constraint(equalTo: toolScroll.bottomAnchor),
+            styleBar.leadingAnchor.constraint(equalTo: subNavTile.leadingAnchor),
+            styleBar.trailingAnchor.constraint(equalTo: subNavTile.trailingAnchor),
+            styleBar.bottomAnchor.constraint(equalTo: subNavTile.bottomAnchor),
+        ])
+
+        // Center Gallery Tile (`product-tile-dark`: `#272729`)
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.borderType = .noBorder
         scrollView.drawsBackground = true
-        scrollView.backgroundColor = NSColor(white: 0.14, alpha: 1.0)
+        scrollView.backgroundColor = DesignColors.surfaceTile1
         scrollView.documentView = canvasView
 
-        let bottomBar = NSStackView()
-        bottomBar.orientation = .horizontal
-        bottomBar.alignment = .centerY
-        bottomBar.spacing = 6
-        bottomBar.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
-        bottomBar.translatesAutoresizingMaskIntoConstraints = false
+        // Bottom Bar (`floating-sticky-bar`: `#f5f5f7` + 1px `#e0e0e0` top hairline)
+        let bottomTile = AppleTileView(
+            backgroundColor: DesignColors.canvasParchment,
+            topHairline: DesignColors.hairline
+        )
 
-        undoBtn.target = self
-        undoBtn.action = #selector(performUndo)
-        redoBtn.target = self
-        redoBtn.action = #selector(performRedo)
-        delBtn.target = self
-        delBtn.action = #selector(deleteSelected)
-        frontBtn.target = self
-        frontBtn.action = #selector(bringSelectedToFront)
-        backBtn.target = self
-        backBtn.action = #selector(sendSelectedToBack)
-        copyBtn.target = self
-        copyBtn.action = #selector(copyComposited)
-        stitchBtn.target = self
-        stitchBtn.action = #selector(sendToStitch)
-        stitchTabsBtn.target = self
-        stitchTabsBtn.action = #selector(stitchAllOpenTabs)
-        saveBtn.target = self
-        saveBtn.action = #selector(saveComposited)
+        undoBtn.onPress = { [weak self] in self?.performUndo() }
+        redoBtn.onPress = { [weak self] in self?.performRedo() }
+        delBtn.onPress = { [weak self] in self?.deleteSelected() }
+        frontBtn.onPress = { [weak self] in self?.bringSelectedToFront() }
+        backBtn.onPress = { [weak self] in self?.sendSelectedToBack() }
+        copyBtn.onPress = { [weak self] in self?.copyComposited() }
+        stitchBtn.onPress = { [weak self] in self?.sendToStitch() }
+        stitchTabsBtn.onPress = { [weak self] in self?.stitchAllOpenTabs() }
         saveBtn.keyEquivalent = "\r"
+        saveBtn.onPress = { [weak self] in self?.saveComposited() }
 
-        for b in [undoBtn, redoBtn, delBtn, frontBtn, backBtn, copyBtn, stitchBtn, stitchTabsBtn, saveBtn] {
-            b.bezelStyle = .rounded
-            b.controlSize = .regular
-        }
-
-        statusLabel.font = NSFont.systemFont(ofSize: 11)
-        statusLabel.textColor = .secondaryLabelColor
         statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let bottomSpacer = NSView()
         bottomSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        bottomBar.addArrangedSubview(undoBtn)
-        bottomBar.addArrangedSubview(redoBtn)
-        bottomBar.addArrangedSubview(delBtn)
-        bottomBar.addArrangedSubview(frontBtn)
-        bottomBar.addArrangedSubview(backBtn)
-        bottomBar.addArrangedSubview(statusLabel)
-        bottomBar.addArrangedSubview(bottomSpacer)
-        bottomBar.addArrangedSubview(copyBtn)
-        bottomBar.addArrangedSubview(stitchBtn)
-        bottomBar.addArrangedSubview(stitchTabsBtn)
-        bottomBar.addArrangedSubview(saveBtn)
+        let bottomBar = NSStackView(views: [
+            undoBtn,
+            redoBtn,
+            delBtn,
+            frontBtn,
+            backBtn,
+            statusLabel,
+            bottomSpacer,
+            copyBtn,
+            stitchBtn,
+            stitchTabsBtn,
+            saveBtn,
+        ])
+        bottomBar.orientation = .horizontal
+        bottomBar.alignment = .centerY
+        bottomBar.spacing = 6
+        bottomBar.translatesAutoresizingMaskIntoConstraints = false
+        bottomTile.addSubview(bottomBar)
 
         root.addSubview(tabBar)
-        root.addSubview(toolBar)
-        root.addSubview(styleBar)
+        root.addSubview(subNavTile)
         root.addSubview(scrollView)
-        root.addSubview(bottomBar)
+        root.addSubview(bottomTile)
 
         NSLayoutConstraint.activate([
             tabBar.topAnchor.constraint(equalTo: root.topAnchor),
             tabBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             tabBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
 
-            toolBar.topAnchor.constraint(equalTo: tabBar.bottomAnchor),
-            toolBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            toolBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            subNavTile.topAnchor.constraint(equalTo: tabBar.bottomAnchor),
+            subNavTile.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            subNavTile.trailingAnchor.constraint(equalTo: root.trailingAnchor),
 
-            styleBar.topAnchor.constraint(equalTo: toolBar.bottomAnchor),
-            styleBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            styleBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-
-            scrollView.topAnchor.constraint(equalTo: styleBar.bottomAnchor),
+            scrollView.topAnchor.constraint(equalTo: subNavTile.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: bottomBar.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: bottomTile.topAnchor),
 
-            bottomBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            bottomBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            bottomBar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            bottomTile.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            bottomTile.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            bottomTile.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            bottomTile.heightAnchor.constraint(equalToConstant: 56),
+
+            bottomBar.leadingAnchor.constraint(equalTo: bottomTile.leadingAnchor, constant: 12),
+            bottomBar.trailingAnchor.constraint(equalTo: bottomTile.trailingAnchor, constant: -12),
+            bottomBar.centerYAnchor.constraint(equalTo: bottomTile.centerYAnchor),
         ])
 
         win.contentView = root
     }
 
-    /// Populates a font family `NSPopUpButton` with localized `"System Default"` followed by installed macOS families.
+    /// Populates `fontFamilyDropdown` with localized `"System Default"` followed by installed macOS families.
     ///
     /// - Parameters:
-    ///   - popup: Target `NSPopUpButton`.
     ///   - selectedFamily: Optional currently selected font family name (`nil` selects System Default).
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: `populateFontFamilyPopup(fontFamilyPopup, selectedFamily: activeFontFamily)`
-    private func populateFontFamilyPopup(_ popup: NSPopUpButton, selectedFamily: String?) {
-        popup.removeAllItems()
-        popup.addItem(withTitle: L.tr("editor.font_default"))
-        popup.lastItem?.representedObject = ""
-        for fam in installedFontFamilies {
-            popup.addItem(withTitle: fam)
-            popup.lastItem?.representedObject = fam
+    /// - Example: `populateFontFamilyDropdown(selectedFamily: activeFontFamily)`
+    private func populateFontFamilyDropdown(selectedFamily: String?) {
+        var opts = [AppleDropdownOption(title: L.tr("editor.font_default"), value: "")]
+        var selectedIdx = 0
+        for (idx, fam) in installedFontFamilies.enumerated() {
+            opts.append(AppleDropdownOption(title: fam, value: fam))
+            if fam == selectedFamily {
+                selectedIdx = idx + 1
+            }
         }
-        if let selectedFamily, !selectedFamily.isEmpty,
-           let idx = installedFontFamilies.firstIndex(of: selectedFamily)
-        {
-            popup.selectItem(at: idx + 1)
-        } else {
-            popup.selectItem(at: 0)
-        }
+        fontFamilyDropdown.setOptions(opts, selectedIndex: selectedIdx)
+    }
+
+    /// Applies `finePrint` muted styling to `statusLabel`.
+    ///
+    /// - Parameters:
+    ///   - text: Status hint string.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `setStatusText("Copied composited image")`
+    private func setStatusText(_ text: String) {
+        statusLabel.attributedStringValue = DesignTextStyle.finePrint.attributed(
+            text,
+            color: DesignColors.inkMuted48,
+            tabularDigits: true
+        )
     }
 
     /// Updates all window titles, button captions, font labels, and status hints to the active language & shortcuts.
@@ -473,10 +522,19 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         for (tool, btn) in toolButtons {
             btn.title = L.tr(tool.i18nKey)
         }
-        strokeLabel.stringValue = "\(L.tr("editor.stroke_size")):"
-        fontLabel.stringValue = "\(L.tr("editor.font_family")):"
-        fontSizeLabel.stringValue = "\(L.tr("editor.font_size")):"
-        populateFontFamilyPopup(fontFamilyPopup, selectedFamily: activeFontFamily)
+        strokeLabel.attributedStringValue = DesignTextStyle.finePrint.attributed(
+            L.tr("editor.stroke_size"),
+            color: DesignColors.inkMuted48
+        )
+        fontLabel.attributedStringValue = DesignTextStyle.finePrint.attributed(
+            L.tr("editor.font_family"),
+            color: DesignColors.inkMuted48
+        )
+        fontSizeLabel.attributedStringValue = DesignTextStyle.finePrint.attributed(
+            L.tr("editor.font_size"),
+            color: DesignColors.inkMuted48
+        )
+        populateFontFamilyDropdown(selectedFamily: activeFontFamily)
 
         undoBtn.title = L.tr("editor.undo")
         redoBtn.title = L.tr("editor.redo")
@@ -536,9 +594,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     private func refreshReadyStatusLabel() {
         let undoShort = AppStateManager.shared.shortcutDisplay("editor_undo")
         let copyShort = AppStateManager.shared.shortcutDisplay("editor_copy")
-        statusLabel.stringValue = L.tr(
-            "editor.status.ready",
-            ["tool": L.tr(activeTool.i18nKey), "undo": undoShort, "copy": copyShort]
+        setStatusText(
+            L.tr(
+                "editor.status.ready",
+                ["tool": L.tr(activeTool.i18nKey), "undo": undoShort, "copy": copyShort]
+            )
         )
     }
 
@@ -747,11 +807,17 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
                     "font_size": fontSize,
                 ])
             case .text:
-                guard let entered = promptForText() else { return }
+                guard let prompt = EditorTextPromptPanel.runModal(
+                    installedFontFamilies: installedFontFamilies,
+                    initialFontFamily: activeFontFamily,
+                    initialFontSize: fontSize,
+                    textColor: activeColor
+                ) else { return }
+                syncToolbarAfterTextPrompt(fontFamily: prompt.fontFamily, fontSize: prompt.fontSize)
                 jsonPayload = try buildTextAnnotationJSON(
                     x: Float(first.x),
                     y: Float(first.y),
-                    text: entered,
+                    text: prompt.text,
                     fontFamily: activeFontFamily,
                     fontSize: fontSize,
                     color: activeColor
@@ -791,15 +857,32 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             if let json = jsonPayload {
                 let added = try tab.session.addAnnotationJSON(json)
                 tab.selectedAnnotationID = added.id
-                statusLabel.stringValue = L.tr(
-                    "editor.status.added",
-                    ["id": "\(added.id)", "next": "\(added.next_step_number)"]
+                setStatusText(
+                    L.tr("editor.status.added", ["id": "\(added.id)", "next": "\(added.next_step_number)"])
                 )
                 refreshRenderedImage()
             }
         } catch {
             NSAlert(error: error).runModal()
         }
+    }
+
+    /// Synchronizes toolbar font family & font size controls after confirming `EditorTextPromptPanel`.
+    ///
+    /// - Parameters:
+    ///   - fontFamily: Chosen font family name (`nil` for System Default).
+    ///   - fontSize: Chosen font size in pixels.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `syncToolbarAfterTextPrompt(fontFamily: "Menlo", fontSize: 24)`
+    private func syncToolbarAfterTextPrompt(fontFamily: String?, fontSize newSize: Float) {
+        suppressStyleCallbacks = true
+        defer { suppressStyleCallbacks = false }
+        activeFontFamily = fontFamily
+        fontSize = newSize
+        populateFontFamilyDropdown(selectedFamily: activeFontFamily)
+        fontSizeDropdown.select(index: Self.nearestFontSizePresetIndex(for: fontSize))
+        fontSizeInput.textField.stringValue = "\(Int(fontSize.rounded()))"
     }
 
     /// Builds a JSON payload for a native-rasterized `AnnotationKind::Text` preserving chosen font family and size.
@@ -837,7 +920,6 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         if let fam = fontFamily, !fam.isEmpty {
             dict["font_family"] = fam
         }
-        // Always rasterize with native CoreText/AppKit font so chosen font family & size apply to both ASCII and CJK
         if let bmp = MacScreenCapture.rasterizeNativeText(
             text,
             fontFamily: fontFamily,
@@ -866,10 +948,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             tab.selectedAnnotationID = try tab.session.hitTest(x: Float(pt.x), y: Float(pt.y), tolerance: 8.0)
             if let id = tab.selectedAnnotationID {
                 syncStyleControlsIfTextSelected(tab: tab, id: id)
-                statusLabel.stringValue = L.tr("editor.status.selected", ["id": "\(id)"])
+                setStatusText(L.tr("editor.status.selected", ["id": "\(id)"]))
                 return true
             }
-            statusLabel.stringValue = L.tr("editor.status.none_selected")
+            setStatusText(L.tr("editor.status.none_selected"))
             return false
         } catch {
             return false
@@ -894,11 +976,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
         if let fs = (kind["font_size"] as? NSNumber)?.floatValue {
             fontSize = max(8.0, min(200.0, fs))
-            fontSizeCombo.stringValue = "\(Int(fontSize.rounded()))"
+            fontSizeInput.textField.stringValue = "\(Int(fontSize.rounded()))"
+            fontSizeDropdown.select(index: Self.nearestFontSizePresetIndex(for: fontSize))
         }
         let fam = kind["font_family"] as? String
         activeFontFamily = (fam?.isEmpty == false) ? fam : nil
-        populateFontFamilyPopup(fontFamilyPopup, selectedFamily: activeFontFamily)
+        populateFontFamilyDropdown(selectedFamily: activeFontFamily)
 
         if let col = kind["text_color"] as? [String: Any],
            let r = (col["r"] as? NSNumber)?.doubleValue,
@@ -917,7 +1000,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Called after changing `fontFamilyPopup`, `fontSizeCombo`, or `colorWell`.
+    /// - Example: Called after changing `fontFamilyDropdown`, `fontSizeInput`, or `colorWell`.
     private func updateSelectedTextAnnotationIfNeeded() {
         guard !suppressStyleCallbacks,
               let tab = activeTab,
@@ -941,9 +1024,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             try tab.session.updateAnnotationJSON(id: id, kindJSON: updatedJSON)
             refreshRenderedImage()
             let fontName = activeFontFamily ?? L.tr("editor.font_default")
-            statusLabel.stringValue = L.tr(
-                "editor.status.text_updated",
-                ["font": fontName, "size": "\(Int(fontSize.rounded()))"]
+            setStatusText(
+                L.tr("editor.status.text_updated", ["font": fontName, "size": "\(Int(fontSize.rounded()))"])
             )
         } catch {
             NSAlert(error: error).runModal()
@@ -989,103 +1071,47 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         }
     }
 
-    /// Prompts the user for annotation text with synchronized live Font Family & Font Size selectors.
-    ///
-    /// - Parameters: None.
-    /// - Returns: Non-empty entered text string, or `nil` if cancelled.
-    /// - Throws: Never.
-    /// - Example: `if let text = promptForText() { ... }`
-    private func promptForText() -> String? {
-        let alert = NSAlert()
-        alert.icon = AppIcons.applicationIcon()
-        alert.messageText = L.tr("editor.text_prompt.title")
-        alert.informativeText = L.tr("editor.text_prompt.hint_mac")
-
-        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: 84))
-
-        let dlgFontLbl = NSTextField(labelWithString: L.tr("editor.text_prompt.font_label"))
-        dlgFontLbl.font = NSFont.systemFont(ofSize: 12)
-        dlgFontLbl.frame = NSRect(x: 0, y: 58, width: 42, height: 20)
-
-        let dlgFontPopup = NSPopUpButton(frame: NSRect(x: 44, y: 55, width: 196, height: 24), pullsDown: false)
-        dlgFontPopup.controlSize = .small
-        populateFontFamilyPopup(dlgFontPopup, selectedFamily: activeFontFamily)
-
-        let dlgSizeLbl = NSTextField(labelWithString: L.tr("editor.text_prompt.size_label"))
-        dlgSizeLbl.font = NSFont.systemFont(ofSize: 12)
-        dlgSizeLbl.frame = NSRect(x: 248, y: 58, width: 40, height: 20)
-
-        let dlgSizeCombo = NSComboBox(frame: NSRect(x: 290, y: 55, width: 88, height: 24))
-        dlgSizeCombo.controlSize = .small
-        dlgSizeCombo.isEditable = true
-        dlgSizeCombo.addItems(withObjectValues: Self.fontSizePresets.map { "\($0)" })
-        dlgSizeCombo.stringValue = "\(Int(fontSize.rounded()))"
-
-        let field = NSTextField(frame: NSRect(x: 0, y: 4, width: 378, height: 42))
-        field.placeholderString = L.tr("editor.text_prompt.placeholder")
-        field.font = MacScreenCapture.resolveFont(
-            family: activeFontFamily,
-            size: min(26.0, max(12.0, CGFloat(fontSize)))
-        )
-        field.textColor = activeColor
-
-        let liveSync = TextPromptStyleProxy(
-            fontPopup: dlgFontPopup,
-            sizeCombo: dlgSizeCombo,
-            textField: field
-        )
-        dlgFontPopup.target = liveSync
-        dlgFontPopup.action = #selector(TextPromptStyleProxy.styleChanged)
-        dlgSizeCombo.target = liveSync
-        dlgSizeCombo.action = #selector(TextPromptStyleProxy.styleChanged)
-        dlgSizeCombo.delegate = liveSync
-
-        accessory.addSubview(dlgFontLbl)
-        accessory.addSubview(dlgFontPopup)
-        accessory.addSubview(dlgSizeLbl)
-        accessory.addSubview(dlgSizeCombo)
-        accessory.addSubview(field)
-
-        alert.accessoryView = accessory
-        alert.addButton(withTitle: L.tr("editor.text_prompt.add"))
-        alert.addButton(withTitle: L.tr("editor.text_prompt.cancel"))
-        alert.window.initialFirstResponder = field
-
-        let response = withExtendedLifetime(liveSync) {
-            alert.runModal()
-        }
-        guard response == .alertFirstButtonReturn else { return nil }
-
-        // Sync any font/size adjustments made inside the text prompt back to the toolbar
-        let chosenFam = (dlgFontPopup.selectedItem?.representedObject as? String) ?? ""
-        activeFontFamily = chosenFam.isEmpty ? nil : chosenFam
-        if let parsedSize = parseFontSizeString(dlgSizeCombo.stringValue) {
-            fontSize = parsedSize
-        }
-        suppressStyleCallbacks = true
-        populateFontFamilyPopup(fontFamilyPopup, selectedFamily: activeFontFamily)
-        fontSizeCombo.stringValue = "\(Int(fontSize.rounded()))"
-        suppressStyleCallbacks = false
-
-        let trimmed = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
-    }
-
-    /// Parses a user-entered font size string (such as `"24"` or `"24px"`) clamped to `8...200`.
+    /// Parses and applies a user-entered font size string (such as `"24"` or `"24px"`) clamped to `8...200`.
     ///
     /// - Parameters:
-    ///   - raw: Raw text from `NSComboBox`.
-    /// - Returns: Validated float size, or `nil` if unparseable.
+    ///   - raw: Raw text from `fontSizeInput`.
+    /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: `parseFontSizeString("24px")` -> `24.0`
-    private func parseFontSizeString(_ raw: String) -> Float? {
+    /// - Example: `applyFontSizeString("24px")`
+    private func applyFontSizeString(_ raw: String) {
         let cleaned = raw
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "px", with: "", options: .caseInsensitive)
             .replacingOccurrences(of: "pt", with: "", options: .caseInsensitive)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let val = Float(cleaned), val.isFinite else { return nil }
-        return max(8.0, min(200.0, val))
+        if let val = Float(cleaned), val.isFinite {
+            fontSize = max(8.0, min(200.0, val))
+            fontSizeInput.textField.stringValue = "\(Int(fontSize.rounded()))"
+            fontSizeDropdown.select(index: Self.nearestFontSizePresetIndex(for: fontSize))
+            updateSelectedTextAnnotationIfNeeded()
+        } else {
+            fontSizeInput.textField.stringValue = "\(Int(fontSize.rounded()))"
+        }
+    }
+
+    /// Returns the index in `fontSizePresets` closest to `size`.
+    ///
+    /// - Parameters:
+    ///   - size: Target character height.
+    /// - Returns: Closest preset index.
+    /// - Throws: Never.
+    /// - Example: `EditorWindowController.nearestFontSizePresetIndex(for: 20)` -> `4`
+    private static func nearestFontSizePresetIndex(for size: Float) -> Int {
+        var bestIdx = 0
+        var bestDiff = Float.greatestFiniteMagnitude
+        for (idx, preset) in fontSizePresets.enumerated() {
+            let diff = abs(Float(preset) - size)
+            if diff < bestDiff {
+                bestDiff = diff
+                bestIdx = idx
+            }
+        }
+        return bestIdx
     }
 
     /// Re-renders the active tab's composited image from `riftshot-core` and updates `canvasView`.
@@ -1098,21 +1124,20 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         reloadActiveTabCanvas(reRender: true)
     }
 
-    /// Switches the active annotation tool from toolbar buttons.
+    /// Switches the active annotation tool and updates `configurator-option-chip` selected states.
     ///
     /// - Parameters:
-    ///   - sender: Clicked toolbar `NSButton`.
+    ///   - tool: Newly chosen `EditorTool`.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Wired to toolbar buttons.
-    @objc private func selectToolButton(_ sender: NSButton) {
-        guard let raw = sender.identifier?.rawValue, let tool = EditorTool(rawValue: raw) else { return }
+    /// - Example: `selectTool(.arrow)`
+    private func selectTool(_ tool: EditorTool) {
         activeTool = tool
         canvasView.activeTool = tool
         for (t, btn) in toolButtons {
-            btn.state = t == tool ? .on : .off
+            btn.buttonStyle = .optionChip(selected: t == tool)
         }
-        statusLabel.stringValue = L.tr("editor.status.tool", ["tool": L.tr(tool.i18nKey)])
+        setStatusText(L.tr("editor.status.tool", ["tool": L.tr(tool.i18nKey)]))
         window?.makeFirstResponder(canvasView)
     }
 
@@ -1128,92 +1153,21 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
         updateSelectedTextAnnotationIfNeeded()
     }
 
-    /// Updates stroke width independently from `strokePopup` without altering the user's chosen text font size.
-    ///
-    /// - Parameters:
-    ///   - sender: `NSPopUpButton` emitting the change.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Wired to `strokePopup`.
-    @objc private func strokeSizeChanged(_ sender: NSPopUpButton) {
-        let idx = max(0, min(Self.strokePresets.count - 1, sender.indexOfSelectedItem))
-        strokeSize = Self.strokePresets[idx]
-        window?.makeFirstResponder(canvasView)
-    }
-
-    /// Updates the active Text font family from `fontFamilyPopup` and live-updates selected Text annotations.
-    ///
-    /// - Parameters:
-    ///   - sender: `NSPopUpButton` emitting the font family selection.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Wired to `fontFamilyPopup`.
-    @objc private func fontFamilyChanged(_ sender: NSPopUpButton) {
-        let chosen = (sender.selectedItem?.representedObject as? String) ?? ""
-        activeFontFamily = chosen.isEmpty ? nil : chosen
-        updateSelectedTextAnnotationIfNeeded()
-        window?.makeFirstResponder(canvasView)
-    }
-
-    /// Applies typed or selected font size from `fontSizeCombo` and live-updates selected Text annotations.
-    ///
-    /// - Parameters:
-    ///   - sender: `NSComboBox` emitting the font size edit.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Wired to `fontSizeCombo`.
-    @objc private func fontSizeEdited(_ sender: NSComboBox) {
-        applyFontSizeFromCombo(sender)
-        window?.makeFirstResponder(canvasView)
-    }
-
-    /// Responds immediately when the user picks a preset item from `fontSizeCombo`'s dropdown list.
-    ///
-    /// - Parameters:
-    ///   - notification: Combo box selection notification.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Invoked automatically by AppKit `NSComboBoxDelegate`.
-    public func comboBoxSelectionDidChange(_ notification: Notification) {
-        guard let combo = notification.object as? NSComboBox, combo === fontSizeCombo else { return }
-        let idx = combo.indexOfSelectedItem
-        if idx >= 0 && idx < Self.fontSizePresets.count {
-            fontSize = Float(Self.fontSizePresets[idx])
-            combo.stringValue = "\(Self.fontSizePresets[idx])"
-            updateSelectedTextAnnotationIfNeeded()
-        }
-    }
-
-    /// Validates and commits the current string in `combo` into `fontSize`.
-    ///
-    /// - Parameters:
-    ///   - combo: Font size combo box.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: `applyFontSizeFromCombo(fontSizeCombo)`
-    private func applyFontSizeFromCombo(_ combo: NSComboBox) {
-        if let parsed = parseFontSizeString(combo.stringValue) {
-            fontSize = parsed
-            combo.stringValue = "\(Int(parsed.rounded()))"
-            updateSelectedTextAnnotationIfNeeded()
-        } else {
-            combo.stringValue = "\(Int(fontSize.rounded()))"
-        }
-    }
-
     /// Undoes the last edit in the active tab via `riftshot-core`.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Undo button or configured Undo shortcut.
-    @objc private func performUndo() {
+    private func performUndo() {
         guard let tab = activeTab else { return }
         do {
             let res = try tab.session.undo()
-            statusLabel.stringValue = res.changed
-                ? L.tr("editor.status.undo_left", ["count": "\(res.undo_count)"])
-                : L.tr("editor.status.undo_empty")
+            setStatusText(
+                res.changed
+                    ? L.tr("editor.status.undo_left", ["count": "\(res.undo_count)"])
+                    : L.tr("editor.status.undo_empty")
+            )
             refreshRenderedImage()
         } catch {
             NSAlert(error: error).runModal()
@@ -1226,13 +1180,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Redo button or configured Redo shortcut.
-    @objc private func performRedo() {
+    private func performRedo() {
         guard let tab = activeTab else { return }
         do {
             let res = try tab.session.redo()
-            statusLabel.stringValue = res.changed
-                ? L.tr("editor.status.redo_left", ["count": "\(res.redo_count)"])
-                : L.tr("editor.status.redo_empty")
+            setStatusText(
+                res.changed
+                    ? L.tr("editor.status.redo_left", ["count": "\(res.redo_count)"])
+                    : L.tr("editor.status.redo_empty")
+            )
             refreshRenderedImage()
         } catch {
             NSAlert(error: error).runModal()
@@ -1245,12 +1201,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Delete button or configured Delete shortcut.
-    @objc private func deleteSelected() {
+    private func deleteSelected() {
         guard let tab = activeTab, let id = tab.selectedAnnotationID else { return }
         do {
             try tab.session.delete(id: id)
             tab.selectedAnnotationID = nil
-            statusLabel.stringValue = L.tr("editor.status.deleted", ["id": "\(id)"])
+            setStatusText(L.tr("editor.status.deleted", ["id": "\(id)"]))
             refreshRenderedImage()
         } catch {
             NSAlert(error: error).runModal()
@@ -1263,10 +1219,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Front button.
-    @objc private func bringSelectedToFront() {
+    private func bringSelectedToFront() {
         guard let tab = activeTab, let id = tab.selectedAnnotationID else { return }
         try? tab.session.reorder(id: id, opName: "bring_to_front")
-        statusLabel.stringValue = L.tr("editor.status.front")
+        setStatusText(L.tr("editor.status.front"))
         refreshRenderedImage()
     }
 
@@ -1276,10 +1232,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Back button.
-    @objc private func sendSelectedToBack() {
+    private func sendSelectedToBack() {
         guard let tab = activeTab, let id = tab.selectedAnnotationID else { return }
         try? tab.session.reorder(id: id, opName: "send_to_back")
-        statusLabel.stringValue = L.tr("editor.status.back")
+        setStatusText(L.tr("editor.status.back"))
         refreshRenderedImage()
     }
 
@@ -1289,12 +1245,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Copy button or configured Copy shortcut.
-    @objc private func copyComposited() {
+    private func copyComposited() {
         guard let tab = activeTab else { return }
         do {
             let img = try tab.session.renderRGBA()
             try MacScreenCapture.copyImageToPasteboard(img)
-            statusLabel.stringValue = L.tr("editor.status.copied")
+            setStatusText(L.tr("editor.status.copied"))
         } catch {
             NSAlert(error: error).runModal()
         }
@@ -1306,12 +1262,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Send to Stitch button or configured shortcut.
-    @objc private func sendToStitch() {
+    private func sendToStitch() {
         guard let tab = activeTab else { return }
         do {
             let img = try tab.session.renderRGBA()
             onSendToStitch(img, tab.title)
-            statusLabel.stringValue = L.tr("editor.status.sent_stitch")
+            setStatusText(L.tr("editor.status.sent_stitch"))
         } catch {
             NSAlert(error: error).runModal()
         }
@@ -1319,13 +1275,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
 
     /// Renders all open panel tabs (with annotations burned in) and sends them directly to the Stitcher window.
     ///
-    /// Enabled only when two or more panel tabs are open in the Editor window.
-    ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Stitch Tabs button.
-    @objc private func stitchAllOpenTabs() {
+    private func stitchAllOpenTabs() {
         guard tabs.count >= 2 else { return }
         do {
             var rendered: [(label: String, image: CoreImageData)] = []
@@ -1335,10 +1289,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
                 rendered.append((label: tab.title, image: img))
             }
             onStitchAllTabs(rendered)
-            statusLabel.stringValue = L.tr(
-                "editor.status.stitched_tabs",
-                ["count": "\(rendered.count)"]
-            )
+            setStatusText(L.tr("editor.status.stitched_tabs", ["count": "\(rendered.count)"]))
         } catch {
             NSAlert(error: error).runModal()
         }
@@ -1350,12 +1301,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Save button or configured Save shortcut.
-    @objc private func saveComposited() {
+    private func saveComposited() {
         guard let tab = activeTab else { return }
         do {
             let img = try tab.session.renderRGBA()
             if let url = try MacScreenCapture.saveImageInteractive(img, defaultName: "RiftShot-Annotated", parentWindow: window) {
-                statusLabel.stringValue = L.tr("editor.status.saved", ["file": url.lastPathComponent])
+                setStatusText(L.tr("editor.status.saved", ["file": url.lastPathComponent]))
             }
         } catch {
             NSAlert(error: error).runModal()
@@ -1386,69 +1337,5 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate,
             throw CoreBridgeError(code: 3, message: "failed to encode annotation JSON")
         }
         return str
-    }
-}
-
-/// Helper target keeping the modal Text prompt's preview field synchronized with live Font Family & Size changes.
-@MainActor
-private final class TextPromptStyleProxy: NSObject, NSComboBoxDelegate {
-    private unowned let fontPopup: NSPopUpButton
-    private unowned let sizeCombo: NSComboBox
-    private unowned let textField: NSTextField
-
-    /// Creates a style synchronization proxy for the Text annotation prompt sheet.
-    ///
-    /// - Parameters:
-    ///   - fontPopup: Prompt font family selector.
-    ///   - sizeCombo: Prompt font size combo box.
-    ///   - textField: Live text entry field whose display font updates automatically.
-    /// - Returns: Initialized `TextPromptStyleProxy`.
-    /// - Throws: Never.
-    /// - Example: `TextPromptStyleProxy(fontPopup: p, sizeCombo: c, textField: f)`
-    init(fontPopup: NSPopUpButton, sizeCombo: NSComboBox, textField: NSTextField) {
-        self.fontPopup = fontPopup
-        self.sizeCombo = sizeCombo
-        self.textField = textField
-    }
-
-    /// Updates `textField.font` immediately whenever the user picks a font family or edits font size.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Wired to `fontPopup` and `sizeCombo`.
-    @objc func styleChanged() {
-        applyPreviewFont()
-    }
-
-    /// Synchronizes live preview font when selecting an item from the prompt's font size dropdown.
-    ///
-    /// - Parameters:
-    ///   - notification: Combo box selection notification.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Invoked automatically by AppKit `NSComboBoxDelegate`.
-    func comboBoxSelectionDidChange(_ notification: Notification) {
-        if let val = sizeCombo.objectValueOfSelectedItem as? String {
-            sizeCombo.stringValue = val
-        }
-        applyPreviewFont()
-    }
-
-    /// Resolves the chosen font family and clamped preview size and applies it to `textField`.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: `applyPreviewFont()`
-    private func applyPreviewFont() {
-        let fam = (fontPopup.selectedItem?.representedObject as? String) ?? ""
-        let raw = sizeCombo.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parsed = Double(raw) ?? 20.0
-        let previewPt = CGFloat(max(12.0, min(26.0, parsed)))
-        textField.font = MacScreenCapture.resolveFont(
-            family: fam.isEmpty ? nil : fam,
-            size: previewPt
-        )
     }
 }

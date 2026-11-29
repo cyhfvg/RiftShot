@@ -24,9 +24,14 @@
   - **独立したテキストフォント・フォントサイズ設定**：「テキスト」ツール向けに専用のフォントファミリー・フォントサイズ選択を提供（CoreText / Win32 GDI による高精細な英数・日本語/CJK 描画）。選択中のテキスト注釈もリアルタイムにスタイル変更可能です。
   - **画像結合サムネイルプレビュー＆無劣化ズーム**：縦長・横長の結合画像でもウィンドウが極端に広がらないよう標準でフィット（サムネイル）表示し、`−`/`+`/`フィット`/`100%`/ピンチ/ホイールでの拡大縮小やドラッグ移動に対応。コピー・編集・保存時は元の無劣化フル解像度をそのまま出力します。
   - **macOS 独立ウィンドウ向け単一 Dock アイコン**：エディタや画像結合などの独立ウィンドウが開いている間のみ macOS の Dock および `⌘Tab` に RiftShot の単一アイコンを表示（複数ウィンドウを開いてもアイコンは 1 つ、ネイティブ「ウインドウ」メニュー・Dock クリックでの復帰に対応）。すべての独立ウィンドウを閉じると Dock アイコンを非表示にし、メニューバー常駐を維持します。
-  - 13 種類の注釈ツール、macOS と統一された Windows サブピクセル SDF モダン UI、縦・横画像結合と **事前 OOM メモリ保護**を搭載。
+  - **統一 Apple ギャラリーデザインシステム（`DESIGN.md`）**：macOS（`DesignTokens.swift` / `DesignComponents.swift`）と Windows（サブピクセル SDF `modern_ui`）の全画面で厳格なトークン体系を共有（`#ffffff` / `#f5f5f7` / `#272729` / `#000000` の明暗サーフェス切替、単一アクションブルー `#0066cc` / `#2997ff`、UI クローム影ゼロの `18px` フラットカード、スクリーンショット・アイコン専用ドロップシャドウ、フルピルチップ、`scale(0.95)` 押下フィードバック）。
+  - 13 種類の注釈ツール、縦・横画像結合と **事前 OOM メモリ保護**を搭載。
+- **手動専用ソフトウェアアップデート（macOS 画面収録権限の自動維持 & 純 Rust SHA-256 検証）**：
+  - **自動バックグラウンド確認・サイレント更新は一切行いません**：ユーザーがメニューの「アップデートを確認...」→「今すぐアップデート」または CLI（`RiftShot update --check` / `--apply`）を手動実行したときのみ動作します。
+  - OS 標準 HTTPS（macOS `URLSession` / Windows `WinHTTP`）と純 Rust 製 FIPS 180-4 SHA-256 による `SHA256SUMS.txt` 検証、失敗時自動ロールバック付きのアトミックなインプレース置換を採用（外部動的ライブラリ不要）。
+  - macOS では安定した Designated Requirement 署名（`designated => identifier "dev.csan.riftshot"`）または Apple Developer ID 署名と `.app` の同一パス置換により、アップデート後も TCC 画面収録権限の再許可が不要です。
 - **純 Rust コーデック & ヘッドレス CLI**：
-  - 純 Rust 製の PNG、Baseline JPEG、可逆 WebP（`VP8L`）エンコーダ/デコーダを内蔵し、GUI と CLI（`crop`、`annotate`、`stitch`、`convert`、`info`、`about`、`settings`）の両方で利用可能です。
+  - 純 Rust 製の PNG、Baseline JPEG、可逆 WebP（`VP8L`）エンコーダ/デコーダを内蔵し、GUI と CLI（`crop`、`annotate`、`stitch`、`convert`、`info`、`about`、`settings`、`update`）の両方で利用可能です。
 
 ## クイックスタート
 
@@ -69,6 +74,8 @@ scripts/build_macos_app.sh && open dist/RiftShot.app
 ### CLI 使用例
 
 ```bash
+./target/release/RiftShot update --check
+./target/release/RiftShot update --apply
 ./target/release/RiftShot about --lang ja
 ./target/release/RiftShot settings --list-languages
 ./target/release/RiftShot settings --set-language ja --set-shortcut capture-area="Ctrl+Shift+A"
@@ -80,6 +87,7 @@ scripts/build_macos_app.sh && open dist/RiftShot.app
 詳細なドキュメント一覧は [`docs/index.md`](./docs/index.md) を参照してください：
 
 - [アーキテクチャとレイヤー境界仕様](./docs/architecture.md)
+- [デザインシステム仕様（`DESIGN.md`）](./DESIGN.md)
 - [C ABI および JSON プロトコル仕様](./docs/ffi-abi.md)
 - [ユーザーガイド](./docs/user-guide.md)
 - [開発・ビルドガイド](./docs/development.md)

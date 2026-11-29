@@ -8,9 +8,11 @@ mod session;
 mod stitch_settings;
 #[cfg(test)]
 mod tests;
+mod update_ffi;
 
 pub use session::*;
 pub use stitch_settings::*;
+pub use update_ffi::*;
 
 use std::ffi::{CStr, CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};

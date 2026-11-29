@@ -1,8 +1,10 @@
-//! Modern macOS-aligned anti-aliased UI surface renderer, color tokens, and popover controls for Windows.
+//! `DESIGN.md`-compliant Apple museum-gallery design tokens, anti-aliased SDF renderer, and popover controls for Windows.
 //!
-//! Replaces legacy Win32 3D-bevel controls (`COMBOBOX`, `WS_EX_CLIENTEDGE` `LISTBOX`/`EDIT`, jagged GDI
-//! `RoundRect`) with sub-pixel anti-aliased SDF rounded cards, segmented controls, pills, steppers,
-//! soft drop shadows, and a sleek macOS-style floating popover menu.
+//! Enforces the exact `DESIGN.md` color palette (`#0066cc` Action Blue, `#0071e3` Focus Blue,
+//! `#2997ff` Sky Link Blue on dark, `#ffffff` / `#f5f5f7` / `#fafafc` light canvases,
+//! `#272729` / `#2a2a2c` / `#252527` / `#000000` dark tiles), strict border-radius grammar
+//! (`0 / 5 / 8 / 11 / 18 / pill`), zero chrome drop-shadows, the single product-imagery shadow
+//! (`rgba(0, 0, 0, 0.22) 3px 5px 30px`), and system-wide `scale(0.95)` press feedback.
 
 mod surface;
 #[cfg(windows)]
@@ -12,82 +14,122 @@ pub use surface::AaSurface;
 
 use riftshot_core::image_buf::RgbaColor;
 
-/// Design tokens aligned with the macOS `AppKit` / Aqua light frosted interface.
+/// Exact color tokens verbatim from `DESIGN.md` (`colors:`).
 #[derive(Debug, Clone, Copy)]
-pub struct ModernPalette;
+pub struct DesignTokens;
 
-impl ModernPalette {
-    /// Window sheet background (`#F5F7FA`).
-    pub const WINDOW_BG: RgbaColor = RgbaColor::rgb(245, 247, 250);
-    /// Top/bottom toolbar surface (`#F7F9FC`).
-    pub const BAR_BG: RgbaColor = RgbaColor::rgb(247, 249, 252);
-    /// Elevated card surface (`#FFFFFF`).
-    pub const CARD_BG: RgbaColor = RgbaColor::rgb(255, 255, 255);
-    /// Card hairline border (`#E2E8F0`).
-    pub const CARD_BORDER: RgbaColor = RgbaColor::rgb(226, 232, 240);
-    /// Section divider hairline (`#DAE2EC`).
-    pub const DIVIDER: RgbaColor = RgbaColor::rgb(218, 226, 236);
-    /// Segmented control recessed capsule background (`#E9EEF5`).
-    pub const SEGMENT_TRACK: RgbaColor = RgbaColor::rgb(233, 238, 245);
-    /// Segmented control subtle border (`#DCE4EE`).
-    pub const SEGMENT_BORDER: RgbaColor = RgbaColor::rgb(220, 228, 238);
-    /// macOS System Blue primary accent (`#0A84FF`).
-    pub const ACCENT: RgbaColor = RgbaColor::rgb(10, 132, 255);
-    /// Hovered primary accent (`#0071E3`).
-    pub const ACCENT_HOVER: RgbaColor = RgbaColor::rgb(0, 113, 227);
-    /// Pressed primary accent (`#005EC2`).
-    pub const ACCENT_PRESS: RgbaColor = RgbaColor::rgb(0, 94, 194);
-    /// Resting secondary pill fill (`#FFFFFF`).
-    pub const PILL_BG: RgbaColor = RgbaColor::rgb(255, 255, 255);
-    /// Hovered secondary pill fill (`#EEF3FA`).
-    pub const PILL_HOVER_BG: RgbaColor = RgbaColor::rgb(238, 243, 250);
-    /// Pressed secondary pill fill (`#DEE7F3`).
-    pub const PILL_PRESS_BG: RgbaColor = RgbaColor::rgb(222, 231, 243);
-    /// Resting secondary pill border (`#CBD5E1`).
-    pub const PILL_BORDER: RgbaColor = RgbaColor::rgb(203, 213, 225);
-    /// Hovered secondary pill border (`#94A3B8`).
-    pub const PILL_HOVER_BORDER: RgbaColor = RgbaColor::rgb(148, 163, 184);
-    /// Destructive hover fill (`#FEE2E2`).
-    pub const DANGER_HOVER_BG: RgbaColor = RgbaColor::rgb(254, 226, 226);
-    /// Destructive pressed fill (`#FECACA`).
-    pub const DANGER_PRESS_BG: RgbaColor = RgbaColor::rgb(254, 202, 202);
-    /// Destructive border (`#F87171`).
-    pub const DANGER_BORDER: RgbaColor = RgbaColor::rgb(248, 113, 113);
-    /// Destructive label ink (`#DC2626`).
-    pub const DANGER_TEXT: RgbaColor = RgbaColor::rgb(220, 38, 38);
-    /// Error banner soft background (`#FEF2F2`).
-    pub const ERROR_BANNER_BG: RgbaColor = RgbaColor::rgb(254, 242, 242);
-    /// Error banner border (`#FCA5A5`).
-    pub const ERROR_BANNER_BORDER: RgbaColor = RgbaColor::rgb(252, 165, 165);
-    /// Primary label ink (`#161C26`).
-    pub const TEXT_PRIMARY: RgbaColor = RgbaColor::rgb(22, 28, 38);
-    /// Secondary label ink (`#5B6B82`).
-    pub const TEXT_SECONDARY: RgbaColor = RgbaColor::rgb(91, 107, 130);
-    /// Muted hint ink (`#8A99AD`).
-    pub const TEXT_MUTED: RgbaColor = RgbaColor::rgb(138, 153, 173);
-    /// Selected list row highlight (`#E1F0FF`).
-    pub const ROW_SELECTED_BG: RgbaColor = RgbaColor::rgb(225, 240, 255);
-    /// Hovered list row highlight (`#F1F5F9`).
-    pub const ROW_HOVER_BG: RgbaColor = RgbaColor::rgb(241, 245, 249);
-    /// Dark studio preview/editor canvas backdrop (`#1E2127`).
-    pub const STUDIO_BG: RgbaColor = RgbaColor::rgb(30, 33, 39);
+impl DesignTokens {
+    /// Action Blue (`#0066cc`) — the single interactive brand color on light surfaces.
+    pub const PRIMARY: RgbaColor = RgbaColor::rgb(0x00, 0x66, 0xCC);
+    /// Focus Blue (`#0071e3`) — 2px keyboard focus ring and selected configurator chip border.
+    pub const PRIMARY_FOCUS: RgbaColor = RgbaColor::rgb(0x00, 0x71, 0xE3);
+    /// Sky Link Blue (`#2997ff`) — interactive accent strictly on dark tiles and dark overlay.
+    pub const PRIMARY_ON_DARK: RgbaColor = RgbaColor::rgb(0x29, 0x97, 0xFF);
+
+    /// Near-Black Ink (`#1d1d1f`) — primary headlines, body copy, and dark utility button fill.
+    pub const INK: RgbaColor = RgbaColor::rgb(0x1D, 0x1D, 0x1F);
+    /// Body (`#1d1d1f`) — primary reading copy on light surfaces.
+    pub const BODY: RgbaColor = RgbaColor::rgb(0x1D, 0x1D, 0x1F);
+    /// Body On Dark (`#ffffff`) — primary text on dark tiles and the `#000000` global nav bar.
+    pub const BODY_ON_DARK: RgbaColor = RgbaColor::rgb(0xFF, 0xFF, 0xFF);
+    /// Body Muted (`#cccccc`) — secondary text on dark surfaces.
+    pub const BODY_MUTED: RgbaColor = RgbaColor::rgb(0xCC, 0xCC, 0xCC);
+    /// Ink Muted 80 (`#333333`) — secondary Pearl capsule button ink and footer text.
+    pub const INK_MUTED_80: RgbaColor = RgbaColor::rgb(0x33, 0x33, 0x33);
+    /// Ink Muted 48 (`#7a7a7a`) — disabled text, hints, captions, and fine-print.
+    pub const INK_MUTED_48: RgbaColor = RgbaColor::rgb(0x7A, 0x7A, 0x7A);
+
+    /// Divider Soft (`#f0f0f0`) — subtle row divider and Pearl capsule soft ring.
+    pub const DIVIDER_SOFT: RgbaColor = RgbaColor::rgb(0xF0, 0xF0, 0xF0);
+    /// Hairline (`#e0e0e0`) — 1px hairline border on store utility cards and option chips.
+    pub const HAIRLINE: RgbaColor = RgbaColor::rgb(0xE0, 0xE0, 0xE0);
+    /// Translucent hairline (`rgba(0, 0, 0, 0.08)`) for frosted bars and pill inputs.
+    pub const HAIRLINE_TRANSLUCENT: RgbaColor = RgbaColor::new(0x00, 0x00, 0x00, 20);
+
+    /// Pure White (`#ffffff`) — dominant canvas, utility cards, option chips, and inputs.
+    pub const CANVAS: RgbaColor = RgbaColor::rgb(0xFF, 0xFF, 0xFF);
+    /// Parchment (`#f5f5f7`) — signature Apple off-white for alternating light tiles and utility views.
+    pub const CANVAS_PARCHMENT: RgbaColor = RgbaColor::rgb(0xF5, 0xF5, 0xF7);
+    /// Frosted Parchment (`rgba(245, 245, 247, 0.80)`) for floating bars over imagery.
+    pub const CANVAS_PARCHMENT_FROSTED: RgbaColor = RgbaColor::new(0xF5, 0xF5, 0xF7, 204);
+    /// Pearl Button (`#fafafc`) — near-white secondary capsule surface distinct against Parchment.
+    pub const SURFACE_PEARL: RgbaColor = RgbaColor::rgb(0xFA, 0xFA, 0xFC);
+    /// Near-Black Tile 1 (`#272729`) — primary dark gallery studio canvas.
+    pub const SURFACE_TILE_1: RgbaColor = RgbaColor::rgb(0x27, 0x27, 0x29);
+    /// Near-Black Tile 2 (`#2a2a2c`) — micro-step lighter dark tile for adjacent dark separation.
+    pub const SURFACE_TILE_2: RgbaColor = RgbaColor::rgb(0x2A, 0x2A, 0x2C);
+    /// Near-Black Tile 3 (`#252527`) — micro-step darker dark tile for embedded viewer wells & progress tracks.
+    pub const SURFACE_TILE_3: RgbaColor = RgbaColor::rgb(0x25, 0x25, 0x27);
+    /// Pure Black (`#000000`) — true void reserved for `global-nav` tab bar and photographic overlay dim masks.
+    pub const SURFACE_BLACK: RgbaColor = RgbaColor::rgb(0x00, 0x00, 0x00);
+    /// Translucent Chip Gray (`#d2d2d7`) — base color for circular floating controls.
+    pub const SURFACE_CHIP_TRANSLUCENT: RgbaColor = RgbaColor::rgb(0xD2, 0xD2, 0xD7);
+    /// Translucent Chip Gray at 64% alpha (`rgba(210, 210, 215, 0.64)`).
+    pub const SURFACE_CHIP_TRANSLUCENT_ALPHA: RgbaColor = RgbaColor::new(0xD2, 0xD2, 0xD7, 163);
+    /// Foreground ink on Action Blue (`#ffffff`).
+    pub const ON_PRIMARY: RgbaColor = RgbaColor::rgb(0xFF, 0xFF, 0xFF);
+    /// Foreground ink on dark tiles (`#ffffff`).
+    pub const ON_DARK: RgbaColor = RgbaColor::rgb(0xFF, 0xFF, 0xFF);
 }
 
-/// Visual style variants for [`AaSurface::draw_pill`].
+/// Strict border radius scale from `DESIGN.md` (`rounded:`), measured in 96-DPI pixels.
+#[derive(Debug, Clone, Copy)]
+pub struct DesignRadius;
+
+impl DesignRadius {
+    /// `0px` — full-bleed product tiles and edge-to-edge navigation strips.
+    pub const NONE: i32 = 0;
+    /// `5px` — subtle inline color swatches and micro chips.
+    pub const XS: i32 = 5;
+    /// `8px` — `button-dark-utility` and inline card imagery.
+    pub const SM: i32 = 8;
+    /// `11px` — `button-pearl-capsule` secondary buttons.
+    pub const MD: i32 = 11;
+    /// `18px` — `store-utility-card` containers.
+    pub const LG: i32 = 18;
+
+    /// Returns the exact full-pill corner radius (`height * 0.5`) for capsule buttons and chips.
+    ///
+    /// # Arguments
+    /// * `height` - Control height in pixels.
+    ///
+    /// # Returns
+    /// * `f32` - Half of `height` clamped to `>= 0.0`.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::modern_ui::DesignRadius;
+    ///
+    /// assert_eq!(DesignRadius::pill_radius(30), 15.0);
+    /// ```
+    #[must_use]
+    pub fn pill_radius(height: i32) -> f32 {
+        (height.max(0) as f32) * 0.5
+    }
+}
+
+/// Button and chip component grammar mapped directly from `DESIGN.md` (`components:`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PillVisualStyle {
-    /// Standard elevated white pill button with subtle border.
-    Secondary,
-    /// Accent blue primary/active CTA pill (`Save...`, `Capture+`, active recording).
+pub enum ButtonVisualStyle {
+    /// `button-primary` — Action Blue (`#0066cc`), white text, full pill (`rounded.pill`), `scale(0.95)` press.
     Primary,
-    /// Ghost/segment item inside a recessed segmented capsule (`Editor` tool strip).
-    Segment {
-        /// Whether this segment is currently selected.
+    /// `button-secondary-pill` — White fill, `1px #0066cc` border, Action Blue text, full pill, `scale(0.95)` press.
+    SecondaryPill,
+    /// `button-pearl-capsule` — Pearl (`#fafafc`), `2px #f0f0f0` soft ring, `#333333` text, `11px` radius.
+    PearlCapsule,
+    /// `button-dark-utility` — Near-Black Ink (`#1d1d1f`), white text, `8px` radius.
+    DarkUtility,
+    /// `configurator-option-chip` / `-selected` — White fill, `1px #e0e0e0` or `2px #0071e3`, full pill.
+    OptionChip {
+        /// Whether this option chip is currently selected.
         selected: bool,
     },
-    /// Destructive action pill (`Delete`, `Clear`, `Remove`) turning soft red on hover/press.
-    Destructive,
-    /// Inactive disabled pill (e.g. `Stitch Tabs` when fewer than 2 tabs are open).
+    /// `button-icon-circular` — Translucent Chip Gray (`rgba(210,210,215,0.64)`), `#1d1d1f` glyph, full circle.
+    CircularIcon,
+    /// Inactive disabled control (`#f5f5f7` fill, `1px #e0e0e0` border, `#7a7a7a` ink).
     Disabled,
 }
 
@@ -97,23 +139,23 @@ mod tests {
     use crate::ui::UiRect;
 
     #[test]
-    fn aa_surface_renders_cards_pills_dropdowns_and_steppers_without_panics() {
-        let mut buf = vec![0u8; 240 * 120 * 4];
-        let mut surf = AaSurface::new(240, 120, &mut buf).expect("valid surface");
-        surf.clear(ModernPalette::WINDOW_BG);
-        surf.draw_elevated_card(UiRect::new(10, 10, 220, 100), 10.0);
-        let fg = surf.draw_pill(
-            UiRect::new(20, 20, 80, 28),
-            7.0,
-            PillVisualStyle::Primary,
-            true,
+    fn aa_surface_renders_design_tokens_cards_buttons_dropdowns_and_steppers() {
+        let mut buf = vec![0u8; 260 * 140 * 4];
+        let mut surf = AaSurface::new(260, 140, &mut buf).expect("valid surface");
+        surf.clear(DesignTokens::CANVAS_PARCHMENT);
+        surf.draw_utility_card(UiRect::new(10, 10, 240, 120), 18.0);
+        let fg = surf.draw_button(
+            UiRect::new(20, 20, 88, 30),
+            96,
+            ButtonVisualStyle::Primary,
             false,
         );
-        assert_eq!(fg, RgbaColor::white());
-        let dd_txt = surf.draw_dropdown_pill(UiRect::new(20, 56, 120, 28), 7.0, false, true, 24);
+        assert_eq!(fg, DesignTokens::ON_PRIMARY);
+        let dd_txt = surf.draw_dropdown_chip(UiRect::new(20, 60, 120, 28), true, 24);
         assert!(dd_txt.width > 60);
-        let (m, c, p) = surf.draw_stepper_pill(UiRect::new(148, 56, 72, 28), 7.0, Some(1), true);
+        let (m, c, p) = surf.draw_stepper_chip(UiRect::new(148, 60, 88, 28), true);
         assert_eq!(m.right(), c.x);
         assert_eq!(c.right(), p.x);
+        surf.draw_product_shadow(UiRect::new(40, 30, 60, 40), 0.0, 96);
     }
 }

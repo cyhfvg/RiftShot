@@ -2,12 +2,11 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-/// Zoomable, pannable dark-studio preview canvas for the macOS Multi-Image Stitcher.
+/// Zoomable, pannable dark-gallery (`#272729` `surface-tile-1`) preview canvas for the macOS Multi-Image Stitcher.
 ///
-/// Displays the full-resolution stitched `CGImage` in a scaled thumbnail ("Fit") view by default so
-/// tall or wide multi-image outputs never stretch the Stitcher window, while allowing smooth zoom
-/// in/out (`+`/`-`, `Fit`, `100%`, trackpad pinch, `⌘` + scroll wheel) and drag-to-pan inspection
-/// without altering or reducing the full-resolution image used for Copy/Edit/Save.
+/// Displays the full-resolution stitched `CGImage` in a proportional thumbnail ("Fit") view by default,
+/// elevated strictly by `DESIGN.md`'s single product-imagery drop-shadow (`rgba(0, 0, 0, 0.22) 3px 5px 30px`)
+/// with zero decorative chrome, while supporting smooth zoom and drag-pan inspection at full export resolution.
 @MainActor
 public final class StitchPreviewView: NSView {
     /// Callback invoked whenever the effective zoom readout text changes (e.g. `"Fit (24%)"` or `"100%"`).
@@ -24,7 +23,7 @@ public final class StitchPreviewView: NSView {
 
     private let minZoomScale: CGFloat = 0.05
     private let maxZoomScale: CGFloat = 4.0
-    private let padding: CGFloat = 16.0
+    private let padding: CGFloat = 28.0
 
     /// Creates a clipped, scrollable thumbnail preview container that never drives parent window expansion.
     ///
@@ -72,12 +71,15 @@ public final class StitchPreviewView: NSView {
     /// - Throws: Never.
     /// - Example: `previewView.setEmptyPlaceholder(L.tr("stitch.preview.empty"))`
     public func setEmptyPlaceholder(_ text: String) {
-        emptyLabel.stringValue = text
+        emptyLabel.attributedStringValue = DesignTextStyle.caption.attributed(
+            text,
+            color: DesignColors.bodyMuted,
+            alignment: .center,
+            lineBreakMode: .byWordWrapping
+        )
     }
 
     /// Displays a newly rendered full-resolution stitched image while keeping the window size fixed.
-    ///
-    /// Preserves Fit (thumbnail) mode automatically; when cleared (`nil`), resets to Fit mode.
     ///
     /// - Parameters:
     ///   - cgImage: Full-resolution stitched `CGImage`, or `nil` when queue is empty.
@@ -152,6 +154,26 @@ public final class StitchPreviewView: NSView {
         sourceImage != nil
     }
 
+    /// Returns whether the preview is currently in automatic Fit thumbnail mode.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `true` while Fit mode is active.
+    /// - Throws: Never.
+    /// - Example: `if previewView.isInFitMode { ... }`
+    public var isInFitMode: Bool {
+        isFitMode
+    }
+
+    /// Returns whether the preview is currently displaying at exact 1:1 (`100%`) manual zoom.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `true` when not in Fit mode and `manualScale` is approximately `1.0`.
+    /// - Throws: Never.
+    /// - Example: `if previewView.isActualSize { ... }`
+    public var isActualSize: Bool {
+        !isFitMode && abs(manualScale - 1.0) < 0.005
+    }
+
     /// Returns the localized human-readable zoom percentage readout (e.g. `"Fit (24%)"` or `"100%"`).
     ///
     /// - Parameters: None.
@@ -169,7 +191,7 @@ public final class StitchPreviewView: NSView {
         return L.tr("stitch.zoom.pct", ["pct": "\(pct)"])
     }
 
-    /// Configures scroll view, studio dark backdrop, empty placeholder, and gesture callbacks.
+    /// Configures scroll view, `#272729` (`surface-tile-1`) dark gallery backdrop, placeholder, and gesture callbacks.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -177,8 +199,10 @@ public final class StitchPreviewView: NSView {
     /// - Example: Called from `init(frame:)`.
     private func setupView() {
         wantsLayer = true
-        layer?.backgroundColor = NSColor(white: 0.14, alpha: 1.0).cgColor
-        layer?.cornerRadius = 6
+        layer?.backgroundColor = DesignColors.surfaceTile1.cgColor
+        layer?.cornerRadius = DesignRadius.lg
+        layer?.borderWidth = 1.0
+        layer?.borderColor = DesignColors.surfaceTile2.cgColor
         layer?.masksToBounds = true
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -187,7 +211,7 @@ public final class StitchPreviewView: NSView {
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
         scrollView.drawsBackground = true
-        scrollView.backgroundColor = NSColor(white: 0.14, alpha: 1.0)
+        scrollView.backgroundColor = DesignColors.surfaceTile1
         scrollView.documentView = documentView
         scrollView.onMagnifyDelta = { [weak self] factor in
             guard let self, self.sourceImage != nil else { return }
@@ -205,8 +229,6 @@ public final class StitchPreviewView: NSView {
         }
 
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-        emptyLabel.font = NSFont.systemFont(ofSize: 13)
-        emptyLabel.textColor = NSColor(white: 0.65, alpha: 1.0)
         emptyLabel.alignment = .center
         emptyLabel.lineBreakMode = .byWordWrapping
         emptyLabel.maximumNumberOfLines = 2
@@ -222,8 +244,8 @@ public final class StitchPreviewView: NSView {
 
             emptyLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
             emptyLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            emptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 16),
-            emptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),
+            emptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: DesignSpacing.lg),
+            emptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -DesignSpacing.lg),
         ])
     }
 
@@ -417,7 +439,8 @@ private final class StitchPreviewScrollView: NSScrollView {
     }
 }
 
-/// Flipped document canvas drawing the scaled stitched preview, optional checkerboard backdrop, and drag-panning.
+/// Flipped gallery document canvas drawing the scaled stitched render with the signature `DESIGN.md`
+/// product drop-shadow (`rgba(0, 0, 0, 0.22) 3px 5px 30px`), optional transparency checkerboard, and drag-panning.
 @MainActor
 private final class StitchPreviewDocumentView: NSView {
     private var cgImage: CGImage?
@@ -467,7 +490,8 @@ private final class StitchPreviewDocumentView: NSView {
         }
     }
 
-    /// Renders the studio background, checkerboard transparency grid, crisp scaled image, and subtle border.
+    /// Renders the `#272729` gallery backdrop, single product-imagery drop shadow, optional checkerboard,
+    /// and crisp full-resolution scaled stitched image.
     ///
     /// - Parameters:
     ///   - dirtyRect: Dirty region requested by AppKit.
@@ -475,11 +499,18 @@ private final class StitchPreviewDocumentView: NSView {
     /// - Throws: Never.
     /// - Example: Invoked automatically by AppKit.
     override func draw(_ dirtyRect: NSRect) {
-        NSColor(white: 0.14, alpha: 1.0).setFill()
+        DesignColors.surfaceTile1.setFill()
         dirtyRect.fill()
 
         guard let cg = cgImage, imageRect.width > 0, imageRect.height > 0 else { return }
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+
+        // Single signature product drop-shadow (`rgba(0, 0, 0, 0.22) 3px 5px 30px`) resting on dark tile
+        ctx.saveGState()
+        DesignShadow.applyProductShadow(in: ctx, isFlipped: true)
+        ctx.setFillColor(DesignColors.surfaceTile3.cgColor)
+        ctx.fill(imageRect)
+        ctx.restoreGState()
 
         if hasTransparency {
             drawCheckerboard(in: imageRect, ctx: ctx)
@@ -487,16 +518,10 @@ private final class StitchPreviewDocumentView: NSView {
 
         ctx.saveGState()
         ctx.interpolationQuality = .high
-        // Undo flipped view transform locally so `CGContext.draw` draws the image upright
         ctx.translateBy(x: imageRect.minX, y: imageRect.maxY)
         ctx.scaleBy(x: 1.0, y: -1.0)
         ctx.draw(cg, in: CGRect(x: 0, y: 0, width: imageRect.width, height: imageRect.height))
         ctx.restoreGState()
-
-        NSColor(white: 0.36, alpha: 0.85).setStroke()
-        let borderPath = NSBezierPath(rect: imageRect.insetBy(dx: -0.5, dy: -0.5))
-        borderPath.lineWidth = 1.0
-        borderPath.stroke()
     }
 
     /// Begins drag-to-pan when the zoomed stitched preview extends beyond the viewport.
@@ -537,7 +562,6 @@ private final class StitchPreviewDocumentView: NSView {
         let vis = clip.bounds
         let maxX = max(0, bounds.width - vis.width)
         let maxY = max(0, bounds.height - vis.height)
-        // Window Y increases upward while flipped document Y increases downward
         let nextX = max(0, min(maxX, vis.origin.x - dx))
         let nextY = max(0, min(maxY, vis.origin.y + dy))
         clip.scroll(to: NSPoint(x: nextX, y: nextY))
@@ -561,7 +585,7 @@ private final class StitchPreviewDocumentView: NSView {
         }
     }
 
-    /// Draws an alternating light/dark checkerboard behind transparent stitched outputs.
+    /// Draws an alternating white/hairline checkerboard behind transparent stitched outputs.
     ///
     /// - Parameters:
     ///   - rect: Image bounds in document coordinates.
@@ -573,8 +597,8 @@ private final class StitchPreviewDocumentView: NSView {
         let cell: CGFloat = 10.0
         ctx.saveGState()
         ctx.clip(to: rect)
-        let light = NSColor(white: 0.85, alpha: 1.0).cgColor
-        let dark = NSColor(white: 0.72, alpha: 1.0).cgColor
+        let light = DesignColors.canvas.cgColor
+        let dark = DesignColors.hairline.cgColor
         let cols = Int(ceil(rect.width / cell))
         let rows = Int(ceil(rect.height / cell))
         for r in 0..<rows {

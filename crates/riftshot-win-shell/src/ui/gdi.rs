@@ -12,9 +12,9 @@ use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
     CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateFontW, CreatePen, CreateSolidBrush,
     DEFAULT_CHARSET, DEFAULT_PITCH, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER,
-    DeleteObject, DrawTextW, FF_MODERN, FF_SWISS, FW_NORMAL, FW_SEMIBOLD, FillRect,
-    GetMonitorInfoW, GetStockObject, HDC, HFONT, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-    MonitorFromPoint, NULL_BRUSH, OUT_DEFAULT_PRECIS, PS_SOLID, RoundRect, SelectObject, SetBkMode,
+    DeleteObject, DrawTextW, FF_MODERN, FF_SWISS, FW_BOLD, FW_LIGHT, FW_NORMAL, FW_SEMIBOLD,
+    FillRect, GetMonitorInfoW, GetStockObject, HDC, HFONT, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromPoint, NULL_BRUSH, OUT_DEFAULT_PRECIS, PS_SOLID, SelectObject, SetBkMode,
     SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::UI::Controls::Dialogs::{
@@ -82,13 +82,26 @@ pub unsafe fn get_window_dpi(hwnd: HWND) -> u32 {
     if dpi == 0 { WINDOWS_BASE_DPI } else { dpi }
 }
 
-/// Creates a crisp `ClearType` Win32 `HFONT` (`Segoe UI` or `Consolas`) sized in pixels.
+/// Strict `DESIGN.md` font weight ladder (`300 / 400 / 600 / 700`; weight `500` is deliberately absent).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UiFontWeight {
+    /// Light (`300`) — airy leads and large hero CTAs.
+    Light,
+    /// Regular (`400`) — default body copy (`17px`), captions, nav links, and buttons.
+    Regular,
+    /// Semibold (`600`) — headlines (`display-md`, `tagline`), card headers, and strong emphasis.
+    Semibold,
+    /// Bold (`700`) — rare emphatic tagline weight.
+    Bold,
+}
+
+/// Creates a crisp `ClearType` Win32 `HFONT` (`Segoe UI` or `Consolas`) with an explicit `DESIGN.md` weight.
 ///
 /// Caller owns the returned `HFONT` and must destroy it with `DeleteObject` when done.
 ///
 /// # Arguments
 /// * `height_px` - Positive character pixel height (negated for `CreateFontW`).
-/// * `bold` - `true` for semibold/bold weight, `false` for regular weight.
+/// * `weight` - Strict weight token from [`UiFontWeight`] (`300 / 400 / 600 / 700`).
 /// * `monospace` - `true` for `Consolas`, `false` for `Segoe UI`.
 ///
 /// # Returns
@@ -99,12 +112,17 @@ pub unsafe fn get_window_dpi(hwnd: HWND) -> u32 {
 ///
 /// # Examples
 /// ```ignore
-/// let font = create_ui_font(15, false, false);
+/// let font = create_ui_font_weighted(17, UiFontWeight::Regular, false);
 /// ```
 #[must_use]
-pub fn create_ui_font(height_px: i32, bold: bool, monospace: bool) -> HFONT {
+pub fn create_ui_font_weighted(height_px: i32, weight: UiFontWeight, monospace: bool) -> HFONT {
     let face = to_wide_null(if monospace { "Consolas" } else { "Segoe UI" });
-    let weight = if bold { FW_SEMIBOLD } else { FW_NORMAL } as i32;
+    let fw = match weight {
+        UiFontWeight::Light => FW_LIGHT,
+        UiFontWeight::Regular => FW_NORMAL,
+        UiFontWeight::Semibold => FW_SEMIBOLD,
+        UiFontWeight::Bold => FW_BOLD,
+    } as i32;
     let pitch_and_family = (DEFAULT_PITCH | if monospace { FF_MODERN } else { FF_SWISS }) as u32;
     // SAFETY: `face` is NUL-terminated UTF-16 and all font parameters are valid GDI constants.
     unsafe {
@@ -113,7 +131,7 @@ pub fn create_ui_font(height_px: i32, bold: bool, monospace: bool) -> HFONT {
             0,
             0,
             0,
-            weight,
+            fw,
             0,
             0,
             0,
@@ -214,55 +232,6 @@ pub unsafe fn fill_solid_rect(hdc: HDC, rect: UiRect, color: RgbaColor) {
     }
 }
 
-/// Draws a filled rounded rectangle with a crisp border onto `hdc`.
-///
-/// # Arguments
-/// * `hdc` - Active GDI device context.
-/// * `rect` - Panel bounding rectangle.
-/// * `radius` - Corner rounding radius in pixels.
-/// * `fill` - Interior fill color.
-/// * `border` - 1px border stroke color.
-///
-/// # Returns
-/// * `()` - Draws onto `hdc`.
-///
-/// # Safety
-/// * `hdc` must be a valid live GDI device context.
-///
-/// # Errors / Exceptions
-/// * None. Cleans up temporary pen and brush before returning.
-///
-/// # Examples
-/// ```ignore
-/// // SAFETY: `hdc` is an active offscreen DC.
-/// unsafe { draw_rounded_panel(hdc, rect, 8, fill, border) };
-/// ```
-pub unsafe fn draw_rounded_panel(
-    hdc: HDC,
-    rect: UiRect,
-    radius: i32,
-    fill: RgbaColor,
-    border: RgbaColor,
-) {
-    // SAFETY: Valid GDI pen and brush creation, restored and deleted before return.
-    unsafe {
-        let pen = CreatePen(PS_SOLID, 1, rgb_to_colorref(border));
-        let brush = CreateSolidBrush(rgb_to_colorref(fill));
-        let old_pen = SelectObject(hdc, pen);
-        let old_brush = SelectObject(hdc, brush);
-        let diam = radius.max(0) * 2;
-        RoundRect(hdc, rect.x, rect.y, rect.right(), rect.bottom(), diam, diam);
-        SelectObject(hdc, old_pen);
-        SelectObject(hdc, old_brush);
-        if !pen.is_null() {
-            DeleteObject(pen);
-        }
-        if !brush.is_null() {
-            DeleteObject(brush);
-        }
-    }
-}
-
 /// Draws a hollow stroked rectangle outline with thickness `stroke_px` onto `hdc`.
 ///
 /// # Arguments
@@ -283,7 +252,7 @@ pub unsafe fn draw_rounded_panel(
 /// # Examples
 /// ```ignore
 /// // SAFETY: `hdc` is an active offscreen DC.
-/// unsafe { draw_stroked_rect(hdc, sel_rect, 2, RgbaColor::rgb(41, 184, 255)) };
+/// unsafe { draw_stroked_rect(hdc, sel_rect, 2, DesignTokens::PRIMARY_ON_DARK) };
 /// ```
 pub unsafe fn draw_stroked_rect(hdc: HDC, rect: UiRect, stroke_px: i32, color: RgbaColor) {
     // SAFETY: Valid GDI pen and stock `NULL_BRUSH`, restored and deleted cleanly.
@@ -360,190 +329,6 @@ pub unsafe fn draw_centered_label(
     }
 }
 
-/// Renders a modern rounded owner-drawn Win32 toolbar or action button.
-///
-/// # Arguments
-/// * `hdc` - Device context from `DRAWITEMSTRUCT::hDC` or overlay paint DC.
-/// * `rect` - Button bounding box.
-/// * `text` - Button label text.
-/// * `font` - UI font handle.
-/// * `active` - `true` when toggled/primary (vibrant accent blue fill).
-/// * `pressed` - `true` while mouse button is held down.
-/// * `hovered` - `true` when pointer hovers over the button.
-/// * `destructive` - `true` for cancel/delete accent styling on hover/press.
-/// * `parent_bg` - Background color behind the rounded corners.
-///
-/// # Returns
-/// * `()` - Paints the complete button surface and label.
-///
-/// # Safety
-/// * `hdc` and `font` must be valid live GDI handles.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// // SAFETY: `hdc` and `font` are live paint handles.
-/// unsafe { draw_modern_button(hdc, rect, "Arrow", font, true, false, false, false, bg) };
-/// ```
-#[allow(clippy::too_many_arguments)]
-pub unsafe fn draw_modern_button(
-    hdc: HDC,
-    rect: UiRect,
-    text: &str,
-    font: HFONT,
-    active: bool,
-    pressed: bool,
-    hovered: bool,
-    destructive: bool,
-    parent_bg: RgbaColor,
-) {
-    // SAFETY: Caller guarantees live `hdc` and `font`.
-    unsafe {
-        fill_solid_rect(hdc, rect, parent_bg);
-    }
-    let (fill, border, text_color) = if active {
-        if pressed {
-            (
-                RgbaColor::rgb(13, 82, 200),
-                RgbaColor::rgb(10, 68, 170),
-                RgbaColor::white(),
-            )
-        } else if hovered {
-            (
-                RgbaColor::rgb(29, 108, 240),
-                RgbaColor::rgb(20, 92, 215),
-                RgbaColor::white(),
-            )
-        } else {
-            (
-                RgbaColor::rgb(22, 119, 255),
-                RgbaColor::rgb(18, 102, 224),
-                RgbaColor::white(),
-            )
-        }
-    } else if destructive && (hovered || pressed) {
-        if pressed {
-            (
-                RgbaColor::rgb(254, 202, 202),
-                RgbaColor::rgb(239, 68, 68),
-                RgbaColor::rgb(185, 28, 28),
-            )
-        } else {
-            (
-                RgbaColor::rgb(254, 226, 226),
-                RgbaColor::rgb(248, 113, 113),
-                RgbaColor::rgb(220, 38, 38),
-            )
-        }
-    } else if pressed {
-        (
-            RgbaColor::rgb(214, 224, 238),
-            RgbaColor::rgb(148, 163, 184),
-            RgbaColor::rgb(15, 23, 42),
-        )
-    } else if hovered {
-        (
-            RgbaColor::rgb(232, 240, 250),
-            RgbaColor::rgb(168, 184, 204),
-            RgbaColor::rgb(15, 23, 42),
-        )
-    } else {
-        (
-            RgbaColor::rgb(255, 255, 255),
-            RgbaColor::rgb(203, 213, 225),
-            RgbaColor::rgb(30, 41, 59),
-        )
-    };
-
-    let inner = rect.inset(1, 1);
-    // SAFETY: Caller guarantees live `hdc` and `font`.
-    unsafe {
-        draw_rounded_panel(hdc, inner, 6, fill, border);
-        draw_centered_label(hdc, inner, text, font, text_color);
-    }
-}
-
-/// Renders an owner-drawn color picker button containing a live color swatch square and label.
-///
-/// # Arguments
-/// * `hdc` - Active paint device context.
-/// * `rect` - Button bounding rectangle.
-/// * `swatch_color` - Currently chosen RGBA color.
-/// * `label` - Optional label displayed beside the swatch (may be empty for swatch-only).
-/// * `font` - UI font handle.
-/// * `pressed` - `true` while button is pressed.
-/// * `parent_bg` - Background color behind rounded corners.
-///
-/// # Returns
-/// * `()` - Paints the color swatch button.
-///
-/// # Safety
-/// * `hdc` and `font` must be valid live GDI handles.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// // SAFETY: `hdc` and `font` are live paint handles.
-/// unsafe { draw_color_swatch_button(hdc, rect, color, "Color", font, false, bg) };
-/// ```
-pub unsafe fn draw_color_swatch_button(
-    hdc: HDC,
-    rect: UiRect,
-    swatch_color: RgbaColor,
-    label: &str,
-    font: HFONT,
-    pressed: bool,
-    parent_bg: RgbaColor,
-) {
-    let fill = if pressed {
-        RgbaColor::rgb(220, 228, 240)
-    } else {
-        RgbaColor::rgb(255, 255, 255)
-    };
-    let border = RgbaColor::rgb(180, 192, 208);
-    let inner = rect.inset(1, 1);
-    // SAFETY: Caller guarantees valid `hdc` and `font`.
-    unsafe {
-        fill_solid_rect(hdc, rect, parent_bg);
-        draw_rounded_panel(hdc, inner, 6, fill, border);
-    }
-    let sw_pad = 5;
-    let sw_size = (inner.height - sw_pad * 2).max(10);
-    let swatch_rect = if label.is_empty() {
-        UiRect::new(
-            inner.x + (inner.width - (inner.width - sw_pad * 2).max(10)) / 2,
-            inner.y + sw_pad,
-            (inner.width - sw_pad * 2).max(10),
-            sw_size,
-        )
-    } else {
-        UiRect::new(inner.x + sw_pad, inner.y + sw_pad, sw_size, sw_size)
-    };
-    // SAFETY: Caller guarantees valid `hdc` and `font`.
-    unsafe {
-        draw_rounded_panel(
-            hdc,
-            swatch_rect,
-            3,
-            swatch_color,
-            RgbaColor::rgb(100, 116, 139),
-        );
-        if !label.is_empty() {
-            let text_rect = UiRect::new(
-                swatch_rect.right() + 4,
-                inner.y,
-                (inner.right() - swatch_rect.right() - 6).max(1),
-                inner.height,
-            );
-            draw_centered_label(hdc, text_rect, label, font, RgbaColor::rgb(30, 41, 59));
-        }
-    }
-}
-
 /// Draws a light/dark checkerboard pattern inside `rect` to visualize transparent image regions.
 ///
 /// # Arguments
@@ -569,8 +354,8 @@ pub unsafe fn draw_checkerboard(hdc: HDC, rect: UiRect, cell_size: i32) {
     let step = cell_size.max(4);
     // SAFETY: Valid brushes paired with `DeleteObject` below.
     unsafe {
-        let light = CreateSolidBrush(rgb_to_colorref(RgbaColor::rgb(218, 222, 228)));
-        let dark = CreateSolidBrush(rgb_to_colorref(RgbaColor::rgb(184, 190, 198)));
+        let light = CreateSolidBrush(rgb_to_colorref(crate::modern_ui::DesignTokens::CANVAS));
+        let dark = CreateSolidBrush(rgb_to_colorref(crate::modern_ui::DesignTokens::HAIRLINE));
         let mut y = rect.y;
         let mut row = 0;
         while y < rect.bottom() {

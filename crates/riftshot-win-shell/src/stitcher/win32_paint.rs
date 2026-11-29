@@ -1,9 +1,8 @@
-//! Flicker-free `OffscreenDib` + `AaSurface` renderer for the modern Windows Stitcher cards and preview.
+//! Flicker-free `OffscreenDib` + `AaSurface` renderer for the `DESIGN.md` Windows Stitcher cards and gallery preview.
 
 use std::mem::size_of;
 use std::ptr;
 
-use riftshot_core::image_buf::RgbaColor;
 use riftshot_core::stitch::{ResizeStrategy, StitchAlignment, StitchDirection};
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HALFTONE, IntersectClipRect, RestoreDC,
@@ -13,12 +12,16 @@ use windows_sys::Win32::Graphics::Gdi::{
 use super::win32::StitcherRuntime;
 use super::win32_geom::{BgPreset, DropdownField, StepperField, StitchHitTarget};
 use crate::modern_ui::win32::{OffscreenDib, draw_left_label};
-use crate::modern_ui::{ModernPalette, PillVisualStyle};
+use crate::modern_ui::{ButtonVisualStyle, DesignRadius, DesignTokens};
 use crate::state::{wtr, wtr_args};
 use crate::ui::gdi::{draw_centered_label, draw_checkerboard};
 use crate::ui::{UiRect, scale_for_dpi};
 
-/// Renders the entire modern Stitcher interface onto `hdc` via a single flicker-free `OffscreenDib`.
+/// Renders the entire `DESIGN.md` Stitcher interface onto `hdc` via a single flicker-free `OffscreenDib`.
+///
+/// Uses Parchment (`#f5f5f7`) outer canvas, flat zero-shadow `18px` `store-utility-card` left panels,
+/// a `#272729` dark gallery preview pedestal with THE single signature product drop-shadow under the
+/// stitched render, translucent circular `−`/`+` zoom buttons, and `PearlCapsule`/`SecondaryPill`/`Primary` exports.
 ///
 /// # Arguments
 /// * `hdc` - Active paint DC from `BeginPaint`.
@@ -27,7 +30,7 @@ use crate::ui::{UiRect, scale_for_dpi};
 /// * `ch` - Client height in pixels.
 ///
 /// # Returns
-/// * `()` - Draws elevated cards, queue rows, dropdown/stepper pills, dark studio preview, and labels.
+/// * `()` - Draws `DESIGN.md` utility cards, queue rows, configurator chips, gallery preview, and labels.
 ///
 /// # Safety
 /// * `hdc` and `rt`'s `HFONT` handles must be valid live GDI handles.
@@ -52,9 +55,8 @@ pub(super) unsafe fn paint_modern_stitcher(
 
     let dpi = rt.dpi;
     let g = &rt.geom;
-    let card_r = scale_for_dpi(10, dpi) as f32;
-    let pill_r = scale_for_dpi(7, dpi) as f32;
-    let well_r = scale_for_dpi(7, dpi) as f32;
+    let card_r = scale_for_dpi(DesignRadius::LG, dpi) as f32;
+    let well_r = scale_for_dpi(DesignRadius::MD, dpi) as f32;
     let chev = scale_for_dpi(22, dpi);
     let entries = rt.ctrl.entries_summary();
     let qlen = entries.len();
@@ -80,31 +82,33 @@ pub(super) unsafe fn paint_modern_stitcher(
     let edt_fg;
     let sav_fg;
     let has_preview = rt.preview_bgra.is_some();
+    let is_actual =
+        has_preview && !rt.preview_zoom.is_fit && (rt.preview_zoom.manual_scale - 1.0).abs() < 0.01;
     let preview_pad = scale_for_dpi(16, dpi);
     let mut visible_rows: Vec<(usize, UiRect, String, bool)> = Vec::new();
 
     {
         let mut surf = dib.surface();
-        surf.clear(ModernPalette::WINDOW_BG);
+        surf.clear(DesignTokens::CANVAS_PARCHMENT);
 
-        // 1. Left Sidebar Elevated Cards
-        surf.draw_elevated_card(g.queue_card, card_r);
-        surf.draw_elevated_card(g.param_card, card_r);
+        // 1. Flat zero-shadow `18px` `store-utility-card` left panels
+        surf.draw_utility_card(g.queue_card, card_r);
+        surf.draw_utility_card(g.param_card, card_r);
 
-        // Queue count capsule badge
+        // Queue count full-pill badge
         surf.draw_rounded_rect(
             g.queue_badge_rect,
-            scale_for_dpi(9, dpi) as f32,
-            ModernPalette::SEGMENT_TRACK,
-            None,
+            DesignRadius::pill_radius(g.queue_badge_rect.height),
+            DesignTokens::CANVAS_PARCHMENT,
+            Some((DesignTokens::HAIRLINE, 1.0)),
         );
 
-        // Queue rounded inner well + rows
+        // Queue rounded inner well (`#fafafc` Pearl + `1px #e0e0e0`)
         surf.draw_rounded_rect(
             g.queue_well,
             well_r,
-            RgbaColor::rgb(248, 250, 252),
-            Some((ModernPalette::CARD_BORDER, 1.0)),
+            DesignTokens::SURFACE_PEARL,
+            Some((DesignTokens::HAIRLINE, 1.0)),
         );
 
         for (idx, line) in entries.into_iter().enumerate() {
@@ -128,29 +132,35 @@ pub(super) unsafe fn paint_modern_stitcher(
             );
 
             let is_sel = rt.selected_idx == Some(idx);
-            let is_hov = rt.hovered == Some(StitchHitTarget::QueueRow(idx));
             if is_sel {
-                surf.fill_rect(draw_rc, ModernPalette::ROW_SELECTED_BG);
+                surf.fill_rect(draw_rc, DesignTokens::CANVAS);
                 surf.fill_rect(
                     UiRect::new(
                         draw_rc.x + 2,
-                        draw_rc.y + 3,
+                        draw_rc.y + 4,
                         scale_for_dpi(3, dpi).max(2),
-                        (draw_rc.height - 6).max(2),
+                        (draw_rc.height - 8).max(2),
                     ),
-                    ModernPalette::ACCENT,
+                    DesignTokens::PRIMARY,
                 );
-            } else if is_hov {
-                surf.fill_rect(draw_rc, ModernPalette::ROW_HOVER_BG);
+            } else if idx > 0 && row_rc.y > g.queue_well.y + 2 {
+                surf.fill_rect(
+                    UiRect::new(
+                        draw_rc.x + scale_for_dpi(8, dpi),
+                        row_rc.y,
+                        (draw_rc.width - scale_for_dpi(16, dpi)).max(4),
+                        1,
+                    ),
+                    DesignTokens::DIVIDER_SOFT,
+                );
             }
 
-            // Only draw text for rows mostly visible inside the well
             if row_rc.y >= g.queue_well.y - 4 && row_rc.bottom() <= g.queue_well.bottom() + 4 {
                 visible_rows.push((idx, row_rc, line, is_sel));
             }
         }
 
-        // Drag-and-drop insertion indicator line
+        // Drag-and-drop insertion indicator line (`#0066cc`)
         if let (Some(from), Some(to)) = (rt.dragging_row, rt.drag_drop_idx)
             && from != to
         {
@@ -167,7 +177,7 @@ pub(super) unsafe fn paint_modern_stitcher(
                     (g.queue_well.width - scale_for_dpi(12, dpi)).max(8),
                     scale_for_dpi(2, dpi).max(2),
                 ),
-                ModernPalette::ACCENT,
+                DesignTokens::PRIMARY,
             );
         }
 
@@ -186,116 +196,84 @@ pub(super) unsafe fn paint_modern_stitcher(
             surf.draw_rounded_rect(
                 UiRect::new(g.queue_well.right() - sb_w - 3, thumb_y, sb_w, thumb_h),
                 sb_w as f32 * 0.5,
-                RgbaColor::new(100, 116, 139, 130),
+                DesignTokens::SURFACE_CHIP_TRANSLUCENT_ALPHA,
                 None,
             );
         }
 
-        // Queue action pills
+        // Queue action buttons (`Primary` Capture+, `PearlCapsule` utilities — zero red)
         let draw_btn = |s: &mut crate::modern_ui::AaSurface<'_>,
                         rc: UiRect,
                         tgt: StitchHitTarget,
-                        st: PillVisualStyle| {
-            s.draw_pill(
-                rc,
-                pill_r,
-                st,
-                rt.hovered == Some(tgt),
-                rt.pressed == Some(tgt),
-            )
+                        st: ButtonVisualStyle| {
+            s.draw_button(rc, dpi, st, rt.pressed == Some(tgt))
         };
         cap_fg = draw_btn(
             &mut surf,
             g.btn_capture,
             StitchHitTarget::CaptureAdd,
-            PillVisualStyle::Primary,
+            ButtonVisualStyle::Primary,
         );
         imp_fg = draw_btn(
             &mut surf,
             g.btn_import,
             StitchHitTarget::Import,
-            PillVisualStyle::Secondary,
+            ButtonVisualStyle::PearlCapsule,
         );
         clr_fg = draw_btn(
             &mut surf,
             g.btn_clear,
             StitchHitTarget::Clear,
-            PillVisualStyle::Destructive,
+            ButtonVisualStyle::PearlCapsule,
         );
         up_fg = draw_btn(
             &mut surf,
             g.btn_up,
             StitchHitTarget::MoveUp,
-            PillVisualStyle::Secondary,
+            ButtonVisualStyle::PearlCapsule,
         );
         dn_fg = draw_btn(
             &mut surf,
             g.btn_down,
             StitchHitTarget::MoveDown,
-            PillVisualStyle::Secondary,
+            ButtonVisualStyle::PearlCapsule,
         );
         rm_fg = draw_btn(
             &mut surf,
             g.btn_remove,
             StitchHitTarget::Remove,
-            PillVisualStyle::Destructive,
+            ButtonVisualStyle::PearlCapsule,
         );
 
-        // Parameter dropdowns, steppers, and color swatch
-        dd_dir_txt = surf.draw_dropdown_pill(
+        // Parameter full-pill `configurator-option-chip` dropdowns, steppers, and color swatch
+        dd_dir_txt = surf.draw_dropdown_chip(
             g.dd_dir,
-            pill_r,
-            rt.hovered == Some(StitchHitTarget::Dropdown(DropdownField::Direction)),
             rt.active_dropdown == Some(DropdownField::Direction),
             chev,
         );
-        dd_align_txt = surf.draw_dropdown_pill(
+        dd_align_txt = surf.draw_dropdown_chip(
             g.dd_align,
-            pill_r,
-            rt.hovered == Some(StitchHitTarget::Dropdown(DropdownField::Alignment)),
             rt.active_dropdown == Some(DropdownField::Alignment),
             chev,
         );
-        dd_resize_txt = surf.draw_dropdown_pill(
+        dd_resize_txt = surf.draw_dropdown_chip(
             g.dd_resize,
-            pill_r,
-            rt.hovered == Some(StitchHitTarget::Dropdown(DropdownField::Resize)),
             rt.active_dropdown == Some(DropdownField::Resize),
             chev,
         );
 
-        let gap_hov = match rt.hovered {
-            Some(StitchHitTarget::StepperMinus(StepperField::Gap)) => Some(-1),
-            Some(StitchHitTarget::StepperValue(StepperField::Gap)) => Some(0),
-            Some(StitchHitTarget::StepperPlus(StepperField::Gap)) => Some(1),
-            _ => None,
-        };
-        let (_, g_center, _) = surf.draw_stepper_pill(
-            g.step_gap,
-            pill_r,
-            gap_hov,
-            rt.focused_stepper == Some(StepperField::Gap),
-        );
+        let (_, g_center, _) =
+            surf.draw_stepper_chip(g.step_gap, rt.focused_stepper == Some(StepperField::Gap));
         gap_val_rc = g_center;
 
-        let pad_hov = match rt.hovered {
-            Some(StitchHitTarget::StepperMinus(StepperField::Padding)) => Some(-1),
-            Some(StitchHitTarget::StepperValue(StepperField::Padding)) => Some(0),
-            Some(StitchHitTarget::StepperPlus(StepperField::Padding)) => Some(1),
-            _ => None,
-        };
-        let (_, p_center, _) = surf.draw_stepper_pill(
+        let (_, p_center, _) = surf.draw_stepper_chip(
             g.step_pad,
-            pill_r,
-            pad_hov,
             rt.focused_stepper == Some(StepperField::Padding),
         );
         pad_val_rc = p_center;
 
-        dd_bg_txt = surf.draw_dropdown_pill(
+        dd_bg_txt = surf.draw_dropdown_chip(
             g.dd_bg,
-            pill_r,
-            rt.hovered == Some(StitchHitTarget::Dropdown(DropdownField::Background)),
             rt.active_dropdown == Some(DropdownField::Background),
             chev,
         );
@@ -304,35 +282,30 @@ pub(super) unsafe fn paint_modern_stitcher(
         } else {
             rt.ctrl.config().background
         };
-        let _ = surf.draw_color_pill(
+        let _ = surf.draw_color_chip(
             g.btn_bg_color,
-            pill_r,
+            dpi,
             swatch_col,
             false,
-            rt.hovered == Some(StitchHitTarget::BgColorSwatch),
             rt.pressed == Some(StitchHitTarget::BgColorSwatch),
         );
 
-        // 2. Right Summary Card & Dark Studio Preview Card
+        // 2. Right Summary Card (`store-utility-card` or `#272729` high-contrast error card)
         if rt.summary_is_error {
-            surf.draw_rounded_rect(
-                g.summary_card,
-                scale_for_dpi(8, dpi) as f32,
-                ModernPalette::ERROR_BANNER_BG,
-                Some((ModernPalette::ERROR_BANNER_BORDER, 1.0)),
-            );
+            surf.draw_rounded_rect(g.summary_card, card_r, DesignTokens::SURFACE_TILE_1, None);
         } else {
-            surf.draw_elevated_card(g.summary_card, scale_for_dpi(8, dpi) as f32);
+            surf.draw_utility_card(g.summary_card, card_r);
         }
 
-        surf.draw_soft_shadow(g.preview_card, card_r, 6.0, 2.5, 22);
+        // Right `#272729` Dark Gallery Preview Pedestal (ZERO chrome shadow!)
         surf.draw_rounded_rect(
             g.preview_card,
             card_r,
-            ModernPalette::STUDIO_BG,
-            Some((RgbaColor::rgb(52, 58, 70), 1.0)),
+            DesignTokens::SURFACE_TILE_1,
+            Some((DesignTokens::SURFACE_TILE_2, 1.0)),
         );
 
+        // THE ONE signature `DESIGN.md` product drop-shadow strictly beneath the stitched preview image
         if let Some((iw, ih, _)) = rt.preview_bgra.as_ref() {
             let dst = rt
                 .preview_zoom
@@ -344,65 +317,83 @@ pub(super) unsafe fn paint_modern_stitcher(
                 && dst.right() <= g.preview_card.right() - 2
                 && dst.bottom() <= g.preview_card.bottom() - 2
             {
-                surf.draw_soft_shadow(dst, 2.0, 8.0, 3.0, 85);
+                surf.draw_product_shadow(dst, 0.0, dpi);
             }
         }
 
-        // Zoom controls strip
-        let z_style = if has_preview {
-            PillVisualStyle::Secondary
+        // Zoom controls strip (`CircularIcon` −/+, white full-pill readout, `OptionChip` Fit/100%)
+        let circ_style = if has_preview {
+            ButtonVisualStyle::CircularIcon
         } else {
-            PillVisualStyle::Disabled
+            ButtonVisualStyle::Disabled
         };
-        z_out_fg = draw_btn(&mut surf, g.btn_zoom_out, StitchHitTarget::ZoomOut, z_style);
+        z_out_fg = draw_btn(
+            &mut surf,
+            g.btn_zoom_out,
+            StitchHitTarget::ZoomOut,
+            circ_style,
+        );
         surf.draw_rounded_rect(
             g.zoom_readout_rect,
-            pill_r,
-            ModernPalette::SEGMENT_TRACK,
-            Some((ModernPalette::SEGMENT_BORDER, 1.0)),
+            DesignRadius::pill_radius(g.zoom_readout_rect.height),
+            DesignTokens::CANVAS,
+            Some((DesignTokens::HAIRLINE, 1.0)),
         );
-        z_in_fg = draw_btn(&mut surf, g.btn_zoom_in, StitchHitTarget::ZoomIn, z_style);
+        z_in_fg = draw_btn(
+            &mut surf,
+            g.btn_zoom_in,
+            StitchHitTarget::ZoomIn,
+            circ_style,
+        );
         z_fit_fg = draw_btn(
             &mut surf,
             g.btn_zoom_fit,
             StitchHitTarget::ZoomFit,
-            if has_preview && rt.preview_zoom.is_fit {
-                PillVisualStyle::Primary
+            if has_preview {
+                ButtonVisualStyle::OptionChip {
+                    selected: rt.preview_zoom.is_fit,
+                }
             } else {
-                z_style
+                ButtonVisualStyle::Disabled
             },
         );
         z_actual_fg = draw_btn(
             &mut surf,
             g.btn_zoom_actual,
             StitchHitTarget::ZoomActual,
-            z_style,
+            if has_preview {
+                ButtonVisualStyle::OptionChip {
+                    selected: is_actual,
+                }
+            } else {
+                ButtonVisualStyle::Disabled
+            },
         );
 
-        // Export pills
+        // Export action row (`PearlCapsule`, `SecondaryPill`, `Primary`)
         ref_fg = draw_btn(
             &mut surf,
             g.btn_refresh,
             StitchHitTarget::RefreshPreview,
-            PillVisualStyle::Secondary,
+            ButtonVisualStyle::PearlCapsule,
         );
         cpy_fg = draw_btn(
             &mut surf,
             g.btn_copy,
             StitchHitTarget::Copy,
-            PillVisualStyle::Secondary,
+            ButtonVisualStyle::PearlCapsule,
         );
         edt_fg = draw_btn(
             &mut surf,
             g.btn_edit,
             StitchHitTarget::OpenInEditor,
-            PillVisualStyle::Secondary,
+            ButtonVisualStyle::SecondaryPill,
         );
         sav_fg = draw_btn(
             &mut surf,
             g.btn_save,
             StitchHitTarget::Save,
-            PillVisualStyle::Primary,
+            ButtonVisualStyle::Primary,
         );
     }
 
@@ -448,14 +439,14 @@ pub(super) unsafe fn paint_modern_stitcher(
             g.queue_hdr_rect,
             wtr("stitch.queue_title"),
             rt.bold_font,
-            ModernPalette::TEXT_PRIMARY,
+            DesignTokens::INK,
         );
         draw_centered_label(
             dc,
             g.queue_badge_rect,
             &qlen.to_string(),
             rt.mono_font,
-            ModernPalette::TEXT_SECONDARY,
+            DesignTokens::INK_MUTED_48,
         );
 
         for (_idx, row_rc, line, is_sel) in visible_rows {
@@ -470,7 +461,7 @@ pub(super) unsafe fn paint_modern_stitcher(
                 txt_rc,
                 &line,
                 if is_sel { rt.bold_font } else { rt.ui_font },
-                ModernPalette::TEXT_PRIMARY,
+                DesignTokens::INK,
             );
         }
 
@@ -504,101 +495,65 @@ pub(super) unsafe fn paint_modern_stitcher(
             g.param_hdr_rect,
             wtr("stitch.param.section"),
             rt.bold_font,
-            ModernPalette::TEXT_PRIMARY,
+            DesignTokens::INK,
         );
         draw_left_label(
             dc,
             g.lbl_dir,
             wtr("stitch.param.direction"),
             rt.ui_font,
-            ModernPalette::TEXT_SECONDARY,
+            DesignTokens::INK_MUTED_80,
         );
-        draw_left_label(
-            dc,
-            dd_dir_txt,
-            dir_str,
-            rt.ui_font,
-            ModernPalette::TEXT_PRIMARY,
-        );
+        draw_left_label(dc, dd_dir_txt, dir_str, rt.ui_font, DesignTokens::INK);
         draw_left_label(
             dc,
             g.lbl_align,
             wtr("stitch.param.alignment"),
             rt.ui_font,
-            ModernPalette::TEXT_SECONDARY,
+            DesignTokens::INK_MUTED_80,
         );
-        draw_left_label(
-            dc,
-            dd_align_txt,
-            align_str,
-            rt.ui_font,
-            ModernPalette::TEXT_PRIMARY,
-        );
+        draw_left_label(dc, dd_align_txt, align_str, rt.ui_font, DesignTokens::INK);
         draw_left_label(
             dc,
             g.lbl_resize,
             wtr("stitch.param.resize"),
             rt.ui_font,
-            ModernPalette::TEXT_SECONDARY,
+            DesignTokens::INK_MUTED_80,
         );
-        draw_left_label(
-            dc,
-            dd_resize_txt,
-            resize_str,
-            rt.ui_font,
-            ModernPalette::TEXT_PRIMARY,
-        );
+        draw_left_label(dc, dd_resize_txt, resize_str, rt.ui_font, DesignTokens::INK);
         draw_left_label(
             dc,
             g.lbl_gap,
             wtr("stitch.param.gap"),
             rt.ui_font,
-            ModernPalette::TEXT_SECONDARY,
+            DesignTokens::INK_MUTED_80,
         );
-        draw_centered_label(
-            dc,
-            gap_val_rc,
-            &gap_str,
-            rt.mono_font,
-            ModernPalette::TEXT_PRIMARY,
-        );
+        draw_centered_label(dc, gap_val_rc, &gap_str, rt.mono_font, DesignTokens::INK);
         draw_left_label(
             dc,
             g.lbl_pad,
             wtr("stitch.param.padding"),
             rt.ui_font,
-            ModernPalette::TEXT_SECONDARY,
+            DesignTokens::INK_MUTED_80,
         );
-        draw_centered_label(
-            dc,
-            pad_val_rc,
-            &pad_str,
-            rt.mono_font,
-            ModernPalette::TEXT_PRIMARY,
-        );
+        draw_centered_label(dc, pad_val_rc, &pad_str, rt.mono_font, DesignTokens::INK);
         draw_left_label(
             dc,
             g.lbl_bg,
             wtr("stitch.param.background"),
             rt.ui_font,
-            ModernPalette::TEXT_SECONDARY,
+            DesignTokens::INK_MUTED_80,
         );
-        draw_left_label(
-            dc,
-            dd_bg_txt,
-            bg_str,
-            rt.ui_font,
-            ModernPalette::TEXT_PRIMARY,
-        );
+        draw_left_label(dc, dd_bg_txt, bg_str, rt.ui_font, DesignTokens::INK);
 
         let sum_col = if rt.summary_is_error {
-            ModernPalette::DANGER_TEXT
+            DesignTokens::ON_DARK
         } else {
-            ModernPalette::TEXT_PRIMARY
+            DesignTokens::INK
         };
         draw_left_label(
             dc,
-            g.summary_card.inset(scale_for_dpi(12, dpi), 0),
+            g.summary_card.inset(scale_for_dpi(16, dpi), 0),
             &rt.summary_text,
             rt.bold_font,
             sum_col,
@@ -667,7 +622,7 @@ pub(super) unsafe fn paint_modern_stitcher(
                 g.preview_card.inset(scale_for_dpi(16, dpi), 0),
                 wtr("stitch.preview.empty"),
                 rt.ui_font,
-                RgbaColor::rgb(156, 163, 175),
+                DesignTokens::BODY_MUTED,
             );
             wtr("stitch.zoom.fit").to_string()
         };
@@ -680,9 +635,9 @@ pub(super) unsafe fn paint_modern_stitcher(
             &zoom_readout,
             rt.mono_font,
             if has_preview {
-                ModernPalette::TEXT_PRIMARY
+                DesignTokens::INK
             } else {
-                ModernPalette::TEXT_MUTED
+                DesignTokens::INK_MUTED_48
             },
         );
         draw_centered_label(dc, g.btn_zoom_in, "+", rt.bold_font, z_in_fg);
@@ -690,14 +645,18 @@ pub(super) unsafe fn paint_modern_stitcher(
             dc,
             g.btn_zoom_fit,
             wtr("stitch.zoom.fit"),
-            rt.ui_font,
+            if has_preview && rt.preview_zoom.is_fit {
+                rt.bold_font
+            } else {
+                rt.ui_font
+            },
             z_fit_fg,
         );
         draw_centered_label(
             dc,
             g.btn_zoom_actual,
             wtr("stitch.zoom.actual"),
-            rt.ui_font,
+            if is_actual { rt.bold_font } else { rt.ui_font },
             z_actual_fg,
         );
         if g.zoom_hint_rect.width >= scale_for_dpi(90, dpi) {
@@ -706,7 +665,7 @@ pub(super) unsafe fn paint_modern_stitcher(
                 g.zoom_hint_rect,
                 wtr("stitch.zoom.hint"),
                 rt.ui_font,
-                ModernPalette::TEXT_MUTED,
+                DesignTokens::INK_MUTED_48,
             );
         }
 

@@ -1,4 +1,4 @@
-//! Flicker-free Win32 overlay frame compositor, floating action bar, dimension pill, and 9×9 magnifier loupe.
+//! Flicker-free `DESIGN.md` Win32 overlay frame compositor, frosted full-pill action bar, dimension badge, and 9×9 magnifier loupe.
 
 use std::ptr;
 
@@ -7,8 +7,9 @@ use riftshot_core::image_buf::{RgbaColor, RgbaImage};
 use riftshot_core::settings::ShortcutAction;
 use windows_sys::Win32::Foundation::SIZE;
 use windows_sys::Win32::Graphics::Gdi::{
-    BitBlt, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DeleteObject, DrawTextW, GetTextExtentPoint32W,
-    HDC, SRCCOPY, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    BitBlt, CreatePen, CreateSolidBrush, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DeleteObject,
+    DrawTextW, Ellipse, GetTextExtentPoint32W, HDC, PS_SOLID, SRCCOPY, SelectObject, SetBkMode,
+    SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE,
@@ -18,19 +19,23 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use super::win32::CURRENT_OVERLAY;
 use super::win32_buffers::ActiveOverlay;
 use crate::modern_ui::win32::OffscreenDib;
-use crate::modern_ui::{ModernPalette, PillVisualStyle};
+use crate::modern_ui::{ButtonVisualStyle, DesignRadius, DesignTokens};
 use crate::screen::to_wide_null;
 use crate::state::shortcut_badge;
 use crate::ui::gdi::{
-    create_ui_font, draw_centered_label, draw_modern_button, draw_rounded_panel, draw_stroked_rect,
-    fill_solid_rect, to_win_rect,
+    UiFontWeight, create_ui_font_weighted, draw_centered_label, draw_stroked_rect, fill_solid_rect,
+    to_win_rect,
 };
 use crate::ui::{
     OverlayToolbarButtonKind, OverlayToolbarLayout, UiRect, compute_dimension_badge_rect,
     compute_magnifier_loupe_rect, rgb_to_colorref, scale_for_dpi,
 };
 
-/// Renders the complete overlay frame into `ov.buffers.back_dc` and blits it atomically onto `hdc`.
+/// Renders the complete `DESIGN.md` overlay frame into `ov.buffers.back_dc` and blits it atomically onto `hdc`.
+///
+/// Uses `#2997ff` (`PRIMARY_ON_DARK`) selection outline with circular white resize handles, a
+/// zero-shadow full-pill frosted Parchment dimension badge and floating HUD toolbar with `scale(0.95)`
+/// press feedback, and a flat `#ffffff` `11px` 9×9 magnifier loupe card.
 ///
 /// # Arguments
 /// * `hdc` - Live `WM_PAINT` device context.
@@ -55,7 +60,7 @@ pub(super) unsafe fn paint_overlay_frame(hdc: HDC, ov: &ActiveOverlay) {
     let w = ov.buffers.width;
     let h = ov.buffers.height;
 
-    // 1. Fast blit of pre-dimmed desktop background
+    // 1. Fast blit of pre-dimmed desktop background (`#000000` dim mask)
     // SAFETY: `back_dc` and `dimmed_dc` are live DCs matching `(w, h)`.
     unsafe {
         BitBlt(back_dc, 0, 0, w, h, ov.buffers.dimmed_dc, 0, 0, SRCCOPY);
@@ -65,7 +70,7 @@ pub(super) unsafe fn paint_overlay_frame(hdc: HDC, ov: &ActiveOverlay) {
     let cur_x = (cur_lx - ov.state.display().origin_x).round() as i32;
     let cur_y = (cur_ly - ov.state.display().origin_y).round() as i32;
 
-    // 2. Bright selection cutout + cyan outline + 8 handles + dimension pill + floating toolbar
+    // 2. Bright selection cutout + `#2997ff` outline + 8 circular handles + dimension pill + floating toolbar
     let mut hovering_toolbar = false;
     if let Some(sel) = ov.selection_client_rect() {
         let sx = sel.x.clamp(0, w);
@@ -92,15 +97,15 @@ pub(super) unsafe fn paint_overlay_frame(hdc: HDC, ov: &ActiveOverlay) {
             }
 
             let (mon_bounds, dpi) = ov.monitor_bounds_and_dpi_at(sx + sw / 2, sy + sh / 2);
-            let accent = RgbaColor::rgb(41, 184, 255);
+            let accent = DesignTokens::PRIMARY_ON_DARK;
             let border_px = scale_for_dpi(2, dpi).max(1);
             // SAFETY: `back_dc` is a live offscreen DC.
             unsafe {
                 draw_stroked_rect(back_dc, UiRect::new(sx, sy, sw, sh), border_px, accent);
             }
 
-            // Eight corner & edge resize handles
-            let hs = scale_for_dpi(8, dpi).max(6);
+            // Eight circular corner & edge resize handles (`#ffffff` fill + `#2997ff` stroke)
+            let hs = scale_for_dpi(10, dpi).max(8);
             let half = hs / 2;
             let mid_x = sx + sw / 2;
             let mid_y = sy + sh / 2;
@@ -114,16 +119,30 @@ pub(super) unsafe fn paint_overlay_frame(hdc: HDC, ov: &ActiveOverlay) {
                 (sx, sb),
                 (sx, mid_y),
             ];
-            for (ax, ay) in anchors {
-                let hr = UiRect::new(ax - half, ay - half, hs, hs);
-                // SAFETY: `back_dc` is a live offscreen DC.
-                unsafe {
-                    fill_solid_rect(back_dc, hr, RgbaColor::white());
-                    draw_stroked_rect(back_dc, hr, 1, accent);
+            // SAFETY: Drawing circular resize handles with GDI pen & brush, cleaned up immediately.
+            unsafe {
+                let brush = CreateSolidBrush(rgb_to_colorref(DesignTokens::CANVAS));
+                let pen = CreatePen(
+                    PS_SOLID,
+                    scale_for_dpi(1, dpi).max(1),
+                    rgb_to_colorref(accent),
+                );
+                let old_b = SelectObject(back_dc, brush);
+                let old_p = SelectObject(back_dc, pen);
+                for (ax, ay) in anchors {
+                    Ellipse(back_dc, ax - half, ay - half, ax + half, ay + half);
+                }
+                SelectObject(back_dc, old_b);
+                SelectObject(back_dc, old_p);
+                if !brush.is_null() {
+                    DeleteObject(brush);
+                }
+                if !pen.is_null() {
+                    DeleteObject(pen);
                 }
             }
 
-            // Dimension badge pill ("W × H px")
+            // Full-pill frosted Parchment dimension badge ("W × H px")
             // SAFETY: `back_dc` is a live offscreen DC.
             unsafe {
                 paint_dimension_badge(back_dc, UiRect::new(sx, sy, sw, sh), mon_bounds, dpi);
@@ -164,7 +183,7 @@ pub(super) unsafe fn paint_overlay_frame(hdc: HDC, ov: &ActiveOverlay) {
     }
 }
 
-/// Paints the frosted-light pixel dimension badge (`W × H px`) above the selection rectangle.
+/// Paints the zero-shadow full-pill frosted Parchment pixel dimension badge (`W × H px`) above the selection.
 ///
 /// # Arguments
 /// * `hdc` - Offscreen paint DC.
@@ -173,7 +192,7 @@ pub(super) unsafe fn paint_overlay_frame(hdc: HDC, ov: &ActiveOverlay) {
 /// * `dpi` - Effective monitor DPI.
 ///
 /// # Returns
-/// * `()` - Draws badge onto `hdc`.
+/// * `()` - Draws full-pill anti-aliased badge onto `hdc`.
 ///
 /// # Safety
 /// * `hdc` must be a valid live GDI DC.
@@ -189,7 +208,7 @@ pub(super) unsafe fn paint_overlay_frame(hdc: HDC, ov: &ActiveOverlay) {
 unsafe fn paint_dimension_badge(hdc: HDC, sel: UiRect, mon_bounds: UiRect, dpi: u32) {
     let label = format!("{} × {} px", sel.width, sel.height);
     let wide = to_wide_null(&label);
-    let font = create_ui_font(scale_for_dpi(13, dpi), true, true);
+    let font = create_ui_font_weighted(scale_for_dpi(12, dpi), UiFontWeight::Semibold, true);
     let mut sz = SIZE { cx: 80, cy: 16 };
     // SAFETY: Measuring text width/height with temporary font, restored & deleted below.
     unsafe {
@@ -203,33 +222,67 @@ unsafe fn paint_dimension_badge(hdc: HDC, sel: UiRect, mon_bounds: UiRect, dpi: 
         SelectObject(hdc, old_font);
     }
     let pill = compute_dimension_badge_rect(sel, mon_bounds, sz.cx, sz.cy, dpi);
-    // SAFETY: Drawing frosted-light badge pill and centered monospace text.
+    // SAFETY: Compositing anti-aliased full-pill frosted Parchment badge over underlying pixels.
+    if let Some(mut dib) = unsafe { OffscreenDib::create(hdc, pill.width, pill.height) } {
+        // SAFETY: Reading background pixels under `pill` for clean frosted blending.
+        unsafe {
+            BitBlt(
+                dib.hdc(),
+                0,
+                0,
+                pill.width,
+                pill.height,
+                hdc,
+                pill.x,
+                pill.y,
+                SRCCOPY,
+            );
+        }
+        let local = UiRect::new(0, 0, pill.width, pill.height);
+        {
+            let mut surf = dib.surface();
+            surf.draw_rounded_rect(
+                local,
+                DesignRadius::pill_radius(local.height),
+                DesignTokens::CANVAS_PARCHMENT_FROSTED,
+                Some((DesignTokens::HAIRLINE_TRANSLUCENT, 1.0)),
+            );
+        }
+        // SAFETY: Drawing ClearType monospace text and blitting completed pill onto `hdc`.
+        unsafe {
+            draw_centered_label(dib.hdc(), local, &label, font, DesignTokens::INK);
+            BitBlt(
+                hdc,
+                pill.x,
+                pill.y,
+                pill.width,
+                pill.height,
+                dib.hdc(),
+                0,
+                0,
+                SRCCOPY,
+            );
+        }
+    }
+    // SAFETY: Cleaning up temporary font handle.
     unsafe {
-        draw_rounded_panel(
-            hdc,
-            pill,
-            scale_for_dpi(6, dpi),
-            RgbaColor::rgb(247, 250, 252),
-            RgbaColor::rgb(203, 213, 225),
-        );
-        draw_centered_label(hdc, pill, &label, font, RgbaColor::rgb(30, 36, 46));
         if !font.is_null() {
             DeleteObject(font);
         }
     }
 }
 
-/// Paints the macOS-matching floating action toolbar (`Edit`, `Copy`, `Stitch+`, `Save`, `|`, `Cancel`).
+/// Paints the zero-shadow concentric full-pill frosted Parchment floating action bar (`Edit`, `Copy`, `Stitch+`, `Save`, `|`, `Cancel`).
 ///
 /// # Arguments
 /// * `hdc` - Offscreen paint DC.
 /// * `toolbar` - Computed floating toolbar layout.
-/// * `hovered` - Currently hovered toolbar button, if any.
-/// * `pressed` - Currently pressed toolbar button, if any.
+/// * `_hovered` - Currently hovered toolbar button (unused for color flash per `DESIGN.md`; cursor handled by `update_overlay_cursor`).
+/// * `pressed` - Currently pressed toolbar button (receives `scale(0.95)` shrink).
 /// * `dpi` - Effective monitor DPI.
 ///
 /// # Returns
-/// * `()` - Draws toolbar card, divider, and all 5 action buttons onto `hdc`.
+/// * `()` - Draws frosted full-pill toolbar, hairline divider, and all 5 action buttons onto `hdc`.
 ///
 /// # Safety
 /// * `hdc` must be a valid live GDI DC.
@@ -245,18 +298,18 @@ unsafe fn paint_dimension_badge(hdc: HDC, sel: UiRect, mon_bounds: UiRect, dpi: 
 unsafe fn paint_floating_toolbar(
     hdc: HDC,
     toolbar: &OverlayToolbarLayout,
-    hovered: Option<OverlayToolbarButtonKind>,
+    _hovered: Option<OverlayToolbarButtonKind>,
     pressed: Option<OverlayToolbarButtonKind>,
     dpi: u32,
 ) {
-    let font = create_ui_font(scale_for_dpi(13, dpi), true, false);
-    let shadow_margin = scale_for_dpi(12, dpi);
-    let patch = toolbar.bar_rect.inset(-shadow_margin, -shadow_margin);
+    let font_regular =
+        create_ui_font_weighted(scale_for_dpi(13, dpi), UiFontWeight::Regular, false);
+    let font_semi = create_ui_font_weighted(scale_for_dpi(13, dpi), UiFontWeight::Semibold, false);
+    let patch = toolbar.bar_rect.inset(-2, -2);
 
-    // Composite anti-aliased frosted card & pills seamlessly over the underlying desktop patch
     // SAFETY: `hdc` is the live offscreen back-buffer DC.
     if let Some(mut dib) = unsafe { OffscreenDib::create(hdc, patch.width, patch.height) } {
-        // SAFETY: Copying underlying desktop pixels so soft shadow & rounded corners blend naturally.
+        // SAFETY: Copying underlying desktop pixels so translucent frosted Parchment blends cleanly.
         unsafe {
             BitBlt(
                 dib.hdc(),
@@ -277,19 +330,17 @@ unsafe fn paint_floating_toolbar(
             toolbar.bar_rect.width,
             toolbar.bar_rect.height,
         );
-        let card_r = scale_for_dpi(10, dpi) as f32;
-        let pill_r = scale_for_dpi(7, dpi) as f32;
         let div_pad = scale_for_dpi(9, dpi);
 
         let mut fgs = Vec::with_capacity(toolbar.buttons.len());
         {
             let mut surf = dib.surface();
-            surf.draw_soft_shadow(local_bar, card_r, 6.0, 2.5, 34);
+            // Zero-shadow frosted Parchment full-pill HUD bar (`rgba(245,245,247,0.80)` + `1px rgba(0,0,0,0.08)`)
             surf.draw_rounded_rect(
                 local_bar,
-                card_r,
-                RgbaColor::new(247, 250, 253, 246),
-                Some((ModernPalette::CARD_BORDER, 1.0)),
+                DesignRadius::pill_radius(local_bar.height),
+                DesignTokens::CANVAS_PARCHMENT_FROSTED,
+                Some((DesignTokens::HAIRLINE_TRANSLUCENT, 1.0)),
             );
             surf.fill_rect(
                 UiRect::new(
@@ -298,7 +349,7 @@ unsafe fn paint_floating_toolbar(
                     1,
                     (local_bar.height - div_pad * 2).max(4),
                 ),
-                ModernPalette::DIVIDER,
+                DesignTokens::HAIRLINE,
             );
             for btn in &toolbar.buttons {
                 let local_btn = UiRect::new(
@@ -308,27 +359,22 @@ unsafe fn paint_floating_toolbar(
                     btn.rect.height,
                 );
                 let style = if btn.is_primary {
-                    PillVisualStyle::Primary
+                    ButtonVisualStyle::Primary
                 } else if btn.kind.is_destructive() {
-                    PillVisualStyle::Destructive
+                    ButtonVisualStyle::PearlCapsule
                 } else {
-                    PillVisualStyle::Secondary
+                    ButtonVisualStyle::OptionChip { selected: false }
                 };
-                let fg = surf.draw_pill(
-                    local_btn,
-                    pill_r,
-                    style,
-                    hovered == Some(btn.kind),
-                    pressed == Some(btn.kind),
-                );
-                fgs.push((local_btn, btn.kind.localized_label(), fg));
+                let fg = surf.draw_button(local_btn, dpi, style, pressed == Some(btn.kind));
+                fgs.push((local_btn, btn.kind.localized_label(), btn.is_primary, fg));
             }
         }
 
         // SAFETY: Rendering localized ClearType labels and blitting completed patch back onto `hdc`.
         unsafe {
-            for (rc_btn, lbl, fg) in fgs {
-                draw_centered_label(dib.hdc(), rc_btn, lbl, font, fg);
+            for (rc_btn, lbl, is_primary, fg) in fgs {
+                let f = if is_primary { font_semi } else { font_regular };
+                draw_centered_label(dib.hdc(), rc_btn, lbl, f, fg);
             }
             BitBlt(
                 hdc,
@@ -341,40 +387,21 @@ unsafe fn paint_floating_toolbar(
                 0,
                 SRCCOPY,
             );
-            if !font.is_null() {
-                DeleteObject(font);
-            }
         }
-        return;
     }
 
-    // GDI fallback if DIB allocation ever fails
-    let card_bg = RgbaColor::rgb(247, 250, 252);
-    let card_border = RgbaColor::rgb(190, 202, 218);
-    let radius = scale_for_dpi(10, dpi);
-    // SAFETY: Fallback GDI drawing onto `hdc`.
+    // SAFETY: Releasing temporary GDI fonts.
     unsafe {
-        draw_rounded_panel(hdc, toolbar.bar_rect, radius, card_bg, card_border);
-        for btn in &toolbar.buttons {
-            draw_modern_button(
-                hdc,
-                btn.rect,
-                btn.kind.localized_label(),
-                font,
-                btn.is_primary,
-                pressed == Some(btn.kind),
-                hovered == Some(btn.kind),
-                btn.kind.is_destructive(),
-                card_bg,
-            );
+        if !font_regular.is_null() {
+            DeleteObject(font_regular);
         }
-        if !font.is_null() {
-            DeleteObject(font);
+        if !font_semi.is_null() {
+            DeleteObject(font_semi);
         }
     }
 }
 
-/// Paints the 9×9 zoomed magnifier loupe and live RGB/HEX color readout card near the cursor.
+/// Paints the flat `DESIGN.md` `#ffffff` (`11px` radius, zero shadow) 9×9 zoomed magnifier loupe and live HEX/RGB readout card.
 ///
 /// # Arguments
 /// * `hdc` - Offscreen paint DC.
@@ -386,7 +413,7 @@ unsafe fn paint_floating_toolbar(
 /// * `copied_hint` - Optional `"Copied #RRGGBB"` confirmation string after pressing `C`.
 ///
 /// # Returns
-/// * `()` - Draws loupe card onto `hdc`.
+/// * `()` - Draws zero-shadow loupe card onto `hdc`.
 ///
 /// # Safety
 /// * `hdc` must be a valid live GDI DC.
@@ -409,29 +436,74 @@ unsafe fn paint_magnifier_loupe(
     copied_hint: Option<&str>,
 ) {
     let (card, grid_h) = compute_magnifier_loupe_rect(cur_x, cur_y, mon_bounds, dpi);
-    let radius = scale_for_dpi(8, dpi);
-    let card_bg = RgbaColor::rgb(247, 250, 252);
-    let card_border = RgbaColor::rgb(185, 196, 212);
-
     let fb_w = fb.width() as i32;
     let fb_h = fb.height() as i32;
     let px_x = cur_x.clamp(0, (fb_w - 1).max(0));
     let px_y = cur_y.clamp(0, (fb_h - 1).max(0));
+    let center_color = fb
+        .pixel(px_x as u32, px_y as u32)
+        .unwrap_or(RgbaColor::black());
 
-    // SAFETY: Drawing loupe card background and 9x9 zoomed pixel grid.
+    // SAFETY: Compositing anti-aliased `11px` Pure White loupe card over underlying overlay pixels.
+    let Some(mut dib) = (unsafe { OffscreenDib::create(hdc, card.width, card.height) }) else {
+        return;
+    };
+    // SAFETY: Copying background behind rounded corners so alpha edges composite cleanly.
     unsafe {
-        draw_rounded_panel(hdc, card, radius, card_bg, card_border);
+        BitBlt(
+            dib.hdc(),
+            0,
+            0,
+            card.width,
+            card.height,
+            hdc,
+            card.x,
+            card.y,
+            SRCCOPY,
+        );
     }
 
-    let grid_inset = 2;
-    let gx = card.x + grid_inset;
-    let gy = card.y + grid_inset;
+    let local_card = UiRect::new(0, 0, card.width, card.height);
+    let grid_inset = scale_for_dpi(3, dpi).max(2);
+    let gx = grid_inset;
+    let gy = grid_inset;
     let gw = (card.width - grid_inset * 2).max(9);
     let gh = (grid_h - grid_inset).max(9);
     let cell_w = gw / 9;
     let cell_h = gh / 9;
     let half = 4i32;
 
+    let sw = scale_for_dpi(12, dpi);
+    let swatch = UiRect::new(
+        scale_for_dpi(8, dpi),
+        grid_h + scale_for_dpi(6, dpi),
+        sw,
+        sw,
+    );
+
+    {
+        let mut surf = dib.surface();
+        surf.draw_rounded_rect(
+            local_card,
+            scale_for_dpi(DesignRadius::MD, dpi) as f32,
+            DesignTokens::CANVAS,
+            Some((DesignTokens::HAIRLINE, 1.0)),
+        );
+        // 1px hairline divider between zoomed pixel grid and HEX/RGB readout footer
+        surf.fill_rect(
+            UiRect::new(1, grid_h, (card.width - 2).max(1), 1),
+            DesignTokens::HAIRLINE,
+        );
+        // 5px (`DesignRadius::XS`) color swatch chip
+        surf.draw_rounded_rect(
+            swatch,
+            scale_for_dpi(DesignRadius::XS, dpi) as f32,
+            center_color,
+            Some((DesignTokens::HAIRLINE, 1.0)),
+        );
+    }
+
+    let dc = dib.hdc();
     for dy in -half..=half {
         for dx in -half..=half {
             let sx = (px_x + dx).clamp(0, (fb_w - 1).max(0)) as u32;
@@ -443,16 +515,12 @@ unsafe fn paint_magnifier_loupe(
                 cell_w,
                 cell_h,
             );
-            // SAFETY: `hdc` is a live offscreen DC.
-            unsafe { fill_solid_rect(hdc, cell_rect, color) };
+            // SAFETY: `dc` is our live offscreen DIB DC.
+            unsafe { fill_solid_rect(dc, cell_rect, color) };
         }
     }
 
-    // Center pixel crosshair highlight + horizontal divider
     let center_rect = UiRect::new(gx + half * cell_w, gy + half * cell_h, cell_w, cell_h);
-    let center_color = fb
-        .pixel(px_x as u32, px_y as u32)
-        .unwrap_or(RgbaColor::black());
     let copy_badge = shortcut_badge(ShortcutAction::OverlayCopyColor);
     let hex_line = copied_hint.map_or_else(
         || {
@@ -468,75 +536,74 @@ unsafe fn paint_magnifier_loupe(
         center_color.r, center_color.g, center_color.b
     );
 
-    let hex_font = create_ui_font(scale_for_dpi(11, dpi), true, true);
-    let rgb_font = create_ui_font(scale_for_dpi(10, dpi), false, true);
+    let hex_font = create_ui_font_weighted(scale_for_dpi(11, dpi), UiFontWeight::Semibold, true);
+    let rgb_font = create_ui_font_weighted(scale_for_dpi(10, dpi), UiFontWeight::Regular, true);
 
-    // SAFETY: Drawing crosshair, separator, color swatch, and monospace HEX/RGB readouts.
+    // SAFETY: Drawing center crosshair (`#2997ff` + inner `#ffffff`), HEX/RGB labels, and presenting onto `hdc`.
     unsafe {
         draw_stroked_rect(
-            hdc,
+            dc,
             center_rect,
             scale_for_dpi(2, dpi).max(1),
-            RgbaColor::rgb(20, 128, 250),
+            DesignTokens::PRIMARY_ON_DARK,
         );
-        fill_solid_rect(
-            hdc,
-            UiRect::new(card.x + 1, card.y + grid_h, card.width - 2, 1),
-            RgbaColor::rgb(212, 220, 232),
-        );
+        draw_stroked_rect(dc, center_rect.inset(2, 2), 1, DesignTokens::CANVAS);
 
-        let sw = scale_for_dpi(10, dpi);
-        let swatch = UiRect::new(
-            card.x + scale_for_dpi(8, dpi),
-            card.y + grid_h + scale_for_dpi(7, dpi),
-            sw,
-            sw,
-        );
-        draw_rounded_panel(hdc, swatch, 2, center_color, RgbaColor::rgb(120, 132, 148));
+        SetBkMode(dc, TRANSPARENT as i32);
 
-        SetBkMode(hdc, TRANSPARENT as i32);
-
-        let old_f = SelectObject(hdc, hex_font);
-        SetTextColor(hdc, rgb_to_colorref(RgbaColor::rgb(24, 30, 40)));
+        let old_f = SelectObject(dc, hex_font);
+        SetTextColor(dc, rgb_to_colorref(DesignTokens::INK));
         let w_hex = to_wide_null(&hex_line);
         let mut rc_hex = to_win_rect(UiRect::new(
-            swatch.right() + scale_for_dpi(5, dpi),
-            card.y + grid_h + scale_for_dpi(4, dpi),
-            (card.right() - swatch.right() - scale_for_dpi(8, dpi)).max(1),
+            swatch.right() + scale_for_dpi(6, dpi),
+            grid_h + scale_for_dpi(4, dpi),
+            (card.width - swatch.right() - scale_for_dpi(10, dpi)).max(1),
             scale_for_dpi(18, dpi),
         ));
         DrawTextW(
-            hdc,
+            dc,
             w_hex.as_ptr(),
             (w_hex.len().saturating_sub(1)) as i32,
             &mut rc_hex,
             DT_LEFT | DT_SINGLELINE | DT_NOPREFIX,
         );
 
-        SelectObject(hdc, rgb_font);
-        SetTextColor(hdc, rgb_to_colorref(RgbaColor::rgb(86, 96, 110)));
+        SelectObject(dc, rgb_font);
+        SetTextColor(dc, rgb_to_colorref(DesignTokens::INK_MUTED_48));
         let w_rgb = to_wide_null(&rgb_line);
         let mut rc_rgb = to_win_rect(UiRect::new(
-            card.x + scale_for_dpi(8, dpi),
-            card.y + grid_h + scale_for_dpi(24, dpi),
+            scale_for_dpi(8, dpi),
+            grid_h + scale_for_dpi(24, dpi),
             (card.width - scale_for_dpi(12, dpi)).max(1),
             scale_for_dpi(18, dpi),
         ));
         DrawTextW(
-            hdc,
+            dc,
             w_rgb.as_ptr(),
             (w_rgb.len().saturating_sub(1)) as i32,
             &mut rc_rgb,
             DT_LEFT | DT_SINGLELINE | DT_NOPREFIX,
         );
 
-        SelectObject(hdc, old_f);
+        SelectObject(dc, old_f);
         if !hex_font.is_null() {
             DeleteObject(hex_font);
         }
         if !rgb_font.is_null() {
             DeleteObject(rgb_font);
         }
+
+        BitBlt(
+            hdc,
+            card.x,
+            card.y,
+            card.width,
+            card.height,
+            dc,
+            0,
+            0,
+            SRCCOPY,
+        );
     }
 }
 
