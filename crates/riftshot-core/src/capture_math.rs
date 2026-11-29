@@ -726,6 +726,11 @@ pub fn hit_test_selection_handle(
 
 /// Applies an interactive resize or move delta to a [`LogicalRect`] while clamping to `bounds`.
 ///
+/// Each moved edge is clamped into `bounds` before the size is derived, so the anchored edge stays
+/// fixed when the pointer runs past the monitor. A drag that crosses the anchored edge while both
+/// edges remain inside `bounds` still flips. Non-finite deltas leave `rect` unchanged. The result
+/// is at least `1.0` by `1.0` when `bounds` can contain that size.
+///
 /// # Arguments
 /// * `rect` - Initial selection rectangle.
 /// * `handle` - Active resize/move handle being dragged.
@@ -756,6 +761,9 @@ pub fn apply_handle_resize(
     dy: f64,
     bounds: LogicalRect,
 ) -> LogicalRect {
+    if !dx.is_finite() || !dy.is_finite() {
+        return rect;
+    }
     if handle == ResizeHandle::Move {
         return pan_logical_rect(rect, dx, dy, bounds);
     }
@@ -797,20 +805,91 @@ pub fn apply_handle_resize(
         ResizeHandle::Move | ResizeHandle::None => {}
     }
 
-    let norm = normalize_drag_rect(left, top, right, bottom);
-    let x = norm.x.clamp(bounds.x, (bounds.right() - 1.0).max(bounds.x));
-    let y = norm
-        .y
-        .clamp(bounds.y, (bounds.bottom() - 1.0).max(bounds.y));
-    let max_w = (bounds.right() - x).max(1.0);
-    let max_h = (bounds.bottom() - y).max(1.0);
+    let bounds_left = bounds.x;
+    let bounds_right = bounds.right();
+    let bounds_top = bounds.y;
+    let bounds_bottom = bounds.bottom();
+    left = clamp_axis(left, bounds_left, bounds_right);
+    right = clamp_axis(right, bounds_left, bounds_right);
+    top = clamp_axis(top, bounds_top, bounds_bottom);
+    bottom = clamp_axis(bottom, bounds_top, bounds_bottom);
+
+    let x0 = clamp_axis(left.min(right), bounds_left, bounds_right);
+    let x1 = clamp_axis(left.max(right), bounds_left, bounds_right);
+    let y0 = clamp_axis(top.min(bottom), bounds_top, bounds_bottom);
+    let y1 = clamp_axis(top.max(bottom), bounds_top, bounds_bottom);
+    let (x, width) = fit_min_span(x0, x1, bounds_left, bounds_right);
+    let (y, height) = fit_min_span(y0, y1, bounds_top, bounds_bottom);
 
     LogicalRect {
         x,
         y,
-        width: norm.width.clamp(1.0, max_w),
-        height: norm.height.clamp(1.0, max_h),
+        width,
+        height,
     }
+}
+
+/// Clamps `value` into the closed interval spanning `a` and `b`, without panicking when the ends are reversed.
+///
+/// # Arguments
+/// * `value` - Candidate coordinate.
+/// * `a` - One end of the allowed interval.
+/// * `b` - The other end of the allowed interval.
+///
+/// # Returns
+/// * `f64` - `value` clamped into `min(a, b)..=max(a, b)`. Non-finite inputs are returned unchanged.
+///
+/// # Errors / Exceptions
+/// * None. Infallible. Does not panic when `a > b`.
+///
+/// # Examples
+/// ```ignore
+/// let x = clamp_axis(-20.0, 0.0, 1000.0);
+/// assert_eq!(x, 0.0);
+/// ```
+fn clamp_axis(value: f64, a: f64, b: f64) -> f64 {
+    if !value.is_finite() || !a.is_finite() || !b.is_finite() {
+        return value;
+    }
+    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+    value.clamp(lo, hi)
+}
+
+/// Builds a span of at least `1.0` from already-clamped edges `start` and `end`.
+///
+/// When the edges collapse on the far bound, the origin shifts backward so the span stays inside
+/// `[lo, hi]` whenever that interval is at least `1.0` wide.
+///
+/// # Arguments
+/// * `start` - Lower edge, already inside the bounds interval.
+/// * `end` - Upper edge, already inside the bounds interval.
+/// * `lo` - Bounds minimum.
+/// * `hi` - Bounds maximum.
+///
+/// # Returns
+/// * `(f64, f64)` - Origin and length. Length is at least `1.0` when the inputs are finite.
+///
+/// # Errors / Exceptions
+/// * None. Infallible.
+///
+/// # Examples
+/// ```ignore
+/// let (origin, length) = fit_min_span(1000.0, 1000.0, 0.0, 1000.0);
+/// assert_eq!((origin, length), (999.0, 1.0));
+/// ```
+fn fit_min_span(start: f64, end: f64, lo: f64, hi: f64) -> (f64, f64) {
+    if !start.is_finite() || !end.is_finite() || !lo.is_finite() || !hi.is_finite() {
+        return (start, (end - start).abs().max(1.0));
+    }
+    let (lo, hi) = if lo <= hi { (lo, hi) } else { (hi, lo) };
+    let mut origin = start.min(end);
+    let mut length = (end - start).abs().max(1.0);
+    let room = hi - lo;
+    if room >= 1.0 && origin + length > hi {
+        length = length.min(room);
+        origin = (hi - length).max(lo);
+    }
+    (origin, length)
 }
 
 /// Validates that a display DPI scale factor is finite and strictly positive.
@@ -900,5 +979,45 @@ mod tests {
 
         let shrunk = apply_handle_resize(rect, ResizeHandle::Left, 40.0, 0.0, bounds);
         assert_eq!(shrunk, LogicalRect::new(140.0, 100.0, 160.0, 100.0));
+    }
+
+    #[test]
+    fn resize_past_monitor_edge_keeps_anchored_edge() {
+        let bounds = LogicalRect::new(0.0, 0.0, 1000.0, 800.0);
+        let rect = LogicalRect::new(100.0, 100.0, 200.0, 150.0);
+
+        let toward_origin =
+            apply_handle_resize(rect, ResizeHandle::TopLeft, -500.0, -500.0, bounds);
+        assert_eq!(toward_origin, LogicalRect::new(0.0, 0.0, 300.0, 250.0));
+
+        let toward_far =
+            apply_handle_resize(rect, ResizeHandle::BottomRight, 5_000.0, 5_000.0, bounds);
+        assert_eq!(toward_far, LogicalRect::new(100.0, 100.0, 900.0, 700.0));
+    }
+
+    #[test]
+    fn resize_across_anchor_still_flips_inside_bounds() {
+        let bounds = LogicalRect::new(0.0, 0.0, 1000.0, 800.0);
+        let rect = LogicalRect::new(100.0, 100.0, 200.0, 150.0);
+        let flipped = apply_handle_resize(rect, ResizeHandle::Left, 250.0, 0.0, bounds);
+        assert_eq!(flipped, LogicalRect::new(300.0, 100.0, 50.0, 150.0));
+    }
+
+    #[test]
+    fn resize_collapsed_on_far_edge_stays_inside_bounds() {
+        let bounds = LogicalRect::new(0.0, 0.0, 1000.0, 800.0);
+        let rect = LogicalRect::new(999.0, 100.0, 1.0, 150.0);
+        let collapsed = apply_handle_resize(rect, ResizeHandle::Left, 50.0, 0.0, bounds);
+        assert_eq!(collapsed, LogicalRect::new(999.0, 100.0, 1.0, 150.0));
+    }
+
+    #[test]
+    fn non_finite_resize_delta_keeps_original_rect() {
+        let bounds = LogicalRect::new(0.0, 0.0, 1000.0, 800.0);
+        let rect = LogicalRect::new(100.0, 100.0, 200.0, 150.0);
+        assert_eq!(
+            apply_handle_resize(rect, ResizeHandle::Right, f64::NAN, 10.0, bounds),
+            rect
+        );
     }
 }
