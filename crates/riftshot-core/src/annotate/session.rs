@@ -11,15 +11,15 @@ use super::geometry::{hit_test_kind, resize_kind, translate_kind, validate_annot
 use super::raster::rasterize_kind;
 use super::{AnnotationItem, AnnotationKind, DEFAULT_MAX_HISTORY, LayerOrderOp, SessionSnapshot};
 
-/// Stateful annotation editing session holding the base bitmap, layered annotations, and bounded Undo/Redo stacks.
+/// Stateful annotation editing session. The base bitmap and undo snapshots are reference-counted, so cloning the session does not copy those buffers.
 #[derive(Debug, Clone)]
 pub struct AnnotationSession {
-    base_image: RgbaImage,
+    base_image: std::sync::Arc<RgbaImage>,
     items: Vec<AnnotationItem>,
     next_id: u64,
     next_step_number: u32,
-    undo_stack: VecDeque<Vec<AnnotationItem>>,
-    redo_stack: VecDeque<Vec<AnnotationItem>>,
+    undo_stack: VecDeque<std::sync::Arc<Vec<AnnotationItem>>>,
+    redo_stack: VecDeque<std::sync::Arc<Vec<AnnotationItem>>>,
     /// When true, the next move or resize records one undo snapshot and later ones do not.
     gesture_open: bool,
     /// True after the open gesture has already recorded its undo snapshot.
@@ -54,7 +54,7 @@ impl AnnotationSession {
     #[must_use]
     pub fn new(base_image: RgbaImage, max_history: usize) -> Self {
         Self {
-            base_image,
+            base_image: std::sync::Arc::new(base_image),
             items: Vec::new(),
             next_id: 1,
             next_step_number: 1,
@@ -91,8 +91,8 @@ impl AnnotationSession {
     /// assert_eq!(session.base_image().width(), 10);
     /// ```
     #[must_use]
-    pub const fn base_image(&self) -> &RgbaImage {
-        &self.base_image
+    pub fn base_image(&self) -> &RgbaImage {
+        self.base_image.as_ref()
     }
 
     /// Returns all active annotations in bottom-to-top Z-order.
@@ -624,11 +624,13 @@ impl AnnotationSession {
             return false;
         };
         self.drag_preview = None;
-        let current = std::mem::replace(&mut self.items, previous);
+        let restored =
+            std::sync::Arc::try_unwrap(previous).unwrap_or_else(|shared| shared.as_ref().clone());
+        let current = std::mem::replace(&mut self.items, restored);
         if self.redo_stack.len() >= self.max_history {
             let _ = self.redo_stack.pop_front();
         }
-        self.redo_stack.push_back(current);
+        self.redo_stack.push_back(std::sync::Arc::new(current));
         self.recompute_next_step_number();
         true
     }
@@ -661,11 +663,13 @@ impl AnnotationSession {
             return false;
         };
         self.drag_preview = None;
-        let current = std::mem::replace(&mut self.items, next);
+        let restored =
+            std::sync::Arc::try_unwrap(next).unwrap_or_else(|shared| shared.as_ref().clone());
+        let current = std::mem::replace(&mut self.items, restored);
         if self.undo_stack.len() >= self.max_history {
             let _ = self.undo_stack.pop_front();
         }
-        self.undo_stack.push_back(current);
+        self.undo_stack.push_back(std::sync::Arc::new(current));
         self.recompute_next_step_number();
         true
     }
@@ -700,7 +704,7 @@ impl AnnotationSession {
     /// ```
     #[must_use]
     pub fn render_composited(&self) -> RgbaImage {
-        let mut canvas = self.base_image.clone();
+        let mut canvas = self.base_image.as_ref().clone();
         for item in &self.items {
             rasterize_kind(&mut canvas, &item.kind);
         }
@@ -733,7 +737,7 @@ impl AnnotationSession {
         }
     }
 
-    /// Saves a snapshot of `self.items` onto the bounded undo stack and clears the redo stack.
+    /// Saves a shared snapshot of `self.items` onto the bounded undo stack and clears the redo stack.
     ///
     /// # Arguments
     /// * `&mut self` - Mutable editing session.
@@ -752,7 +756,8 @@ impl AnnotationSession {
         if self.undo_stack.len() >= self.max_history {
             let _ = self.undo_stack.pop_front();
         }
-        self.undo_stack.push_back(self.items.clone());
+        self.undo_stack
+            .push_back(std::sync::Arc::new(self.items.clone()));
         self.redo_stack.clear();
     }
 

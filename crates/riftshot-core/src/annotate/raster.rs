@@ -152,11 +152,14 @@ pub(super) fn rasterize_kind(canvas: &mut RgbaImage, kind: &AnnotationKind) {
                 );
             }
             if let Some(bmp) = raster_bitmap {
-                if let Ok(overlay) = RgbaImage::new(bmp.width, bmp.height, bmp.rgba.clone()) {
-                    let origin_x = x.round() as i32;
-                    let origin_y = y.round() as i32;
-                    blit_clipped(canvas, &overlay, origin_x, origin_y);
-                }
+                blit_rgba_clipped(
+                    canvas,
+                    bmp.width,
+                    bmp.height,
+                    bmp.rgba.as_ref(),
+                    x.round() as i32,
+                    y.round() as i32,
+                );
             } else {
                 draw_text(canvas, *x, *y, text, *font_size, *text_color);
             }
@@ -819,28 +822,37 @@ fn box_blur_region(
     RgbaImage::new(rw as u32, rh as u32, cur).unwrap_or_else(|_| source.clone())
 }
 
-/// Blits `src` onto `canvas` at a signed origin, clipping the source to the visible canvas.
+/// Copies shared RGBA8 bytes onto `canvas` at a signed origin, clipping to the visible canvas.
 ///
 /// # Arguments
 /// * `canvas` - Destination image.
-/// * `src` - Source image. Opaque pixels replace; partial alpha blends.
-/// * `origin_x` - Destination X of `src`'s left edge. Negative values clip `src`.
-/// * `origin_y` - Destination Y of `src`'s top edge. Negative values clip `src`.
+/// * `width` - Source width in pixels.
+/// * `height` - Source height in pixels.
+/// * `rgba` - Row-major RGBA8 bytes. A buffer shorter than `width * height * 4` contributes no pixel.
+/// * `origin_x` - Destination X of the source left edge. Negative values clip the source.
+/// * `origin_y` - Destination Y of the source top edge. Negative values clip the source.
 ///
 /// # Returns
-/// * `()` - Writes the overlapping pixels.
+/// * `()` - Writes the overlapping pixels. Opaque pixels replace; partial alpha blends.
 ///
 /// # Errors / Exceptions
 /// * None.
 ///
 /// # Examples
 /// ```ignore
-/// blit_clipped(canvas, &overlay, -2, 0);
+/// blit_rgba_clipped(canvas, 4, 4, rgba, -2, 0);
 /// ```
-fn blit_clipped(canvas: &mut RgbaImage, src: &RgbaImage, origin_x: i32, origin_y: i32) {
+fn blit_rgba_clipped(
+    canvas: &mut RgbaImage,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    origin_x: i32,
+    origin_y: i32,
+) {
     let src_x0 = (-origin_x).max(0) as u32;
     let src_y0 = (-origin_y).max(0) as u32;
-    if src_x0 >= src.width() || src_y0 >= src.height() {
+    if src_x0 >= width || src_y0 >= height {
         return;
     }
     let dst_x = origin_x.max(0) as u32;
@@ -848,13 +860,17 @@ fn blit_clipped(canvas: &mut RgbaImage, src: &RgbaImage, origin_x: i32, origin_y
     if dst_x >= canvas.width() || dst_y >= canvas.height() {
         return;
     }
-    let copy_w = (src.width() - src_x0).min(canvas.width() - dst_x);
-    let copy_h = (src.height() - src_y0).min(canvas.height() - dst_y);
+    let copy_w = (width - src_x0).min(canvas.width() - dst_x);
+    let copy_h = (height - src_y0).min(canvas.height() - dst_y);
     for row in 0..copy_h {
         for col in 0..copy_w {
-            let Some(color) = src.pixel(src_x0 + col, src_y0 + row) else {
+            let sx = src_x0 + col;
+            let sy = src_y0 + row;
+            let i = (sy as usize * width as usize + sx as usize) * 4;
+            let Some(px) = rgba.get(i..i + 4) else {
                 continue;
             };
+            let color = RgbaColor::new(px[0], px[1], px[2], px[3]);
             if color.a == 255 {
                 let _ = canvas.set_pixel(dst_x + col, dst_y + row, color);
             } else if color.a > 0 {

@@ -205,6 +205,6 @@ pub fn rasterize_text_gdi(
     Some(RasterTextBitmap {
         width: bmp_w,
         height: bmp_h,
-        rgba,
+        rgba: std::sync::Arc::from(rgba),
     })
 }

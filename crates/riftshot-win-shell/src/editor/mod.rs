@@ -90,7 +90,7 @@ impl WinEditorController {
     /// assert_eq!(ctrl.image_dimensions(), (120, 80));
     /// ```
     #[must_use]
-    pub const fn image_dimensions(&self) -> (u32, u32) {
+    pub fn image_dimensions(&self) -> (u32, u32) {
         let base = self.session.base_image();
         (base.width(), base.height())
     }

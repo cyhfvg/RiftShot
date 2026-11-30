@@ -54,15 +54,68 @@ impl Point2D {
     }
 }
 
-/// Optional pre-rasterized RGBA glyph bitmap supplied by a native shell (for CJK/system font text burn-in).
+/// Optional pre-rasterized RGBA glyph bitmap. Pixel bytes are reference-counted, so clones and undo snapshots share them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RasterTextBitmap {
     /// Bitmap width in pixels.
     pub width: u32,
     /// Bitmap height in pixels.
     pub height: u32,
-    /// Row-major RGBA8 bytes (`width * height * 4`).
-    pub rgba: Vec<u8>,
+    /// Row-major RGBA8 bytes (`width * height * 4`), shared across clones and undo snapshots.
+    #[serde(with = "shared_bytes")]
+    pub rgba: std::sync::Arc<[u8]>,
+}
+
+mod shared_bytes {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::sync::Arc;
+
+    /// Serializes shared RGBA bytes as a plain `u8` sequence.
+    ///
+    /// # Arguments
+    /// * `bytes` - Shared row-major RGBA8 buffer.
+    /// * `serializer` - Serde serializer.
+    ///
+    /// # Returns
+    /// * `Result<S::Ok, S::Error>` - Serializer output, or a serde error.
+    ///
+    /// # Errors / Exceptions
+    /// * Returns the serializer error if the sequence cannot be written.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// #[serde(with = "shared_bytes")]
+    /// pub rgba: std::sync::Arc<[u8]>,
+    /// ```
+    pub fn serialize<S>(bytes: &Arc<[u8]>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        Serialize::serialize(bytes.as_ref(), serializer)
+    }
+
+    /// Deserializes a `u8` sequence into a shared RGBA buffer.
+    ///
+    /// # Arguments
+    /// * `deserializer` - Serde deserializer.
+    ///
+    /// # Returns
+    /// * `Result<Arc<[u8]>, D::Error>` - Shared bytes, or a serde error.
+    ///
+    /// # Errors / Exceptions
+    /// * Returns the deserializer error if the input is not a `u8` sequence.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// #[serde(with = "shared_bytes")]
+    /// pub rgba: std::sync::Arc<[u8]>,
+    /// ```
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<Arc<[u8]>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Ok(Arc::from(Vec::<u8>::deserialize(deserializer)?))
+    }
 }
 
 /// Structured annotation primitive supported by `RiftShot`.
@@ -724,7 +777,7 @@ mod tests {
                 raster_bitmap: Some(RasterTextBitmap {
                     width: 8,
                     height: 8,
-                    rgba: [255, 0, 0, 255].repeat(64),
+                    rgba: std::sync::Arc::from([255, 0, 0, 255].repeat(64)),
                 }),
             })
             .expect("text");
@@ -777,13 +830,59 @@ mod tests {
                 raster_bitmap: Some(RasterTextBitmap {
                     width: 4,
                     height: 4,
-                    rgba,
+                    rgba: std::sync::Arc::from(rgba),
                 }),
             })
             .expect("text");
         let rendered = session.render_composited();
         assert_eq!(rendered.pixel(0, 0), Some(RgbaColor::rgb(255, 0, 0)));
         assert_eq!(rendered.pixel(2, 0), Some(RgbaColor::white()));
+    }
+
+    #[test]
+    fn cloned_session_shares_text_bitmap_bytes() {
+        let base = RgbaImage::filled(8, 8, RgbaColor::white()).expect("valid");
+        let mut session = AnnotationSession::new(base, 50);
+        let rgba = std::sync::Arc::<[u8]>::from(vec![255, 0, 0, 255]);
+        session
+            .add_item(AnnotationKind::Text {
+                x: 0.0,
+                y: 0.0,
+                text: "A".to_string(),
+                font_family: None,
+                font_size: 16.0,
+                text_color: RgbaColor::black(),
+                background_color: None,
+                padding: 0.0,
+                corner_radius: 0.0,
+                raster_bitmap: Some(RasterTextBitmap {
+                    width: 1,
+                    height: 1,
+                    rgba: std::sync::Arc::clone(&rgba),
+                }),
+            })
+            .expect("text");
+        session
+            .add_item(AnnotationKind::Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 2.0,
+                height: 2.0,
+                stroke_color: RgbaColor::black(),
+                stroke_width: 1.0,
+                fill_color: None,
+                corner_radius: 0.0,
+            })
+            .expect("rect");
+        let mut cloned = session.clone();
+        assert!(cloned.undo());
+        match &cloned.items()[0].kind {
+            AnnotationKind::Text {
+                raster_bitmap: Some(bmp),
+                ..
+            } => assert!(std::sync::Arc::ptr_eq(&bmp.rgba, &rgba)),
+            other => panic!("expected text, got {other:?}"),
+        }
     }
 
     #[test]

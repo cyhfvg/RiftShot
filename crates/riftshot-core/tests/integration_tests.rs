@@ -143,7 +143,7 @@ fn annotation_brushes_raster_text_resize_and_z_order_work() {
             raster_bitmap: Some(RasterTextBitmap {
                 width: cjk_bmp.width(),
                 height: cjk_bmp.height(),
-                rgba: cjk_bmp.into_bytes(),
+                rgba: std::sync::Arc::from(cjk_bmp.into_bytes()),
             }),
         })
         .expect("raster text");
