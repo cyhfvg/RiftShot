@@ -27,7 +27,8 @@ public struct CoreImageData: Sendable {
     /// Image height in physical pixels.
     public let height: UInt32
     /// Row-major unpremultiplied RGBA8 pixel data (`width * height * 4` bytes).
-    public let rgba: [UInt8]
+    /// `toCGImage()` views this buffer and does not copy it.
+    public let rgba: Data
 
     /// Creates a new `CoreImageData` wrapper.
     ///
@@ -39,6 +40,21 @@ public struct CoreImageData: Sendable {
     /// - Throws: Never.
     /// - Example: `let img = CoreImageData(width: 10, height: 10, rgba: bytes)`
     public init(width: UInt32, height: UInt32, rgba: [UInt8]) {
+        self.width = width
+        self.height = height
+        self.rgba = Data(rgba)
+    }
+
+    /// Stores RGBA bytes that already exist in one `Data` buffer.
+    ///
+    /// - Parameters:
+    ///   - width: Image width in pixels.
+    ///   - height: Image height in pixels.
+    ///   - rgba: Row-major RGBA8 bytes. Not copied.
+    /// - Returns: Initialized `CoreImageData`.
+    /// - Throws: Never.
+    /// - Example: `let img = CoreImageData(width: 2, height: 2, sharedRGBA: data)`
+    init(width: UInt32, height: UInt32, sharedRGBA rgba: Data) {
         self.width = width
         self.height = height
         self.rgba = rgba
@@ -54,8 +70,7 @@ public struct CoreImageData: Sendable {
         let w = Int(width)
         let h = Int(height)
         guard w > 0, h > 0, rgba.count == w * h * 4 else { return nil }
-        let data = Data(rgba)
-        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+        guard let provider = CGDataProvider(data: rgba as CFData) else { return nil }
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue)
         return CGImage(
@@ -84,7 +99,7 @@ public struct CoreImageData: Sendable {
         return NSImage(cgImage: cg, size: NSSize(width: Int(width), height: Int(height)))
     }
 
-    /// Extracts an unpremultiplied RGBA8 `CoreImageData` buffer from a `CGImage`.
+    /// Copies a `CGImage` into one owned RGBA8 buffer.
     ///
     /// - Parameters:
     ///   - cgImage: Source macOS `CGImage`.
@@ -95,11 +110,11 @@ public struct CoreImageData: Sendable {
         let w = cgImage.width
         let h = cgImage.height
         guard w > 0, h > 0 else { return nil }
-        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        var rgba = Data(count: w * h * 4)
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-        let drew = bytes.withUnsafeMutableBytes { rawBuf -> Bool in
-            guard let ptr = rawBuf.baseAddress else { return false }
+        let drew = rgba.withUnsafeMutableBytes { raw -> Bool in
+            guard let ptr = raw.baseAddress else { return false }
             guard let ctx = CGContext(
                 data: ptr,
                 width: w,
@@ -112,23 +127,22 @@ public struct CoreImageData: Sendable {
                 return false
             }
             ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+            let bytes = raw.bindMemory(to: UInt8.self)
+            var idx = 0
+            while idx + 3 < bytes.count {
+                let a = bytes[idx + 3]
+                if a > 0 && a < 255 {
+                    let af = Float(a) / 255.0
+                    bytes[idx] = UInt8(min(255.0, (Float(bytes[idx]) / af).rounded()))
+                    bytes[idx + 1] = UInt8(min(255.0, (Float(bytes[idx + 1]) / af).rounded()))
+                    bytes[idx + 2] = UInt8(min(255.0, (Float(bytes[idx + 2]) / af).rounded()))
+                }
+                idx += 4
+            }
             return true
         }
         guard drew else { return nil }
-
-        // Unpremultiply alpha for exact RGBA8 semantics in riftshot-core
-        var idx = 0
-        while idx < bytes.count {
-            let a = bytes[idx + 3]
-            if a > 0 && a < 255 {
-                let af = Float(a) / 255.0
-                bytes[idx] = UInt8(min(255.0, (Float(bytes[idx]) / af).rounded()))
-                bytes[idx + 1] = UInt8(min(255.0, (Float(bytes[idx + 1]) / af).rounded()))
-                bytes[idx + 2] = UInt8(min(255.0, (Float(bytes[idx + 2]) / af).rounded()))
-            }
-            idx += 4
-        }
-        return CoreImageData(width: UInt32(w), height: UInt32(h), rgba: bytes)
+        return CoreImageData(width: UInt32(w), height: UInt32(h), sharedRGBA: rgba)
     }
 }
 
@@ -370,8 +384,9 @@ public enum CoreBridge {
     ) throws -> CoreImageData {
         let dispJson = try encodeJSON(display)
         let selJson = try encodeJSON(selection)
-        return try image.rgba.withUnsafeBufferPointer { buf in
-            try dispJson.withCString { dPtr in
+        return try image.rgba.withUnsafeBytes { raw in
+            let buf = raw.bindMemory(to: UInt8.self)
+            return try dispJson.withCString { dPtr in
                 try selJson.withCString { sPtr in
                     let raw = riftshot_crop_rgba(
                         buf.baseAddress,
@@ -406,8 +421,9 @@ public enum CoreBridge {
         let optsJson = try encodeJSON(
             EncodeOptionsDTO(format: format, quality: quality, outputQuality: outputQuality)
         )
-        return try image.rgba.withUnsafeBufferPointer { buf in
-            try optsJson.withCString { oPtr in
+        return try image.rgba.withUnsafeBytes { raw in
+            let buf = raw.bindMemory(to: UInt8.self)
+            return try optsJson.withCString { oPtr in
                 let raw = riftshot_encode_rgba(buf.baseAddress, buf.count, image.width, image.height, oPtr)
                 return try consumeResult(raw)
             }
@@ -487,7 +503,7 @@ public enum CoreBridge {
     /// - Example: `let combined = try CoreBridge.stitch(images: queue, config: cfg)`
     public static func stitch(images: [CoreImageData], config: StitchConfigDTO) throws -> CoreImageData {
         let cfgJson = try encodeJSON(config)
-        let pinnedData: [Data] = images.map { Data($0.rgba) }
+        let pinnedData: [Data] = images.map(\.rgba)
         var slices: [RiftShotRgbaSlice] = []
         slices.reserveCapacity(images.count)
 
@@ -683,8 +699,9 @@ public final class AnnotationSessionBridge {
     public init(baseImage: CoreImageData, maxHistory: Int = 50) throws {
         self.width = baseImage.width
         self.height = baseImage.height
-        let ptr: OpaquePointer? = baseImage.rgba.withUnsafeBufferPointer { buf in
-            riftshot_session_create(
+        let ptr: OpaquePointer? = baseImage.rgba.withUnsafeBytes { raw in
+            let buf = raw.bindMemory(to: UInt8.self)
+            return riftshot_session_create(
                 buf.baseAddress,
                 buf.count,
                 baseImage.width,

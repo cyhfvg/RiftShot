@@ -14,7 +14,7 @@ public struct CapturedDisplay: Sendable {
     public let geometry: DisplayGeometryDTO
     /// Full-display physical RGBA8 capture buffer.
     public let image: CoreImageData
-    /// Backing `CGImage` used for crisp live overlay rendering and loupe magnification.
+    /// Overlay image viewing the same bytes as `image`. Not a second pixel buffer.
     public let cgImage: CGImage
 }
 
@@ -159,11 +159,11 @@ public enum MacScreenCapture {
         return lower.contains("declined") || lower.contains("tcc") || lower.contains("permission")
     }
 
-    /// Captures all active displays using `ScreenCaptureKit` (`SCScreenshotManager` on macOS 14+).
+    /// Captures all active displays concurrently using `ScreenCaptureKit` (`SCScreenshotManager` on macOS 14+).
     ///
+    /// Each display keeps one RGBA buffer. The overlay `CGImage` views those bytes.
     /// Calls `SCShareableContent` directly without gating on `CGPreflightScreenCaptureAccess()`,
     /// avoiding false negatives on macOS 15+ when permission is granted to the parent terminal or ad-hoc binary.
-    ///
     /// - Parameters:
     ///   - completion: Main-actor callback receiving either the list of captured displays or an error.
     /// - Returns: None.
@@ -181,55 +181,52 @@ public enum MacScreenCapture {
         let primaryHeight = primaryScreen.frame.height
 
         if #available(macOS 14.0, *) {
-            Task {
+            var jobs: [DisplayCaptureJob] = []
+            jobs.reserveCapacity(screens.count)
+            for (index, screen) in screens.enumerated() {
+                guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+                    continue
+                }
+                jobs.append(
+                    DisplayCaptureJob(
+                        index: index,
+                        displayID: CGDirectDisplayID(num.uint32Value),
+                        frame: screen.frame,
+                        scale: max(1.0, Double(screen.backingScaleFactor))
+                    )
+                )
+            }
+            Task.detached {
                 do {
-                    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-                    var results: [CapturedDisplay] = []
-
-                    for screen in screens {
-                        guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
-                            continue
+                    let content = try await SCShareableContent.excludingDesktopWindows(
+                        false,
+                        onScreenWindowsOnly: true
+                    )
+                    let results = try await withThrowingTaskGroup(of: (Int, CapturedDisplay)?.self) { group in
+                        for job in jobs {
+                            guard let scDisplay = content.displays.first(where: { $0.displayID == job.displayID }) else {
+                                continue
+                            }
+                            group.addTask {
+                                guard let shot = try await MacScreenCapture.captureDisplay(
+                                    job: job,
+                                    display: scDisplay,
+                                    primaryHeight: primaryHeight
+                                ) else {
+                                    return nil
+                                }
+                                return (job.index, shot)
+                            }
                         }
-                        let dispID = CGDirectDisplayID(num.uint32Value)
-                        guard let scDisplay = content.displays.first(where: { $0.displayID == dispID }) else {
-                            continue
+                        var found: [(Int, CapturedDisplay)] = []
+                        for try await item in group {
+                            if let item {
+                                found.append(item)
+                            }
                         }
-                        let scale = max(1.0, Double(screen.backingScaleFactor))
-                        let config = SCStreamConfiguration()
-                        config.width = Int((Double(screen.frame.width) * scale).rounded())
-                        config.height = Int((Double(screen.frame.height) * scale).rounded())
-                        config.showsCursor = false
-                        config.capturesAudio = false
-
-                        let filter = SCContentFilter(display: scDisplay, excludingWindows: [])
-                        let cgImage = try await SCScreenshotManager.captureImage(
-                            contentFilter: filter,
-                            configuration: config
-                        )
-                        guard let coreImg = CoreImageData.from(cgImage: cgImage) else {
-                            continue
-                        }
-
-                        // Convert AppKit bottom-left frame to top-left virtual desktop logical coordinates
-                        let topLeftY = Double(primaryHeight - (screen.frame.origin.y + screen.frame.height))
-                        let geom = DisplayGeometryDTO(
-                            origin_x: Double(screen.frame.origin.x),
-                            origin_y: topLeftY,
-                            width: Double(screen.frame.width),
-                            height: Double(screen.frame.height),
-                            scale_factor: scale
-                        )
-                        results.append(
-                            CapturedDisplay(
-                                displayID: dispID,
-                                appKitFrame: screen.frame,
-                                geometry: geom,
-                                image: coreImg,
-                                cgImage: cgImage
-                            )
-                        )
+                        found.sort { $0.0 < $1.0 }
+                        return found.map(\.1)
                     }
-
                     await MainActor.run {
                         if results.isEmpty {
                             completion(.failure(MacCaptureError.noDisplaysFound))
@@ -249,6 +246,55 @@ public enum MacScreenCapture {
         } else {
             completion(.failure(MacCaptureError.captureFailed("macOS 14.0+ ScreenCaptureKit is required")))
         }
+    }
+
+    /// One display to capture. Values are copied off the main actor before the parallel tasks start.
+    private struct DisplayCaptureJob: Sendable {
+        let index: Int
+        let displayID: CGDirectDisplayID
+        let frame: CGRect
+        let scale: Double
+    }
+
+    /// Captures one display into a single RGBA buffer and a `CGImage` that views those bytes.
+    ///
+    /// - Parameters:
+    ///   - job: Display id, frame, scale, and result order.
+    ///   - display: ScreenCaptureKit display to shoot.
+    ///   - primaryHeight: Primary screen height in points, used to flip AppKit coordinates.
+    /// - Returns: The captured display, or `nil` when the RGBA buffer cannot be built.
+    /// - Throws: ScreenCaptureKit errors from `SCScreenshotManager.captureImage`.
+    /// - Example: `let shot = try await MacScreenCapture.captureDisplay(job: job, display: screen, primaryHeight: 900)`
+    @available(macOS 14.0, *)
+    private static func captureDisplay(
+        job: DisplayCaptureJob,
+        display: SCDisplay,
+        primaryHeight: CGFloat
+    ) async throws -> CapturedDisplay? {
+        let config = SCStreamConfiguration()
+        config.width = Int((Double(job.frame.width) * job.scale).rounded())
+        config.height = Int((Double(job.frame.height) * job.scale).rounded())
+        config.showsCursor = false
+        config.capturesAudio = false
+        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let shot = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        guard let image = CoreImageData.from(cgImage: shot), let cgImage = image.toCGImage() else {
+            return nil
+        }
+        let topLeftY = Double(primaryHeight - (job.frame.origin.y + job.frame.height))
+        return CapturedDisplay(
+            displayID: job.displayID,
+            appKitFrame: job.frame,
+            geometry: DisplayGeometryDTO(
+                origin_x: Double(job.frame.origin.x),
+                origin_y: topLeftY,
+                width: Double(job.frame.width),
+                height: Double(job.frame.height),
+                scale_factor: job.scale
+            ),
+            image: image,
+            cgImage: cgImage
+        )
     }
 
     /// Copies a `CoreImageData` image to the macOS general clipboard (`NSPasteboard`) according to `quality`.
