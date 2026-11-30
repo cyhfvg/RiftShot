@@ -722,7 +722,7 @@ mod tests {
                 raster_bitmap: Some(RasterTextBitmap {
                     width: 8,
                     height: 8,
-                    rgba: vec![255, 0, 0, 255].repeat(64),
+                    rgba: [255, 0, 0, 255].repeat(64),
                 }),
             })
             .expect("text");

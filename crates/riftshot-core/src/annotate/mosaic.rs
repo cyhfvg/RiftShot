@@ -122,13 +122,19 @@ pub(super) fn apply_mosaic_brush(
             let gy = (py / bs) * bs;
             let ix = ((gx - gx0) / bs) as usize;
             let iy = ((gy - gy0) / bs) as usize;
-            let slot = &mut cache[iy * nx + ix];
-            if slot.is_none() {
-                let gx_end = (gx + bs).min(canvas.width());
-                let gy_end = (gy + bs).min(canvas.height());
-                *slot = Some(average_block_color(canvas, gx, gy, gx_end, gy_end));
-            }
-            let _ = canvas.set_pixel(px, py, slot.expect("cell average"));
+            let color = {
+                let slot = &mut cache[iy * nx + ix];
+                if let Some(color) = *slot {
+                    color
+                } else {
+                    let gx_end = (gx + bs).min(canvas.width());
+                    let gy_end = (gy + bs).min(canvas.height());
+                    let color = average_block_color(canvas, gx, gy, gx_end, gy_end);
+                    *slot = Some(color);
+                    color
+                }
+            };
+            let _ = canvas.set_pixel(px, py, color);
         }
     }
 }

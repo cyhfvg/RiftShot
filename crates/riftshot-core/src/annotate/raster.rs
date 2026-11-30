@@ -168,7 +168,7 @@ pub(super) fn rasterize_kind(canvas: &mut RgbaImage, kind: &AnnotationKind) {
             height,
             block_size,
         } => {
-            super::mosaic::apply_mosaic_rect(canvas, *x, *y, *width, *height, (*block_size).max(2))
+            super::mosaic::apply_mosaic_rect(canvas, *x, *y, *width, *height, (*block_size).max(2));
         }
         AnnotationKind::MosaicBrush {
             points,
