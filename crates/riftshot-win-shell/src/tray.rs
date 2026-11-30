@@ -704,6 +704,7 @@ pub mod win32 {
     /// handle_overlay_completed(cropped, WinOverlayAction::AddToStitch);
     /// ```
     pub fn handle_overlay_completed(img: RgbaImage, action: WinOverlayAction) {
+        let _ = riftshot_core::history::record_history(&img);
         let owner = tray_owner_hwnd();
         match action {
             WinOverlayAction::Copy => {
@@ -877,6 +878,10 @@ pub mod win32 {
                     let chosen = &locales[usize::from(cmd - ID_LANG_BASE)];
                     let _ = switch_language(&chosen.code);
                     notify_settings_updated(false);
+                    return 0;
+                }
+
+                if crate::history_menu::open_history_command(cmd) {
                     return 0;
                 }
 

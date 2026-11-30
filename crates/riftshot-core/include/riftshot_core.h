@@ -300,6 +300,16 @@ RiftShotResult riftshot_update_verify_sha256(
     const char *asset_name
 );
 
+/** Saves an RGBA8 screenshot into the local history. Returns one HistoryEntry JSON object. */
+RiftShotResult riftshot_history_record_rgba(
+    const uint8_t *data,
+    size_t len,
+    uint32_t width,
+    uint32_t height
+);
+
+/** Returns the newest history entries as a JSON array (at most 20). */
+RiftShotResult riftshot_history_list_json(void);
 #ifdef __cplusplus
 }
 #endif

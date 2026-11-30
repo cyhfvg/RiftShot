@@ -167,6 +167,10 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         controlItem.target = self
         menu.addItem(controlItem)
 
+        let historyParent = NSMenuItem(title: L.tr("menu.history"), action: nil, keyEquivalent: "")
+        historyParent.submenu = HistoryStore.submenu(target: self, action: #selector(openHistoryItem(_:)))
+        menu.addItem(historyParent)
+
         menu.addItem(.separator())
 
         if let editor = editorController, editor.hasOpenTabs {
@@ -621,6 +625,10 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         controlItem.target = self
         menu.addItem(controlItem)
 
+        let historyParent = NSMenuItem(title: L.tr("menu.history"), action: nil, keyEquivalent: "")
+        historyParent.submenu = HistoryStore.submenu(target: self, action: #selector(openHistoryItem(_:)))
+        menu.addItem(historyParent)
+
         menu.addItem(.separator())
 
         if let editor = editorController, editor.hasOpenTabs {
@@ -903,6 +911,19 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         startCapture(defaultAction: .edit, pickMode: .control)
     }
 
+    /// Opens a screenshot chosen from the History menu.
+    ///
+    /// - Parameters:
+    ///   - sender: Menu item whose `representedObject` is a PNG path.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to the History submenu.
+    @objc private func openHistoryItem(_ sender: NSMenuItem) {
+        guard let path = sender.representedObject as? String,
+              let image = HistoryStore.load(path: path) else { return }
+        openEditor(with: image, title: sender.title)
+    }
+
     /// Captures all displays via `ScreenCaptureKit` and presents the multi-monitor selection overlay.
     ///
     /// A newer call invalidates an in-flight capture. The stale callback returns without opening a window,
@@ -957,6 +978,7 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     /// - Throws: Never.
     /// - Example: `handleCapturedImage(img, action: .edit)`
     private func handleCapturedImage(_ image: CoreImageData, action: OverlayConfirmAction) {
+        HistoryStore.record(image)
         let optionOverride = AppStateManager.isOptionOverridePressed()
         switch action {
         case .copy:

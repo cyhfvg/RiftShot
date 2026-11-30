@@ -12,6 +12,8 @@
     "menu.capture_delayed": "遅延キャプチャ ({seconds}秒)",
     "menu.capture_window": "ウィンドウをキャプチャ",
     "menu.capture_control": "コントロールをキャプチャ",
+    "menu.history": "履歴",
+    "menu.history_empty": "まだありません",
     "menu.open_stitcher": "画像結合パネルを開く...",
     "menu.open_editor": "画像をエディタで開く...",
     "menu.import_to_stitcher": "結合キューに画像を読み込む...",

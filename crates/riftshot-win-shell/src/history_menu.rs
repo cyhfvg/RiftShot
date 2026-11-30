@@ -1,0 +1,114 @@
+//! Tray submenu for the newest local screenshots.
+
+use std::cell::RefCell;
+use std::fs;
+use std::path::Path;
+
+use riftshot_core::codec::decode_image;
+use riftshot_core::history::list_history;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, HMENU, MF_GRAYED, MF_POPUP, MF_STRING,
+};
+
+use crate::screen::to_wide_null;
+use crate::state::wtr;
+use crate::tray::escape_win32_menu_amp;
+
+/// First `WM_COMMAND` id reserved for history entries.
+pub const HISTORY_ID_BASE: u16 = 1600;
+/// Number of history slots. Matches `riftshot_core::history::HISTORY_LIMIT`.
+pub const HISTORY_ID_COUNT: u16 = 20;
+
+thread_local! {
+    static HISTORY_PATHS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Appends a History popup to `hmenu`.
+///
+/// # Arguments
+/// * `hmenu` - Tray popup menu.
+///
+/// # Returns
+/// * `()` - Adds the submenu. An empty history shows one disabled item.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// append_history_submenu(hmenu);
+/// ```
+pub(crate) fn append_history_submenu(hmenu: HMENU) {
+    let entries = list_history();
+    HISTORY_PATHS.with(|slot| {
+        *slot.borrow_mut() = entries.iter().map(|entry| entry.path.clone()).collect();
+    });
+    // SAFETY: Submenu is attached to `hmenu` and destroyed with it.
+    let submenu = unsafe { CreatePopupMenu() };
+    if submenu.is_null() {
+        return;
+    }
+    if entries.is_empty() {
+        append_item(submenu, 0, wtr("menu.history_empty"), MF_GRAYED | MF_STRING);
+    } else {
+        for (idx, entry) in entries
+            .iter()
+            .enumerate()
+            .take(usize::from(HISTORY_ID_COUNT))
+        {
+            let id = usize::from(HISTORY_ID_BASE) + idx;
+            append_item(submenu, id, &entry.name, MF_STRING);
+        }
+    }
+    let title = to_wide_null(&escape_win32_menu_amp(wtr("menu.history")));
+    // SAFETY: Attaching the history popup to the tray menu.
+    unsafe { AppendMenuW(hmenu, MF_POPUP, submenu as usize, title.as_ptr()) };
+}
+
+/// Opens a history screenshot in the editor when `cmd` is a history id.
+///
+/// # Arguments
+/// * `cmd` - `WM_COMMAND` id.
+///
+/// # Returns
+/// * `bool` - `true` when the id belonged to the history menu.
+///
+/// # Errors / Exceptions
+/// * A missing or corrupt file is ignored.
+///
+/// # Examples
+/// ```ignore
+/// let _ = open_history_command(1600);
+/// ```
+pub(crate) fn open_history_command(cmd: u16) -> bool {
+    if cmd < HISTORY_ID_BASE || cmd >= HISTORY_ID_BASE + HISTORY_ID_COUNT {
+        return false;
+    }
+    let index = usize::from(cmd - HISTORY_ID_BASE);
+    let path = HISTORY_PATHS.with(|slot| slot.borrow().get(index).cloned());
+    if let Some(path) = path {
+        open_history_file(&path);
+    }
+    true
+}
+
+fn open_history_file(path: &str) {
+    let Ok(bytes) = fs::read(path) else {
+        return;
+    };
+    let Ok(image) = decode_image(&bytes) else {
+        return;
+    };
+    let name = Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("riftshot.png")
+        .to_string();
+    let _ = crate::editor::win32::open_editor_window(image, Some(name));
+}
+
+fn append_item(menu: HMENU, id: usize, label: &str, flags: u32) {
+    let wide = to_wide_null(&escape_win32_menu_amp(label));
+    // SAFETY: `menu` is live and `wide` is NUL-terminated.
+    unsafe { AppendMenuW(menu, flags, id, wide.as_ptr()) };
+}

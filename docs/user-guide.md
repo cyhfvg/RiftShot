@@ -80,6 +80,8 @@ Open **Settings & Shortcuts...** from the macOS menu bar or Windows tray menu, c
 
 **Delayed Capture** (menu bar / tray) waits the freeze delay from Settings (`0`, `3`, `5`, or `10` seconds, default `3`, stored as `capture_delay_secs`). The countdown can be cancelled with `Esc` or the close button. At zero the countdown leaves the screen, then RiftShot freezes the desktop and opens the same box-selection overlay. `0` freezes immediately. **Capture Window** and **Capture Control** freeze immediately, highlight the front-most window or the accessibility control under the pointer, and confirm with a click or Enter. **Pin** on the overlay toolbar keeps that crop in an always-on-top window: drag to move, scroll to zoom, right-click to copy, save, edit, or close, and `Esc` closes it.
 
+Every confirmed capture is also written to a local history folder next to `settings.json` and pruned to the newest **20** PNG files. The menu bar and tray **History** submenu opens one in the editor.
+
 | Input | Behavior |
 | :--- | :--- |
 | **Click & Drag (any direction)** | Create a rectangular selection on any connected monitor |

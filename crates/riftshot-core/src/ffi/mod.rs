@@ -4,12 +4,14 @@
 //! [`riftshot_free_bytes`], [`riftshot_free_buffer`], [`riftshot_free_string`],
 //! [`riftshot_free_result`], or [`riftshot_free_image_result`].
 
+mod history;
 mod session;
 mod stitch_settings;
 #[cfg(test)]
 mod tests;
 mod update_ffi;
 
+pub use history::*;
 pub use session::*;
 pub use stitch_settings::*;
 pub use update_ffi::*;

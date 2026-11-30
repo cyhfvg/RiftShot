@@ -26,6 +26,7 @@
   - **Delayed Capture** waits the Settings freeze delay (`0` / `3` / `5` / `10` seconds, default `3`), hides the countdown, then freezes the desktop and opens the same box-selection overlay. `Esc` cancels the countdown.
   - **Capture Window** and **Capture Control** freeze the desktop, highlight the front-most window or the control under the pointer, and confirm with a click or Enter.
   - **Pin** keeps the confirmed crop in an always-on-top window. Drag moves it, the scroll wheel zooms it, and a right-click copies, saves, edits, or closes it.
+  - **History** keeps the newest 20 confirmed screenshots and opens one from the menu bar or tray.
 - **Single-Window Multi-Tab Annotation Editor & Zoomable Multi-Image Stitcher**:
   - **Single Shared Editor with Panel Tabs**: Capturing multiple screenshots opens each capture as a new tab inside one Editor window (with independent 50-step Undo/Redo per tab, drag-to-reorder, and `×` / `⌘W` / `Ctrl+W` tab close), plus a **Stitch Tabs** button (enabled at 2+ tabs) that sends all open tabs directly into the Stitcher.
   - **Dedicated Text Font Family & Font Size**: Independent Font Family and Font Size selectors (`12px`–`72px` + custom entry on macOS) for crisp native CoreText / Win32 GDI ASCII & CJK text rendering, including live re-styling of selected Text annotations.

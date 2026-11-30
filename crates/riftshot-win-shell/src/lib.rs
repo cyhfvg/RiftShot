@@ -8,7 +8,8 @@
 pub mod capture_delay;
 pub mod dialogs;
 pub mod editor;
-pub mod icons;
+#[cfg(windows)]
+mod history_menu;
 pub mod modern_ui;
 pub mod overlay;
 #[cfg(windows)]
