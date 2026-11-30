@@ -8,7 +8,9 @@
 
 > **Note**: This application was generated and written using AI.
 
-![RiftShot Annotation Editor Screenshot](./docs/riftshot_screenshot.png)
+<p align="center">
+  <img src="./resources/Windows/png/icon_256x256.png" alt="RiftShot" width="128">
+</p>
 
 ## Highlights
 

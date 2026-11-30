@@ -8,7 +8,9 @@
 
 > **注記**：このアプリケーションは AI を使用して生成・作成されています。
 
-![RiftShot 注釈エディタ スクリーンショット](./docs/riftshot_screenshot.png)
+<p align="center">
+  <img src="./resources/Windows/png/icon_256x256.png" alt="RiftShot" width="128">
+</p>
 
 ## 主な特徴
 

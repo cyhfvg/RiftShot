@@ -8,7 +8,9 @@
 
 > **说明**：此应用是使用 AI 生成编写。
 
-![RiftShot 标注编辑器应用截图](./docs/riftshot_screenshot.png)
+<p align="center">
+  <img src="./resources/Windows/png/icon_256x256.png" alt="RiftShot" width="128">
+</p>
 
 ## 核心特性
 
