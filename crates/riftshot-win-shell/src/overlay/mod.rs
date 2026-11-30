@@ -1,6 +1,8 @@
 //! Interactive Windows rectangular selection overlay state machine and double-buffered Win32 full-desktop overlay window.
 
 #[cfg(windows)]
+mod pick;
+#[cfg(windows)]
 pub mod win32;
 #[cfg(windows)]
 mod win32_buffers;
@@ -26,6 +28,17 @@ pub enum WinOverlayAction {
     AddToStitch,
     /// Prompt to save cropped image as PNG/JPEG/WebP.
     Save,
+}
+
+/// How the frozen overlay chooses a rectangle before the user confirms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OverlayPickMode {
+    /// Drag a rectangle. Existing behavior.
+    Region,
+    /// Highlight the front-most window under the pointer.
+    Window,
+    /// Highlight the tightest visible control inside that window.
+    Control,
 }
 
 /// Active pointer gesture inside [`OverlayState`].
@@ -184,6 +197,47 @@ impl OverlayState {
     #[must_use]
     pub const fn is_dragging(&self) -> bool {
         !matches!(self.drag_mode, DragMode::Idle)
+    }
+
+    /// Replaces the selection with a hovered window or control rectangle.
+    ///
+    /// Cancels any in-progress drag. Rectangles that fall outside the display, or that are
+    /// smaller than one logical pixel after clipping, clear the selection.
+    ///
+    /// # Arguments
+    /// * `rect` - Candidate rectangle in display logical space, or `None` to clear.
+    ///
+    /// # Returns
+    /// * `()` - Updates `selection`.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::capture_math::{DisplayGeometry, LogicalRect};
+    /// use riftshot_win_shell::overlay::OverlayState;
+    ///
+    /// let mut state = OverlayState::new(DisplayGeometry::new(0.0, 0.0, 800.0, 600.0, 1.0));
+    /// state.set_hover_selection(Some(LogicalRect::new(10.0, 10.0, 40.0, 30.0)));
+    /// assert_eq!(state.selection().unwrap().width, 40.0);
+    /// ```
+    pub fn set_hover_selection(&mut self, rect: Option<LogicalRect>) {
+        self.drag_mode = DragMode::Idle;
+        let bounds = self.display.logical_bounds();
+        self.selection = rect.and_then(|rect| {
+            let left = rect.x.max(bounds.x);
+            let top = rect.y.max(bounds.y);
+            let right = (rect.x + rect.width).min(bounds.right());
+            let bottom = (rect.y + rect.height).min(bounds.bottom());
+            let width = right - left;
+            let height = bottom - top;
+            if width < 1.0 || height < 1.0 {
+                None
+            } else {
+                Some(LogicalRect::new(left, top, width, height))
+            }
+        });
     }
 
     /// Returns whether a non-trivial selection (`width >= 4` and `height >= 4`) currently exists.

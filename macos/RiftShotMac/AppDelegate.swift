@@ -151,6 +151,22 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         delayedItem.target = self
         menu.addItem(delayedItem)
 
+        let windowItem = NSMenuItem(
+            title: L.tr("menu.capture_window"),
+            action: #selector(startCaptureWindow),
+            keyEquivalent: ""
+        )
+        windowItem.target = self
+        menu.addItem(windowItem)
+
+        let controlItem = NSMenuItem(
+            title: L.tr("menu.capture_control"),
+            action: #selector(startCaptureControl),
+            keyEquivalent: ""
+        )
+        controlItem.target = self
+        menu.addItem(controlItem)
+
         menu.addItem(.separator())
 
         if let editor = editorController, editor.hasOpenTabs {
@@ -589,6 +605,22 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         delayedItem.target = self
         menu.addItem(delayedItem)
 
+        let windowItem = NSMenuItem(
+            title: L.tr("menu.capture_window"),
+            action: #selector(startCaptureWindow),
+            keyEquivalent: ""
+        )
+        windowItem.target = self
+        menu.addItem(windowItem)
+
+        let controlItem = NSMenuItem(
+            title: L.tr("menu.capture_control"),
+            action: #selector(startCaptureControl),
+            keyEquivalent: ""
+        )
+        controlItem.target = self
+        menu.addItem(controlItem)
+
         menu.addItem(.separator())
 
         if let editor = editorController, editor.hasOpenTabs {
@@ -851,6 +883,26 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Freezes the desktop and click-selects the front-most window.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Triggered by the Capture Window menu item.
+    @objc private func startCaptureWindow() {
+        startCapture(defaultAction: .edit, pickMode: .window)
+    }
+
+    /// Freezes the desktop and click-selects the control under the pointer.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Triggered by the Capture Control menu item.
+    @objc private func startCaptureControl() {
+        startCapture(defaultAction: .edit, pickMode: .control)
+    }
+
     /// Captures all displays via `ScreenCaptureKit` and presents the multi-monitor selection overlay.
     ///
     /// A newer call invalidates an in-flight capture. The stale callback returns without opening a window,
@@ -861,7 +913,7 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: `startCapture(defaultAction: .edit)`
-    private func startCapture(defaultAction: OverlayConfirmAction) {
+    private func startCapture(defaultAction: OverlayConfirmAction, pickMode: OverlayPickMode = .region) {
         CaptureDelayController.shared.cancel()
         overlayController?.dismissAll()
         overlayController = nil
@@ -881,6 +933,7 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
                 let ctrl = MultiDisplayOverlayController(
                     displays: displays,
                     defaultAction: defaultAction,
+                    pickMode: pickMode,
                     onComplete: { [weak self] cropped, action in
                         self?.overlayController = nil
                         self?.handleCapturedImage(cropped, action: action)

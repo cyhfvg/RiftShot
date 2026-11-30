@@ -10,6 +10,8 @@
     "menu.capture_area": "Capture Area ({shortcut})",
     "menu.capture_stitch": "Capture & Add to Stitcher ({shortcut})",
     "menu.capture_delayed": "Delayed Capture ({seconds}s)",
+    "menu.capture_window": "Capture Window",
+    "menu.capture_control": "Capture Control",
     "menu.open_stitcher": "Open Multi-Image Stitcher...",
     "menu.open_editor": "Open Image in Editor...",
     "menu.import_to_stitcher": "Import Images to Stitcher...",

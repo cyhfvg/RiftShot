@@ -29,6 +29,10 @@ pub enum TrayCommand {
     CheckForUpdates = 1010,
     /// Count down, then freeze the desktop and box-select into the editor.
     CaptureDelayed = 1011,
+    /// Freeze the desktop and click a window into the editor.
+    CaptureWindow = 1012,
+    /// Freeze the desktop and click a control into the editor.
+    CaptureControl = 1013,
     /// Terminate `RiftShot` cleanly.
     Quit = 1099,
 }
@@ -178,8 +182,8 @@ pub mod win32 {
         try_dispatch_editor_shortcut,
     };
     use crate::icons::win32::{destroy_cached_icons, get_or_create_hicon};
-    use crate::overlay::WinOverlayAction;
     use crate::overlay::win32::{dismiss_active_overlay, start_selection_overlay};
+    use crate::overlay::{OverlayPickMode, WinOverlayAction};
     use crate::screen::to_wide_null;
     use crate::screen::win32::{
         copy_image_to_clipboard, enable_per_monitor_dpi_aware_v2, is_alt_key_down,
@@ -604,7 +608,11 @@ pub mod win32 {
         if wait_settle {
             settle_desktop_before_capture();
         }
-        if let Err(err) = start_selection_overlay(default_action, restore_stitcher_on_cancel) {
+        if let Err(err) = start_selection_overlay(
+            default_action,
+            restore_stitcher_on_cancel,
+            OverlayPickMode::Region,
+        ) {
             if restore_stitcher_on_cancel {
                 let _ = show_stitcher_window();
             }
@@ -632,6 +640,30 @@ pub mod win32 {
     /// ```
     pub(crate) fn launch_region_capture(default_action: WinOverlayAction, wait_settle: bool) {
         start_capture(default_action, wait_settle, false);
+    }
+
+    /// Freezes the desktop and opens the overlay in window or control pick mode.
+    ///
+    /// # Arguments
+    /// * `pick` - `Window` or `Control`. `Region` is ignored by the caller.
+    ///
+    /// # Returns
+    /// * `()` - Opens the selection overlay after the tray menu has closed.
+    ///
+    /// # Errors / Exceptions
+    /// * Capture failures are shown with `show_error_box`.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// launch_pick_capture(OverlayPickMode::Window);
+    /// ```
+    pub(crate) fn launch_pick_capture(pick: OverlayPickMode) {
+        settle_desktop_before_capture();
+        if let Err(err) = start_selection_overlay(WinOverlayAction::Edit, false, pick) {
+            let owner = tray_owner_hwnd();
+            // SAFETY: `owner` is the live hidden tray coordinator handle.
+            unsafe { show_error_box(owner, &err.to_string()) };
+        }
     }
 
     /// Triggered by the Stitcher window's `Capture+` button: temporarily hides the Stitcher window,
@@ -851,6 +883,10 @@ pub mod win32 {
                     start_capture(WinOverlayAction::AddToStitch, true, false);
                 } else if cmd == TrayCommand::CaptureDelayed as u16 {
                     crate::capture_delay::begin_delayed_capture(WinOverlayAction::Edit);
+                } else if cmd == TrayCommand::CaptureWindow as u16 {
+                    launch_pick_capture(OverlayPickMode::Window);
+                } else if cmd == TrayCommand::CaptureControl as u16 {
+                    launch_pick_capture(OverlayPickMode::Control);
                 } else if cmd == TrayCommand::OpenStitcher as u16 {
                     if let Err(err) = show_stitcher_window() {
                         // SAFETY: `hwnd` is the live tray coordinator window.

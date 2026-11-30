@@ -15,7 +15,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     HDC, ReleaseDC, SRCCOPY, SelectObject,
 };
 
-use super::{OverlayState, WinOverlayAction};
+use super::{OverlayPickMode, OverlayState, WinOverlayAction};
 use crate::screen::{MonitorInfo, VirtualDesktopBounds, WINDOWS_BASE_DPI};
 use crate::ui::{
     OverlayToolbarButtonKind, OverlayToolbarLayout, UiRect, compute_overlay_toolbar_layout,
@@ -370,6 +370,8 @@ pub(super) struct ActiveOverlay {
     pub(super) pressed_btn: Option<OverlayToolbarButtonKind>,
     pub(super) copied_hex_hint: Option<String>,
     pub(super) mode: OverlayCompletionMode,
+    pub(super) pick_mode: OverlayPickMode,
+    pub(super) pick_armed: bool,
 }
 
 impl ActiveOverlay {

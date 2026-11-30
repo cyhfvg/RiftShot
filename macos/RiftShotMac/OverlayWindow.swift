@@ -32,6 +32,7 @@ private enum HandleKind: CaseIterable {
 public final class MultiDisplayOverlayController {
     private var windows: [OverlayWindow] = []
     private let defaultAction: OverlayConfirmAction
+    private let pickMode: OverlayPickMode
     private let onComplete: (CoreImageData, OverlayConfirmAction) -> Void
     private let onCancel: () -> Void
     private var settingsObserver: NSObjectProtocol?
@@ -49,10 +50,12 @@ public final class MultiDisplayOverlayController {
     public init(
         displays: [CapturedDisplay],
         defaultAction: OverlayConfirmAction = .edit,
+        pickMode: OverlayPickMode = .region,
         onComplete: @escaping (CoreImageData, OverlayConfirmAction) -> Void,
         onCancel: @escaping () -> Void
     ) {
         self.defaultAction = defaultAction
+        self.pickMode = pickMode
         self.onComplete = onComplete
         self.onCancel = onCancel
 
@@ -61,6 +64,7 @@ public final class MultiDisplayOverlayController {
             let win = OverlayWindow(
                 display: disp,
                 defaultAction: defaultAction,
+                pickMode: pickMode,
                 onSelectionBegan: { [weak self] in
                     guard let self, let active = createdWin else { return }
                     self.clearSelections(except: active)
@@ -105,7 +109,9 @@ public final class MultiDisplayOverlayController {
                 activeWin = win
             }
         }
-        (activeWin ?? windows.first)?.makeKeyAndOrderFront(nil)
+        let keyWin = activeWin ?? windows.first
+        keyWin?.makeKeyAndOrderFront(nil)
+        keyWin?.seedPick()
     }
 
     /// Closes and releases all active overlay windows and detaches settings observers.
@@ -171,6 +177,7 @@ public final class OverlayWindow: NSWindow {
     public init(
         display: CapturedDisplay,
         defaultAction: OverlayConfirmAction,
+        pickMode: OverlayPickMode = .region,
         onSelectionBegan: @escaping () -> Void = {},
         onConfirm: @escaping (CoreImageData, OverlayConfirmAction) -> Void,
         onCancel: @escaping () -> Void
@@ -181,7 +188,8 @@ public final class OverlayWindow: NSWindow {
             defaultAction: defaultAction,
             onSelectionBegan: onSelectionBegan,
             onConfirm: onConfirm,
-            onCancel: onCancel
+            onCancel: onCancel,
+            pickMode: pickMode
         )
         super.init(
             contentRect: display.appKitFrame,
@@ -198,6 +206,16 @@ public final class OverlayWindow: NSWindow {
         self.acceptsMouseMovedEvents = true
         self.contentView = overlayView
         self.makeFirstResponder(overlayView)
+    }
+
+    /// Highlights the window or control under the cursor when pick mode is active.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `window.seedPick()`
+    func seedPick() {
+        overlayView.seedPick()
     }
 
     /// Allows the borderless overlay window to become key so keyboard shortcuts (`Esc`, `Enter`, arrows, `Space`) work.
@@ -250,6 +268,8 @@ private final class OverlayView: NSView {
     private var selection: NSRect = .zero
     private var hasSelection: Bool = false
     private var dragMode: SelectionDragMode = .none
+    private let pickMode: OverlayPickMode
+    private var pickArmed = false
     private var cursorPoint: NSPoint = .zero
     private var spacePressed: Bool = false
     private var lastPanPoint: NSPoint?
@@ -277,10 +297,12 @@ private final class OverlayView: NSView {
         defaultAction: OverlayConfirmAction,
         onSelectionBegan: @escaping () -> Void,
         onConfirm: @escaping (CoreImageData, OverlayConfirmAction) -> Void,
-        onCancel: @escaping () -> Void
+        onCancel: @escaping () -> Void,
+        pickMode: OverlayPickMode = .region
     ) {
         self.display = display
         self.defaultAction = defaultAction
+        self.pickMode = pickMode
         self.onSelectionBegan = onSelectionBegan
         self.onConfirm = onConfirm
         self.onCancel = onCancel
@@ -714,8 +736,52 @@ private final class OverlayView: NSView {
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Delivered automatically by AppKit.
+    /// Highlights the window or control currently under the pointer.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `overlayView.seedPick()`
+    func seedPick() {
+        guard pickMode != .region else { return }
+        applyPick(at: NSEvent.mouseLocation)
+    }
+
+    /// Replaces the selection with the picked window or control, clipped to this display.
+    ///
+    /// - Parameters:
+    ///   - screenPoint: Pointer in AppKit screen coordinates.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `applyPick(at: NSEvent.mouseLocation)`
+    private func applyPick(at screenPoint: NSPoint) {
+        guard let rect = WindowPicker.localRect(at: screenPoint, in: self, mode: pickMode) else {
+            hasSelection = false
+            selection = .zero
+            updateActionBarPosition()
+            needsDisplay = true
+            return
+        }
+        if !hasSelection || selection != rect {
+            onSelectionBegan()
+        }
+        selection = rect
+        hasSelection = true
+        updateActionBarPosition()
+        needsDisplay = true
+    }
+
     override func mouseMoved(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
+        if pickMode != .region && !spacePressed {
+            cursorPoint = pt
+            lastPanPoint = pt
+            if let window {
+                let screen = window.convertToScreen(NSRect(origin: event.locationInWindow, size: .zero)).origin
+                applyPick(at: screen)
+            }
+            return
+        }
         if spacePressed, hasSelection, let prev = lastPanPoint {
             let dx = pt.x - prev.x
             let dy = pt.y - prev.y
@@ -746,6 +812,11 @@ private final class OverlayView: NSView {
         copiedHexFeedback = nil
 
         if !actionBar.isHidden && actionBar.frame.contains(pt) {
+            return
+        }
+
+        if pickMode != .region {
+            pickArmed = true
             return
         }
 
@@ -842,6 +913,14 @@ private final class OverlayView: NSView {
     /// - Throws: Never.
     /// - Example: Delivered automatically by AppKit.
     override func mouseUp(with event: NSEvent) {
+        if pickArmed {
+            pickArmed = false
+            dragMode = .none
+            if hasSelection && selection.width >= 1 && selection.height >= 1 {
+                confirmSelection(action: defaultAction)
+            }
+            return
+        }
         let wasCreating: Bool
         if case .creating = dragMode {
             wasCreating = true

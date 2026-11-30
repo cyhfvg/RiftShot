@@ -25,7 +25,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use super::win32_buffers::{ActiveOverlay, OverlayCompletionMode, OverlayGdiBuffers};
 use super::win32_paint::{paint_overlay_frame, update_overlay_cursor};
-use super::{OverlayState, WinOverlayAction};
+use super::{OverlayPickMode, OverlayState, WinOverlayAction};
 use crate::screen::{
     compute_virtual_desktop_bounds, to_wide_null,
     win32::{copy_text_to_clipboard, enumerate_monitors},
@@ -86,6 +86,7 @@ pub fn dismiss_active_overlay() {
 pub fn start_selection_overlay(
     default_action: WinOverlayAction,
     restore_stitcher_on_cancel: bool,
+    pick: OverlayPickMode,
 ) -> Result<()> {
     dismiss_active_overlay();
     create_overlay_window(
@@ -93,6 +94,7 @@ pub fn start_selection_overlay(
         OverlayCompletionMode::Coordinator {
             restore_stitcher_on_cancel,
         },
+        pick,
     )?;
     Ok(())
 }
@@ -124,6 +126,7 @@ pub fn run_selection_overlay(
             done: false,
             result: None,
         },
+        OverlayPickMode::Region,
     )?;
 
     // SAFETY: `MSG` is a plain C struct valid when zero-initialized.
@@ -179,6 +182,7 @@ pub fn run_selection_overlay(
 fn create_overlay_window(
     default_action: WinOverlayAction,
     mode: OverlayCompletionMode,
+    pick: OverlayPickMode,
 ) -> Result<HWND> {
     let monitors = enumerate_monitors()?;
     let vbounds = compute_virtual_desktop_bounds(&monitors)
@@ -245,6 +249,13 @@ fn create_overlay_window(
         return Err(anyhow!("CreateWindowExW failed for overlay"));
     }
 
+    if pick != OverlayPickMode::Region {
+        let (x, y) = state.cursor();
+        let hovered =
+            super::pick::pick_logical_rect(pick, x.round() as i32, y.round() as i32, hwnd);
+        state.set_hover_selection(hovered);
+    }
+
     CURRENT_OVERLAY.with(|slot| {
         *slot.borrow_mut() = Some(ActiveOverlay {
             hwnd,
@@ -257,6 +268,8 @@ fn create_overlay_window(
             pressed_btn: None,
             copied_hex_hint: None,
             mode,
+            pick_mode: pick,
+            pick_armed: false,
         });
     });
 
@@ -454,6 +467,10 @@ unsafe extern "system" fn overlay_wnd_proc(
                 let ly = ov.state.display().origin_y + f64::from(low_y);
                 ov.hovered_btn = None;
                 ov.pressed_btn = None;
+                if ov.pick_mode != OverlayPickMode::Region {
+                    ov.pick_armed = true;
+                    return false;
+                }
                 ov.state.pointer_down_with_tolerance(lx, ly, tol);
                 false
             });
@@ -471,6 +488,16 @@ unsafe extern "system" fn overlay_wnd_proc(
                     let lx = ov.state.display().origin_x + f64::from(low_x);
                     let ly = ov.state.display().origin_y + f64::from(low_y);
                     ov.state.pointer_move(lx, ly);
+                    if ov.pick_mode != OverlayPickMode::Region && !ov.state.is_dragging() {
+                        let (x, y) = ov.state.cursor();
+                        let hovered = super::pick::pick_logical_rect(
+                            ov.pick_mode,
+                            x.round() as i32,
+                            y.round() as i32,
+                            ov.hwnd,
+                        );
+                        ov.state.set_hover_selection(hovered);
+                    }
                     if !ov.state.is_dragging() {
                         ov.hovered_btn = ov
                             .toolbar_layout()
@@ -509,6 +536,12 @@ unsafe extern "system" fn overlay_wnd_proc(
                         };
                     }
                     return (ButtonClick::None, false);
+                }
+                if ov.pick_armed {
+                    ov.pick_armed = false;
+                    if ov.pick_mode != OverlayPickMode::Region {
+                        return (ButtonClick::Confirm(ov.default_action), true);
+                    }
                 }
                 let dragging = ov.state.is_dragging();
                 ov.state.pointer_up();

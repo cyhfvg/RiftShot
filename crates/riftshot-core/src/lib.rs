@@ -9,6 +9,7 @@
 
 pub mod annotate;
 pub mod capture_math;
+pub mod capture_pick;
 pub mod codec;
 pub mod error;
 pub mod ffi;
@@ -30,6 +31,7 @@ pub use capture_math::{
     logical_to_physical, normalize_drag_rect, nudge_logical_rect, pan_logical_rect,
     physical_to_logical,
 };
+pub use capture_pick::{PickRect, tightest_containing_rect, topmost_containing_rect};
 pub use codec::{
     EncodeOptions, ImageFormat, OutputQuality, SaveTimestamp, decode_image, detect_format,
     encode_image, format_byte_size, format_default_save_filename,

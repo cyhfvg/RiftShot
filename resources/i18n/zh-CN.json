@@ -10,6 +10,8 @@
     "menu.capture_area": "区域截图 ({shortcut})",
     "menu.capture_stitch": "截图并加入长图拼接 ({shortcut})",
     "menu.capture_delayed": "延时截图 ({seconds} 秒)",
+    "menu.capture_window": "窗口截图",
+    "menu.capture_control": "控件截图",
     "menu.open_stitcher": "打开多图拼接器...",
     "menu.open_editor": "在编辑器中打开图片...",
     "menu.import_to_stitcher": "导入图片到拼接队列...",

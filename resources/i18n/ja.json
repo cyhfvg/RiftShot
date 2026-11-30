@@ -10,6 +10,8 @@
     "menu.capture_area": "範囲をキャプチャ ({shortcut})",
     "menu.capture_stitch": "キャプチャして結合に追加 ({shortcut})",
     "menu.capture_delayed": "遅延キャプチャ ({seconds}秒)",
+    "menu.capture_window": "ウィンドウをキャプチャ",
+    "menu.capture_control": "コントロールをキャプチャ",
     "menu.open_stitcher": "画像結合パネルを開く...",
     "menu.open_editor": "画像をエディタで開く...",
     "menu.import_to_stitcher": "結合キューに画像を読み込む...",
