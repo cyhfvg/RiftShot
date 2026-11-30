@@ -3,6 +3,7 @@
 mod composite;
 mod crop;
 mod drag;
+mod duplicate;
 mod geometry;
 mod mosaic;
 mod raster;
@@ -10,6 +11,7 @@ mod session;
 
 pub use crop::crop_session;
 pub use drag::DragPatch;
+pub use duplicate::duplicate_item;
 pub use session::AnnotationSession;
 
 use serde::{Deserialize, Serialize};

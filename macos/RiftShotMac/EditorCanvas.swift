@@ -9,6 +9,7 @@ final class EditorTabItem {
     var title: String
     let session: AnnotationSessionBridge
     var selectedAnnotationID: UInt64?
+    var extraSelectedIDs: [UInt64] = []
     var scrollOrigin: NSPoint = .zero
     var cachedCGImage: CGImage?
 

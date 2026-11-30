@@ -1,5 +1,6 @@
 //! Windows macOS-aligned modern annotation editor controller, multi-tab workspace, and native Win32 Editor window.
 
+mod selection;
 #[cfg(test)]
 mod tests;
 mod tool;
@@ -33,6 +34,7 @@ pub struct WinEditorController {
     font_family: Option<String>,
     font_size: f32,
     selected_id: Option<u64>,
+    extra_ids: Vec<u64>,
 }
 
 impl WinEditorController {
@@ -65,6 +67,7 @@ impl WinEditorController {
             font_family: None,
             font_size: 20.0,
             selected_id: None,
+            extra_ids: Vec::new(),
         }
     }
 
@@ -569,14 +572,7 @@ impl WinEditorController {
     /// assert!(ctrl.move_selected(10.0, -5.0).unwrap());
     /// ```
     pub fn move_selected(&mut self, dx: f32, dy: f32) -> CoreResult<bool> {
-        let Some(id) = self.selected_id else {
-            return Ok(false);
-        };
-        if dx.abs() < 0.01 && dy.abs() < 0.01 {
-            return Ok(false);
-        }
-        self.session.move_item(id, dx, dy)?;
-        Ok(true)
+        selection::move_selected(self, dx, dy)
     }
 
     /// Opens a pointer-drag undo group for the active annotation session.

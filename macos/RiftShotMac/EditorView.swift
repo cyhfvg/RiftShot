@@ -1028,8 +1028,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// - Example: Called by `EditorCanvasView`.
     private func handleSelectHit(at pt: CGPoint) -> Bool {
         guard let tab = activeTab else { return false }
+        let extend = NSApp.currentEvent?.modifierFlags.contains(.shift) == true
         do {
-            tab.selectedAnnotationID = try tab.session.hitTest(x: Float(pt.x), y: Float(pt.y), tolerance: 8.0)
+            let hit = try tab.session.hitTest(x: Float(pt.x), y: Float(pt.y), tolerance: 8.0)
+            if extend {
+                applyExtendedSelection(tab: tab, hit: hit)
+            } else {
+                tab.extraSelectedIDs.removeAll()
+                tab.selectedAnnotationID = hit
+            }
             if let id = tab.selectedAnnotationID {
                 syncStyleControlsIfTextSelected(tab: tab, id: id)
                 setStatusText(L.tr("editor.status.selected", ["id": "\(id)"]))
@@ -1039,6 +1046,24 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             return false
         } catch {
             return false
+        }
+    }
+
+    /// Adds or removes `hit` from the shift-click selection.
+    private func applyExtendedSelection(tab: EditorTabItem, hit: UInt64?) {
+        guard let hit else { return }
+        if tab.selectedAnnotationID == hit {
+            tab.selectedAnnotationID = tab.extraSelectedIDs.popLast()
+            return
+        }
+        if let index = tab.extraSelectedIDs.firstIndex(of: hit) {
+            tab.extraSelectedIDs.remove(at: index)
+            return
+        }
+        if tab.selectedAnnotationID == nil {
+            tab.selectedAnnotationID = hit
+        } else {
+            tab.extraSelectedIDs.append(hit)
         }
     }
 
@@ -1146,9 +1171,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// - Throws: Never.
     /// - Example: Called when dragging a selected annotation.
     private func handleMoveSelected(dx: CGFloat, dy: CGFloat) {
-        guard let tab = activeTab, let id = tab.selectedAnnotationID else { return }
+        guard let tab = activeTab else { return }
+        var ids: [UInt64] = []
+        if let id = tab.selectedAnnotationID {
+            ids.append(id)
+        }
+        ids.append(contentsOf: tab.extraSelectedIDs)
         do {
-            try tab.session.move(id: id, dx: Float(dx), dy: Float(dy))
+            for id in ids {
+                try tab.session.move(id: id, dx: Float(dx), dy: Float(dy))
+            }
             if let patch = try? tab.session.patchDrag() {
                 if patch.width > 0 && patch.height > 0 {
                     let applied = canvasView.patchImage(
@@ -1397,6 +1429,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// - Example: Triggered by Copy button or configured Copy shortcut.
     private func copyComposited(allowOptionOverride: Bool = false) {
         guard let tab = activeTab else { return }
+        duplicateMultiSelection(tab: tab)
         do {
             let img = try tab.session.renderRGBA()
             let quality = AppStateManager.shared.effectiveCopyQuality(
@@ -1415,6 +1448,25 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         } catch {
             NSAlert(error: error).runModal()
         }
+    }
+
+    /// Duplicates the selection when two or more annotations are selected.
+    private func duplicateMultiSelection(tab: EditorTabItem) {
+        var ids: [UInt64] = []
+        if let id = tab.selectedAnnotationID {
+            ids.append(id)
+        }
+        ids.append(contentsOf: tab.extraSelectedIDs)
+        guard ids.count >= 2 else { return }
+        var created: [UInt64] = []
+        for id in ids {
+            if let copy = try? tab.session.duplicate(id: id, dx: 16, dy: 16) {
+                created.append(copy)
+            }
+        }
+        guard !created.isEmpty else { return }
+        tab.selectedAnnotationID = created.first
+        tab.extraSelectedIDs = Array(created.dropFirst())
     }
 
     /// Appends the active tab's composited image to the Multi-Image Stitcher queue.

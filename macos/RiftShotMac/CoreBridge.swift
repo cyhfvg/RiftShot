@@ -735,6 +735,25 @@ public final class AnnotationSessionBridge {
         self.height = height
     }
 
+    /// Duplicates one annotation and shifts the copy.
+    ///
+    /// - Parameters:
+    ///   - id: Annotation to copy.
+    ///   - dx: Horizontal offset in pixels.
+    ///   - dy: Vertical offset in pixels.
+    /// - Returns: The new annotation id.
+    /// - Throws: `CoreBridgeError` when `id` is missing.
+    /// - Example: `let copy = try session.duplicate(id: 1, dx: 16, dy: 16)`
+    public func duplicate(id: UInt64, dx: Float, dy: Float) throws -> UInt64 {
+        guard let handle else {
+            throw CoreBridgeError(code: 4, message: "annotation session is closed")
+        }
+        let result = riftshot_session_duplicate(handle, id, dx, dy)
+        let data = try CoreBridge.consumeResult(result)
+        let text = String(data: data, encoding: .utf8) ?? "0"
+        return UInt64(text) ?? 0
+    }
+
     /// Releases the underlying Rust session handle automatically on deallocation.
     ///
     /// - Parameters: None.

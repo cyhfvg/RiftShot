@@ -161,6 +161,14 @@ RiftShotResult riftshot_session_crop(
     uint32_t height
 );
 
+/** Duplicates an annotation and returns the new id as UTF-8 digits. */
+RiftShotResult riftshot_session_duplicate(
+    RiftShotSessionHandle *handle,
+    uint64_t id,
+    float dx,
+    float dy
+);
+
 /** Translates an annotation by (dx, dy) pixels. */
 RiftShotResult riftshot_session_move(
     RiftShotSessionHandle *handle,

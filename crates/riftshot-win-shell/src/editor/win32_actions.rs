@@ -658,6 +658,13 @@ fn execute_editor_target_inner(hwnd: HWND, target: EditorHitTarget, allow_alt_ov
             }
         }
         EditorHitTarget::Copy => {
+            let _ = EDITOR.with(|slot| {
+                slot.borrow_mut()
+                    .as_mut()
+                    .filter(|e| e.hwnd == hwnd)
+                    .and_then(|ed| ed.workspace.active_tab_mut())
+                    .map(|tab| super::selection::duplicate_selected(&mut tab.ctrl))
+            });
             let img = EDITOR.with(|slot| {
                 slot.borrow()
                     .as_ref()

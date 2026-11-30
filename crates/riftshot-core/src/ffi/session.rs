@@ -761,3 +761,22 @@ pub unsafe extern "C" fn riftshot_session_crop(
         Ok(Vec::new())
     })
 }
+
+/// Duplicates one annotation and returns the new id as UTF-8 digits.
+///
+/// # Safety
+/// * `handle` must be a live session from [`riftshot_session_create`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn riftshot_session_duplicate(
+    handle: *mut RiftShotSessionHandle,
+    id: u64,
+    dx: f32,
+    dy: f32,
+) -> RiftShotResult {
+    ffi_guard_result(|| {
+        // SAFETY: Caller guarantees a live session handle.
+        let session = unsafe { session_mut(handle) }?;
+        let copy = crate::annotate::duplicate_item(session, id, dx, dy)?;
+        Ok(copy.to_string().into_bytes())
+    })
+}
