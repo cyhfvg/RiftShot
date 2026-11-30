@@ -140,6 +140,7 @@ To prevent offset or blurry selections on macOS Retina (`2.0x`/`3.0x`) and Windo
 
 - **Annotation Burn-In**: `AnnotationSession` shares one `base_image` and shares each undo snapshot. Text glyph bitmaps are reference-counted, so cloning a session or recording undo does not copy those buffers. `items` stay ordered bottom-to-top, `next_step_number` auto-increments, and history is capped at 50. On export (`render_composited`), `MosaicRect`, `MosaicBrush`, `BlurRect`, and `BlurBrush` overwrite underlying pixels irreversibly in the output RGBA buffer.
 - **Stitcher OOM Safety Guard**: Before allocating any stitched output buffer, `plan_stitch` evaluates cross-axis scaling, overflow-safe `u64` dimensions, and `StitchMemoryLimits` (`16384 px` max axis, `64 MP`, `256 MiB`), returning `CoreError::StitchMemoryLimitExceeded` (`FfiErrorCode = 12`) immediately before allocation if exceeded.
+- **Compressed PNG**: Rough screenshots encode one 256-color file. Smooth images, and indexed files larger than the raw pixel buffer, use the lossless encoder instead of encoding both.
 
 ## 10. Manual-Only Software Update & macOS TCC Permission Preservation
 

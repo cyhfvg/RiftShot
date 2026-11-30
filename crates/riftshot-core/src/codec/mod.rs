@@ -144,6 +144,7 @@ pub enum OutputQuality {
     #[default]
     Original,
     /// Visually lossless compressed output (256-color edge-preserving PNG8 or JPEG `q = 80`) at original resolution.
+    /// Rough images encode one indexed PNG. Smooth images keep the lossless file, so the result does not grow.
     Compressed,
 }
 
@@ -423,6 +424,8 @@ pub fn detect_format(bytes: &[u8]) -> CoreResult<ImageFormat> {
 /// # Errors / Exceptions
 /// * Returns [`CoreError::CodecError`] if the underlying encoder rejects the image (for instance, dimensions exceeding codec limits).
 ///
+/// Compressed PNG encodes once. Rough images use indexed color. Smooth images, and indexed files larger than the raw pixel buffer, use the lossless encoder.
+///
 /// # Examples
 /// ```
 /// use riftshot_core::codec::{EncodeOptions, ImageFormat, decode_image, encode_image};
@@ -439,18 +442,71 @@ pub fn encode_image(image: &RgbaImage, options: EncodeOptions) -> CoreResult<Vec
         ImageFormat::Png => match options.output_quality {
             OutputQuality::Original => png_codec::encode_png(image),
             OutputQuality::Compressed => {
+                if !indexed_png_is_worth_it(image) {
+                    return png_codec::encode_png(image);
+                }
                 let quantized = png_quant::encode_png_compressed(image)?;
-                let lossless = png_codec::encode_png(image)?;
-                if quantized.len() < lossless.len() {
+                let raw_bytes = (image.width() as usize)
+                    .checked_mul(image.height() as usize)
+                    .and_then(|pixels| pixels.checked_mul(4))
+                    .unwrap_or(usize::MAX);
+                if quantized.len() <= raw_bytes {
                     Ok(quantized)
                 } else {
-                    Ok(lossless)
+                    png_codec::encode_png(image)
                 }
             }
         },
         ImageFormat::Jpeg => jpeg_codec::encode_jpeg(image, quality),
         ImageFormat::Webp => webp_codec::encode_webp_lossless(image),
     }
+}
+
+/// Reports whether an indexed PNG is likely to be smaller than a lossless PNG.
+///
+/// # Arguments
+/// * `image` - Source RGBA8 image.
+///
+/// # Returns
+/// * `bool` - `true` when enough neighboring pixels differ sharply that palette compression should win.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// if indexed_png_is_worth_it(&image) { encode_png_compressed(&image)?; }
+/// ```
+fn indexed_png_is_worth_it(image: &RgbaImage) -> bool {
+    let width = image.width() as usize;
+    let height = image.height() as usize;
+    if width < 2 || height == 0 {
+        return false;
+    }
+    let bytes = image.as_bytes();
+    let stride = width * 4;
+    let step_x = (width / 48).max(1);
+    let step_y = (height / 48).max(1);
+    let mut rough = 0u32;
+    let mut samples = 0u32;
+    let mut y = 0usize;
+    while y < height {
+        let row = y * stride;
+        let mut x = 0usize;
+        while x + 1 < width {
+            let i = row + x * 4;
+            let delta = u32::from(bytes[i].abs_diff(bytes[i + 4]))
+                + u32::from(bytes[i + 1].abs_diff(bytes[i + 5]))
+                + u32::from(bytes[i + 2].abs_diff(bytes[i + 6]));
+            if delta > 12 {
+                rough += 1;
+            }
+            samples += 1;
+            x += step_x;
+        }
+        y += step_y;
+    }
+    samples > 0 && rough.saturating_mul(10) >= samples
 }
 
 /// Formats an encoded byte count into a concise human-readable string (`B`, `KB`, or `MB`).
