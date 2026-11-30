@@ -544,6 +544,7 @@ pub mod win32 {
 
         if let Some(relaunch_exe) = RELAUNCH_AFTER_UPDATE.with(|slot| slot.borrow_mut().take()) {
             if let Err(err) = spawn_relaunched_gui(&relaunch_exe) {
+                // SAFETY: Owner is null, which `show_error_box` accepts.
                 unsafe {
                     show_error_box(
                         ptr::null_mut(),

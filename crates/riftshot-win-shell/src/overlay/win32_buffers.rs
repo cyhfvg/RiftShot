@@ -130,6 +130,7 @@ impl OverlayGdiBuffers {
 
         // SAFETY: Back buffer is compatible with the desktop DC.
         let back_dc = unsafe { CreateCompatibleDC(screen_dc) };
+        // SAFETY: `screen_dc` is the live desktop DC; size matches the capture.
         let back_bmp = unsafe { CreateCompatibleBitmap(screen_dc, width, height) };
         // SAFETY: Desktop DC is no longer needed.
         unsafe { ReleaseDC(ptr::null_mut(), screen_dc) };

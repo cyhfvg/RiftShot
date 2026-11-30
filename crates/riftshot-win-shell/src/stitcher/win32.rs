@@ -297,7 +297,7 @@ unsafe fn order_stitcher_front(hwnd: HWND) {
 /// * None.
 ///
 /// # Returns
-/// * `Result<()>` - `Ok(())` when the window is shown in front of other RiftShot windows.
+/// * `Result<()>` - `Ok(())` when the window is shown in front of other `RiftShot` windows.
 ///
 /// # Errors / Exceptions
 /// * Returns an error if Win32 window class registration or creation fails.

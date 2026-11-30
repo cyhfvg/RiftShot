@@ -664,9 +664,7 @@ unsafe extern "system" fn editor_wnd_proc(
         WM_LBUTTONDOWN => {
             let tab_drag = EDITOR.with(|slot| {
                 let mut guard = slot.borrow_mut();
-                let Some(ed) = guard.as_mut() else {
-                    return None;
-                };
+                let ed = guard.as_mut()?;
                 let hit = ed.geom.hit_test(mx, my).filter(|&tgt| {
                     tgt != EditorHitTarget::StitchAllTabs || ed.workspace.can_stitch_tabs()
                 });
