@@ -820,7 +820,7 @@ impl WinEditorController {
                     y,
                     width: raw_w,
                     height: raw_h,
-                    block_size: ((self.stroke_width * 3.0).round() as u32).max(6),
+                    block_size: (self.stroke_width.round() as u32).clamp(2, 32),
                 }
             }
             WinEditorTool::MosaicBrush => AnnotationKind::MosaicBrush {
@@ -829,8 +829,8 @@ impl WinEditorController {
                 } else {
                     vec![start, end]
                 },
-                radius: (self.stroke_width * 3.5).max(10.0),
-                block_size: ((self.stroke_width * 2.5).round() as u32).max(6),
+                radius: self.stroke_width.max(8.0),
+                block_size: (self.stroke_width.round() as u32).clamp(2, 32),
             },
             WinEditorTool::BlurRect => {
                 if raw_w < 4.0 || raw_h < 4.0 {
@@ -841,7 +841,7 @@ impl WinEditorController {
                     y,
                     width: raw_w,
                     height: raw_h,
-                    radius: ((self.stroke_width * 2.0).round() as u32).max(4),
+                    radius: (self.stroke_width.round() as u32).clamp(1, 32),
                 }
             }
             WinEditorTool::BlurBrush => AnnotationKind::BlurBrush {
@@ -850,8 +850,8 @@ impl WinEditorController {
                 } else {
                     vec![start, end]
                 },
-                brush_radius: (self.stroke_width * 3.5).max(10.0),
-                blur_radius: ((self.stroke_width * 2.0).round() as u32).max(4),
+                brush_radius: self.stroke_width.max(8.0),
+                blur_radius: (self.stroke_width.round() as u32).clamp(1, 32),
             },
             WinEditorTool::Crop => unreachable!("crop returns before the kind match"),
         };

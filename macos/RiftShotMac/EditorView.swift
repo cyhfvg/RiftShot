@@ -911,30 +911,30 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 jsonPayload = try encodeDict([
                     "type": "mosaic_rect",
                     "x": minX, "y": minY, "width": width, "height": height,
-                    "block_size": UInt32(max(6, Int(strokeSize * 3.0))),
+                    "block_size": UInt32(min(32, max(2, Int(strokeSize)))),
                 ])
             case .mosaicBrush:
                 let pts = points.map { ["x": Float($0.x), "y": Float($0.y)] }
                 jsonPayload = try encodeDict([
                     "type": "mosaic_brush",
                     "points": pts,
-                    "radius": max(10, strokeSize * 3.5),
-                    "block_size": UInt32(max(6, Int(strokeSize * 2.5))),
+                    "radius": max(8, strokeSize),
+                    "block_size": UInt32(min(32, max(2, Int(strokeSize)))),
                 ])
             case .blurRect:
                 guard width >= 4 && height >= 4 else { return }
                 jsonPayload = try encodeDict([
                     "type": "blur_rect",
                     "x": minX, "y": minY, "width": width, "height": height,
-                    "radius": UInt32(max(4, Int(strokeSize * 2.0))),
+                    "radius": UInt32(min(32, max(1, Int(strokeSize)))),
                 ])
             case .blurBrush:
                 let pts = points.map { ["x": Float($0.x), "y": Float($0.y)] }
                 jsonPayload = try encodeDict([
                     "type": "blur_brush",
                     "points": pts,
-                    "brush_radius": max(10, strokeSize * 3.5),
-                    "blur_radius": UInt32(max(4, Int(strokeSize * 2.0))),
+                    "brush_radius": max(8, strokeSize),
+                    "blur_radius": UInt32(min(32, max(1, Int(strokeSize)))),
                 ])
             }
 
