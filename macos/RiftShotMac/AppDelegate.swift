@@ -979,6 +979,33 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
             } catch {
                 NSAlert(error: error).runModal()
             }
+        case .pin:
+            PinWindowController.shared.pin(
+                image,
+                onCopy: { img in
+                    let quality = AppStateManager.shared.effectiveCopyQuality(
+                        optionOverride: AppStateManager.isOptionOverridePressed()
+                    )
+                    do {
+                        _ = try MacScreenCapture.copyImageToPasteboard(img, quality: quality)
+                    } catch {
+                        NSAlert(error: error).runModal()
+                    }
+                },
+                onSave: { img in
+                    let quality = AppStateManager.shared.effectiveSaveQuality(
+                        optionOverride: AppStateManager.isOptionOverridePressed()
+                    )
+                    do {
+                        _ = try MacScreenCapture.saveImageInteractive(img, initialQuality: quality)
+                    } catch {
+                        NSAlert(error: error).runModal()
+                    }
+                },
+                onEdit: { [weak self] img in
+                    self?.openEditor(with: img, title: nil)
+                }
+            )
         }
     }
 

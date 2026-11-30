@@ -28,6 +28,8 @@ pub enum WinOverlayAction {
     AddToStitch,
     /// Prompt to save cropped image as PNG/JPEG/WebP.
     Save,
+    /// Keep the cropped image in an always-on-top window.
+    Pin,
 }
 
 /// How the frozen overlay chooses a rectangle before the user confirms.

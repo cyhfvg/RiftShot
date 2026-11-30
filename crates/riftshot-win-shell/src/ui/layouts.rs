@@ -761,7 +761,7 @@ mod tests {
             96,
         );
         assert!(below.bar_rect.y > 400);
-        assert_eq!(below.buttons.len(), 5);
+        assert_eq!(below.buttons.len(), 6);
         assert!(below.buttons[0].is_primary);
         assert!(!below.buttons[2].is_primary);
 
@@ -774,7 +774,7 @@ mod tests {
         assert!(above.bar_rect.bottom() <= 920);
         assert!(above.buttons[2].is_primary);
         assert_eq!(
-            above.hit_test(above.buttons[4].rect.x + 5, above.buttons[4].rect.y + 5),
+            above.hit_test(above.buttons[5].rect.x + 5, above.buttons[5].rect.y + 5),
             Some(OverlayToolbarButtonKind::Cancel)
         );
     }

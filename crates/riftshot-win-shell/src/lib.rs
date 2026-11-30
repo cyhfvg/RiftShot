@@ -11,6 +11,8 @@ pub mod editor;
 pub mod icons;
 pub mod modern_ui;
 pub mod overlay;
+#[cfg(windows)]
+pub mod pin;
 pub mod screen;
 pub mod state;
 pub mod stitcher;

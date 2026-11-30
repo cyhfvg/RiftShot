@@ -3,15 +3,12 @@ import CoreGraphics
 import Foundation
 
 /// Action selected by the user upon confirming a rectangular capture selection.
-public enum OverlayConfirmAction: Sendable {
-    /// Copy cropped screenshot directly to clipboard.
+public enum OverlayConfirmAction: String, Sendable {
     case copy
-    /// Open cropped screenshot in the FastStone-style annotation editor.
     case edit
-    /// Append cropped screenshot directly to the multi-image stitcher queue.
     case addToStitch
-    /// Open the Save dialog immediately for PNG/JPEG/WebP export.
     case save
+    case pin
 }
 
 /// Interactive handle state for selection manipulation inside `OverlayView`.

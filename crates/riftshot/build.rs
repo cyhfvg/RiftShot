@@ -27,6 +27,7 @@ const MACOS_SWIFT_SOURCES: &[&str] = &[
     "UpdateWindow.swift",
     "CaptureDelay.swift",
     "WindowPick.swift",
+    "PinWindow.swift",
     "AppDelegate.swift",
 ];
 

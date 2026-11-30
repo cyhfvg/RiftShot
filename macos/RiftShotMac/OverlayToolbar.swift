@@ -242,6 +242,12 @@ final class OverlayActionBarView: NSView {
                 isCancel: false
             ),
             OverlayActionItemSpec(
+                i18nKey: "overlay.pin",
+                symbolName: "pin",
+                confirmAction: .pin,
+                isCancel: false
+            ),
+            OverlayActionItemSpec(
                 i18nKey: "overlay.cancel",
                 symbolName: "xmark",
                 confirmAction: nil,

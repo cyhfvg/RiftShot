@@ -257,6 +257,8 @@ pub enum OverlayToolbarButtonKind {
     AddToStitch,
     /// Prompt to save cropped selection as PNG, JPEG, or WebP.
     Save,
+    /// Keep the cropped selection in an always-on-top window.
+    Pin,
     /// Cancel capture and dismiss overlay.
     Cancel,
 }
@@ -268,7 +270,7 @@ impl OverlayToolbarButtonKind {
     /// * None.
     ///
     /// # Returns
-    /// * `&'static [Self]` - Ordered toolbar button kinds matching macOS (`Edit`, `Copy`, `Stitch+`, `Save`, `Cancel`).
+    /// * `&'static [Self]` - Ordered toolbar button kinds matching macOS (`Edit`, `Copy`, `Stitch+`, `Save`, `Pin`, `Cancel`).
     ///
     /// # Errors / Exceptions
     /// * None. Constant slice.
@@ -277,7 +279,7 @@ impl OverlayToolbarButtonKind {
     /// ```
     /// use riftshot_win_shell::ui::OverlayToolbarButtonKind;
     ///
-    /// assert_eq!(OverlayToolbarButtonKind::all().len(), 5);
+    /// assert_eq!(OverlayToolbarButtonKind::all().len(), 6);
     /// ```
     #[must_use]
     pub const fn all() -> &'static [Self] {
@@ -286,6 +288,7 @@ impl OverlayToolbarButtonKind {
             Self::Copy,
             Self::AddToStitch,
             Self::Save,
+            Self::Pin,
             Self::Cancel,
         ]
     }
@@ -314,6 +317,7 @@ impl OverlayToolbarButtonKind {
             Self::Copy => "Copy",
             Self::AddToStitch => "Stitch+",
             Self::Save => "Save",
+            Self::Pin => "Pin",
             Self::Cancel => "Cancel",
         }
     }
@@ -344,6 +348,7 @@ impl OverlayToolbarButtonKind {
             Self::Copy => "overlay.copy",
             Self::AddToStitch => "overlay.stitch_add",
             Self::Save => "overlay.save",
+            Self::Pin => "overlay.pin",
             Self::Cancel => "overlay.cancel",
         };
         crate::state::wtr(key)
@@ -375,6 +380,7 @@ impl OverlayToolbarButtonKind {
             Self::Copy => Some(WinOverlayAction::Copy),
             Self::AddToStitch => Some(WinOverlayAction::AddToStitch),
             Self::Save => Some(WinOverlayAction::Save),
+            Self::Pin => Some(WinOverlayAction::Pin),
             Self::Cancel => None,
         }
     }
@@ -576,14 +582,15 @@ pub fn compute_overlay_toolbar_layout(
     let margin = scale_for_dpi(8, dpi);
     let offset_y = scale_for_dpi(10, dpi);
 
-    let base_mins: [(OverlayToolbarButtonKind, i32); 5] = [
+    let base_mins: [(OverlayToolbarButtonKind, i32); 6] = [
         (OverlayToolbarButtonKind::Edit, 62),
         (OverlayToolbarButtonKind::Copy, 62),
         (OverlayToolbarButtonKind::AddToStitch, 78),
         (OverlayToolbarButtonKind::Save, 62),
+        (OverlayToolbarButtonKind::Pin, 62),
         (OverlayToolbarButtonKind::Cancel, 68),
     ];
-    let widths_96: [(OverlayToolbarButtonKind, i32); 5] = base_mins.map(|(kind, min_w)| {
+    let widths_96: [(OverlayToolbarButtonKind, i32); 6] = base_mins.map(|(kind, min_w)| {
         (
             kind,
             estimate_pill_width_96(kind.localized_label(), 24, min_w),

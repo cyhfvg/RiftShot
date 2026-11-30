@@ -78,7 +78,7 @@ Open **Settings & Shortcuts...** from the macOS menu bar or Windows tray menu, c
 
 ## 5. Rectangular Selection Overlay Controls
 
-**Delayed Capture** (menu bar / tray) waits the freeze delay from Settings (`0`, `3`, `5`, or `10` seconds, default `3`, stored as `capture_delay_secs`). The countdown can be cancelled with `Esc` or the close button. At zero the countdown leaves the screen, then RiftShot freezes the desktop and opens the same box-selection overlay. `0` freezes immediately. **Capture Window** and **Capture Control** freeze immediately, highlight the front-most window or the accessibility control under the pointer, and confirm with a click or Enter.
+**Delayed Capture** (menu bar / tray) waits the freeze delay from Settings (`0`, `3`, `5`, or `10` seconds, default `3`, stored as `capture_delay_secs`). The countdown can be cancelled with `Esc` or the close button. At zero the countdown leaves the screen, then RiftShot freezes the desktop and opens the same box-selection overlay. `0` freezes immediately. **Capture Window** and **Capture Control** freeze immediately, highlight the front-most window or the accessibility control under the pointer, and confirm with a click or Enter. **Pin** on the overlay toolbar keeps that crop in an always-on-top window: drag to move, scroll to zoom, right-click to copy, save, edit, or close, and `Esc` closes it.
 
 | Input | Behavior |
 | :--- | :--- |
@@ -91,7 +91,7 @@ Open **Settings & Shortcuts...** from the macOS menu bar or Windows tray menu, c
 | **`C` (customizable)** | Copy hovered pixel's `#RRGGBB` color code from the `9×9` magnifier loupe |
 | **`Enter` or Double-Click** | Confirm selection using the active mode (Edit / Add to Stitch) |
 | **`Esc` (or Right-Click on Windows)** | Cancel capture |
-| **Floating Action Toolbar** | Appears cleanly after selection/drag ends (hidden while dragging or panning), right-aligned below/above selection: **Edit**, **Copy**, **Stitch+**, **Save**, **Cancel** |
+| **Floating Action Toolbar** | Appears cleanly after selection/drag ends (hidden while dragging or panning), right-aligned below/above selection: **Edit**, **Copy**, **Stitch+**, **Save**, **Pin**, **Cancel** |
 
 ## 6. Single-Window Multi-Tab Annotation Editor (macOS & Windows)
 

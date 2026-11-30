@@ -37,7 +37,10 @@
     "overlay.copy": "Copy",
     "overlay.stitch_add": "Stitch+",
     "overlay.save": "Save",
+    "overlay.pin": "Pin",
     "overlay.cancel": "Cancel",
+    "pin.window_title": "Pinned Screenshot",
+    "pin.close": "Close",
     "overlay.copied_color": "Copied {hex}",
 
     "editor.window_title": "RiftShot Editor — {width} × {height} px",

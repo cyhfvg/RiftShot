@@ -37,6 +37,9 @@
     "overlay.copy": "複製",
     "overlay.stitch_add": "拼接+",
     "overlay.save": "儲存",
+    "overlay.pin": "貼圖",
+    "pin.window_title": "貼圖",
+    "pin.close": "關閉",
     "overlay.cancel": "取消",
     "overlay.copied_color": "已複製 {hex}",
 

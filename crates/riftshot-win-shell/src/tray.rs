@@ -729,6 +729,9 @@ pub mod win32 {
             WinOverlayAction::AddToStitch => {
                 send_image_to_stitcher(img, None);
             }
+            WinOverlayAction::Pin => {
+                crate::pin::show_pin_window(img);
+            }
         }
     }
 
