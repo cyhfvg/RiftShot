@@ -50,27 +50,31 @@ public struct AppSettingsDTO: Codable, Sendable, Equatable {
     public var language: String
     public var copy_quality: OutputQualityMode
     public var save_quality: OutputQualityMode
+    public var capture_delay_secs: UInt32
     public var shortcuts: [String: KeyComboDTO]
 
-    /// Creates an `AppSettingsDTO` with explicit language, output quality preferences, and shortcuts.
+    /// Creates an `AppSettingsDTO` with language, quality, freeze delay, and shortcuts.
     ///
     /// - Parameters:
     ///   - language: BCP-47 locale code (defaults to `"en"`).
     ///   - copy_quality: Clipboard copy quality preference (defaults to `.compressed`).
     ///   - save_quality: File save quality preference (defaults to `.original`).
+    ///   - capture_delay_secs: Seconds before the desktop freezes (defaults to `3`, clamped `0...30` by core).
     ///   - shortcuts: Shortcut bindings map.
     /// - Returns: Initialized `AppSettingsDTO`.
     /// - Throws: Never.
-    /// - Example: `AppSettingsDTO(language: "en", shortcuts: [:])`
+    /// - Example: `AppSettingsDTO(language: "en", capture_delay_secs: 3, shortcuts: [:])`
     public init(
         language: String = "en",
         copy_quality: OutputQualityMode = .compressed,
         save_quality: OutputQualityMode = .original,
+        capture_delay_secs: UInt32 = 3,
         shortcuts: [String: KeyComboDTO] = [:]
     ) {
         self.language = language
         self.copy_quality = copy_quality
         self.save_quality = save_quality
+        self.capture_delay_secs = capture_delay_secs
         self.shortcuts = shortcuts
     }
 }

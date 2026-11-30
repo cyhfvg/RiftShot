@@ -140,6 +140,17 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         stitchCaptureItem.target = self
         menu.addItem(stitchCaptureItem)
 
+        let delayedItem = NSMenuItem(
+            title: L.tr(
+                "menu.capture_delayed",
+                ["seconds": "\(mgr.snapshot.settings.capture_delay_secs)"]
+            ),
+            action: #selector(startDelayedCapture),
+            keyEquivalent: ""
+        )
+        delayedItem.target = self
+        menu.addItem(delayedItem)
+
         menu.addItem(.separator())
 
         if let editor = editorController, editor.hasOpenTabs {
@@ -567,6 +578,17 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         stitchCaptureItem.target = self
         menu.addItem(stitchCaptureItem)
 
+        let delayedItem = NSMenuItem(
+            title: L.tr(
+                "menu.capture_delayed",
+                ["seconds": "\(mgr.snapshot.settings.capture_delay_secs)"]
+            ),
+            action: #selector(startDelayedCapture),
+            keyEquivalent: ""
+        )
+        delayedItem.target = self
+        menu.addItem(delayedItem)
+
         menu.addItem(.separator())
 
         if let editor = editorController, editor.hasOpenTabs {
@@ -816,6 +838,19 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         startCapture(defaultAction: .addToStitch)
     }
 
+    /// Counts down using the saved freeze delay, then starts a rectangular capture into the editor.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Triggered by the menu bar Delayed Capture item.
+    @objc private func startDelayedCapture() {
+        let secs = Int(AppStateManager.shared.snapshot.settings.capture_delay_secs)
+        CaptureDelayController.shared.begin(seconds: secs) { [weak self] in
+            self?.startCapture(defaultAction: .edit)
+        }
+    }
+
     /// Captures all displays via `ScreenCaptureKit` and presents the multi-monitor selection overlay.
     ///
     /// A newer call invalidates an in-flight capture. The stale callback returns without opening a window,
@@ -827,6 +862,7 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     /// - Throws: Never.
     /// - Example: `startCapture(defaultAction: .edit)`
     private func startCapture(defaultAction: OverlayConfirmAction) {
+        CaptureDelayController.shared.cancel()
         overlayController?.dismissAll()
         overlayController = nil
         captureGeneration &+= 1

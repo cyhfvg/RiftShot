@@ -27,6 +27,8 @@ pub enum TrayCommand {
     SettingsShortcuts = 1009,
     /// Manually open the Software Update window and check GitHub Releases.
     CheckForUpdates = 1010,
+    /// Count down, then freeze the desktop and box-select into the editor.
+    CaptureDelayed = 1011,
     /// Terminate `RiftShot` cleanly.
     Quit = 1099,
 }
@@ -612,6 +614,26 @@ pub mod win32 {
         }
     }
 
+    /// Starts the existing freeze-then-box-select overlay.
+    ///
+    /// # Arguments
+    /// * `default_action` - Confirm action for Enter or double-click.
+    /// * `wait_settle` - When true, flush DWM so a just-closed window is not in the bitmap.
+    ///
+    /// # Returns
+    /// * `()` - Opens the selection overlay.
+    ///
+    /// # Errors / Exceptions
+    /// * Capture failures are shown with `show_error_box`.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// launch_region_capture(WinOverlayAction::Edit, true);
+    /// ```
+    pub(crate) fn launch_region_capture(default_action: WinOverlayAction, wait_settle: bool) {
+        start_capture(default_action, wait_settle, false);
+    }
+
     /// Triggered by the Stitcher window's `Capture+` button: temporarily hides the Stitcher window,
     /// launches the selection overlay in `AddToStitch` mode, and restores the Stitcher afterwards.
     ///
@@ -827,6 +849,8 @@ pub mod win32 {
                     start_capture(WinOverlayAction::Edit, true, false);
                 } else if cmd == TrayCommand::CaptureToStitch as u16 {
                     start_capture(WinOverlayAction::AddToStitch, true, false);
+                } else if cmd == TrayCommand::CaptureDelayed as u16 {
+                    crate::capture_delay::begin_delayed_capture(WinOverlayAction::Edit);
                 } else if cmd == TrayCommand::OpenStitcher as u16 {
                     if let Err(err) = show_stitcher_window() {
                         // SAFETY: `hwnd` is the live tray coordinator window.

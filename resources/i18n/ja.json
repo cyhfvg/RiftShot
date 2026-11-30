@@ -9,6 +9,7 @@
 
     "menu.capture_area": "範囲をキャプチャ ({shortcut})",
     "menu.capture_stitch": "キャプチャして結合に追加 ({shortcut})",
+    "menu.capture_delayed": "遅延キャプチャ ({seconds}秒)",
     "menu.open_stitcher": "画像結合パネルを開く...",
     "menu.open_editor": "画像をエディタで開く...",
     "menu.import_to_stitcher": "結合キューに画像を読み込む...",
@@ -155,6 +156,9 @@
     "settings.language_label": "表示言語",
     "settings.copy_quality_label": "コピー画質設定",
     "settings.save_quality_label": "保存画質設定",
+    "settings.capture_delay": "凍結までの待ち時間",
+    "capture.delay_window": "遅延キャプチャ",
+    "capture.delay_hint": "Esc で取消。終了後に画面を凍結し、範囲をドラッグします。",
     "settings.quality.copy_compressed": "圧縮コピー",
     "settings.quality.copy_original": "オリジナルコピー",
     "settings.quality.save_compressed": "圧縮保存",

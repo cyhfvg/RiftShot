@@ -42,6 +42,11 @@ public final class SettingsWindowController: NSWindowController {
     private let saveQualityTitleLabel = NSTextField(labelWithString: "")
     private let saveCompressedButton = AppleActionButton(style: .optionChip(selected: false), size: .compact)
     private let saveOriginalButton = AppleActionButton(style: .optionChip(selected: true), size: .compact)
+    private let delayTitleLabel = NSTextField(labelWithString: "")
+    private let delayButtons: [AppleActionButton] = (0..<4).map { _ in
+        AppleActionButton(style: .optionChip(selected: false), size: .compact)
+    }
+    private let delayPresets: [UInt32] = [0, 3, 5, 10]
 
     private let globalHeaderLabel = NSTextField(labelWithString: "")
     private let editorHeaderLabel = NSTextField(labelWithString: "")
@@ -72,7 +77,7 @@ public final class SettingsWindowController: NSWindowController {
         self.onShortcutsApplied = onShortcutsApplied
 
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 600, height: 748),
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 794),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -232,12 +237,22 @@ public final class SettingsWindowController: NSWindowController {
             leftButton: saveCompressedButton,
             rightButton: saveOriginalButton
         )
+        for (idx, button) in delayButtons.enumerated() {
+            let secs = delayPresets[idx]
+            button.onPress = { [weak self] in
+                self?.draftSnapshot.settings.capture_delay_secs = secs
+                self?.refreshLabelsOnly()
+            }
+        }
+        let delayRow = buildDelayRow()
 
         genStack.addArrangedSubview(langRow)
         genStack.addArrangedSubview(makeCardDivider())
         genStack.addArrangedSubview(copyRow)
         genStack.addArrangedSubview(makeCardDivider())
         genStack.addArrangedSubview(saveRow)
+        genStack.addArrangedSubview(makeCardDivider())
+        genStack.addArrangedSubview(delayRow)
 
         generalCard.addSubview(genStack)
         NSLayoutConstraint.activate([
@@ -378,6 +393,36 @@ public final class SettingsWindowController: NSWindowController {
             chipPair.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -14),
             chipPair.centerYAnchor.constraint(equalTo: row.centerYAnchor),
             chipPair.widthAnchor.constraint(equalToConstant: 236),
+        ])
+        return row
+    }
+
+    /// Builds the freeze-delay chip row (`0` / `3` / `5` / `10` seconds).
+    ///
+    /// - Parameters: None.
+    /// - Returns: Configured row `NSView`.
+    /// - Throws: Never.
+    /// - Example: `genStack.addArrangedSubview(buildDelayRow())`
+    private func buildDelayRow() -> NSView {
+        let row = NSView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+        delayTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        let chips = NSStackView(views: delayButtons)
+        chips.orientation = .horizontal
+        chips.distribution = .fillEqually
+        chips.spacing = 4
+        chips.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(delayTitleLabel)
+        row.addSubview(chips)
+        NSLayoutConstraint.activate([
+            row.widthAnchor.constraint(equalToConstant: 552),
+            row.heightAnchor.constraint(equalToConstant: 42),
+            delayTitleLabel.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 18),
+            delayTitleLabel.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            delayTitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: chips.leadingAnchor, constant: -12),
+            chips.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -14),
+            chips.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            chips.widthAnchor.constraint(equalToConstant: 236),
         ])
         return row
     }
@@ -571,6 +616,15 @@ public final class SettingsWindowController: NSWindowController {
         saveCompressedButton.buttonStyle = .optionChip(selected: draftSnapshot.settings.save_quality == .compressed)
         saveOriginalButton.title = L.tr("settings.quality.save_original")
         saveOriginalButton.buttonStyle = .optionChip(selected: draftSnapshot.settings.save_quality == .original)
+        delayTitleLabel.attributedStringValue = DesignTextStyle.caption.attributed(
+            L.tr("settings.capture_delay"),
+            color: DesignColors.ink
+        )
+        for (idx, button) in delayButtons.enumerated() {
+            let secs = delayPresets[idx]
+            button.title = "\(secs)"
+            button.buttonStyle = .optionChip(selected: draftSnapshot.settings.capture_delay_secs == secs)
+        }
         globalHeaderLabel.attributedStringValue = DesignTextStyle.captionStrong.attributed(
             L.tr("settings.section.global_shortcuts"),
             color: DesignColors.inkMuted80

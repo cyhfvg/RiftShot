@@ -4,6 +4,8 @@
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
+#[cfg(windows)]
+pub mod capture_delay;
 pub mod dialogs;
 pub mod editor;
 pub mod icons;

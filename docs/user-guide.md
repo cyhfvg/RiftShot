@@ -78,6 +78,8 @@ Open **Settings & Shortcuts...** from the macOS menu bar or Windows tray menu, c
 
 ## 5. Rectangular Selection Overlay Controls
 
+**Delayed Capture** (menu bar / tray) waits the freeze delay from Settings (`0`, `3`, `5`, or `10` seconds, default `3`, stored as `capture_delay_secs`). The countdown can be cancelled with `Esc` or the close button. At zero the countdown leaves the screen, then RiftShot freezes the desktop and opens the same box-selection overlay. `0` freezes immediately.
+
 | Input | Behavior |
 | :--- | :--- |
 | **Click & Drag (any direction)** | Create a rectangular selection on any connected monitor |

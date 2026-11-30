@@ -9,6 +9,7 @@
 
     "menu.capture_area": "Capture Area ({shortcut})",
     "menu.capture_stitch": "Capture & Add to Stitcher ({shortcut})",
+    "menu.capture_delayed": "Delayed Capture ({seconds}s)",
     "menu.open_stitcher": "Open Multi-Image Stitcher...",
     "menu.open_editor": "Open Image in Editor...",
     "menu.import_to_stitcher": "Import Images to Stitcher...",
@@ -155,6 +156,9 @@
     "settings.language_label": "Interface Language",
     "settings.copy_quality_label": "Copy Quality Preference",
     "settings.save_quality_label": "Save Quality Preference",
+    "settings.capture_delay": "Freeze delay",
+    "capture.delay_window": "Delayed Capture",
+    "capture.delay_hint": "Esc cancels. The screen then freezes for box selection.",
     "settings.quality.copy_compressed": "Compressed Copy",
     "settings.quality.copy_original": "Original Copy",
     "settings.quality.save_compressed": "Compressed Save",

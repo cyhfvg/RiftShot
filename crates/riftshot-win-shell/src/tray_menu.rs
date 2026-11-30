@@ -60,6 +60,9 @@ pub(crate) fn show_tray_context_menu(hwnd: HWND, id_lang_base: u16) {
 
     add_item(TrayCommand::CaptureArea, &cap_lbl);
     add_item(TrayCommand::CaptureToStitch, &cap_stitch_lbl);
+    let delay_secs = current_settings().capture_delay_secs.to_string();
+    let delay_lbl = wtr_args("menu.capture_delayed", &[("seconds", delay_secs.as_str())]);
+    add_item(TrayCommand::CaptureDelayed, &delay_lbl);
     add_sep();
     add_item(TrayCommand::OpenStitcher, wtr("menu.open_stitcher"));
     add_item(TrayCommand::OpenImageInEditor, wtr("menu.open_editor"));

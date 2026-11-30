@@ -6,7 +6,9 @@ use std::ptr;
 use anyhow::{Result, anyhow};
 use riftshot_core::codec::OutputQuality;
 use riftshot_core::i18n::available_locales;
-use riftshot_core::settings::{AppSettings, KeyCombo, PlatformKind, ShortcutAction};
+use riftshot_core::settings::{
+    AppSettings, CAPTURE_DELAY_PRESETS, KeyCombo, PlatformKind, ShortcutAction,
+};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, DeleteObject, EndPaint, HFONT, InvalidateRect, PAINTSTRUCT,
@@ -42,6 +44,7 @@ pub(super) enum SettingsHitTarget {
     LanguageDropdown,
     CopyQuality(OutputQuality),
     SaveQuality(OutputQuality),
+    CaptureDelay(u32),
     ShortcutPill(ShortcutAction),
     ResetDefaults,
     Cancel,
@@ -67,6 +70,7 @@ pub(super) struct SettingsWindowState {
     pub(super) copy_original_rect: UiRect,
     pub(super) save_compressed_rect: UiRect,
     pub(super) save_original_rect: UiRect,
+    pub(super) delay_chip_rects: [UiRect; 4],
     pub(super) shortcut_rects: Vec<(ShortcutAction, UiRect)>,
     pub(super) reset_rect: UiRect,
     pub(super) cancel_rect: UiRect,
@@ -149,7 +153,7 @@ pub fn show_settings_window() -> Result<()> {
             100,
             100,
             584,
-            786,
+            822,
             ptr::null_mut(),
             ptr::null_mut(),
             hinstance,
@@ -163,7 +167,7 @@ pub fn show_settings_window() -> Result<()> {
     // SAFETY: Querying DPI, attaching icons, rounding corners, and centering.
     let dpi = unsafe { get_window_dpi(hwnd) };
     let win_w = scale_for_dpi(584, dpi);
-    let win_h = scale_for_dpi(786, dpi);
+    let win_h = scale_for_dpi(822, dpi);
     // SAFETY: `hwnd` is a newly created valid window handle on this UI thread.
     unsafe {
         apply_window_icons(hwnd, dpi);
@@ -198,6 +202,7 @@ pub fn show_settings_window() -> Result<()> {
             copy_original_rect: UiRect::default(),
             save_compressed_rect: UiRect::default(),
             save_original_rect: UiRect::default(),
+            delay_chip_rects: [UiRect::default(); 4],
             shortcut_rects: Vec::new(),
             reset_rect: UiRect::default(),
             cancel_rect: UiRect::default(),
@@ -351,6 +356,11 @@ fn hit_test_settings(s: &SettingsWindowState, mx: i32, my: i32) -> Option<Settin
     }
     if s.save_original_rect.contains(mx, my) {
         return Some(SettingsHitTarget::SaveQuality(OutputQuality::Original));
+    }
+    for (idx, rc) in s.delay_chip_rects.iter().enumerate() {
+        if rc.contains(mx, my) {
+            return Some(SettingsHitTarget::CaptureDelay(CAPTURE_DELAY_PRESETS[idx]));
+        }
     }
     for &(action, rc) in &s.shortcut_rects {
         if rc.contains(mx, my) {
@@ -674,6 +684,17 @@ unsafe extern "system" fn settings_wnd_proc(
                         }
                     });
                     // SAFETY: Repainting selected quality chip.
+                    unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+                }
+                Some(SettingsHitTarget::CaptureDelay(secs)) => {
+                    SETTINGS_WIN.with(|slot| {
+                        if let Some(s) = slot.borrow_mut().as_mut() {
+                            s.draft.capture_delay_secs = secs;
+                            s.recording = None;
+                            s.error_msg = None;
+                        }
+                    });
+                    // SAFETY: Repainting the selected freeze-delay chip.
                     unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
                 }
                 Some(SettingsHitTarget::ShortcutPill(action)) => {

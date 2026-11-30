@@ -9,6 +9,7 @@
 
     "menu.capture_area": "区域截图 ({shortcut})",
     "menu.capture_stitch": "截图并加入长图拼接 ({shortcut})",
+    "menu.capture_delayed": "延时截图 ({seconds} 秒)",
     "menu.open_stitcher": "打开多图拼接器...",
     "menu.open_editor": "在编辑器中打开图片...",
     "menu.import_to_stitcher": "导入图片到拼接队列...",
@@ -155,6 +156,9 @@
     "settings.language_label": "界面语言",
     "settings.copy_quality_label": "复制偏好质量",
     "settings.save_quality_label": "保存偏好质量",
+    "settings.capture_delay": "冻结延时",
+    "capture.delay_window": "延时截图",
+    "capture.delay_hint": "按 Esc 取消。倒计时结束后冻结屏幕，再拖拽框选。",
     "settings.quality.copy_compressed": "压缩复制",
     "settings.quality.copy_original": "原图复制",
     "settings.quality.save_compressed": "压缩保存",

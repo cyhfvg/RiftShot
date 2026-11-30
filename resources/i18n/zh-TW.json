@@ -9,6 +9,7 @@
 
     "menu.capture_area": "區域截圖 ({shortcut})",
     "menu.capture_stitch": "截圖並加入長圖拼接 ({shortcut})",
+    "menu.capture_delayed": "延時截圖 ({seconds} 秒)",
     "menu.open_stitcher": "打開多圖拼接器...",
     "menu.open_editor": "在編輯器中打開圖片...",
     "menu.import_to_stitcher": "匯入圖片到拼接佇列...",
@@ -155,6 +156,9 @@
     "settings.language_label": "介面語言",
     "settings.copy_quality_label": "複製偏好品質",
     "settings.save_quality_label": "儲存偏好品質",
+    "settings.capture_delay": "凍結延時",
+    "capture.delay_window": "延時截圖",
+    "capture.delay_hint": "按 Esc 取消。倒數結束後凍結螢幕，再拖曳框選。",
     "settings.quality.copy_compressed": "壓縮複製",
     "settings.quality.copy_original": "原圖複製",
     "settings.quality.save_compressed": "壓縮儲存",

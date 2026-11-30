@@ -25,6 +25,7 @@ const MACOS_SWIFT_SOURCES: &[&str] = &[
     "SettingsWindow.swift",
     "UpdateManager.swift",
     "UpdateWindow.swift",
+    "CaptureDelay.swift",
     "AppDelegate.swift",
 ];
 

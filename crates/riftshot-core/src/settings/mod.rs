@@ -305,8 +305,64 @@ const fn default_save_quality() -> OutputQuality {
     OutputQuality::Original
 }
 
+/// Upper bound for the pre-freeze countdown, in seconds.
+pub const MAX_CAPTURE_DELAY_SECS: u32 = 30;
+
+/// Default pre-freeze countdown, in seconds. `0` freezes the desktop immediately.
+pub const DEFAULT_CAPTURE_DELAY_SECS: u32 = 3;
+
+/// Freeze-delay chips offered by Settings, in seconds.
+pub const CAPTURE_DELAY_PRESETS: [u32; 4] = [0, 3, 5, 10];
+
+/// Returns [`DEFAULT_CAPTURE_DELAY_SECS`] for serde and [`AppSettings::default`].
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `u32` - Default countdown length in seconds.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::settings::AppSettings;
+///
+/// assert_eq!(AppSettings::default().capture_delay_secs, 3);
+/// ```
+const fn default_capture_delay_secs() -> u32 {
+    DEFAULT_CAPTURE_DELAY_SECS
+}
+
+/// Clamps a freeze delay to `0..=MAX_CAPTURE_DELAY_SECS`.
+///
+/// # Arguments
+/// * `secs` - Requested countdown length in seconds.
+///
+/// # Returns
+/// * `u32` - `secs` limited to the supported range. Values above the maximum become the maximum.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::settings::{MAX_CAPTURE_DELAY_SECS, clamp_capture_delay_secs};
+///
+/// assert_eq!(clamp_capture_delay_secs(0), 0);
+/// assert_eq!(clamp_capture_delay_secs(99), MAX_CAPTURE_DELAY_SECS);
+/// ```
+pub const fn clamp_capture_delay_secs(secs: u32) -> u32 {
+    if secs > MAX_CAPTURE_DELAY_SECS {
+        MAX_CAPTURE_DELAY_SECS
+    } else {
+        secs
+    }
+}
+
 /// Persistent user configuration storing interface language (`"en"` default), output quality preferences,
-/// and keyboard shortcuts.
+/// the pre-freeze countdown, and keyboard shortcuts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -318,6 +374,9 @@ pub struct AppSettings {
     /// Preferred quality mode when saving screenshots to disk (defaults to `original`).
     #[serde(default = "default_save_quality")]
     pub save_quality: OutputQuality,
+    /// Seconds to wait before the desktop freezes for box selection (`0` freezes immediately).
+    #[serde(default = "default_capture_delay_secs")]
+    pub capture_delay_secs: u32,
     /// User-customizable shortcut bindings.
     pub shortcuts: ShortcutBindings,
 }
@@ -371,6 +430,7 @@ impl AppSettings {
             language: DEFAULT_LOCALE_CODE.to_string(),
             copy_quality: default_copy_quality(),
             save_quality: default_save_quality(),
+            capture_delay_secs: default_capture_delay_secs(),
             shortcuts: ShortcutBindings::default_for_platform(platform),
         }
     }
@@ -470,6 +530,7 @@ impl AppSettings {
         self.language = builtin_catalog()
             .normalize_locale(&self.language)
             .to_string();
+        self.capture_delay_secs = clamp_capture_delay_secs(self.capture_delay_secs);
     }
 
     /// Loads [`AppSettings`] from `path`, filling any omitted fields from `platform` defaults.
@@ -503,6 +564,7 @@ impl AppSettings {
             language: Option<String>,
             copy_quality: Option<OutputQuality>,
             save_quality: Option<OutputQuality>,
+            capture_delay_secs: Option<u32>,
             shortcuts: Option<serde_json::Value>,
         }
         let partial: PartialSettings = serde_json::from_str(&raw)?;
@@ -515,6 +577,9 @@ impl AppSettings {
         }
         if let Some(save_quality) = partial.save_quality {
             settings.save_quality = save_quality;
+        }
+        if let Some(delay) = partial.capture_delay_secs {
+            settings.capture_delay_secs = delay;
         }
         if let Some(sc_val) = partial.shortcuts {
             // Merge partial JSON object over platform defaults so omitted keys keep platform defaults.
@@ -785,5 +850,37 @@ mod tests {
         );
 
         let _ = fs::remove_file(&tmp_file);
+    }
+
+    #[test]
+    fn capture_delay_defaults_omitted_field_and_clamps() {
+        assert_eq!(
+            AppSettings::default().capture_delay_secs,
+            DEFAULT_CAPTURE_DELAY_SECS
+        );
+        assert_eq!(clamp_capture_delay_secs(0), 0);
+        assert_eq!(clamp_capture_delay_secs(99), MAX_CAPTURE_DELAY_SECS);
+
+        let tmp_file = env::temp_dir().join(format!(
+            "riftshot_settings_delay_{}.json",
+            std::process::id()
+        ));
+        let _ = fs::remove_file(&tmp_file);
+        fs::write(&tmp_file, br#"{"language":"en","capture_delay_secs":99}"#).expect("write");
+        let loaded = AppSettings::load_from_path(&tmp_file, PlatformKind::MacOs).expect("load");
+        assert_eq!(loaded.capture_delay_secs, MAX_CAPTURE_DELAY_SECS);
+        assert_eq!(loaded.language, "en");
+        let _ = fs::remove_file(&tmp_file);
+
+        let tmp_omit = env::temp_dir().join(format!(
+            "riftshot_settings_delay_omit_{}.json",
+            std::process::id()
+        ));
+        let _ = fs::remove_file(&tmp_omit);
+        fs::write(&tmp_omit, br#"{"language":"ja"}"#).expect("write");
+        let omitted = AppSettings::load_from_path(&tmp_omit, PlatformKind::Windows).expect("load");
+        assert_eq!(omitted.capture_delay_secs, DEFAULT_CAPTURE_DELAY_SECS);
+        assert_eq!(omitted.language, "ja");
+        let _ = fs::remove_file(&tmp_omit);
     }
 }

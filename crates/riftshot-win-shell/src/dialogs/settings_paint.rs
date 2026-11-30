@@ -3,7 +3,7 @@
 use riftshot_core::codec::OutputQuality;
 use riftshot_core::i18n::available_locales;
 use riftshot_core::image_buf::RgbaColor;
-use riftshot_core::settings::{PlatformKind, ShortcutAction};
+use riftshot_core::settings::{CAPTURE_DELAY_PRESETS, PlatformKind, ShortcutAction};
 use windows_sys::Win32::Graphics::Gdi::HDC;
 
 use super::SETTINGS_SHORTCUT_ROWS;
@@ -70,10 +70,11 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     y = gen_hdr_rc.bottom() + scale_for_dpi(6, dpi);
     let gen_row_h = scale_for_dpi(36, dpi);
     let gen_pad_y = scale_for_dpi(4, dpi);
-    let gen_card = UiRect::new(pad, y, card_w, gen_row_h * 3 + gen_pad_y * 2);
+    let gen_card = UiRect::new(pad, y, card_w, gen_row_h * 4 + gen_pad_y * 2);
     let row0_y = gen_card.y + gen_pad_y;
     let row1_y = row0_y + gen_row_h;
     let row2_y = row1_y + gen_row_h;
+    let row3_y = row2_y + gen_row_h;
     let gen_lbl_w = (gen_card.width - pill_w - scale_for_dpi(38, dpi)).max(60);
     let lang_lbl_rc = UiRect::new(
         gen_card.x + scale_for_dpi(16, dpi),
@@ -90,6 +91,12 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     let save_q_lbl_rc = UiRect::new(
         gen_card.x + scale_for_dpi(16, dpi),
         row2_y,
+        gen_lbl_w,
+        gen_row_h,
+    );
+    let delay_lbl_rc = UiRect::new(
+        gen_card.x + scale_for_dpi(16, dpi),
+        row3_y,
         gen_lbl_w,
         gen_row_h,
     );
@@ -131,6 +138,24 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     s.copy_original_rect = copy_orig_rc;
     s.save_compressed_rect = save_comp_rc;
     s.save_original_rect = save_orig_rc;
+    let delay_gap = scale_for_dpi(4, dpi);
+    let delay_n = CAPTURE_DELAY_PRESETS.len() as i32;
+    let delay_w = (pill_w - delay_gap * (delay_n - 1)) / delay_n.max(1);
+    let delay_y = row3_y + (gen_row_h - pill_h) / 2;
+    for (idx, _) in CAPTURE_DELAY_PRESETS.iter().enumerate() {
+        let i = idx as i32;
+        let chip_w = if idx + 1 == CAPTURE_DELAY_PRESETS.len() {
+            pill_w - i * (delay_w + delay_gap)
+        } else {
+            delay_w
+        };
+        s.delay_chip_rects[idx] = UiRect::new(
+            right_col_x + i * (delay_w + delay_gap),
+            delay_y,
+            chip_w.max(1),
+            pill_h,
+        );
+    }
 
     // 3. Global shortcuts card (2 rows)
     y = gen_card.bottom() + scale_for_dpi(14, dpi);
@@ -207,6 +232,7 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     let copy_orig_fg;
     let save_comp_fg;
     let save_orig_fg;
+    let mut delay_fgs = [RgbaColor::new(0, 0, 0, 255); 4];
     let mut pill_fgs: Vec<(ShortcutAction, UiRect, RgbaColor)> =
         Vec::with_capacity(s.shortcut_rects.len());
     let reset_fg;
@@ -236,7 +262,7 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
 
         // Subtle `#f0f0f0` row dividers inside general & shortcut cards
         let div_inset = scale_for_dpi(16, dpi);
-        for r in 1..3 {
+        for r in 1..4 {
             surf.fill_rect(
                 UiRect::new(
                     gen_card.x + div_inset,
@@ -303,6 +329,17 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
             },
             s.pressed == Some(SettingsHitTarget::SaveQuality(OutputQuality::Original)),
         );
+        for (idx, preset) in CAPTURE_DELAY_PRESETS.iter().enumerate() {
+            let rc = s.delay_chip_rects[idx];
+            delay_fgs[idx] = surf.draw_button(
+                rc,
+                dpi,
+                ButtonVisualStyle::OptionChip {
+                    selected: s.draft.capture_delay_secs == *preset,
+                },
+                s.pressed == Some(SettingsHitTarget::CaptureDelay(*preset)),
+            );
+        }
 
         // Full-pill Shortcut recorder chips (`OptionChip` idle, `Primary` while recording)
         for &(act, prc) in &s.shortcut_rects {
@@ -448,6 +485,22 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
             s.caption_font,
             save_orig_fg,
         );
+        draw_left_label(
+            dc,
+            delay_lbl_rc,
+            wtr("settings.capture_delay"),
+            s.body_font,
+            DesignTokens::BODY,
+        );
+        for (idx, preset) in CAPTURE_DELAY_PRESETS.iter().enumerate() {
+            draw_centered_label(
+                dc,
+                s.delay_chip_rects[idx],
+                &preset.to_string(),
+                s.caption_font,
+                delay_fgs[idx],
+            );
+        }
 
         draw_left_label(
             dc,
