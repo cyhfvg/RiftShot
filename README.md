@@ -28,6 +28,7 @@
   - **Pin** keeps the confirmed crop in an always-on-top window. Drag moves it, the scroll wheel zooms it, and a right-click copies, saves, edits, or closes it.
   - **History** keeps the newest 20 confirmed screenshots and opens one from the menu bar or tray.
   - **Quick Save** writes the confirmed crop straight into the Settings save folder. An empty folder uses `Pictures/RiftShot`, and the filename follows the template `RiftShot-{yyyy}{MM}{dd}-{HH}{mm}{ss}`.
+  - **Paste**, **Crop**, and transforms: paste a clipboard image into the editor or stitcher; crop with the Crop tool; press `R` to rotate 90 degrees clockwise or `F` to flip horizontally. Shift-click selects multiple annotations, and Copy duplicates that selection. Mosaic and blur size chips set the block size and blur radius from 1 to 32.
 - **Single-Window Multi-Tab Annotation Editor & Zoomable Multi-Image Stitcher**:
   - **Single Shared Editor with Panel Tabs**: Capturing multiple screenshots opens each capture as a new tab inside one Editor window (with independent 50-step Undo/Redo per tab, drag-to-reorder, and `×` / `⌘W` / `Ctrl+W` tab close), plus a **Stitch Tabs** button (enabled at 2+ tabs) that sends all open tabs directly into the Stitcher.
   - **Dedicated Text Font Family & Font Size**: Independent Font Family and Font Size selectors (`12px`–`72px` + custom entry on macOS) for crisp native CoreText / Win32 GDI ASCII & CJK text rendering, including live re-styling of selected Text annotations.
