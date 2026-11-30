@@ -236,3 +236,35 @@ pub(super) fn apply_editor_crop(
     *selected_id = None;
     Ok(None)
 }
+
+/// Rotates or flips the editor image and clears the selection.
+///
+/// # Arguments
+/// * `editor` - Active editor tab controller.
+/// * `flip` - `true` mirrors horizontally. `false` rotates 90 degrees clockwise.
+///
+/// # Returns
+/// * `CoreResult<()>` - `Ok(())` after the session is replaced.
+///
+/// # Errors / Exceptions
+/// * Returns an error when the composite cannot be rendered.
+///
+/// # Examples
+/// ```ignore
+/// apply_editor_transform(editor, false)?;
+/// ```
+#[cfg(windows)]
+pub(super) fn apply_editor_transform(
+    editor: &mut super::WinEditorController,
+    flip: bool,
+) -> riftshot_core::error::CoreResult<()> {
+    let next = if flip {
+        riftshot_core::annotate::flipped_session(&editor.session)?
+    } else {
+        riftshot_core::annotate::rotated_session(&editor.session)?
+    };
+    editor.session = next;
+    editor.selected_id = None;
+    editor.extra_ids.clear();
+    Ok(())
+}

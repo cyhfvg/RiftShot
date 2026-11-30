@@ -8,11 +8,13 @@ mod geometry;
 mod mosaic;
 mod raster;
 mod session;
+mod transform;
 
 pub use crop::crop_session;
 pub use drag::DragPatch;
 pub use duplicate::duplicate_item;
 pub use session::AnnotationSession;
+pub use transform::{flipped_session, rotated_session};
 
 use serde::{Deserialize, Serialize};
 

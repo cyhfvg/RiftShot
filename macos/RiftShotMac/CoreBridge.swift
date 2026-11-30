@@ -754,6 +754,37 @@ public final class AnnotationSessionBridge {
         return UInt64(text) ?? 0
     }
 
+    /// Rotates the composite 90 degrees clockwise and bakes annotations.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: `CoreBridgeError` when the session cannot be rendered.
+    /// - Example: `try session.rotateClockwise()`
+    public func rotateClockwise() throws {
+        guard let handle else {
+            throw CoreBridgeError(code: 4, message: "annotation session is closed")
+        }
+        let result = riftshot_session_rotate_cw(handle)
+        _ = try CoreBridge.consumeResult(result)
+        let oldWidth = width
+        width = height
+        height = oldWidth
+    }
+
+    /// Mirrors the composite left to right and bakes annotations.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: `CoreBridgeError` when the session cannot be rendered.
+    /// - Example: `try session.flipHorizontal()`
+    public func flipHorizontal() throws {
+        guard let handle else {
+            throw CoreBridgeError(code: 4, message: "annotation session is closed")
+        }
+        let result = riftshot_session_flip_horizontal(handle)
+        _ = try CoreBridge.consumeResult(result)
+    }
+
     /// Releases the underlying Rust session handle automatically on deallocation.
     ///
     /// - Parameters: None.

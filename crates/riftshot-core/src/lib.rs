@@ -17,6 +17,7 @@ pub mod history;
 pub mod i18n;
 pub mod icons;
 pub mod image_buf;
+pub mod image_transform;
 pub mod save_name;
 pub mod settings;
 pub mod stitch;

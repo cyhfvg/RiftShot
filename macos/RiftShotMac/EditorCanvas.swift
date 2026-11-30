@@ -429,6 +429,8 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     var onSaveShortcut: (() -> Void)?
     var onSendToStitchShortcut: (() -> Void)?
     var onCloseTabShortcut: (() -> Void)?
+    var onRotateShortcut: (() -> Void)?
+    var onFlipShortcut: (() -> Void)?
 
     private var imageSize: NSSize
     private var strokePoints: [CGPoint] = []
@@ -891,6 +893,14 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         }
         if mgr.matchesShortcut("editor_delete", event: event) {
             onDeleteShortcut?()
+            return true
+        }
+        if mods.isEmpty && event.charactersIgnoringModifiers?.lowercased() == "r" {
+            onRotateShortcut?()
+            return true
+        }
+        if mods.isEmpty && event.charactersIgnoringModifiers?.lowercased() == "f" {
+            onFlipShortcut?()
             return true
         }
         return false

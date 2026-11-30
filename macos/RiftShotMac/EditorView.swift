@@ -647,6 +647,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         canvasView.onUndoShortcut = { [weak self] in self?.performUndo() }
         canvasView.onRedoShortcut = { [weak self] in self?.performRedo() }
         canvasView.onDeleteShortcut = { [weak self] in self?.deleteSelected() }
+        canvasView.onRotateShortcut = { [weak self] in self?.transformActiveTab(flip: false) }
+        canvasView.onFlipShortcut = { [weak self] in self?.transformActiveTab(flip: true) }
         canvasView.onCopyShortcut = { [weak self] in self?.copyComposited(allowOptionOverride: false) }
         canvasView.onSaveShortcut = { [weak self] in self?.saveComposited(allowOptionOverride: false) }
         canvasView.onSendToStitchShortcut = { [weak self] in self?.sendToStitch() }
@@ -1375,6 +1377,30 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             NSAlert(error: error).runModal()
         }
     }
+
+    /// Rotates or flips the active tab and clears its selection.
+    ///
+    /// - Parameters:
+    ///   - flip: `true` mirrors horizontally. `false` rotates 90 degrees clockwise.
+    /// - Returns: None.
+    /// - Throws: Never. Failures are shown in an alert.
+    /// - Example: `transformActiveTab(flip: false)`
+    private func transformActiveTab(flip: Bool) {
+        guard let tab = activeTab else { return }
+        do {
+            if flip {
+                try tab.session.flipHorizontal()
+            } else {
+                try tab.session.rotateClockwise()
+            }
+            tab.selectedAnnotationID = nil
+            tab.extraSelectedIDs = []
+            refreshRenderedImage()
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
 
     /// Deletes the currently selected annotation in the active tab via `riftshot-core`.
     ///

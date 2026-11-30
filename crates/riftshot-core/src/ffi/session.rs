@@ -780,3 +780,35 @@ pub unsafe extern "C" fn riftshot_session_duplicate(
         Ok(copy.to_string().into_bytes())
     })
 }
+
+/// Replaces the session with its composite rotated 90 degrees clockwise.
+///
+/// # Safety
+/// * `handle` must be a live session from [`riftshot_session_create`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn riftshot_session_rotate_cw(
+    handle: *mut RiftShotSessionHandle,
+) -> RiftShotResult {
+    ffi_guard_result(|| {
+        // SAFETY: Caller guarantees a live session handle.
+        let session = unsafe { session_mut(handle) }?;
+        *session = crate::annotate::rotated_session(session)?;
+        Ok(Vec::new())
+    })
+}
+
+/// Replaces the session with its composite mirrored left to right.
+///
+/// # Safety
+/// * `handle` must be a live session from [`riftshot_session_create`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn riftshot_session_flip_horizontal(
+    handle: *mut RiftShotSessionHandle,
+) -> RiftShotResult {
+    ffi_guard_result(|| {
+        // SAFETY: Caller guarantees a live session handle.
+        let session = unsafe { session_mut(handle) }?;
+        *session = crate::annotate::flipped_session(session)?;
+        Ok(Vec::new())
+    })
+}

@@ -835,6 +835,20 @@ pub(super) fn handle_editor_keydown(hwnd: HWND, wparam: WPARAM) -> bool {
         }
     }
 
+    if !ctrl_down && !alt_down && !shift_down && !win_down && (vk == 0x52 || vk == 0x46) {
+        let flip = vk == 0x46;
+        EDITOR.with(|slot| {
+            if let Some(ed) = slot.borrow_mut().as_mut().filter(|ed| ed.hwnd == hwnd)
+                && let Some(tab) = ed.workspace.active_tab_mut()
+                && crate::editor::tool::apply_editor_transform(&mut tab.ctrl, flip).is_ok()
+            {
+                // SAFETY: Repainting the editor after the image changes size.
+                unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
+            }
+        });
+        return true;
+    }
+
     if sc
         .editor_undo
         .matches_win32_keydown(vk, ctrl_down, alt_down, shift_down, win_down)
