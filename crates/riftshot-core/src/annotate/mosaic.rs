@@ -48,10 +48,9 @@ pub(super) fn apply_mosaic_rect(
         while bx < x1 {
             let cell_x_end = (bx + bs).min(x1);
             let avg = average_block_color(canvas, bx, by, cell_x_end, cell_y_end);
+            let span = cell_x_end - bx;
             for py in by..cell_y_end {
-                for px in bx..cell_x_end {
-                    let _ = canvas.set_pixel(px, py, avg);
-                }
+                canvas.fill_span(bx, py, span, avg);
             }
             bx = cell_x_end;
         }
@@ -113,9 +112,10 @@ pub(super) fn apply_mosaic_brush(
 
     for py in min_y..max_y {
         let fy = py as f32 + 0.5;
-        for px in min_x..max_x {
-            let fx = px as f32 + 0.5;
-            if polyline_distance(points, fx, fy) > radius {
+        let mut px = min_x;
+        while px < max_x {
+            if polyline_distance(points, px as f32 + 0.5, fy) > radius {
+                px += 1;
                 continue;
             }
             let gx = (px / bs) * bs;
@@ -134,7 +134,15 @@ pub(super) fn apply_mosaic_brush(
                     color
                 }
             };
-            let _ = canvas.set_pixel(px, py, color);
+            let start = px;
+            px += 1;
+            while px < max_x
+                && (px / bs) * bs == gx
+                && polyline_distance(points, px as f32 + 0.5, fy) <= radius
+            {
+                px += 1;
+            }
+            canvas.fill_span(start, py, px - start, color);
         }
     }
 }
@@ -159,16 +167,22 @@ pub(super) fn apply_mosaic_brush(
 /// let c = average_block_color(&img, 0, 0, 8, 8);
 /// ```
 fn average_block_color(image: &RgbaImage, x0: u32, y0: u32, x1: u32, y1: u32) -> RgbaColor {
+    if x0 >= x1 || y0 >= y1 {
+        return RgbaColor::transparent();
+    }
+    let bytes = image.as_bytes();
+    let stride = image.width() as usize * 4;
     let (mut sr, mut sg, mut sb, mut sa, mut count) = (0u64, 0u64, 0u64, 0u64, 0u64);
     for py in y0..y1 {
-        for px in x0..x1 {
-            if let Some(c) = image.pixel(px, py) {
-                sr += u64::from(c.r);
-                sg += u64::from(c.g);
-                sb += u64::from(c.b);
-                sa += u64::from(c.a);
-                count += 1;
-            }
+        let row = py as usize * stride;
+        let start = row + x0 as usize * 4;
+        let end = row + x1 as usize * 4;
+        for px in bytes[start..end].chunks_exact(4) {
+            sr += u64::from(px[0]);
+            sg += u64::from(px[1]);
+            sb += u64::from(px[2]);
+            sa += u64::from(px[3]);
+            count += 1;
         }
     }
     if count == 0 {

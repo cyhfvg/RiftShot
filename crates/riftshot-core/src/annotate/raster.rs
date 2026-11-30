@@ -705,15 +705,29 @@ fn apply_blur_brush(
         sample_y1,
         blur_radius,
     );
+    let src_stride = blurred.width() as usize * 4;
+    let dst_stride = canvas.width() as usize * 4;
+    let src_bytes = blurred.as_bytes();
     for py in y0..y1 {
         let fy = py as f32 + 0.5;
-        for px in x0..x1 {
-            let fx = px as f32 + 0.5;
-            if polyline_distance(points, fx, fy) <= brush_radius {
-                if let Some(c) = blurred.pixel(px - sample_x0, py - sample_y0) {
-                    let _ = canvas.set_pixel(px, py, c);
-                }
+        let sy = (py - sample_y0) as usize;
+        let mut px = x0;
+        while px < x1 {
+            if polyline_distance(points, px as f32 + 0.5, fy) > brush_radius {
+                px += 1;
+                continue;
             }
+            let start = px;
+            px += 1;
+            while px < x1 && polyline_distance(points, px as f32 + 0.5, fy) <= brush_radius {
+                px += 1;
+            }
+            let count = (px - start) as usize;
+            let src_off = sy * src_stride + (start - sample_x0) as usize * 4;
+            let dst_off = py as usize * dst_stride + start as usize * 4;
+            let nbytes = count * 4;
+            canvas.as_bytes_mut()[dst_off..dst_off + nbytes]
+                .copy_from_slice(&src_bytes[src_off..src_off + nbytes]);
         }
     }
 }
@@ -862,19 +876,40 @@ fn blit_rgba_clipped(
     }
     let copy_w = (width - src_x0).min(canvas.width() - dst_x);
     let copy_h = (height - src_y0).min(canvas.height() - dst_y);
+    let dst_stride = canvas.width() as usize * 4;
+    let src_stride = width as usize * 4;
     for row in 0..copy_h {
-        for col in 0..copy_w {
-            let sx = src_x0 + col;
-            let sy = src_y0 + row;
-            let i = (sy as usize * width as usize + sx as usize) * 4;
-            let Some(px) = rgba.get(i..i + 4) else {
-                continue;
-            };
-            let color = RgbaColor::new(px[0], px[1], px[2], px[3]);
-            if color.a == 255 {
-                let _ = canvas.set_pixel(dst_x + col, dst_y + row, color);
-            } else if color.a > 0 {
-                canvas.blend_pixel_coverage((dst_x + col) as i32, (dst_y + row) as i32, color, 1.0);
+        let src_row = src_y0 + row;
+        let src_off = src_row as usize * src_stride + src_x0 as usize * 4;
+        let Some(src_bytes) = rgba.get(src_off..src_off + copy_w as usize * 4) else {
+            continue;
+        };
+        let dst_off = (dst_y + row) as usize * dst_stride + dst_x as usize * 4;
+        let mut col = 0usize;
+        let cols = copy_w as usize;
+        while col < cols {
+            let alpha = src_bytes[col * 4 + 3];
+            if alpha == 255 {
+                let start = col;
+                col += 1;
+                while col < cols && src_bytes[col * 4 + 3] == 255 {
+                    col += 1;
+                }
+                let byte_start = start * 4;
+                let byte_end = col * 4;
+                canvas.as_bytes_mut()[dst_off + byte_start..dst_off + byte_end]
+                    .copy_from_slice(&src_bytes[byte_start..byte_end]);
+            } else if alpha > 0 {
+                let at = col * 4;
+                canvas.blend_pixel_coverage(
+                    (dst_x as usize + col) as i32,
+                    (dst_y + row) as i32,
+                    RgbaColor::new(src_bytes[at], src_bytes[at + 1], src_bytes[at + 2], alpha),
+                    1.0,
+                );
+                col += 1;
+            } else {
+                col += 1;
             }
         }
     }

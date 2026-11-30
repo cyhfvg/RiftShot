@@ -715,23 +715,82 @@ impl RgbaImage {
     /// assert_eq!(dst.pixel(0, 0), Some(RgbaColor::black()));
     /// ```
     pub fn blit_over(&mut self, src: &Self, dst_x: u32, dst_y: u32) {
-        if dst_x >= self.width || dst_y >= self.height {
+        if dst_x >= self.width || dst_y >= self.height || src.width == 0 || src.height == 0 {
             return;
         }
-        let copy_w = src.width.min(self.width.saturating_sub(dst_x));
-        let copy_h = src.height.min(self.height.saturating_sub(dst_y));
-
-        for sy in 0..copy_h {
-            let dy = dst_y + sy;
-            for sx in 0..copy_w {
-                if let Some(color) = src.pixel(sx, sy) {
-                    if color.a == 255 {
-                        let _ = self.set_pixel(dst_x + sx, dy, color);
-                    } else if color.a > 0 {
-                        self.blend_pixel_coverage((dst_x + sx) as i32, dy as i32, color, 1.0);
+        let copy_w = src.width.min(self.width - dst_x) as usize;
+        let copy_h = src.height.min(self.height - dst_y) as usize;
+        let src_stride = src.width as usize * 4;
+        let dst_stride = self.width as usize * 4;
+        let dst_x = dst_x as usize;
+        let dst_y = dst_y as usize;
+        for row in 0..copy_h {
+            let src_off = row * src_stride;
+            let dst_off = (dst_y + row) * dst_stride + dst_x * 4;
+            let mut col = 0usize;
+            while col < copy_w {
+                let alpha = src.data[src_off + col * 4 + 3];
+                if alpha == 255 {
+                    let start = col;
+                    col += 1;
+                    while col < copy_w && src.data[src_off + col * 4 + 3] == 255 {
+                        col += 1;
                     }
+                    let nbytes = (col - start) * 4;
+                    let from = src_off + start * 4;
+                    let to = dst_off + start * 4;
+                    self.data[to..to + nbytes].copy_from_slice(&src.data[from..from + nbytes]);
+                } else if alpha > 0 {
+                    let at = src_off + col * 4;
+                    let color =
+                        RgbaColor::new(src.data[at], src.data[at + 1], src.data[at + 2], alpha);
+                    self.blend_pixel_coverage(
+                        (dst_x + col) as i32,
+                        (dst_y + row) as i32,
+                        color,
+                        1.0,
+                    );
+                    col += 1;
+                } else {
+                    col += 1;
                 }
             }
+        }
+    }
+
+    /// Writes `count` copies of `color` along one row, clipped to the image width.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Destination image.
+    /// * `x` - First pixel column.
+    /// * `y` - Row.
+    /// * `count` - Number of pixels to write.
+    /// * `color` - Color copied into every pixel of the span.
+    ///
+    /// # Returns
+    /// * `()` - Overwrites the clipped span.
+    ///
+    /// # Errors / Exceptions
+    /// * None. A span past the right edge is shortened. An out-of-range row is ignored.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    ///
+    /// let mut img = RgbaImage::filled(4, 1, RgbaColor::black()).unwrap();
+    /// img.fill_span(1, 0, 2, RgbaColor::white());
+    /// assert_eq!(img.pixel(1, 0), Some(RgbaColor::white()));
+    /// assert_eq!(img.pixel(0, 0), Some(RgbaColor::black()));
+    /// ```
+    pub fn fill_span(&mut self, x: u32, y: u32, count: u32, color: RgbaColor) {
+        if count == 0 || y >= self.height || x >= self.width {
+            return;
+        }
+        let count = (count as usize).min(self.width as usize - x as usize);
+        let start = (y as usize * self.width as usize + x as usize) * 4;
+        let pixel = [color.r, color.g, color.b, color.a];
+        for chunk in self.data[start..start + count * 4].chunks_exact_mut(4) {
+            chunk.copy_from_slice(&pixel);
         }
     }
 
