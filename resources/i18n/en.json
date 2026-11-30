@@ -64,6 +64,7 @@
     "editor.tool.mosaic_brush": "M-Brush",
     "editor.tool.blur": "Blur",
     "editor.tool.blur_brush": "B-Brush",
+    "editor.tool.crop": "Crop",
     "editor.color": "Color",
     "editor.stroke_size": "Stroke",
     "editor.font_family": "Font",

@@ -684,9 +684,9 @@ public enum CoreBridge {
 public final class AnnotationSessionBridge {
     private var handle: OpaquePointer?
     /// Width of the base screenshot in pixels.
-    public let width: UInt32
+    public private(set) var width: UInt32
     /// Height of the base screenshot in pixels.
-    public let height: UInt32
+    public private(set) var height: UInt32
 
     /// Creates a new annotation editing session in `riftshot-core`.
     ///
@@ -713,6 +713,26 @@ public final class AnnotationSessionBridge {
             throw CoreBridgeError(code: 4, message: "failed to create annotation session")
         }
         self.handle = validPtr
+    }
+
+    /// Crops the composited image and shifts annotations into the new bounds.
+    ///
+    /// - Parameters:
+    ///   - x: Left edge in image pixels.
+    ///   - y: Top edge in image pixels.
+    ///   - width: Crop width. Must be at least 2.
+    ///   - height: Crop height. Must be at least 2.
+    /// - Returns: None.
+    /// - Throws: `CoreBridgeError` when the rectangle is invalid.
+    /// - Example: `try session.crop(x: 10, y: 10, width: 80, height: 40)`
+    public func crop(x: Int32, y: Int32, width: UInt32, height: UInt32) throws {
+        guard let handle else {
+            throw CoreBridgeError(code: 4, message: "annotation session is closed")
+        }
+        let result = riftshot_session_crop(handle, x, y, width, height)
+        _ = try CoreBridge.consumeResult(result)
+        self.width = width
+        self.height = height
     }
 
     /// Releases the underlying Rust session handle automatically on deallocation.

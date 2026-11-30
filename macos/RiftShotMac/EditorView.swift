@@ -16,6 +16,7 @@ public enum EditorTool: String, CaseIterable, Sendable {
     case mosaicBrush
     case blurRect
     case blurBrush
+    case crop
 
     /// Returns the `i18n` translation key for this tool's button label.
     ///
@@ -38,6 +39,7 @@ public enum EditorTool: String, CaseIterable, Sendable {
         case .mosaicBrush: return "editor.tool.mosaic_brush"
         case .blurRect: return "editor.tool.blur"
         case .blurBrush: return "editor.tool.blur_brush"
+        case .crop: return "editor.tool.crop"
         }
     }
 }
@@ -816,6 +818,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             var jsonPayload: String?
             switch activeTool {
             case .select:
+                return
+            case .crop:
+                guard width >= 2, height >= 2 else { return }
+                try tab.session.crop(x: Int32(minX), y: Int32(minY), width: UInt32(width), height: UInt32(height))
+                tab.selectedAnnotationID = nil
+                refreshRenderedImage()
                 return
             case .rect:
                 guard width >= 2 || height >= 2 else { return }

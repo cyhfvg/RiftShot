@@ -740,3 +740,24 @@ pub unsafe extern "C" fn riftshot_session_patch_drag(
         Ok(patch.rgba)
     })
 }
+
+/// Replaces the session with a crop of its current composite.
+///
+/// # Safety
+/// * `handle` must be a live session from [`riftshot_session_create`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn riftshot_session_crop(
+    handle: *mut RiftShotSessionHandle,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+) -> RiftShotResult {
+    ffi_guard_result(|| {
+        // SAFETY: Caller guarantees a live session handle.
+        let session = unsafe { session_mut(handle) }?;
+        let next = crate::annotate::crop_session(session, x, y, width, height)?;
+        *session = next;
+        Ok(Vec::new())
+    })
+}

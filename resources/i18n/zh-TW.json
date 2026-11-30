@@ -64,6 +64,7 @@
     "editor.tool.mosaic_brush": "馬賽克刷",
     "editor.tool.blur": "模糊",
     "editor.tool.blur_brush": "模糊刷",
+    "editor.tool.crop": "裁剪",
     "editor.color": "顏色",
     "editor.stroke_size": "線寬",
     "editor.font_family": "字型",

@@ -1,12 +1,14 @@
 //! `FastStone` Capture-style annotation model, interactive hit-testing, Undo/Redo stack, and burn-in rasterizer.
 
 mod composite;
+mod crop;
 mod drag;
 mod geometry;
 mod mosaic;
 mod raster;
 mod session;
 
+pub use crop::crop_session;
 pub use drag::DragPatch;
 pub use session::AnnotationSession;
 

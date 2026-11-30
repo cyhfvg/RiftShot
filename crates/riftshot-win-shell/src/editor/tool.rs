@@ -48,10 +48,12 @@ pub enum WinEditorTool {
     BlurRect,
     /// Freehand brush blur redaction.
     BlurBrush,
+    /// Drag a rectangle and crop the image to it.
+    Crop,
 }
 
 impl WinEditorTool {
-    /// Returns all 13 annotation tools in macOS/Windows toolbar order.
+    /// Returns all 14 annotation tools in macOS/Windows toolbar order.
     ///
     /// # Arguments
     /// * None.
@@ -66,7 +68,7 @@ impl WinEditorTool {
     /// ```
     /// use riftshot_win_shell::editor::WinEditorTool;
     ///
-    /// assert_eq!(WinEditorTool::all().len(), 13);
+    /// assert_eq!(WinEditorTool::all().len(), 14);
     /// ```
     #[must_use]
     pub const fn all() -> &'static [Self] {
@@ -84,6 +86,7 @@ impl WinEditorTool {
             Self::MosaicBrush,
             Self::BlurRect,
             Self::BlurBrush,
+            Self::Crop,
         ]
     }
 
@@ -121,6 +124,7 @@ impl WinEditorTool {
             Self::MosaicBrush => "M-Brush",
             Self::BlurRect => "Blur",
             Self::BlurBrush => "B-Brush",
+            Self::Crop => "Crop",
         }
     }
 
@@ -159,6 +163,7 @@ impl WinEditorTool {
             Self::MosaicBrush => "editor.tool.mosaic_brush",
             Self::BlurRect => "editor.tool.blur",
             Self::BlurBrush => "editor.tool.blur_brush",
+            Self::Crop => "editor.tool.crop",
         };
         crate::state::wtr(key)
     }
@@ -188,4 +193,46 @@ impl WinEditorTool {
             Self::Highlighter | Self::MosaicBrush | Self::BlurBrush
         )
     }
+}
+
+/// Crops the session to the drag rectangle and clears the selection.
+///
+/// # Arguments
+/// * `session` - Active annotation session.
+/// * `selected_id` - Selection cleared after a successful crop.
+/// * `x` - Left edge in image pixels.
+/// * `y` - Top edge in image pixels.
+/// * `raw_w` - Drag width in pixels.
+/// * `raw_h` - Drag height in pixels.
+///
+/// # Returns
+/// * `CoreResult<Option<u64>>` - `Ok(None)` when the drag is too small or the crop is applied.
+///
+/// # Errors / Exceptions
+/// * Returns an error when the rectangle does not fit the image.
+///
+/// # Examples
+/// ```ignore
+/// let _ = apply_editor_crop(&mut session, &mut selected, 0.0, 0.0, 10.0, 10.0)?;
+/// ```
+pub(super) fn apply_editor_crop(
+    session: &mut riftshot_core::annotate::AnnotationSession,
+    selected_id: &mut Option<u64>,
+    x: f32,
+    y: f32,
+    raw_w: f32,
+    raw_h: f32,
+) -> riftshot_core::error::CoreResult<Option<u64>> {
+    if raw_w < 2.0 || raw_h < 2.0 {
+        return Ok(None);
+    }
+    *session = riftshot_core::annotate::crop_session(
+        session,
+        x as i32,
+        y as i32,
+        raw_w as u32,
+        raw_h as u32,
+    )?;
+    *selected_id = None;
+    Ok(None)
 }

@@ -14,16 +14,14 @@ mod win32_geom;
 #[cfg(windows)]
 mod win32_paint;
 mod workspace;
-
 pub use crate::stitcher::WinStitchController;
-pub use tool::{FONT_SIZE_PRESETS, WINDOWS_FONT_FAMILIES, WinEditorTool};
-pub use workspace::{WinEditorTab, WinEditorWorkspace};
-
 use riftshot_core::annotate::{
     AnnotationKind, AnnotationSession, DEFAULT_MAX_HISTORY, LayerOrderOp, Point2D, RasterTextBitmap,
 };
 use riftshot_core::error::CoreResult;
 use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+pub use tool::{FONT_SIZE_PRESETS, WINDOWS_FONT_FAMILIES, WinEditorTool};
+pub use workspace::{WinEditorTab, WinEditorWorkspace};
 
 /// Portable controller wrapping [`AnnotationSession`] for one tab inside the Windows annotation editor.
 #[derive(Debug)]
@@ -689,6 +687,7 @@ impl WinEditorController {
     ///     .unwrap();
     /// assert_eq!(id, Some(1));
     /// ```
+    #[rustfmt::skip]
     pub fn commit_stroke(
         &mut self,
         points: &[Point2D],
@@ -705,7 +704,7 @@ impl WinEditorController {
         let raw_h = (end.y - start.y).abs();
         let w = raw_w.max(2.0);
         let h = raw_h.max(2.0);
-
+        if self.tool == WinEditorTool::Crop { return tool::apply_editor_crop(&mut self.session, &mut self.selected_id, x, y, raw_w, raw_h); }
         let kind = match self.tool {
             WinEditorTool::Select => {
                 self.selected_id = self.session.hit_test(start.x, start.y, 8.0);
@@ -858,6 +857,7 @@ impl WinEditorController {
                 brush_radius: (self.stroke_width * 3.5).max(10.0),
                 blur_radius: ((self.stroke_width * 2.0).round() as u32).max(4),
             },
+            WinEditorTool::Crop => unreachable!("crop returns before the kind match"),
         };
 
         let id = self.session.add_item(kind)?;

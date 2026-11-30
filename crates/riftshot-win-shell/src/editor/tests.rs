@@ -29,8 +29,8 @@ fn win_editor_and_stitch_controllers_operate_end_to_end() {
 }
 
 #[test]
-fn win_editor_supports_all_13_tools_and_brush_polylines() {
-    assert_eq!(WinEditorTool::all().len(), 13);
+fn win_editor_supports_all_14_tools_and_brush_polylines() {
+    assert_eq!(WinEditorTool::all().len(), 14);
     let base = RgbaImage::filled(160, 120, RgbaColor::white()).expect("valid");
     let mut editor = WinEditorController::new(base);
     editor.set_stroke_width(5.0);
@@ -70,6 +70,15 @@ fn win_editor_supports_all_13_tools_and_brush_polylines() {
     assert_eq!(txt_id, Some(3));
     assert!(editor.select_at(25.0, 75.0).is_some());
     assert!(editor.move_selected(5.0, 5.0).expect("move"));
+    editor.set_tool(WinEditorTool::Crop);
+    let cropped = editor
+        .commit_stroke(
+            &[Point2D::new(4.0, 4.0), Point2D::new(40.0, 30.0)],
+            None,
+            None,
+        )
+        .expect("crop");
+    assert!(cropped.is_none());
 }
 
 #[test]

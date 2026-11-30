@@ -152,6 +152,15 @@ RiftShotResult riftshot_session_delete(
     uint64_t id
 );
 
+/** Crops the session composite to a rectangle and shifts annotations. */
+RiftShotResult riftshot_session_crop(
+    RiftShotSessionHandle *handle,
+    int32_t x,
+    int32_t y,
+    uint32_t width,
+    uint32_t height
+);
+
 /** Translates an annotation by (dx, dy) pixels. */
 RiftShotResult riftshot_session_move(
     RiftShotSessionHandle *handle,
