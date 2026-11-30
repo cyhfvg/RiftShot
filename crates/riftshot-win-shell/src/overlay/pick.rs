@@ -112,6 +112,7 @@ fn visible_pick_rect(hwnd: HWND, overlay: HWND) -> Option<PickRect> {
     }
     // SAFETY: `hwnd` came from the window enumerator or is the overlay handle.
     let visible = unsafe { IsWindowVisible(hwnd) } != 0;
+    // SAFETY: `hwnd` came from the window enumerator or is the overlay handle.
     let iconic = unsafe { IsIconic(hwnd) } != 0;
     if !visible || iconic || is_cloaked(hwnd) {
         return None;

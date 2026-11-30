@@ -171,9 +171,7 @@ unsafe extern "system" fn delay_wnd_proc(
         WM_TIMER => {
             let fire = DELAY.with(|slot| {
                 let mut guard = slot.borrow_mut();
-                let Some(st) = guard.as_mut() else {
-                    return None;
-                };
+                let st = guard.as_mut()?;
                 st.remaining = st.remaining.saturating_sub(1);
                 if st.remaining == 0 {
                     Some(st.action)
@@ -224,6 +222,7 @@ unsafe extern "system" fn delay_wnd_proc(
             });
             0
         }
+        // SAFETY: Unhandled messages use the default procedure. `hwnd` is the countdown window.
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
 }

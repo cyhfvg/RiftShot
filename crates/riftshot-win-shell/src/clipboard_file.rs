@@ -70,6 +70,7 @@ pub unsafe fn set_hdrop_on_open_clipboard(path: &Path) -> Result<()> {
     // SAFETY: `handle` came from `GlobalAlloc` and is unlocked.
     let locked = unsafe { GlobalLock(handle) };
     if locked.is_null() {
+        // SAFETY: `handle` came from `GlobalAlloc` above and was never locked.
         unsafe { GlobalFree(handle) };
         return Err(anyhow!("GlobalLock failed for CF_HDROP"));
     }

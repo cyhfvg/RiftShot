@@ -137,7 +137,7 @@ pub fn show_pin_window(image: RgbaImage) {
 fn initial_scale(width: u32, height: u32) -> f64 {
     let fit_w = 1200.0 / f64::from(width.max(1));
     let fit_h = 800.0 / f64::from(height.max(1));
-    fit_w.min(fit_h).min(1.0).max(MIN_SCALE)
+    fit_w.min(fit_h).clamp(MIN_SCALE, 1.0)
 }
 
 fn scaled_size(width: u32, height: u32, scale: f64) -> (i32, i32) {
@@ -208,6 +208,7 @@ unsafe extern "system" fn pin_wnd_proc(
                 PIN_COPY => copy_pin(hwnd),
                 PIN_SAVE => save_pin(hwnd),
                 PIN_EDIT => edit_pin(hwnd),
+                // SAFETY: Menu close destroys only this pin window.
                 PIN_CLOSE => unsafe {
                     DestroyWindow(hwnd);
                 },
@@ -225,6 +226,7 @@ unsafe extern "system" fn pin_wnd_proc(
             });
             0
         }
+        // SAFETY: Unhandled messages use the default procedure. `hwnd` is this pin window.
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
 }

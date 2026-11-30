@@ -81,7 +81,7 @@ pub(crate) fn append_history_submenu(hmenu: HMENU) {
 /// let _ = open_history_command(1600);
 /// ```
 pub(crate) fn open_history_command(cmd: u16) -> bool {
-    if cmd < HISTORY_ID_BASE || cmd >= HISTORY_ID_BASE + HISTORY_ID_COUNT {
+    if !(HISTORY_ID_BASE..HISTORY_ID_BASE + HISTORY_ID_COUNT).contains(&cmd) {
         return false;
     }
     let index = usize::from(cmd - HISTORY_ID_BASE);
