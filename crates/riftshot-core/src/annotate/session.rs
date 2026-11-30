@@ -6,15 +6,16 @@ use crate::capture_math::ResizeHandle;
 use crate::error::{CoreError, CoreResult};
 use crate::image_buf::RgbaImage;
 
+use super::composite::{self, CompositeFrame};
 use super::drag::{DragPatch, DragPreview};
 use super::geometry::{hit_test_kind, resize_kind, translate_kind, validate_annotation};
-use super::raster::rasterize_kind;
 use super::{AnnotationItem, AnnotationKind, DEFAULT_MAX_HISTORY, LayerOrderOp, SessionSnapshot};
 
 /// Stateful annotation editing session. The base bitmap and undo snapshots are reference-counted, so cloning the session does not copy those buffers.
 #[derive(Debug, Clone)]
 pub struct AnnotationSession {
     base_image: std::sync::Arc<RgbaImage>,
+    composite: CompositeFrame,
     items: Vec<AnnotationItem>,
     next_id: u64,
     next_step_number: u32,
@@ -53,8 +54,10 @@ impl AnnotationSession {
     /// ```
     #[must_use]
     pub fn new(base_image: RgbaImage, max_history: usize) -> Self {
+        let composite = CompositeFrame::new(&base_image);
         Self {
             base_image: std::sync::Arc::new(base_image),
+            composite,
             items: Vec::new(),
             next_id: 1,
             next_step_number: 1,
@@ -267,6 +270,8 @@ impl AnnotationSession {
         self.next_id = self.next_id.saturating_add(1);
         self.items.push(AnnotationItem { id, kind });
         self.recompute_next_step_number();
+        let bounds = composite::annotation_bounds(&self.items[self.items.len() - 1].kind);
+        self.repaint(bounds);
         Ok(id)
     }
 
@@ -310,8 +315,11 @@ impl AnnotationSession {
         let idx = self.find_index(id)?;
         self.end_gesture();
         self.push_undo_snapshot();
+        let old = composite::annotation_bounds(&self.items[idx].kind);
         self.items[idx].kind = kind;
         self.recompute_next_step_number();
+        let new_bounds = composite::annotation_bounds(&self.items[idx].kind);
+        self.repaint(composite::union_bounds(old, new_bounds));
         Ok(())
     }
 
@@ -346,7 +354,9 @@ impl AnnotationSession {
         self.end_gesture();
         self.push_undo_snapshot();
         let removed = self.items.remove(idx);
+        let bounds = composite::annotation_bounds(&removed.kind);
         self.recompute_next_step_number();
+        self.repaint(bounds);
         Ok(removed)
     }
 
@@ -394,8 +404,13 @@ impl AnnotationSession {
         if dx == 0.0 && dy == 0.0 {
             return Ok(());
         }
+        let old = composite::annotation_bounds(&self.items[idx].kind);
         self.record_gesture_mutation();
         translate_kind(&mut self.items[idx].kind, dx, dy);
+        if self.drag_preview.is_none() {
+            let new_bounds = composite::annotation_bounds(&self.items[idx].kind);
+            self.repaint(composite::union_bounds(old, new_bounds));
+        }
         Ok(())
     }
 
@@ -504,12 +519,15 @@ impl AnnotationSession {
         if dx == 0.0 && dy == 0.0 {
             return Ok(());
         }
+        let old = composite::annotation_bounds(&self.items[idx].kind);
         self.record_gesture_mutation();
         if handle == ResizeHandle::Move {
             translate_kind(&mut self.items[idx].kind, dx, dy);
-            return Ok(());
+        } else {
+            resize_kind(&mut self.items[idx].kind, handle, dx, dy);
         }
-        resize_kind(&mut self.items[idx].kind, handle, dx, dy);
+        let new_bounds = composite::annotation_bounds(&self.items[idx].kind);
+        self.repaint(composite::union_bounds(old, new_bounds));
         Ok(())
     }
 
@@ -552,9 +570,11 @@ impl AnnotationSession {
         }
         self.drag_preview = None;
         self.end_gesture();
+        let bounds = composite::annotation_bounds(&self.items[idx].kind);
         self.push_undo_snapshot();
         let item = self.items.remove(idx);
         self.items.insert(target, item);
+        self.repaint(bounds);
         Ok(())
     }
 
@@ -632,6 +652,7 @@ impl AnnotationSession {
         }
         self.redo_stack.push_back(std::sync::Arc::new(current));
         self.recompute_next_step_number();
+        self.rebuild_composite();
         true
     }
 
@@ -671,10 +692,11 @@ impl AnnotationSession {
         }
         self.undo_stack.push_back(std::sync::Arc::new(current));
         self.recompute_next_step_number();
+        self.rebuild_composite();
         true
     }
 
-    /// Renders and burns all active annotations into a fresh copy of the base image.
+    /// Returns the cached composite. Mutations keep that frame current.
     ///
     /// Sensitive redactions (`MosaicRect`, `MosaicBrush`, `BlurRect`, `BlurBrush`) overwrite
     /// underlying pixels irreversibly in the returned bitmap.
@@ -704,11 +726,7 @@ impl AnnotationSession {
     /// ```
     #[must_use]
     pub fn render_composited(&self) -> RgbaImage {
-        let mut canvas = self.base_image.as_ref().clone();
-        for item in &self.items {
-            rasterize_kind(&mut canvas, &item.kind);
-        }
-        canvas
+        self.composite.image().clone()
     }
 
     /// Records one undo snapshot for a pointer gesture, or one snapshot per call when no gesture is open.
@@ -832,7 +850,7 @@ impl AnnotationSession {
     /// session.end_drag_preview();
     /// ```
     pub fn begin_drag_preview(&mut self, id: u64) -> bool {
-        self.drag_preview = super::drag::begin_preview(&self.base_image, &self.items, id);
+        self.drag_preview = super::drag::begin_preview(&self.items, id);
         self.drag_preview.is_some()
     }
 
@@ -853,8 +871,15 @@ impl AnnotationSession {
     /// assert!(patch.width > 0);
     /// ```
     pub fn patch_drag_preview(&mut self) -> Option<DragPatch> {
-        let preview = self.drag_preview.as_mut()?;
-        super::drag::patch_preview(&self.items, preview)
+        let mut preview = self.drag_preview.take()?;
+        let patch = super::drag::patch_preview(
+            &mut self.composite,
+            self.base_image.as_ref(),
+            &self.items,
+            &mut preview,
+        );
+        self.drag_preview = Some(preview);
+        patch
     }
 
     /// Drops the drag preview cache.
@@ -874,5 +899,48 @@ impl AnnotationSession {
     /// ```
     pub fn end_drag_preview(&mut self) {
         self.drag_preview = None;
+    }
+    /// Repaints annotations that touch `dirty`, restoring those pixels from the base image first.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable editing session.
+    /// * `dirty` - Damaged rectangle as `(x0, y0, x1, y1)`, exclusive.
+    ///
+    /// # Returns
+    /// * `()` - Updates the cached composite in place.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// self.repaint(bounds);
+    /// ```
+    fn repaint(&mut self, dirty: (i32, i32, i32, i32)) {
+        composite::patch_frame(
+            &mut self.composite,
+            self.base_image.as_ref(),
+            &self.items,
+            dirty,
+        );
+    }
+
+    /// Rebuilds the composite from the base image and every annotation.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable editing session.
+    ///
+    /// # Returns
+    /// * `()` - Replaces the cached composite.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// self.rebuild_composite();
+    /// ```
+    fn rebuild_composite(&mut self) {
+        composite::rebuild(&mut self.composite, self.base_image.as_ref(), &self.items);
     }
 }

@@ -1,5 +1,6 @@
 //! `FastStone` Capture-style annotation model, interactive hit-testing, Undo/Redo stack, and burn-in rasterizer.
 
+mod composite;
 mod drag;
 mod geometry;
 mod mosaic;

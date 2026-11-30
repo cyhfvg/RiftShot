@@ -1,0 +1,366 @@
+//! Shared composite frame. Edits repaint one damaged rectangle from the base image.
+//!
+//! Callers pass the rectangle that changed. The frame grows that damage until it
+//! covers every annotation that touches it, copies those pixels from the base image,
+//! then draws only the annotations that intersect the rectangle.
+
+use super::geometry::arrow_head_corners;
+use super::raster::rasterize_kind;
+use super::{AnnotationItem, AnnotationKind, Point2D};
+use crate::image_buf::RgbaImage;
+use crate::text_render::measure_text;
+
+/// Last composited frame for one editing session.
+#[derive(Debug, Clone)]
+pub(super) struct CompositeFrame {
+    frame: RgbaImage,
+}
+
+impl CompositeFrame {
+    /// Starts a frame as a copy of the unmodified screenshot.
+    ///
+    /// # Arguments
+    /// * `base` - Unmodified screenshot.
+    ///
+    /// # Returns
+    /// * [`CompositeFrame`] - Frame with no annotations painted.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let frame = CompositeFrame::new(base);
+    /// ```
+    pub(super) fn new(base: &RgbaImage) -> Self {
+        Self {
+            frame: base.clone(),
+        }
+    }
+
+    /// Borrows the current composited pixels.
+    ///
+    /// # Arguments
+    /// * `&self` - Frame reference.
+    ///
+    /// # Returns
+    /// * `&RgbaImage` - Current composite.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let pixels = frame.image();
+    /// ```
+    pub(super) fn image(&self) -> &RgbaImage {
+        &self.frame
+    }
+}
+
+/// Repaints every annotation onto a fresh copy of `base`.
+///
+/// # Arguments
+/// * `frame` - Destination composite.
+/// * `base` - Unmodified screenshot.
+/// * `items` - Annotations in bottom-to-top order.
+///
+/// # Returns
+/// * `()` - Replaces `frame` pixels.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// rebuild(frame, base, items);
+/// ```
+pub(super) fn rebuild(frame: &mut CompositeFrame, base: &RgbaImage, items: &[AnnotationItem]) {
+    frame.frame = base.clone();
+    for item in items {
+        rasterize_kind(&mut frame.frame, &item.kind);
+    }
+}
+
+/// Restores `dirty` from `base` and redraws annotations that touch the grown rectangle.
+///
+/// # Arguments
+/// * `frame` - Destination composite. Same dimensions as `base`.
+/// * `base` - Unmodified screenshot.
+/// * `items` - Annotations in bottom-to-top order.
+/// * `dirty` - Damaged rectangle as `(x0, y0, x1, y1)`, exclusive.
+///
+/// # Returns
+/// * `(i32, i32, i32, i32)` - Clipped rectangle that was rewritten. Empty when nothing changed.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let changed = patch_frame(frame, base, items, bounds);
+/// ```
+pub(super) fn patch_frame(
+    frame: &mut CompositeFrame,
+    base: &RgbaImage,
+    items: &[AnnotationItem],
+    dirty: (i32, i32, i32, i32),
+) -> (i32, i32, i32, i32) {
+    let grown = expand_damage(items, dirty);
+    let clipped = clip_bounds(
+        grown,
+        frame.frame.width() as i32,
+        frame.frame.height() as i32,
+    );
+    copy_rect(&mut frame.frame, base, clipped);
+    for item in items {
+        if intersects(annotation_bounds(&item.kind), clipped) {
+            rasterize_kind(&mut frame.frame, &item.kind);
+        }
+    }
+    clipped
+}
+
+/// Pixel damage of one annotation, padded for stroke, blur sampling, and antialiasing.
+///
+/// # Arguments
+/// * `kind` - Annotation to measure.
+///
+/// # Returns
+/// * `(i32, i32, i32, i32)` - Exclusive rectangle. Empty when the shape has no finite points.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let bounds = annotation_bounds(&item.kind);
+/// ```
+pub(super) fn annotation_bounds(kind: &AnnotationKind) -> (i32, i32, i32, i32) {
+    match kind {
+        AnnotationKind::Rect {
+            x,
+            y,
+            width,
+            height,
+            stroke_width,
+            ..
+        }
+        | AnnotationKind::Ellipse {
+            x,
+            y,
+            width,
+            height,
+            stroke_width,
+            ..
+        } => pad_box(*x, *y, *width, *height, stroke_width * 0.5 + 3.0),
+        AnnotationKind::Line {
+            start,
+            end,
+            stroke_width,
+            ..
+        } => bounds_of_points([*start, *end], stroke_width * 0.5 + 3.0),
+        AnnotationKind::Arrow {
+            start,
+            end,
+            stroke_width,
+            head_length,
+            head_width,
+            ..
+        } => {
+            let mut pts = vec![*start, *end];
+            if let Some((left, right, _)) =
+                arrow_head_corners(*start, *end, *head_length, *head_width)
+            {
+                pts.push(left);
+                pts.push(right);
+            }
+            bounds_of_points(pts, stroke_width * 0.5 + head_width * 0.5 + 3.0)
+        }
+        AnnotationKind::Highlighter {
+            points,
+            stroke_width,
+            ..
+        } => bounds_of_points(points.iter().copied(), stroke_width * 0.5 + 3.0),
+        AnnotationKind::StepNumber { center, radius, .. } => pad_box(
+            center.x - radius,
+            center.y - radius,
+            radius * 2.0,
+            radius * 2.0,
+            3.0,
+        ),
+        AnnotationKind::Text {
+            x,
+            y,
+            text,
+            font_size,
+            padding,
+            raster_bitmap,
+            ..
+        } => {
+            let (tw, th) = if let Some(bmp) = raster_bitmap {
+                (bmp.width as f32, bmp.height as f32)
+            } else {
+                measure_text(text, *font_size)
+            };
+            pad_box(
+                x - padding,
+                y - padding,
+                tw + padding * 2.0,
+                th + padding * 2.0,
+                3.0,
+            )
+        }
+        AnnotationKind::MosaicRect {
+            x,
+            y,
+            width,
+            height,
+            block_size,
+        } => pad_box(*x, *y, *width, *height, *block_size as f32 + 1.0),
+        AnnotationKind::MosaicBrush {
+            points,
+            radius,
+            block_size,
+        } => bounds_of_points(points.iter().copied(), radius + *block_size as f32 + 2.0),
+        AnnotationKind::BlurRect {
+            x,
+            y,
+            width,
+            height,
+            radius,
+        } => pad_box(*x, *y, *width, *height, *radius as f32 + 2.0),
+        AnnotationKind::BlurBrush {
+            points,
+            brush_radius,
+            blur_radius,
+        } => bounds_of_points(
+            points.iter().copied(),
+            brush_radius + *blur_radius as f32 + 2.0,
+        ),
+    }
+}
+
+/// Unions two exclusive rectangles. An empty rectangle yields the other one.
+///
+/// # Arguments
+/// * `a` - First rectangle.
+/// * `b` - Second rectangle.
+///
+/// # Returns
+/// * `(i32, i32, i32, i32)` - Smallest rectangle covering both.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let both = union_bounds(old_bounds, new_bounds);
+/// ```
+pub(super) fn union_bounds(
+    a: (i32, i32, i32, i32),
+    b: (i32, i32, i32, i32),
+) -> (i32, i32, i32, i32) {
+    if a.2 <= a.0 || a.3 <= a.1 {
+        return b;
+    }
+    if b.2 <= b.0 || b.3 <= b.1 {
+        return a;
+    }
+    (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))
+}
+
+fn expand_damage(
+    items: &[AnnotationItem],
+    mut dirty: (i32, i32, i32, i32),
+) -> (i32, i32, i32, i32) {
+    for _ in 0..=items.len() {
+        let mut grew = false;
+        for item in items {
+            let bounds = annotation_bounds(&item.kind);
+            if intersects(bounds, dirty) && !contains(dirty, bounds) {
+                dirty = union_bounds(dirty, bounds);
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    dirty
+}
+
+fn pad_box(x: f32, y: f32, width: f32, height: f32, pad: f32) -> (i32, i32, i32, i32) {
+    bounds_of_points(
+        [Point2D::new(x, y), Point2D::new(x + width, y + height)],
+        pad,
+    )
+}
+
+fn bounds_of_points(pts: impl IntoIterator<Item = Point2D>, pad: f32) -> (i32, i32, i32, i32) {
+    let mut min_x = f32::MAX;
+    let mut min_y = f32::MAX;
+    let mut max_x = f32::MIN;
+    let mut max_y = f32::MIN;
+    let mut any = false;
+    for p in pts {
+        if !p.x.is_finite() || !p.y.is_finite() {
+            continue;
+        }
+        any = true;
+        min_x = min_x.min(p.x);
+        min_y = min_y.min(p.y);
+        max_x = max_x.max(p.x);
+        max_y = max_y.max(p.y);
+    }
+    if !any {
+        return (0, 0, 0, 0);
+    }
+    (
+        quantize(min_x - pad, true),
+        quantize(min_y - pad, true),
+        quantize(max_x + pad, false),
+        quantize(max_y + pad, false),
+    )
+}
+
+fn quantize(v: f32, floor: bool) -> i32 {
+    let clamped = v.clamp(-1_000_000.0, 1_000_000.0);
+    if floor {
+        clamped.floor() as i32
+    } else {
+        clamped.ceil() as i32
+    }
+}
+
+fn intersects(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
+    a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3
+}
+
+fn contains(outer: (i32, i32, i32, i32), inner: (i32, i32, i32, i32)) -> bool {
+    inner.0 >= outer.0 && inner.1 >= outer.1 && inner.2 <= outer.2 && inner.3 <= outer.3
+}
+
+fn clip_bounds(bounds: (i32, i32, i32, i32), width: i32, height: i32) -> (i32, i32, i32, i32) {
+    let x0 = bounds.0.clamp(0, width);
+    let y0 = bounds.1.clamp(0, height);
+    let x1 = bounds.2.clamp(x0, width);
+    let y1 = bounds.3.clamp(y0, height);
+    (x0, y0, x1, y1)
+}
+
+fn copy_rect(dst: &mut RgbaImage, src: &RgbaImage, rect: (i32, i32, i32, i32)) {
+    let (x0, y0, x1, y1) = rect;
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    let row_bytes = (x1 - x0) as usize * 4;
+    let stride = dst.width() as usize * 4;
+    let src_bytes = src.as_bytes();
+    let dst_bytes = dst.as_bytes_mut();
+    for y in y0..y1 {
+        let start = y as usize * stride + x0 as usize * 4;
+        let end = start + row_bytes;
+        dst_bytes[start..end].copy_from_slice(&src_bytes[start..end]);
+    }
+}
