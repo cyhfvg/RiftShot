@@ -12,11 +12,12 @@ use windows_sys::Win32::Graphics::Gdi::{
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, IDC_ARROW, IsIconic, IsWindow,
-    IsWindowVisible, LoadCursorW, MINMAXINFO, RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOW,
-    SetForegroundWindow, SetWindowTextW, ShowWindow, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND,
-    WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_PAINT, WM_SETCURSOR, WM_SIZE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, HWND_TOP, IDC_ARROW, IsIconic,
+    IsWindow, IsWindowVisible, LoadCursorW, MINMAXINFO, RegisterClassW, SW_HIDE, SW_RESTORE,
+    SW_SHOW, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos,
+    SetWindowTextW, ShowWindow, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR,
+    WM_SIZE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
 use super::WinStitchController;
@@ -251,13 +252,52 @@ pub unsafe fn export_stitch_queue_direct(owner: HWND) -> Result<()> {
     Ok(())
 }
 
+/// Raises a live Stitcher window above other top-level windows and gives it the foreground.
+///
+/// # Arguments
+/// * `hwnd` - Live Stitcher window handle.
+///
+/// # Returns
+/// * `()` - Restores a minimized window, moves it to `HWND_TOP`, and requests foreground activation.
+///
+/// # Safety
+/// * `hwnd` must be a valid top-level window on this UI thread.
+///
+/// # Errors / Exceptions
+/// * None. The shell can still deny `SetForegroundWindow` when another process owns the foreground lock.
+///
+/// # Examples
+/// ```ignore
+/// unsafe { order_stitcher_front(hwnd) };
+/// ```
+unsafe fn order_stitcher_front(hwnd: HWND) {
+    // SAFETY: Caller guarantees `hwnd` is a live top-level window on this UI thread.
+    unsafe {
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        } else {
+            ShowWindow(hwnd, SW_SHOW);
+        }
+        SetWindowPos(
+            hwnd,
+            HWND_TOP,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+        );
+        SetForegroundWindow(hwnd);
+    }
+}
+
 /// Opens or brings to front the persistent modern Multi-Image Stitcher window.
 ///
 /// # Arguments
 /// * None.
 ///
 /// # Returns
-/// * `Result<()>` - `Ok(())` when the window is active.
+/// * `Result<()>` - `Ok(())` when the window is shown in front of other RiftShot windows.
 ///
 /// # Errors / Exceptions
 /// * Returns an error if Win32 window class registration or creation fails.
@@ -272,15 +312,8 @@ pub fn show_stitcher_window() -> Result<()> {
         // SAFETY: Validating handle before showing/restoring.
         if unsafe { IsWindow(hwnd) } != 0 {
             refresh_stitcher_i18n();
-            // SAFETY: Restoring if minimized and bringing existing stitcher window to foreground.
-            unsafe {
-                if IsIconic(hwnd) != 0 {
-                    ShowWindow(hwnd, SW_RESTORE);
-                } else {
-                    ShowWindow(hwnd, SW_SHOW);
-                }
-                SetForegroundWindow(hwnd);
-            }
+            // SAFETY: `IsWindow` just confirmed this handle.
+            unsafe { order_stitcher_front(hwnd) };
             return Ok(());
         }
     }
@@ -288,11 +321,8 @@ pub fn show_stitcher_window() -> Result<()> {
     create_stitcher_window()?;
     refresh_estimate_and_preview();
     if let Some(hwnd) = STITCHER.with(|slot| slot.borrow().hwnd) {
-        // SAFETY: Presenting newly created Stitcher window.
-        unsafe {
-            ShowWindow(hwnd, SW_SHOW);
-            SetForegroundWindow(hwnd);
-        }
+        // SAFETY: `hwnd` is the Stitcher window created above.
+        unsafe { order_stitcher_front(hwnd) };
     }
     Ok(())
 }

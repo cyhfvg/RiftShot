@@ -125,7 +125,7 @@ To prevent offset or blurry selections on macOS Retina (`2.0x`/`3.0x`) and Windo
 
 - **Single-Window Multi-Tab Editor & Direct Tab Stitching**:
   - Both macOS (`EditorWindowController` + `EditorCanvas.swift`) and Windows (`WinEditorWorkspace` + `editor/win32*.rs`) enforce a single shared Editor window hosting multiple panel tabs. Each tab owns an isolated `AnnotationSession` (50-step Undo/Redo history) and saved scroll position, while active tool, color, stroke thickness, font family, and font size remain synchronized across tabs. Dragging a tab horizontally reorders it; Stitch Tabs exports in that tab-strip order.
-  - A dedicated **Stitch Tabs** action enables automatically when `>= 2` tabs are open, rendering every open tab (with annotations burned in) and replacing the Stitcher queue directly in one click.
+  - A dedicated **Stitch Tabs** action enables automatically when `>= 2` tabs are open, rendering every open tab (with annotations burned in) and replacing the Stitcher queue directly in one click. The Stitcher window is ordered in front of the Editor.
 - **Independent Text Font Family & Font Size**:
   - `AnnotationKind::Text` carries an optional `font_family` alongside an independent `font_size` decoupled from stroke thickness. Native shells rasterize Text glyphs (both ASCII and CJK/Unicode) via CoreText/AppKit (`MacScreenCapture.rasterizeNativeText`) and Win32 GDI (`rasterize_text_gdi`), and support live restyling of a selected Text annotation via `riftshot_session_update_json` / `apply_style_to_selected_text`.
 - **Zoomable Stitcher Thumbnail Preview (Lossless Export)**:

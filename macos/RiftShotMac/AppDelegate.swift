@@ -353,6 +353,10 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
 
     /// Presents a standalone window with native macOS `.regular` Dock activation and foreground focus.
     ///
+    /// A mouse-up inside the Editor returns key status to the Editor after the action returns.
+    /// This method orders `window` front immediately and again on the next main-queue turn so the
+    /// newly opened window (Stitcher, Settings, About, Editor) stays in front.
+    ///
     /// - Parameters:
     ///   - window: Standalone `NSWindow` to show and focus.
     /// - Returns: None.
@@ -371,14 +375,17 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         }
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        if promotedFromAccessory {
-            // Re-assert foreground activation and Dock tile icon after macOS finishes `.accessory -> .regular` transition
-            DispatchQueue.main.async {
+        DispatchQueue.main.async {
+            guard win.isVisible || win.isMiniaturized else { return }
+            if promotedFromAccessory {
                 NSApp.applicationIconImage = AppIcons.applicationIcon()
                 NSApp.dockTile.display()
-                NSApp.activate(ignoringOtherApps: true)
-                win.makeKeyAndOrderFront(nil)
             }
+            NSApp.activate(ignoringOtherApps: true)
+            if win.isMiniaturized {
+                win.deminiaturize(nil)
+            }
+            win.makeKeyAndOrderFront(nil)
         }
     }
 

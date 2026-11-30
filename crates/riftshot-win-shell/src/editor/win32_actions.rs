@@ -469,7 +469,7 @@ pub(super) fn execute_editor_target(hwnd: HWND, target: EditorHitTarget) {
 /// * `allow_alt_override` - `true` for mouse clicks, `false` for keyboard shortcuts (so `Alt`-containing bindings do not invert quality).
 ///
 /// # Returns
-/// * `()` - Executes the action and refreshes UI state.
+/// * `()` - Executes the action and refreshes UI state. Stitch actions leave the Stitcher in front.
 ///
 /// # Errors / Exceptions
 /// * None. Errors are surfaced via native error dialogs.
@@ -718,6 +718,15 @@ fn execute_editor_target_inner(hwnd: HWND, target: EditorHitTarget, allow_alt_ov
         }
     }
 
+    // Opening the Stitcher activates that top-level window. Returning focus to the
+    // Editor canvas would cover it again.
+    if matches!(
+        target,
+        EditorHitTarget::SendToStitch | EditorHitTarget::StitchAllTabs
+    ) {
+        return;
+    }
+
     let canvas = EDITOR.with(|slot| {
         slot.borrow()
             .as_ref()
@@ -725,7 +734,7 @@ fn execute_editor_target_inner(hwnd: HWND, target: EditorHitTarget, allow_alt_ov
             .map(|ed| ed.canvas_hwnd)
     });
     if let Some(ch) = canvas {
-        // SAFETY: Returning keyboard focus to canvas after action pill click.
+        // SAFETY: Returning keyboard focus to canvas after an action that stays in the Editor.
         unsafe { SetFocus(ch) };
     }
 }
