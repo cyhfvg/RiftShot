@@ -119,6 +119,7 @@ To prevent offset or blurry selections on macOS Retina (`2.0x`/`3.0x`) and Windo
   $$\text{px\_w} = \text{round}(w \cdot s),\quad \text{px\_h} = \text{round}(h \cdot s)$$
 
 - Results are clamped against the display's physical framebuffer bounds before slicing pixels.
+- Windows overlay capture blits the desktop into one bright DIB, writes the dimmed pixels into a second DIB, and crops from the bright DIB. It does not keep a full-desktop RGBA copy.
 - Arrow-key `1px` fine-tuning steps by `1.0 / scale_factor` logical units via `nudge_logical_rect`.
 
 ## 8. Single-Window Multi-Tab Editor, Zoomable Stitcher & macOS Dynamic Dock Lifecycle

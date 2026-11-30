@@ -3,7 +3,7 @@
 use std::ptr;
 
 use riftshot_core::capture_math::ResizeHandle;
-use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+use riftshot_core::image_buf::RgbaColor;
 use riftshot_core::settings::ShortcutAction;
 use windows_sys::Win32::Foundation::SIZE;
 use windows_sys::Win32::Graphics::Gdi::{
@@ -17,7 +17,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::win32::CURRENT_OVERLAY;
-use super::win32_buffers::ActiveOverlay;
+use super::win32_buffers::{ActiveOverlay, OverlayGdiBuffers};
 use crate::modern_ui::win32::OffscreenDib;
 use crate::modern_ui::{ButtonVisualStyle, DesignRadius, DesignTokens};
 use crate::screen::to_wide_null;
@@ -166,7 +166,7 @@ pub(super) unsafe fn paint_overlay_frame(hdc: HDC, ov: &ActiveOverlay) {
         unsafe {
             paint_magnifier_loupe(
                 back_dc,
-                &ov.framebuffer,
+                &ov.buffers,
                 cur_x,
                 cur_y,
                 mon_bounds,
@@ -405,7 +405,7 @@ unsafe fn paint_floating_toolbar(
 ///
 /// # Arguments
 /// * `hdc` - Offscreen paint DC.
-/// * `fb` - Captured full-desktop RGBA8 framebuffer.
+/// * `pixels` - Captured desktop pixels stored in the bright overlay DIB.
 /// * `cur_x` - Cursor X in overlay client pixels.
 /// * `cur_y` - Cursor Y in overlay client pixels.
 /// * `mon_bounds` - Containing monitor bounds in overlay client pixels.
@@ -428,7 +428,7 @@ unsafe fn paint_floating_toolbar(
 /// ```
 unsafe fn paint_magnifier_loupe(
     hdc: HDC,
-    fb: &RgbaImage,
+    pixels: &OverlayGdiBuffers,
     cur_x: i32,
     cur_y: i32,
     mon_bounds: UiRect,
@@ -436,13 +436,11 @@ unsafe fn paint_magnifier_loupe(
     copied_hint: Option<&str>,
 ) {
     let (card, grid_h) = compute_magnifier_loupe_rect(cur_x, cur_y, mon_bounds, dpi);
-    let fb_w = fb.width() as i32;
-    let fb_h = fb.height() as i32;
+    let fb_w = pixels.width;
+    let fb_h = pixels.height;
     let px_x = cur_x.clamp(0, (fb_w - 1).max(0));
     let px_y = cur_y.clamp(0, (fb_h - 1).max(0));
-    let center_color = fb
-        .pixel(px_x as u32, px_y as u32)
-        .unwrap_or(RgbaColor::black());
+    let center_color = pixels.rgba_at(px_x, px_y).unwrap_or(RgbaColor::black());
 
     // SAFETY: Compositing anti-aliased `11px` Pure White loupe card over underlying overlay pixels.
     let Some(mut dib) = (unsafe { OffscreenDib::create(hdc, card.width, card.height) }) else {
@@ -508,7 +506,9 @@ unsafe fn paint_magnifier_loupe(
         for dx in -half..=half {
             let sx = (px_x + dx).clamp(0, (fb_w - 1).max(0)) as u32;
             let sy = (px_y + dy).clamp(0, (fb_h - 1).max(0)) as u32;
-            let color = fb.pixel(sx, sy).unwrap_or(RgbaColor::black());
+            let color = pixels
+                .rgba_at(sx as i32, sy as i32)
+                .unwrap_or(RgbaColor::black());
             let cell_rect = UiRect::new(
                 gx + (dx + half) * cell_w,
                 gy + (dy + half) * cell_h,

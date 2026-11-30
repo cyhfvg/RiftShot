@@ -8,10 +8,11 @@ mod win32_buffers;
 mod win32_paint;
 
 use riftshot_core::capture_math::{
-    DisplayGeometry, LogicalRect, ResizeHandle, apply_handle_resize, crop_display_rgba,
-    hit_test_selection_handle, normalize_drag_rect, nudge_logical_rect, pan_logical_rect,
+    DisplayGeometry, LogicalRect, PhysicalRect, ResizeHandle, apply_handle_resize,
+    crop_display_rgba, hit_test_selection_handle, logical_to_physical, normalize_drag_rect,
+    nudge_logical_rect, pan_logical_rect,
 };
-use riftshot_core::error::CoreResult;
+use riftshot_core::error::{CoreError, CoreResult};
 use riftshot_core::image_buf::{RgbaColor, RgbaImage};
 
 /// Action requested by the user upon confirming a Windows selection overlay.
@@ -494,10 +495,67 @@ impl OverlayState {
     /// assert_eq!((cropped.width(), cropped.height()), (60, 40));
     /// ```
     pub fn crop_selection(&self, framebuffer: &RgbaImage) -> CoreResult<RgbaImage> {
-        let sel = self
-            .selection
-            .ok_or(riftshot_core::error::CoreError::EmptySelection)?;
+        let sel = self.selection.ok_or(CoreError::EmptySelection)?;
         crop_display_rgba(framebuffer, self.display, sel)
+    }
+
+    /// Returns the active selection as a physical pixel rectangle inside the captured desktop.
+    ///
+    /// # Arguments
+    /// * `&self` - Overlay state reference.
+    ///
+    /// # Returns
+    /// * `CoreResult<PhysicalRect>` - Selection mapped through the display origin and scale.
+    ///
+    /// # Errors / Exceptions
+    /// * Returns [`CoreError::EmptySelection`] when no selection exists or it is empty.
+    /// * Returns the geometry error from [`logical_to_physical`] when the display or selection is invalid.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::capture_math::DisplayGeometry;
+    /// use riftshot_win_shell::overlay::OverlayState;
+    ///
+    /// let mut state = OverlayState::new(DisplayGeometry::new(0.0, 0.0, 100.0, 50.0, 2.0));
+    /// state.pointer_down(10.0, 10.0);
+    /// state.pointer_move(40.0, 30.0);
+    /// state.pointer_up();
+    /// let rect = state.selection_physical().unwrap();
+    /// assert_eq!((rect.width, rect.height), (60, 40));
+    /// ```
+    pub fn selection_physical(&self) -> CoreResult<PhysicalRect> {
+        let sel = self.selection.ok_or(CoreError::EmptySelection)?;
+        logical_to_physical(self.display, sel)
+    }
+
+    /// Returns the cursor position as a physical pixel inside the captured desktop.
+    ///
+    /// # Arguments
+    /// * `&self` - Overlay state reference.
+    ///
+    /// # Returns
+    /// * `Option<(u32, u32)>` - `(x, y)` in framebuffer pixels, or `None` when the cursor is above or left of the display.
+    ///
+    /// # Errors / Exceptions
+    /// * None. A negative pixel coordinate returns `None`.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::capture_math::DisplayGeometry;
+    /// use riftshot_win_shell::overlay::OverlayState;
+    ///
+    /// let mut state = OverlayState::new(DisplayGeometry::new(0.0, 0.0, 100.0, 100.0, 1.0));
+    /// state.pointer_move(10.0, 20.0);
+    /// assert_eq!(state.cursor_pixel(), Some((10, 20)));
+    /// ```
+    #[must_use]
+    pub fn cursor_pixel(&self) -> Option<(u32, u32)> {
+        let px = ((self.cursor_x - self.display.origin_x) * self.display.scale_factor).round();
+        let py = ((self.cursor_y - self.display.origin_y) * self.display.scale_factor).round();
+        if px < 0.0 || py < 0.0 {
+            return None;
+        }
+        Some((px as u32, py as u32))
     }
 
     /// Samples the color under the current cursor from `framebuffer` for the color picker HUD.
@@ -525,11 +583,7 @@ impl OverlayState {
     /// ```
     #[must_use]
     pub fn sample_cursor_color(&self, framebuffer: &RgbaImage) -> Option<RgbaColor> {
-        let px = ((self.cursor_x - self.display.origin_x) * self.display.scale_factor).round();
-        let py = ((self.cursor_y - self.display.origin_y) * self.display.scale_factor).round();
-        if px < 0.0 || py < 0.0 {
-            return None;
-        }
-        framebuffer.pixel(px as u32, py as u32)
+        let (px, py) = self.cursor_pixel()?;
+        framebuffer.pixel(px, py)
     }
 }

@@ -27,8 +27,8 @@ use super::win32_buffers::{ActiveOverlay, OverlayCompletionMode, OverlayGdiBuffe
 use super::win32_paint::{paint_overlay_frame, update_overlay_cursor};
 use super::{OverlayState, WinOverlayAction};
 use crate::screen::{
-    compute_virtual_desktop_bounds, dim_bgra_pixels, rgba_to_bgra, to_wide_null,
-    win32::{capture_virtual_rect_rgba, copy_text_to_clipboard, enumerate_monitors},
+    compute_virtual_desktop_bounds, to_wide_null,
+    win32::{copy_text_to_clipboard, enumerate_monitors},
 };
 use crate::state::{shortcut_combo, wtr_args};
 use crate::ui::scale_for_dpi;
@@ -183,14 +183,11 @@ fn create_overlay_window(
     let monitors = enumerate_monitors()?;
     let vbounds = compute_virtual_desktop_bounds(&monitors)
         .ok_or_else(|| anyhow!("no virtual desktop bounds"))?;
-    let fb = capture_virtual_rect_rgba(vbounds.x, vbounds.y, vbounds.width, vbounds.height)?;
-    let bright_bgra = rgba_to_bgra(&fb);
-    let dimmed_bgra = dim_bgra_pixels(&bright_bgra);
-    let buffers = OverlayGdiBuffers::create(
+    let buffers = OverlayGdiBuffers::capture(
+        vbounds.x,
+        vbounds.y,
         vbounds.width as i32,
         vbounds.height as i32,
-        &bright_bgra,
-        &dimmed_bgra,
     )?;
 
     let geom = DisplayGeometry::new(
@@ -252,7 +249,6 @@ fn create_overlay_window(
         *slot.borrow_mut() = Some(ActiveOverlay {
             hwnd,
             state,
-            framebuffer: fb,
             monitors,
             vbounds,
             default_action,
@@ -378,9 +374,10 @@ fn finalize_overlay(hwnd: HWND, confirmed: Option<(RgbaImage, WinOverlayAction)>
 /// ```
 fn confirm_overlay_action(hwnd: HWND, action: WinOverlayAction) {
     let cropped = CURRENT_OVERLAY.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .and_then(|ov| ov.state.crop_selection(&ov.framebuffer).ok())
+        slot.borrow().as_ref().and_then(|ov| {
+            let rect = ov.state.selection_physical().ok()?;
+            ov.buffers.crop_rgba(rect).ok()
+        })
     });
     if let Some(img) = cropped {
         finalize_overlay(hwnd, Some((img, action)));
@@ -593,7 +590,8 @@ unsafe extern "system" fn overlay_wnd_proc(
                 let hex_opt = CURRENT_OVERLAY.with(|slot| {
                     let guard = slot.borrow();
                     let ov = guard.as_ref()?;
-                    let c = ov.state.sample_cursor_color(&ov.framebuffer)?;
+                    let (px, py) = ov.state.cursor_pixel()?;
+                    let c = ov.buffers.rgba_at(px as i32, py as i32)?;
                     Some(format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b))
                 });
                 if let Some(hex) = hex_opt {
