@@ -6,11 +6,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow};
 use windows_sys::Win32::Foundation::GlobalFree;
+use windows_sys::Win32::System::DataExchange::SetClipboardData;
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows_sys::Win32::UI::Shell::DROPFILES;
-use windows_sys::Win32::UI::WindowsAndMessaging::{CF_HDROP, SetClipboardData};
 
 use crate::screen::to_wide_null;
+
+/// Standard Win32 `CF_HDROP` clipboard format (`winuser.h` value 15).
+const CF_HDROP: u32 = 15;
 
 /// Writes `png_bytes` to a unique file under the temp `RiftShot` directory.
 ///

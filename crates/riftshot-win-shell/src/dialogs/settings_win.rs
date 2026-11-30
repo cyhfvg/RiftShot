@@ -544,7 +544,7 @@ fn create_settings_edit(
             0,
             class_name.as_ptr(),
             wide.as_ptr(),
-            WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
+            WS_CHILD | WS_VISIBLE | WS_BORDER | (ES_AUTOHSCROLL as u32),
             0,
             0,
             10,

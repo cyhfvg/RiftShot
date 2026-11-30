@@ -10,11 +10,11 @@ use windows_sys::Win32::Graphics::Gdi::{
     PAINTSTRUCT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_ESCAPE};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, IDC_ARROW, KillTimer,
-    LoadCursorW, RegisterClassW, SW_SHOW, SetFocus, SetForegroundWindow, SetTimer, ShowWindow,
-    WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_PAINT, WM_TIMER, WNDCLASSW, WS_CAPTION,
+    LoadCursorW, RegisterClassW, SW_SHOW, SetForegroundWindow, SetTimer, ShowWindow, WM_CLOSE,
+    WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_PAINT, WM_TIMER, WNDCLASSW, WS_CAPTION,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_SYSMENU,
 };
 

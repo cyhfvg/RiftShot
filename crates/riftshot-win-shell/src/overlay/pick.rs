@@ -3,8 +3,6 @@
 //! `WindowFromPoint` cannot be used while the overlay covers the desktop, so this module walks
 //! Z-order with `EnumWindows` and skips the overlay itself.
 
-use std::mem::size_of;
-
 use riftshot_core::capture_math::LogicalRect;
 use riftshot_core::capture_pick::{PickRect, tightest_containing_rect};
 use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
@@ -142,7 +140,7 @@ fn is_cloaked(hwnd: HWND) -> bool {
     let hr = unsafe {
         DwmGetWindowAttribute(
             hwnd,
-            DWMWA_CLOAKED,
+            DWMWA_CLOAKED as u32,
             &mut cloaked as *mut u32 as *mut core::ffi::c_void,
             4,
         )

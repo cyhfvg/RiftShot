@@ -191,7 +191,7 @@ pub mod win32 {
     use crate::screen::to_wide_null;
     use crate::screen::win32::{
         copy_image_to_clipboard, enable_per_monitor_dpi_aware_v2, is_alt_key_down,
-        open_images_dialog, save_image_dialog,
+        open_images_dialog,
     };
     use crate::state::{
         current_copy_quality, current_save_quality, current_settings, current_shortcuts,

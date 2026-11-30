@@ -268,7 +268,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     ix >= -12.0 && ix <= iw as f32 + 12.0 && iy >= -12.0 && iy <= ih as f32 + 12.0;
                 match tool {
                     WinEditorTool::Select => {
-                        let shift = unsafe { GetKeyState(VK_SHIFT) } < 0;
+                        let shift = unsafe { GetKeyState(i32::from(VK_SHIFT)) } < 0;
                         let hit = super::selection::select_extending(&mut tab.ctrl, ix, iy, shift);
                         let sel_text_style = tab.ctrl.selected_text_style();
                         ed.dragging_selection = hit.is_some();

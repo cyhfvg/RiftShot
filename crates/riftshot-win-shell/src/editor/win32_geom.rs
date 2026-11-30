@@ -142,7 +142,8 @@ fn tool_segment_width_96(tool: WinEditorTool) -> i32 {
         | WinEditorTool::Line
         | WinEditorTool::Highlighter
         | WinEditorTool::Text
-        | WinEditorTool::BlurRect => 44,
+        | WinEditorTool::BlurRect
+        | WinEditorTool::Crop => 44,
     };
     estimate_pill_width_96(tool.localized_label(), 16, floor)
 }

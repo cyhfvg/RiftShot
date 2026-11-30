@@ -12,6 +12,7 @@ pub mod dialogs;
 pub mod editor;
 #[cfg(windows)]
 mod history_menu;
+pub mod icons;
 pub mod modern_ui;
 pub mod overlay;
 #[cfg(windows)]

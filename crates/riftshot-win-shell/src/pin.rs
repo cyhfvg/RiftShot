@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::mem::{size_of, zeroed};
 use std::ptr;
 
+use riftshot_core::codec::OutputQuality;
 use riftshot_core::image_buf::RgbaImage;
-use riftshot_core::settings::OutputQuality;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, DIB_RGB_COLORS, EndPaint, FillRect,
@@ -208,7 +208,9 @@ unsafe extern "system" fn pin_wnd_proc(
                 PIN_COPY => copy_pin(hwnd),
                 PIN_SAVE => save_pin(hwnd),
                 PIN_EDIT => edit_pin(hwnd),
-                PIN_CLOSE => unsafe { DestroyWindow(hwnd) },
+                PIN_CLOSE => unsafe {
+                    DestroyWindow(hwnd);
+                },
                 _ => {}
             }
             0
