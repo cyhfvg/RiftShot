@@ -1,7 +1,7 @@
 //! Irreversible mosaic redaction. Each cell is averaged once from the original pixels.
 
 use super::Point2D;
-use super::geometry::polyline_distance;
+use super::geometry::for_each_stroke_run;
 use crate::image_buf::{RgbaColor, RgbaImage};
 
 /// Applies irreversible pixelation inside a rectangular region.
@@ -110,41 +110,35 @@ pub(super) fn apply_mosaic_brush(
     let ny = ((gy_last - gy0) / bs + 1) as usize;
     let mut cache = vec![None; nx * ny];
 
-    for py in min_y..max_y {
-        let fy = py as f32 + 0.5;
-        let mut px = min_x;
-        while px < max_x {
-            if polyline_distance(points, px as f32 + 0.5, fy) > radius {
-                px += 1;
-                continue;
+    for_each_stroke_run(
+        points,
+        radius,
+        min_x,
+        min_y,
+        max_x,
+        max_y,
+        |py, mut start, end| {
+            while start < end {
+                let gx = (start / bs) * bs;
+                let gy = (py / bs) * bs;
+                let cell_end = (gx + bs).min(end);
+                let ix = ((gx - gx0) / bs) as usize;
+                let iy = ((gy - gy0) / bs) as usize;
+                let color = match cache[iy * nx + ix] {
+                    Some(color) => color,
+                    None => {
+                        let gx_end = (gx + bs).min(canvas.width());
+                        let gy_end = (gy + bs).min(canvas.height());
+                        let color = average_block_color(canvas, gx, gy, gx_end, gy_end);
+                        cache[iy * nx + ix] = Some(color);
+                        color
+                    }
+                };
+                canvas.fill_span(start, py, cell_end - start, color);
+                start = cell_end;
             }
-            let gx = (px / bs) * bs;
-            let gy = (py / bs) * bs;
-            let ix = ((gx - gx0) / bs) as usize;
-            let iy = ((gy - gy0) / bs) as usize;
-            let color = {
-                let slot = &mut cache[iy * nx + ix];
-                if let Some(color) = *slot {
-                    color
-                } else {
-                    let gx_end = (gx + bs).min(canvas.width());
-                    let gy_end = (gy + bs).min(canvas.height());
-                    let color = average_block_color(canvas, gx, gy, gx_end, gy_end);
-                    *slot = Some(color);
-                    color
-                }
-            };
-            let start = px;
-            px += 1;
-            while px < max_x
-                && (px / bs) * bs == gx
-                && polyline_distance(points, px as f32 + 0.5, fy) <= radius
-            {
-                px += 1;
-            }
-            canvas.fill_span(start, py, px - start, color);
-        }
-    }
+        },
+    );
 }
 
 /// Computes the arithmetic mean RGBA color of rectangle `[x0..x1, y0..y1)`.

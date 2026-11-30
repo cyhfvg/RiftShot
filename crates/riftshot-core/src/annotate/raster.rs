@@ -1,9 +1,12 @@
 //! Anti-aliased SDF shape rendering, text callouts, step badges, and irreversible mosaic/blur redaction.
 
+use std::collections::HashMap;
+
+use crate::error::CoreResult;
 use crate::image_buf::{RgbaColor, RgbaImage};
 use crate::text_render::{dist_point_to_segment, draw_centered_text, draw_text, measure_text};
 
-use super::geometry::{arrow_head_corners, polyline_distance, sdf_triangle};
+use super::geometry::{arrow_head_corners, for_each_stroke_run, sdf_triangle, step_label_font};
 use super::{AnnotationKind, Point2D};
 
 /// Rasterizes a single [`AnnotationKind`] onto `canvas`.
@@ -107,11 +110,7 @@ pub(super) fn rasterize_kind(canvas: &mut RgbaImage, kind: &AnnotationKind) {
                 *border_color,
             );
             let label = number.to_string();
-            let effective_font = if label.len() >= 2 {
-                (*font_size * 0.82).max(8.0)
-            } else {
-                *font_size
-            };
+            let effective_font = step_label_font(*number, *font_size);
             draw_centered_text(
                 canvas,
                 center.x,
@@ -525,29 +524,41 @@ fn draw_highlighter(
         return;
     }
     let radius = stroke_width * 0.5;
-    let (mut min_xf, mut max_xf) = (f32::MAX, f32::MIN);
-    let (mut min_yf, mut max_yf) = (f32::MAX, f32::MIN);
-    for p in points {
-        min_xf = min_xf.min(p.x);
-        max_xf = max_xf.max(p.x);
-        min_yf = min_yf.min(p.y);
-        max_yf = max_yf.max(p.y);
-    }
-
-    let min_x = ((min_xf - radius - 2.0).floor() as i32).max(0);
-    let max_x = ((max_xf + radius + 2.0).ceil() as i32).min(canvas.width() as i32 - 1);
-    let min_y = ((min_yf - radius - 2.0).floor() as i32).max(0);
-    let max_y = ((max_yf + radius + 2.0).ceil() as i32).min(canvas.height() as i32 - 1);
-
-    for py in min_y..=max_y {
-        let fy = py as f32 + 0.5;
-        for px in min_x..=max_x {
-            let fx = px as f32 + 0.5;
-            let d = polyline_distance(points, fx, fy) - radius;
-            let cov = (0.5 - d).clamp(0.0, 1.0);
-            if cov > 0.0 {
-                canvas.blend_highlighter_pixel(px, py, color, cov);
+    let reach = radius + 2.0;
+    let seg_count = if points.len() == 1 {
+        1
+    } else {
+        points.len() - 1
+    };
+    let max_x_lim = canvas.width() as i32 - 1;
+    let max_y_lim = canvas.height() as i32 - 1;
+    let mut coverage: HashMap<(i32, i32), f32> = HashMap::new();
+    for seg in 0..seg_count {
+        let (start, end) = if points.len() == 1 {
+            (points[0], points[0])
+        } else {
+            (points[seg], points[seg + 1])
+        };
+        let min_x = ((start.x.min(end.x) - reach).floor() as i32).max(0);
+        let max_x = ((start.x.max(end.x) + reach).ceil() as i32).min(max_x_lim);
+        let min_y = ((start.y.min(end.y) - reach).floor() as i32).max(0);
+        let max_y = ((start.y.max(end.y) + reach).ceil() as i32).min(max_y_lim);
+        for py in min_y..=max_y {
+            let fy = py as f32 + 0.5;
+            for px in min_x..=max_x {
+                let d = dist_point_to_segment(px as f32 + 0.5, fy, start.x, start.y, end.x, end.y)
+                    - radius;
+                coverage
+                    .entry((px, py))
+                    .and_modify(|best| *best = best.min(d))
+                    .or_insert(d);
             }
+        }
+    }
+    for ((px, py), d) in coverage {
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov > 0.0 {
+            canvas.blend_highlighter_pixel(px, py, color, cov);
         }
     }
 }
@@ -635,7 +646,9 @@ fn apply_blur_rect(canvas: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, radiu
         return;
     }
 
-    let blurred = box_blur_region(canvas, x0, y0, x1, y1, radius);
+    let Ok(blurred) = box_blur_region(canvas, x0, y0, x1, y1, radius) else {
+        return;
+    };
     let rw = (x1 - x0) as usize;
     let rh = (y1 - y0) as usize;
     let dst_stride = canvas.width() as usize * 4;
@@ -697,39 +710,27 @@ fn apply_blur_brush(
     let sample_y0 = y0.saturating_sub(blur_radius);
     let sample_x1 = x1.saturating_add(blur_radius).min(canvas.width());
     let sample_y1 = y1.saturating_add(blur_radius).min(canvas.height());
-    let blurred = box_blur_region(
+    let Ok(blurred) = box_blur_region(
         canvas,
         sample_x0,
         sample_y0,
         sample_x1,
         sample_y1,
         blur_radius,
-    );
+    ) else {
+        return;
+    };
     let src_stride = blurred.width() as usize * 4;
     let dst_stride = canvas.width() as usize * 4;
     let src_bytes = blurred.as_bytes();
-    for py in y0..y1 {
-        let fy = py as f32 + 0.5;
-        let sy = (py - sample_y0) as usize;
-        let mut px = x0;
-        while px < x1 {
-            if polyline_distance(points, px as f32 + 0.5, fy) > brush_radius {
-                px += 1;
-                continue;
-            }
-            let start = px;
-            px += 1;
-            while px < x1 && polyline_distance(points, px as f32 + 0.5, fy) <= brush_radius {
-                px += 1;
-            }
-            let count = (px - start) as usize;
-            let src_off = sy * src_stride + (start - sample_x0) as usize * 4;
-            let dst_off = py as usize * dst_stride + start as usize * 4;
-            let nbytes = count * 4;
-            canvas.as_bytes_mut()[dst_off..dst_off + nbytes]
-                .copy_from_slice(&src_bytes[src_off..src_off + nbytes]);
-        }
-    }
+    for_each_stroke_run(points, brush_radius, x0, y0, x1, y1, |py, start, end| {
+        let count = (end - start) as usize;
+        let src_off = (py - sample_y0) as usize * src_stride + (start - sample_x0) as usize * 4;
+        let dst_off = py as usize * dst_stride + start as usize * 4;
+        let nbytes = count * 4;
+        canvas.as_bytes_mut()[dst_off..dst_off + nbytes]
+            .copy_from_slice(&src_bytes[src_off..src_off + nbytes]);
+    });
 }
 
 /// Computes a 2-pass separable box blur over region `[x0..x1, y0..y1)` of `source`.
@@ -747,14 +748,14 @@ fn apply_blur_brush(
 /// * `radius` - Kernel radius (`>= 1`).
 ///
 /// # Returns
-/// * [`RgbaImage`] - Blurred sub-image of size `(x1 - x0) x (y1 - y0)`.
+/// * `CoreResult<RgbaImage>` - Blurred sub-image of size `(x1 - x0) x (y1 - y0)`.
 ///
 /// # Errors / Exceptions
-/// * None. Assumes `x1 > x0` and `y1 > y0`.
+/// * Returns [`CoreError`](crate::error::CoreError) if the region is empty or its byte length does not match.
 ///
 /// # Examples
 /// ```ignore
-/// let blurred = box_blur_region(&img, 0, 0, 32, 32, 4);
+/// let blurred = box_blur_region(&img, 0, 0, 32, 32, 4)?;
 /// ```
 fn box_blur_region(
     source: &RgbaImage,
@@ -763,7 +764,7 @@ fn box_blur_region(
     x1: u32,
     y1: u32,
     radius: u32,
-) -> RgbaImage {
+) -> CoreResult<RgbaImage> {
     let rw = (x1 - x0) as usize;
     let rh = (y1 - y0) as usize;
     let r = radius as i32;
@@ -808,32 +809,50 @@ fn box_blur_region(
                 tmp[dst + 3] = ((pa[hi + 1] - pa[lo]) / cnt) as u8;
             }
         }
-        for rx in 0..rw {
-            pr[0] = 0;
-            pg[0] = 0;
-            pb[0] = 0;
-            pa[0] = 0;
-            for ry in 0..rh {
-                let off = (ry * rw + rx) * 4;
-                pr[ry + 1] = pr[ry] + u64::from(tmp[off]);
-                pg[ry + 1] = pg[ry] + u64::from(tmp[off + 1]);
-                pb[ry + 1] = pb[ry] + u64::from(tmp[off + 2]);
-                pa[ry + 1] = pa[ry] + u64::from(tmp[off + 3]);
+        pr[..rw].fill(0);
+        pg[..rw].fill(0);
+        pb[..rw].fill(0);
+        pa[..rw].fill(0);
+        let mut win_lo = 0usize;
+        let mut win_hi = 0usize;
+        for ry in 0..rh {
+            let lo = (ry as i32 - r).max(0) as usize;
+            let hi = (ry as i32 + r).min(rh as i32 - 1) as usize;
+            while win_hi <= hi {
+                let row = win_hi * rw * 4;
+                for rx in 0..rw {
+                    let off = row + rx * 4;
+                    pr[rx] += u64::from(tmp[off]);
+                    pg[rx] += u64::from(tmp[off + 1]);
+                    pb[rx] += u64::from(tmp[off + 2]);
+                    pa[rx] += u64::from(tmp[off + 3]);
+                }
+                win_hi += 1;
             }
-            for ry in 0..rh {
-                let lo = (ry as i32 - r).max(0) as usize;
-                let hi = (ry as i32 + r).min(rh as i32 - 1) as usize;
-                let cnt = (hi - lo + 1) as u64;
-                let dst = (ry * rw + rx) * 4;
-                cur[dst] = ((pr[hi + 1] - pr[lo]) / cnt) as u8;
-                cur[dst + 1] = ((pg[hi + 1] - pg[lo]) / cnt) as u8;
-                cur[dst + 2] = ((pb[hi + 1] - pb[lo]) / cnt) as u8;
-                cur[dst + 3] = ((pa[hi + 1] - pa[lo]) / cnt) as u8;
+            while win_lo < lo {
+                let row = win_lo * rw * 4;
+                for rx in 0..rw {
+                    let off = row + rx * 4;
+                    pr[rx] -= u64::from(tmp[off]);
+                    pg[rx] -= u64::from(tmp[off + 1]);
+                    pb[rx] -= u64::from(tmp[off + 2]);
+                    pa[rx] -= u64::from(tmp[off + 3]);
+                }
+                win_lo += 1;
+            }
+            let cnt = (hi - lo + 1) as u64;
+            let dst_row = ry * rw * 4;
+            for rx in 0..rw {
+                let dst = dst_row + rx * 4;
+                cur[dst] = (pr[rx] / cnt) as u8;
+                cur[dst + 1] = (pg[rx] / cnt) as u8;
+                cur[dst + 2] = (pb[rx] / cnt) as u8;
+                cur[dst + 3] = (pa[rx] / cnt) as u8;
             }
         }
     }
 
-    RgbaImage::new(rw as u32, rh as u32, cur).unwrap_or_else(|_| source.clone())
+    RgbaImage::new(rw as u32, rh as u32, cur)
 }
 
 /// Copies shared RGBA8 bytes onto `canvas` at a signed origin, clipping to the visible canvas.
@@ -864,8 +883,8 @@ fn blit_rgba_clipped(
     origin_x: i32,
     origin_y: i32,
 ) {
-    let src_x0 = (-origin_x).max(0) as u32;
-    let src_y0 = (-origin_y).max(0) as u32;
+    let src_x0 = origin_x.saturating_neg().max(0) as u32;
+    let src_y0 = origin_y.saturating_neg().max(0) as u32;
     if src_x0 >= width || src_y0 >= height {
         return;
     }

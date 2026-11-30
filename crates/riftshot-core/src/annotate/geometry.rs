@@ -2,7 +2,7 @@
 
 use crate::capture_math::ResizeHandle;
 use crate::error::{CoreError, CoreResult};
-use crate::text_render::{dist_point_to_segment, measure_text};
+use crate::text_render::{dist_point_to_segment, glyph_ink_pad, measure_text};
 
 use super::raster::sdf_rounded_rect;
 use super::{AnnotationKind, Point2D};
@@ -504,8 +504,20 @@ pub(super) fn hit_test_kind(kind: &AnnotationKind, px: f32, py: f32, tol: f32) -
             stroke_width,
             ..
         } => polyline_distance(points, px, py) <= *stroke_width * 0.5 + tol,
-        AnnotationKind::StepNumber { center, radius, .. } => {
-            ((px - center.x).powi(2) + (py - center.y).powi(2)).sqrt() <= *radius + tol
+        AnnotationKind::StepNumber {
+            center,
+            number,
+            radius,
+            font_size,
+            border_color,
+            ..
+        } => {
+            let (half_w, half_h) =
+                step_visual_reach(*number, *radius, *font_size, border_color.is_some());
+            px >= center.x - half_w - tol
+                && px <= center.x + half_w + tol
+                && py >= center.y - half_h - tol
+                && py <= center.y + half_h + tol
         }
         AnnotationKind::Text {
             x,
@@ -521,10 +533,15 @@ pub(super) fn hit_test_kind(kind: &AnnotationKind, px: f32, py: f32, tol: f32) -
             } else {
                 measure_text(text, *font_size)
             };
-            let bx = *x - *padding;
-            let by = *y - *padding;
-            let bw = tw + *padding * 2.0;
-            let bh = th + *padding * 2.0;
+            let ink = if raster_bitmap.is_some() {
+                0.0
+            } else {
+                glyph_ink_pad(*font_size)
+            };
+            let bx = *x - *padding - ink;
+            let by = *y - *padding - ink;
+            let bw = tw + *padding * 2.0 + ink * 2.0;
+            let bh = th + *padding * 2.0 + ink * 2.0;
             px >= bx - tol && px <= bx + bw + tol && py >= by - tol && py <= by + bh + tol
         }
         AnnotationKind::MosaicRect {
@@ -663,4 +680,192 @@ pub(super) fn polyline_distance(points: &[Point2D], px: f32, py: f32) -> f32 {
         }
     }
     best
+}
+
+/// Calls `paint` with each horizontal run of pixel centers within `radius` of `points`.
+///
+/// Runs are clipped to `[min_x, max_x)` by `[min_y, max_y)`. A pixel near a joint can be
+/// reported twice. `paint` receives `(y, start_x, end_x)` with `end_x` exclusive.
+///
+/// # Arguments
+/// * `points` - Stroke vertices. One point is a disc. Two or more form segments.
+/// * `radius` - Coverage radius in pixels, compared at pixel centers.
+/// * `min_x` - Inclusive left bound.
+/// * `min_y` - Inclusive top bound.
+/// * `max_x` - Exclusive right bound.
+/// * `max_y` - Exclusive bottom bound.
+/// * `paint` - Callback invoked for every covered run.
+///
+/// # Returns
+/// * `()` - No pixels are written here.
+///
+/// # Errors / Exceptions
+/// * None. Empty strokes and empty bounds return without calling `paint`.
+///
+/// # Examples
+/// ```ignore
+/// for_each_stroke_run(&pts, 8.0, 0, 0, 32, 32, |y, x0, x1| { let _ = (y, x0, x1); });
+/// ```
+pub(super) fn for_each_stroke_run(
+    points: &[Point2D],
+    radius: f32,
+    min_x: u32,
+    min_y: u32,
+    max_x: u32,
+    max_y: u32,
+    mut paint: impl FnMut(u32, u32, u32),
+) {
+    if points.is_empty() || min_x >= max_x || min_y >= max_y {
+        return;
+    }
+    let seg_count = if points.len() == 1 {
+        1
+    } else {
+        points.len() - 1
+    };
+    let pad = radius + 1.0;
+    for seg in 0..seg_count {
+        let (start, end) = if points.len() == 1 {
+            (points[0], points[0])
+        } else {
+            (points[seg], points[seg + 1])
+        };
+        let x_start = span_start(start.x.min(end.x) - pad, min_x);
+        let x_end = span_end(start.x.max(end.x) + pad, max_x);
+        let y_start = span_start(start.y.min(end.y) - pad, min_y);
+        let y_end = span_end(start.y.max(end.y) + pad, max_y);
+        for py in y_start..y_end {
+            let fy = py as f32 + 0.5;
+            let mut px = x_start;
+            while px < x_end {
+                if dist_point_to_segment(px as f32 + 0.5, fy, start.x, start.y, end.x, end.y)
+                    > radius
+                {
+                    px += 1;
+                    continue;
+                }
+                let run_start = px;
+                px += 1;
+                while px < x_end
+                    && dist_point_to_segment(px as f32 + 0.5, fy, start.x, start.y, end.x, end.y)
+                        <= radius
+                {
+                    px += 1;
+                }
+                paint(py, run_start, px);
+            }
+        }
+    }
+}
+
+/// Clips `value.floor()` into `min_px..`.
+///
+/// # Arguments
+/// * `value` - Unclipped left or top edge.
+/// * `min_px` - Inclusive lower bound.
+///
+/// # Returns
+/// * `u32` - Clipped start pixel.
+///
+/// # Errors / Exceptions
+/// * None. Non-finite values return `min_px`.
+///
+/// # Examples
+/// ```ignore
+/// let x = span_start(-2.0, 0);
+/// ```
+fn span_start(value: f32, min_px: u32) -> u32 {
+    let floored = value.floor();
+    if !floored.is_finite() {
+        return min_px;
+    }
+    let px = floored as i32;
+    if px <= 0 {
+        min_px
+    } else {
+        (px as u32).max(min_px)
+    }
+}
+
+/// Clips `value.ceil()` into `..max_px`.
+///
+/// # Arguments
+/// * `value` - Unclipped right or bottom edge.
+/// * `max_px` - Exclusive upper bound.
+///
+/// # Returns
+/// * `u32` - Clipped end pixel.
+///
+/// # Errors / Exceptions
+/// * None. Non-finite values return `max_px`.
+///
+/// # Examples
+/// ```ignore
+/// let x = span_end(40.0, 32);
+/// ```
+fn span_end(value: f32, max_px: u32) -> u32 {
+    let ceiled = value.ceil();
+    if !ceiled.is_finite() {
+        return max_px;
+    }
+    let px = ceiled as i32;
+    if px <= 0 { 0 } else { (px as u32).min(max_px) }
+}
+
+/// Font size used for a step badge label.
+///
+/// Two or more digits use 82% of `font_size`, and never less than 8.
+///
+/// # Arguments
+/// * `number` - Badge value.
+/// * `font_size` - Requested label size in pixels.
+///
+/// # Returns
+/// * `f32` - Size passed to the text rasterizer.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// assert!(step_label_font(12, 16.0) < 16.0);
+/// ```
+pub(super) fn step_label_font(number: u32, font_size: f32) -> f32 {
+    if number.to_string().len() >= 2 {
+        (font_size * 0.82).max(8.0)
+    } else {
+        font_size
+    }
+}
+
+/// Half-width and half-height of a step badge, including the circle and the centered digits.
+///
+/// # Arguments
+/// * `number` - Badge value.
+/// * `radius` - Circle radius in pixels.
+/// * `font_size` - Requested label size in pixels.
+/// * `bordered` - Whether the circle draws the 2px border.
+///
+/// # Returns
+/// * `(f32, f32)` - `(half_width, half_height)` from the badge center.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let (half_w, _) = step_visual_reach(10000, 14.0, 16.0, false);
+/// assert!(half_w > 14.0);
+/// ```
+pub(super) fn step_visual_reach(
+    number: u32,
+    radius: f32,
+    font_size: f32,
+    bordered: bool,
+) -> (f32, f32) {
+    let font = step_label_font(number, font_size);
+    let (tw, th) = measure_text(&number.to_string(), font);
+    let ink = glyph_ink_pad(font);
+    let circle = radius + if bordered { 4.0 } else { 2.0 };
+    ((tw * 0.5 + ink).max(circle), (th * 0.5 + ink).max(circle))
 }

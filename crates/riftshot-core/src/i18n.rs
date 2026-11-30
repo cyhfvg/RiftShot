@@ -176,6 +176,7 @@ impl I18nCatalog {
     /// assert_eq!(cat.normalize_locale("zh-Hant"), "zh-TW");
     /// assert_eq!(cat.normalize_locale("zh-TW-Hant"), "zh-TW");
     /// assert_eq!(cat.normalize_locale("zh-Hans-CN"), "zh-CN");
+    /// assert_eq!(cat.normalize_locale("zh-Hans-TW"), "zh-CN");
     /// assert_eq!(cat.normalize_locale("ja-JP"), "ja");
     /// assert_eq!(cat.normalize_locale("unknown-lang"), "en");
     /// ```
@@ -193,11 +194,16 @@ impl I18nCatalog {
         {
             return &found.code;
         }
-        // 2. Chinese script and region (`zh-TW-Hant`/`zh-HK` -> `zh-TW`, other `zh*` -> `zh-CN`).
+        // 2. Chinese script and region. Explicit `hant` is Traditional. `tw`/`hk`/`mo` are
+        // Traditional only when `hans` is absent (`zh-Hans-TW` stays Simplified).
         let lower = cleaned.to_ascii_lowercase();
         let mut tags = lower.split('-');
         if tags.next() == Some("zh") {
-            let traditional = tags.any(|tag| matches!(tag, "hant" | "tw" | "hk" | "mo"));
+            let rest: Vec<&str> = tags.collect();
+            let hans = rest.contains(&"hans");
+            let hant = rest.contains(&"hant");
+            let region = rest.iter().any(|tag| matches!(*tag, "tw" | "hk" | "mo"));
+            let traditional = hant || (region && !hans);
             let wanted = if traditional { "zh-TW" } else { "zh-CN" };
             if let Some(found) = self
                 .descriptors

@@ -30,7 +30,7 @@ struct FfiSha256Verified {
 
 /// Returns the active manual-update configuration (`current_version`, `api_url`, `releases_url`, `target_triple`).
 ///
-/// Honors the `RIFTSHOT_UPDATE_API_URL` environment variable if configured for testing or mirrors.
+/// Honors `RIFTSHOT_UPDATE_API_URL` when it is `https://` without userinfo, loopback HTTP, or a `file://` fixture. Other values are ignored.
 ///
 /// # Arguments
 /// * None.

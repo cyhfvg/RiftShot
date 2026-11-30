@@ -4,11 +4,11 @@
 //! covers every annotation that touches it, copies those pixels from the base image,
 //! then draws only the annotations that intersect the rectangle.
 
-use super::geometry::arrow_head_corners;
+use super::geometry::{arrow_head_corners, step_visual_reach};
 use super::raster::rasterize_kind;
 use super::{AnnotationItem, AnnotationKind, Point2D};
 use crate::image_buf::RgbaImage;
-use crate::text_render::measure_text;
+use crate::text_render::{glyph_ink_pad, measure_text};
 
 /// Last composited frame for one editing session.
 #[derive(Debug, Clone)]
@@ -168,27 +168,38 @@ pub(super) fn annotation_bounds(kind: &AnnotationKind) -> (i32, i32, i32, i32) {
             head_width,
             ..
         } => {
-            let mut pts = vec![*start, *end];
+            let pad = stroke_width * 0.5 + head_width * 0.5 + 3.0;
             if let Some((left, right, _)) =
                 arrow_head_corners(*start, *end, *head_length, *head_width)
             {
-                pts.push(left);
-                pts.push(right);
+                bounds_of_points([*start, *end, left, right], pad)
+            } else {
+                bounds_of_points([*start, *end], pad)
             }
-            bounds_of_points(pts, stroke_width * 0.5 + head_width * 0.5 + 3.0)
         }
         AnnotationKind::Highlighter {
             points,
             stroke_width,
             ..
         } => bounds_of_points(points.iter().copied(), stroke_width * 0.5 + 3.0),
-        AnnotationKind::StepNumber { center, radius, .. } => pad_box(
-            center.x - radius,
-            center.y - radius,
-            radius * 2.0,
-            radius * 2.0,
-            3.0,
-        ),
+        AnnotationKind::StepNumber {
+            center,
+            number,
+            radius,
+            font_size,
+            border_color,
+            ..
+        } => {
+            let (half_w, half_h) =
+                step_visual_reach(*number, *radius, *font_size, border_color.is_some());
+            pad_box(
+                center.x - half_w,
+                center.y - half_h,
+                half_w * 2.0,
+                half_h * 2.0,
+                0.0,
+            )
+        }
         AnnotationKind::Text {
             x,
             y,
@@ -203,12 +214,17 @@ pub(super) fn annotation_bounds(kind: &AnnotationKind) -> (i32, i32, i32, i32) {
             } else {
                 measure_text(text, *font_size)
             };
+            let ink = if raster_bitmap.is_some() {
+                3.0
+            } else {
+                glyph_ink_pad(*font_size)
+            };
             pad_box(
                 x - padding,
                 y - padding,
                 tw + padding * 2.0,
                 th + padding * 2.0,
-                3.0,
+                ink,
             )
         }
         AnnotationKind::MosaicRect {
@@ -274,12 +290,15 @@ fn expand_damage(
     items: &[AnnotationItem],
     mut dirty: (i32, i32, i32, i32),
 ) -> (i32, i32, i32, i32) {
-    for _ in 0..=items.len() {
+    let bounds: Vec<(i32, i32, i32, i32)> = items
+        .iter()
+        .map(|item| annotation_bounds(&item.kind))
+        .collect();
+    for _ in 0..=bounds.len() {
         let mut grew = false;
-        for item in items {
-            let bounds = annotation_bounds(&item.kind);
-            if intersects(bounds, dirty) && !contains(dirty, bounds) {
-                dirty = union_bounds(dirty, bounds);
+        for item_bounds in &bounds {
+            if intersects(*item_bounds, dirty) && !contains(dirty, *item_bounds) {
+                dirty = union_bounds(dirty, *item_bounds);
                 grew = true;
             }
         }

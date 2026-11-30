@@ -102,6 +102,32 @@ pub fn draw_text(
     }
 }
 
+/// Extra pixels a builtin glyph paints outside [`measure_text`]'s box.
+///
+/// Matches [`draw_text`]: size is at least 6, the stroke radius is `(size * 0.085).max(0.85)`,
+/// and coverage is non-zero until `0.75` past that radius.
+///
+/// # Arguments
+/// * `font_size` - Requested font size in pixels.
+///
+/// # Returns
+/// * `f32` - Pad to add on every side of the measured text box.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::text_render::glyph_ink_pad;
+///
+/// assert!(glyph_ink_pad(48.0) > 3.0);
+/// ```
+#[must_use]
+pub fn glyph_ink_pad(font_size: f32) -> f32 {
+    let size = font_size.max(6.0);
+    (size * 0.085).max(0.85) + 0.75
+}
+
 /// Draws anti-aliased text centered horizontally and vertically around `(cx, cy)`.
 ///
 /// # Arguments

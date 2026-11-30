@@ -663,6 +663,18 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         current.scrollOrigin = scrollView.contentView.bounds.origin
     }
 
+    /// Copies the session composite into the active tab cache while the canvas is showing drag pixels.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never. A closed session leaves the previous cache in place.
+    /// - Example: `storeLiveCompositeIfNeeded()`
+    private func storeLiveCompositeIfNeeded() {
+        guard canvasView.hasLivePixels, let tab = activeTab else { return }
+        guard let rendered = try? tab.session.renderRGBA() else { return }
+        tab.cachedCGImage = rendered.toCGImage()
+    }
+
     /// Switches the active panel tab to `id`, restoring its image buffer and scroll position.
     ///
     /// - Parameters:
@@ -672,6 +684,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// - Example: `selectTab(id: tab.id)`
     private func selectTab(id: UUID) {
         guard id != activeTabID, tabs.contains(where: { $0.id == id }) else { return }
+        storeLiveCompositeIfNeeded()
         saveCurrentTabScrollOrigin()
         activeTabID = id
         reloadActiveTabCanvas(reRender: false)
@@ -717,6 +730,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// - Example: `moveTab(id: tab.id, to: 0)`
     private func moveTab(id: UUID, to index: Int) {
         guard let from = tabs.firstIndex(where: { $0.id == id }) else { return }
+        storeLiveCompositeIfNeeded()
         if from != index, tabs.indices.contains(index) {
             let item = tabs.remove(at: from)
             tabs.insert(item, at: index)
@@ -1107,13 +1121,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             try tab.session.move(id: id, dx: Float(dx), dy: Float(dy))
             if let patch = try? tab.session.patchDrag() {
                 if patch.width > 0 && patch.height > 0 {
-                    canvasView.patchImage(
+                    let applied = canvasView.patchImage(
                         x: Int(patch.x),
                         y: Int(patch.y),
                         width: Int(patch.width),
                         height: Int(patch.height),
                         rgba: patch.rgba
                     )
+                    if !applied {
+                        refreshRenderedImage()
+                    }
                 }
             } else {
                 refreshRenderedImage()

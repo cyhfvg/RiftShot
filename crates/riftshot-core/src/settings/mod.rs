@@ -715,6 +715,13 @@ mod tests {
             "Backspace aliases the default Delete binding"
         );
 
+        let mut mac = ShortcutBindings::default_for_platform(PlatformKind::MacOs);
+        mac.editor_copy = "Delete".parse().expect("delete");
+        assert!(
+            mac.validate(PlatformKind::MacOs, "en").is_ok(),
+            "macOS Delete and Backspace are different keys"
+        );
+
         bindings.editor_copy = "Ctrl+Backspace".parse().expect("modified");
         assert!(bindings.validate(PlatformKind::Windows, "en").is_ok());
     }

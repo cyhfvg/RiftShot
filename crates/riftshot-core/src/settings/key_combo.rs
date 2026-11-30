@@ -694,7 +694,13 @@ impl ShortcutBindings {
         for (i, &act_a) in editor_actions.iter().enumerate() {
             let combo_a = self.get(act_a);
             for &act_b in &editor_actions[..i] {
-                if combo_a.triggers_same_key(self.get(act_b)) {
+                let other = self.get(act_b);
+                let same = if platform == PlatformKind::Windows {
+                    combo_a.triggers_same_key(other)
+                } else {
+                    combo_a == other
+                };
+                if same {
                     let combo_str = combo_a.display_for_platform(platform);
                     let action_lbl = cat.translate(locale, act_b.i18n_key());
                     return Err(CoreError::InvalidArgument {

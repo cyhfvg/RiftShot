@@ -8,7 +8,7 @@ use riftshot_core::image_buf::RgbaColor;
 use windows_sys::Win32::Foundation::{HWND, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, SetFocus, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    GetKeyState, ReleaseCapture, SetFocus, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow;
 
@@ -224,12 +224,15 @@ fn restyle_selected_text_if_any(editor_hwnd: HWND) -> bool {
 /// close_editor_tab(hwnd, 0);
 /// ```
 fn close_editor_tab(hwnd: HWND, index: usize) {
-    let remaining = EDITOR.with(|slot| {
+    let (remaining, release_capture) = EDITOR.with(|slot| {
         let mut guard = slot.borrow_mut();
-        let ed = guard.as_mut().filter(|e| e.hwnd == hwnd)?;
+        let Some(ed) = guard.as_mut().filter(|e| e.hwnd == hwnd) else {
+            return (None, false);
+        };
+        let release_capture = ed.dragging_tab.is_some() || ed.dragging_selection;
         let has_more = ed.workspace.close_tab(index);
         if !has_more {
-            return Some(None);
+            return (Some(None), release_capture);
         }
         ed.stroke_points.clear();
         ed.dragging_selection = false;
@@ -240,8 +243,12 @@ fn close_editor_tab(hwnd: HWND, index: usize) {
             ed.rendered_bgra = rgba_to_bgra(&tab.ctrl.render());
             ed.status_text = format_ready_status(ed.workspace.tool());
         }
-        Some(Some(ed.canvas_hwnd))
+        (Some(Some(ed.canvas_hwnd)), release_capture)
     });
+    if release_capture {
+        // SAFETY: Tab close used to drop drag flags without releasing the capture taken on press.
+        unsafe { ReleaseCapture() };
+    }
     match remaining {
         Some(None) => {
             // SAFETY: Destroying the single Editor window once its final panel tab closes.
@@ -258,6 +265,43 @@ fn close_editor_tab(hwnd: HWND, index: usize) {
             }
         }
         None => {}
+    }
+}
+
+/// Ends an in-progress selection drag so undo and redo stay one history step.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+///
+/// # Returns
+/// * `()` - Clears the drag flag, closes the preview, and releases mouse capture when a drag was active.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// cancel_selection_drag(hwnd);
+/// ```
+fn cancel_selection_drag(hwnd: HWND) {
+    let release = EDITOR.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let Some(ed) = guard.as_mut().filter(|e| e.hwnd == hwnd) else {
+            return false;
+        };
+        if !ed.dragging_selection {
+            return false;
+        }
+        ed.dragging_selection = false;
+        if let Some(tab) = ed.workspace.active_tab_mut() {
+            tab.ctrl.session.end_drag_preview();
+            tab.ctrl.end_move_gesture();
+        }
+        true
+    });
+    if release {
+        // SAFETY: The canvas took mouse capture for the selection drag.
+        unsafe { ReleaseCapture() };
     }
 }
 
@@ -531,6 +575,7 @@ fn execute_editor_target_inner(hwnd: HWND, target: EditorHitTarget, allow_alt_ov
             return;
         }
         EditorHitTarget::Undo => {
+            cancel_selection_drag(hwnd);
             let changed = EDITOR.with(|slot| {
                 slot.borrow_mut()
                     .as_mut()
@@ -547,6 +592,7 @@ fn execute_editor_target_inner(hwnd: HWND, target: EditorHitTarget, allow_alt_ov
             refresh_editor_canvas(hwnd, Some(msg));
         }
         EditorHitTarget::Redo => {
+            cancel_selection_drag(hwnd);
             let changed = EDITOR.with(|slot| {
                 slot.borrow_mut()
                     .as_mut()

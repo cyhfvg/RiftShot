@@ -11,8 +11,8 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow};
 use riftshot_core::settings::APP_VERSION;
 use riftshot_core::update::{
-    UpdateCheckResult, UpdateTarget, evaluate_github_release_json, latest_release_api_url,
-    verify_asset_sha256,
+    UpdateCheckResult, UpdateTarget, evaluate_github_release_json, is_safe_update_url,
+    latest_release_api_url, verify_asset_sha256,
 };
 use windows_sys::Win32::Networking::WinHttp::{
     WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_ADDREQ_FLAG_REPLACE,
@@ -253,17 +253,26 @@ where
 /// * `Result<UpdateCheckResult>` - Evaluated release comparison and matched Windows `.zip` asset.
 ///
 /// # Errors / Exceptions
-/// * Returns an error on network, HTTP, UTF-8, or JSON parsing failure.
+/// * Returns an error on network, HTTP, UTF-8, or JSON parsing failure, or when `api_url_override` is not `https://` or loopback HTTP.
 ///
 /// # Examples
 /// ```ignore
 /// let res = check_for_updates_sync(None)?;
 /// ```
 pub fn check_for_updates_sync(api_url_override: Option<&str>) -> Result<UpdateCheckResult> {
-    let url = api_url_override
+    let url = if let Some(custom) = api_url_override
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map_or_else(latest_release_api_url, str::to_string);
+        .filter(|value| !value.is_empty())
+    {
+        if !is_safe_update_url(custom) {
+            return Err(anyhow!(
+                "refusing unsafe update URL '{custom}' (requires https://, http://127.0.0.1, or http://localhost)"
+            ));
+        }
+        custom.to_string()
+    } else {
+        latest_release_api_url()
+    };
     let ua = format!("RiftShot/{APP_VERSION}");
     let bytes = winhttp_get_bytes(&url, &ua, Some("application/vnd.github+json"), |_, _| {})?;
     let json = String::from_utf8(bytes).context("GitHub Releases response was not valid UTF-8")?;

@@ -456,13 +456,17 @@ struct GithubReleaseRaw {
     assets: Vec<GithubAssetRaw>,
 }
 
-/// Returns the active GitHub Releases latest API URL (honoring `RIFTSHOT_UPDATE_API_URL` if set).
+/// Returns the active GitHub Releases latest API URL.
+///
+/// Honors `RIFTSHOT_UPDATE_API_URL` when the value is `https://` without userinfo,
+/// loopback `http://127.0.0.1` / `http://localhost`, or a `file://` local fixture.
+/// Any other value is ignored.
 ///
 /// # Arguments
 /// * None.
 ///
 /// # Returns
-/// * `String` - HTTPS (or local test HTTP) endpoint URL for manual update checks.
+/// * `String` - HTTPS, loopback HTTP, `file://` fixture, or the default GitHub endpoint.
 ///
 /// # Errors / Exceptions
 /// * None.
@@ -477,7 +481,7 @@ struct GithubReleaseRaw {
 pub fn latest_release_api_url() -> String {
     if let Ok(custom) = std::env::var(UPDATE_API_URL_ENV) {
         let trimmed = custom.trim();
-        if !trimmed.is_empty() {
+        if is_safe_update_url(trimmed) || trimmed.starts_with("file://") {
             return trimmed.to_string();
         }
     }

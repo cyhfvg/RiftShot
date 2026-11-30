@@ -263,7 +263,7 @@ impl AnnotationSession {
             *number = self.next_step_number;
         }
         validate_annotation(&kind)?;
-        self.drag_preview = None;
+        self.sync_drag_preview();
         self.end_gesture();
         self.push_undo_snapshot();
         let id = self.next_id;
@@ -311,7 +311,7 @@ impl AnnotationSession {
     /// ```
     pub fn update_item(&mut self, id: u64, kind: AnnotationKind) -> CoreResult<()> {
         validate_annotation(&kind)?;
-        self.drag_preview = None;
+        self.sync_drag_preview();
         let idx = self.find_index(id)?;
         self.end_gesture();
         self.push_undo_snapshot();
@@ -350,7 +350,7 @@ impl AnnotationSession {
     /// ```
     pub fn delete_item(&mut self, id: u64) -> CoreResult<AnnotationItem> {
         let idx = self.find_index(id)?;
-        self.drag_preview = None;
+        self.sync_drag_preview();
         self.end_gesture();
         self.push_undo_snapshot();
         let removed = self.items.remove(idx);
@@ -364,6 +364,8 @@ impl AnnotationSession {
     ///
     /// A zero delta is ignored and does not record history. While a gesture opened by
     /// [`Self::begin_gesture`] is active, every nonzero move shares one undo snapshot.
+    /// While a drag preview for this annotation is active, the composited frame stays unchanged
+    /// until [`Self::patch_drag_preview`] or the preview ends.
     ///
     /// # Arguments
     /// * `&mut self` - Mutable editing session.
@@ -407,7 +409,11 @@ impl AnnotationSession {
         let old = composite::annotation_bounds(&self.items[idx].kind);
         self.record_gesture_mutation();
         translate_kind(&mut self.items[idx].kind, dx, dy);
-        if self.drag_preview.is_none() {
+        let preview_owns = self
+            .drag_preview
+            .as_ref()
+            .is_some_and(|preview| preview.id == id);
+        if !preview_owns {
             let new_bounds = composite::annotation_bounds(&self.items[idx].kind);
             self.repaint(composite::union_bounds(old, new_bounds));
         }
@@ -515,7 +521,7 @@ impl AnnotationSession {
             });
         }
         let idx = self.find_index(id)?;
-        self.drag_preview = None;
+        self.sync_drag_preview();
         if dx == 0.0 && dy == 0.0 {
             return Ok(());
         }
@@ -568,7 +574,7 @@ impl AnnotationSession {
         if target == idx {
             return Ok(());
         }
-        self.drag_preview = None;
+        self.sync_drag_preview();
         self.end_gesture();
         let bounds = composite::annotation_bounds(&self.items[idx].kind);
         self.push_undo_snapshot();
@@ -830,6 +836,39 @@ impl AnnotationSession {
         self.next_step_number = max_num.saturating_add(1);
     }
 
+    /// Paints a drag that was not patched, then drops the preview.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable editing session.
+    ///
+    /// # Returns
+    /// * `()` - The composited frame matches `items` for the previewed annotation.
+    ///
+    /// # Errors / Exceptions
+    /// * None. A preview whose index no longer matches its id rebuilds the whole frame.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// session.sync_drag_preview();
+    /// ```
+    fn sync_drag_preview(&mut self) {
+        let Some(preview) = self.drag_preview.take() else {
+            return;
+        };
+        let Some(item) = self.items.get(preview.index) else {
+            self.repaint(preview.prev);
+            return;
+        };
+        if item.id != preview.id {
+            self.rebuild_composite();
+            return;
+        }
+        let now = composite::annotation_bounds(&item.kind);
+        if now != preview.prev {
+            self.repaint(composite::union_bounds(preview.prev, now));
+        }
+    }
+
     /// Builds a cached underlay so later selection moves can patch one annotation.
     ///
     /// # Arguments
@@ -850,6 +889,7 @@ impl AnnotationSession {
     /// session.end_drag_preview();
     /// ```
     pub fn begin_drag_preview(&mut self, id: u64) -> bool {
+        self.sync_drag_preview();
         self.drag_preview = super::drag::begin_preview(&self.items, id);
         self.drag_preview.is_some()
     }
@@ -878,11 +918,15 @@ impl AnnotationSession {
             &self.items,
             &mut preview,
         );
+        if patch.is_none() {
+            self.rebuild_composite();
+            return None;
+        }
         self.drag_preview = Some(preview);
         patch
     }
 
-    /// Drops the drag preview cache.
+    /// Drops the drag preview after painting any move that was not patched yet.
     ///
     /// # Arguments
     /// * `&mut self` - Mutable editing session.
@@ -898,7 +942,7 @@ impl AnnotationSession {
     /// session.end_drag_preview();
     /// ```
     pub fn end_drag_preview(&mut self) {
-        self.drag_preview = None;
+        self.sync_drag_preview();
     }
     /// Repaints annotations that touch `dirty`, restoring those pixels from the base image first.
     ///

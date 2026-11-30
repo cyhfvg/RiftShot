@@ -717,6 +717,8 @@ unsafe extern "system" fn editor_wnd_proc(
                 }
                 return 0;
             }
+            // SAFETY: A cancelled tab drag can leave thread capture set after the flags were cleared.
+            unsafe { ReleaseCapture() };
             let clicked = EDITOR.with(|slot| {
                 let mut guard = slot.borrow_mut();
                 let ed = guard.as_mut()?;

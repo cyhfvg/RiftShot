@@ -857,7 +857,7 @@ pub(super) unsafe fn read_bytes<'a>(
 /// * When non-null, `handle` must point to a live [`RiftShotSessionHandle`] not mutably aliased.
 ///
 /// # Errors / Exceptions
-/// * Returns [`CoreError::InvalidArgument`] if `handle` is null.
+/// * Returns [`CoreError::NullPointer`] if `handle` is null.
 ///
 /// # Examples
 /// ```ignore
@@ -867,8 +867,8 @@ pub(super) unsafe fn session_ref<'a>(
     handle: *const RiftShotSessionHandle,
 ) -> CoreResult<&'a AnnotationSession> {
     if handle.is_null() {
-        return Err(CoreError::InvalidArgument {
-            detail: "session handle is null".to_string(),
+        return Err(CoreError::NullPointer {
+            name: "session".to_string(),
         });
     }
     // SAFETY: Caller guarantees `handle` is live and validly aligned.
@@ -887,7 +887,7 @@ pub(super) unsafe fn session_ref<'a>(
 /// * When non-null, `handle` must point to a live [`RiftShotSessionHandle`] with exclusive access.
 ///
 /// # Errors / Exceptions
-/// * Returns [`CoreError::InvalidArgument`] if `handle` is null.
+/// * Returns [`CoreError::NullPointer`] if `handle` is null.
 ///
 /// # Examples
 /// ```ignore
@@ -897,8 +897,8 @@ pub(super) unsafe fn session_mut<'a>(
     handle: *mut RiftShotSessionHandle,
 ) -> CoreResult<&'a mut AnnotationSession> {
     if handle.is_null() {
-        return Err(CoreError::InvalidArgument {
-            detail: "session handle is null".to_string(),
+        return Err(CoreError::NullPointer {
+            name: "session".to_string(),
         });
     }
     // SAFETY: Caller guarantees exclusive access to a live `RiftShotSessionHandle`.

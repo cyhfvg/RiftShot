@@ -543,7 +543,14 @@ pub mod win32 {
         TRAY_HWND.with(|slot| slot.set(ptr::null_mut()));
 
         if let Some(relaunch_exe) = RELAUNCH_AFTER_UPDATE.with(|slot| slot.borrow_mut().take()) {
-            let _ = spawn_relaunched_gui(&relaunch_exe);
+            if let Err(err) = spawn_relaunched_gui(&relaunch_exe) {
+                unsafe {
+                    show_error_box(
+                        ptr::null_mut(),
+                        &format!("failed to relaunch after update: {err:#}"),
+                    );
+                }
+            }
         }
         Ok(())
     }

@@ -719,8 +719,8 @@ pub unsafe extern "C" fn riftshot_session_patch_drag(
 ) -> RiftShotResult {
     ffi_guard_result(|| {
         if out_x.is_null() || out_y.is_null() || out_width.is_null() || out_height.is_null() {
-            return Err(crate::error::CoreError::InvalidArgument {
-                detail: "drag patch output pointers are null".to_string(),
+            return Err(crate::error::CoreError::NullPointer {
+                name: "drag patch output".to_string(),
             });
         }
         // SAFETY: Caller guarantees a live mutable session pointer.

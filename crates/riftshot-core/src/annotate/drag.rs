@@ -25,10 +25,10 @@ pub struct DragPatch {
 /// Identity of the annotation being dragged, plus the last damage rectangle.
 #[derive(Debug, Clone)]
 pub(super) struct DragPreview {
-    index: usize,
-    id: u64,
+    pub(super) index: usize,
+    pub(super) id: u64,
     /// Previous damage bounds as `(x0, y0, x1, y1)`, exclusive.
-    prev: (i32, i32, i32, i32),
+    pub(super) prev: (i32, i32, i32, i32),
 }
 
 /// Records which annotation a drag will patch. The session frame is already composited.
@@ -207,5 +207,38 @@ mod tests {
         assert_eq!(accum.as_bytes(), session.render_composited().as_bytes());
         session.end_drag_preview();
         assert!(session.patch_drag_preview().is_none());
+    }
+
+    #[test]
+    fn end_drag_without_patch_matches_direct_move() {
+        let kind = AnnotationKind::Rect {
+            x: 8.0,
+            y: 8.0,
+            width: 20.0,
+            height: 16.0,
+            stroke_color: RgbaColor::rgb(20, 90, 220),
+            stroke_width: 2.0,
+            fill_color: None,
+            corner_radius: 0.0,
+        };
+        let mut dragged = AnnotationSession::new(
+            RgbaImage::filled(80, 60, RgbaColor::rgb(240, 240, 240)).unwrap(),
+            8,
+        );
+        let id = dragged.add_item(kind.clone()).unwrap();
+        assert!(dragged.begin_drag_preview(id));
+        dragged.move_item(id, 18.0, 6.0).unwrap();
+        dragged.end_drag_preview();
+
+        let mut direct = AnnotationSession::new(
+            RgbaImage::filled(80, 60, RgbaColor::rgb(240, 240, 240)).unwrap(),
+            8,
+        );
+        let direct_id = direct.add_item(kind).unwrap();
+        direct.move_item(direct_id, 18.0, 6.0).unwrap();
+        assert_eq!(
+            dragged.render_composited().as_bytes(),
+            direct.render_composited().as_bytes()
+        );
     }
 }

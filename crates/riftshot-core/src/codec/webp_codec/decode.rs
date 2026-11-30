@@ -362,12 +362,18 @@ fn read_prefix_code(br: &mut LsbBitReader<'_>, alphabet_size: usize) -> CoreResu
         let num_symbols = br.read_bits(1)? + 1;
         let is_first_8bits = br.read_bits(1)?;
         let sym0 = br.read_bits(if is_first_8bits == 1 { 8 } else { 1 })? as u16;
+        if usize::from(sym0) >= alphabet_size {
+            return Err(webp_err("simple prefix symbol exceeds alphabet size"));
+        }
         if num_symbols == 1 {
             return Ok(PrefixDecoder::Single(sym0));
         }
         let sym1 = br.read_bits(8)? as u16;
+        if usize::from(sym1) >= alphabet_size {
+            return Err(webp_err("simple prefix symbol exceeds alphabet size"));
+        }
         if sym0 == sym1 {
-            return Err(webp_err("simple prefix code repeats a symbol"));
+            return Ok(PrefixDecoder::Single(sym0));
         }
         let (lo, hi) = if sym0 < sym1 {
             (sym0, sym1)
