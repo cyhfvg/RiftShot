@@ -5,6 +5,7 @@ use riftshot_core::i18n::available_locales;
 use riftshot_core::image_buf::RgbaColor;
 use riftshot_core::settings::{CAPTURE_DELAY_PRESETS, PlatformKind, ShortcutAction};
 use windows_sys::Win32::Graphics::Gdi::HDC;
+use windows_sys::Win32::UI::WindowsAndMessaging::MoveWindow;
 
 use super::SETTINGS_SHORTCUT_ROWS;
 use super::settings_win::{SettingsHitTarget, SettingsWindowState};
@@ -70,11 +71,13 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     y = gen_hdr_rc.bottom() + scale_for_dpi(6, dpi);
     let gen_row_h = scale_for_dpi(36, dpi);
     let gen_pad_y = scale_for_dpi(4, dpi);
-    let gen_card = UiRect::new(pad, y, card_w, gen_row_h * 4 + gen_pad_y * 2);
+    let gen_card = UiRect::new(pad, y, card_w, gen_row_h * 6 + gen_pad_y * 2);
     let row0_y = gen_card.y + gen_pad_y;
     let row1_y = row0_y + gen_row_h;
     let row2_y = row1_y + gen_row_h;
     let row3_y = row2_y + gen_row_h;
+    let row4_y = row3_y + gen_row_h;
+    let row5_y = row4_y + gen_row_h;
     let gen_lbl_w = (gen_card.width - pill_w - scale_for_dpi(38, dpi)).max(60);
     let lang_lbl_rc = UiRect::new(
         gen_card.x + scale_for_dpi(16, dpi),
@@ -155,6 +158,53 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
             chip_w.max(1),
             pill_h,
         );
+    }
+    let dir_lbl_rc = UiRect::new(
+        gen_card.x + scale_for_dpi(16, dpi),
+        row4_y,
+        gen_lbl_w,
+        gen_row_h,
+    );
+    let template_lbl_rc = UiRect::new(
+        gen_card.x + scale_for_dpi(16, dpi),
+        row5_y,
+        gen_lbl_w,
+        gen_row_h,
+    );
+    let dir_edit_rc = UiRect::new(
+        right_col_x,
+        row4_y + (gen_row_h - pill_h) / 2,
+        pill_w,
+        pill_h,
+    );
+    let template_edit_rc = UiRect::new(
+        right_col_x,
+        row5_y + (gen_row_h - pill_h) / 2,
+        pill_w,
+        pill_h,
+    );
+    // SAFETY: The edit handles belong to this Settings window and stay live while it is open.
+    unsafe {
+        if !s.dir_edit.is_null() {
+            MoveWindow(
+                s.dir_edit,
+                dir_edit_rc.x,
+                dir_edit_rc.y,
+                dir_edit_rc.width,
+                dir_edit_rc.height,
+                1,
+            );
+        }
+        if !s.template_edit.is_null() {
+            MoveWindow(
+                s.template_edit,
+                template_edit_rc.x,
+                template_edit_rc.y,
+                template_edit_rc.width,
+                template_edit_rc.height,
+                1,
+            );
+        }
     }
 
     // 3. Global shortcuts card (2 rows)
@@ -262,7 +312,7 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
 
         // Subtle `#f0f0f0` row dividers inside general & shortcut cards
         let div_inset = scale_for_dpi(16, dpi);
-        for r in 1..4 {
+        for r in 1..6 {
             surf.fill_rect(
                 UiRect::new(
                     gen_card.x + div_inset,
@@ -501,6 +551,20 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
                 delay_fgs[idx],
             );
         }
+        draw_left_label(
+            dc,
+            dir_lbl_rc,
+            wtr("settings.save_directory"),
+            s.body_font,
+            DesignTokens::BODY,
+        );
+        draw_left_label(
+            dc,
+            template_lbl_rc,
+            wtr("settings.filename_template"),
+            s.body_font,
+            DesignTokens::BODY,
+        );
 
         draw_left_label(
             dc,

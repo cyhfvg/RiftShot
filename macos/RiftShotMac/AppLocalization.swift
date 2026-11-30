@@ -51,6 +51,8 @@ public struct AppSettingsDTO: Codable, Sendable, Equatable {
     public var copy_quality: OutputQualityMode
     public var save_quality: OutputQualityMode
     public var capture_delay_secs: UInt32
+    public var save_directory: String
+    public var filename_template: String
     public var shortcuts: [String: KeyComboDTO]
 
     /// Creates an `AppSettingsDTO` with language, quality, freeze delay, and shortcuts.
@@ -69,12 +71,16 @@ public struct AppSettingsDTO: Codable, Sendable, Equatable {
         copy_quality: OutputQualityMode = .compressed,
         save_quality: OutputQualityMode = .original,
         capture_delay_secs: UInt32 = 3,
+        save_directory: String = "",
+        filename_template: String = "RiftShot-{yyyy}{MM}{dd}-{HH}{mm}{ss}",
         shortcuts: [String: KeyComboDTO] = [:]
     ) {
         self.language = language
         self.copy_quality = copy_quality
         self.save_quality = save_quality
         self.capture_delay_secs = capture_delay_secs
+        self.save_directory = save_directory
+        self.filename_template = filename_template
         self.shortcuts = shortcuts
     }
 }

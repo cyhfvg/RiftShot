@@ -18,11 +18,12 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU, VK_RETURN, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, IDC_ARROW, IsIconic, IsWindow,
-    LoadCursorW, RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow, SetWindowTextW,
-    ShowWindow, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SYSKEYDOWN, WNDCLASSW, WS_CAPTION, WS_OVERLAPPED,
-    WS_SYSMENU,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, ES_AUTOHSCROLL, GetClientRect, GetWindowTextW,
+    IDC_ARROW, IsIconic, IsWindow, LoadCursorW, RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOW,
+    SendMessageW, SetForegroundWindow, SetWindowTextW, ShowWindow, WM_CLOSE, WM_DESTROY,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR,
+    WM_SETFONT, WM_SYSKEYDOWN, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_OVERLAPPED,
+    WS_SYSMENU, WS_VISIBLE,
 };
 
 use super::settings_paint::paint_settings_frame;
@@ -75,8 +76,9 @@ pub(super) struct SettingsWindowState {
     pub(super) reset_rect: UiRect,
     pub(super) cancel_rect: UiRect,
     pub(super) save_rect: UiRect,
+    pub(super) dir_edit: HWND,
+    pub(super) template_edit: HWND,
 }
-
 thread_local! {
     static SETTINGS_WIN: RefCell<Option<SettingsWindowState>> = const { RefCell::new(None) };
 }
@@ -153,7 +155,7 @@ pub fn show_settings_window() -> Result<()> {
             100,
             100,
             584,
-            822,
+            894,
             ptr::null_mut(),
             ptr::null_mut(),
             hinstance,
@@ -167,7 +169,7 @@ pub fn show_settings_window() -> Result<()> {
     // SAFETY: Querying DPI, attaching icons, rounding corners, and centering.
     let dpi = unsafe { get_window_dpi(hwnd) };
     let win_w = scale_for_dpi(584, dpi);
-    let win_h = scale_for_dpi(822, dpi);
+    let win_h = scale_for_dpi(894, dpi);
     // SAFETY: `hwnd` is a newly created valid window handle on this UI thread.
     unsafe {
         apply_window_icons(hwnd, dpi);
@@ -207,6 +209,18 @@ pub fn show_settings_window() -> Result<()> {
             reset_rect: UiRect::default(),
             cancel_rect: UiRect::default(),
             save_rect: UiRect::default(),
+            dir_edit: create_settings_edit(
+                hwnd,
+                hinstance,
+                &current_settings().save_directory,
+                body_font,
+            ),
+            template_edit: create_settings_edit(
+                hwnd,
+                hinstance,
+                &current_settings().filename_template,
+                body_font,
+            ),
         });
     });
 
@@ -488,6 +502,12 @@ fn handle_settings_key(hwnd: HWND, wparam: WPARAM) {
 /// commit_settings_save(hwnd);
 /// ```
 fn commit_settings_save(hwnd: HWND) {
+    SETTINGS_WIN.with(|slot| {
+        if let Some(s) = slot.borrow_mut().as_mut() {
+            s.draft.save_directory = edit_text(s.dir_edit);
+            s.draft.filename_template = edit_text(s.template_edit);
+        }
+    });
     let draft_opt = SETTINGS_WIN.with(|slot| slot.borrow().as_ref().map(|s| s.draft.clone()));
     let Some(draft) = draft_opt else {
         return;
@@ -507,6 +527,52 @@ fn commit_settings_save(hwnd: HWND) {
             // SAFETY: Repainting validation error banner.
             unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
         }
+    }
+}
+
+fn create_settings_edit(
+    parent: HWND,
+    instance: *mut core::ffi::c_void,
+    text: &str,
+    font: HFONT,
+) -> HWND {
+    let class_name = to_wide_null("EDIT");
+    let wide = to_wide_null(text);
+    // SAFETY: Creating a child edit owned by the Settings window.
+    let edit = unsafe {
+        CreateWindowExW(
+            0,
+            class_name.as_ptr(),
+            wide.as_ptr(),
+            WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
+            0,
+            0,
+            10,
+            10,
+            parent,
+            ptr::null_mut(),
+            instance,
+            ptr::null(),
+        )
+    };
+    if !edit.is_null() && !font.is_null() {
+        // SAFETY: `edit` is a live child window and `font` is a live GDI font.
+        unsafe { SendMessageW(edit, WM_SETFONT, font as usize, 1) };
+    }
+    edit
+}
+
+fn edit_text(hwnd: HWND) -> String {
+    if hwnd.is_null() {
+        return String::new();
+    }
+    let mut buf = [0u16; 512];
+    // SAFETY: `buf` is writable and `hwnd` is a live edit control.
+    let n = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+    if n <= 0 {
+        String::new()
+    } else {
+        String::from_utf16_lossy(&buf[..n as usize])
     }
 }
 

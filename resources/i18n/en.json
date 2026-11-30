@@ -14,6 +14,8 @@
     "menu.capture_control": "Capture Control",
     "menu.history": "History",
     "menu.history_empty": "No screenshots yet",
+    "settings.save_directory": "Save folder",
+    "settings.filename_template": "Filename template",
     "menu.open_stitcher": "Open Multi-Image Stitcher...",
     "menu.open_editor": "Open Image in Editor...",
     "menu.import_to_stitcher": "Import Images to Stitcher...",

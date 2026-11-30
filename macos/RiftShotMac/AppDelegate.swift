@@ -995,11 +995,22 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
             stitcher.appendImage(image)
             presentStandaloneWindow(stitcher.window)
         case .save:
-            do {
-                let quality = AppStateManager.shared.effectiveSaveQuality(optionOverride: optionOverride)
-                _ = try MacScreenCapture.saveImageInteractive(image, initialQuality: quality)
-            } catch {
-                NSAlert(error: error).runModal()
+            let settings = AppStateManager.shared.snapshot.settings
+            let original: Int32 = AppStateManager.shared.effectiveSaveQuality(optionOverride: optionOverride) == .original ? 1 : 0
+            image.rgba.withUnsafeBytes { raw in
+                guard let ptr = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+                settings.save_directory.withCString { dir in
+                    settings.filename_template.withCString { template in
+                        let result = riftshot_quick_save_rgba(
+                            ptr, image.rgba.count, image.width, image.height, dir, template, original
+                        )
+                        do {
+                            _ = try CoreBridge.consumeResult(result)
+                        } catch {
+                            NSAlert(error: error).runModal()
+                        }
+                    }
+                }
             }
         case .pin:
             PinWindowController.shared.pin(

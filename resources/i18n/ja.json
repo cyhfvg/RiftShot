@@ -14,6 +14,8 @@
     "menu.capture_control": "コントロールをキャプチャ",
     "menu.history": "履歴",
     "menu.history_empty": "まだありません",
+    "settings.save_directory": "保存フォルダ",
+    "settings.filename_template": "ファイル名テンプレート",
     "menu.open_stitcher": "画像結合パネルを開く...",
     "menu.open_editor": "画像をエディタで開く...",
     "menu.import_to_stitcher": "結合キューに画像を読み込む...",

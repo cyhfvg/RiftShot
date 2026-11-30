@@ -310,6 +310,17 @@ RiftShotResult riftshot_history_record_rgba(
 
 /** Returns the newest history entries as a JSON array (at most 20). */
 RiftShotResult riftshot_history_list_json(void);
+
+/** Writes an RGBA8 image to the quick-save directory. Returns the UTF-8 path. */
+RiftShotResult riftshot_quick_save_rgba(
+    const uint8_t *data,
+    size_t len,
+    uint32_t width,
+    uint32_t height,
+    const char *directory_utf8,
+    const char *template_utf8,
+    int32_t quality_original
+);
 #ifdef __cplusplus
 }
 #endif

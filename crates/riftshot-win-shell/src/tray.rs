@@ -717,9 +717,13 @@ pub mod win32 {
             }
             WinOverlayAction::Save => {
                 let quality = resolve_effective_quality(current_save_quality(), is_alt_key_down());
-                // SAFETY: `owner` is the live tray coordinator window handle.
-                let res = unsafe { save_image_dialog(owner, &img, "RiftShot.png", quality) };
-                if let Err(err) = res {
+                let settings = current_settings();
+                if let Err(err) = riftshot_core::save_name::quick_save_image(
+                    &img,
+                    &settings.save_directory,
+                    &settings.filename_template,
+                    quality,
+                ) {
                     // SAFETY: `owner` is live.
                     unsafe { show_error_box(owner, &err.to_string()) };
                 }

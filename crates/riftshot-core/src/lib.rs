@@ -17,6 +17,7 @@ pub mod history;
 pub mod i18n;
 pub mod icons;
 pub mod image_buf;
+pub mod save_name;
 pub mod settings;
 pub mod stitch;
 pub mod text_render;
@@ -47,6 +48,9 @@ pub use icons::{
     MACOS_ICON_SIZES, WINDOWS_ICON_SIZES, decode_windows_icon, macos_icon_png, windows_icon_png,
 };
 pub use image_buf::{RgbaColor, RgbaImage, checked_rgba_len};
+pub use save_name::{
+    DEFAULT_FILENAME_TEMPLATE, quick_save_image, render_filename, resolve_save_directory,
+};
 pub use settings::{
     APP_AUTHOR, APP_NAME, APP_REPOSITORY, APP_VERSION, AboutMetadata, AppSettings, KeyCombo,
     PlatformKind, ShortcutAction, ShortcutBindings, ShortcutKey, ShortcutModifiers,

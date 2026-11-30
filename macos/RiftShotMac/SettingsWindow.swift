@@ -47,6 +47,10 @@ public final class SettingsWindowController: NSWindowController {
         AppleActionButton(style: .optionChip(selected: false), size: .compact)
     }
     private let delayPresets: [UInt32] = [0, 3, 5, 10]
+    private let saveDirLabel = NSTextField(labelWithString: "")
+    private let saveDirField = NSTextField(string: "")
+    private let templateLabel = NSTextField(labelWithString: "")
+    private let templateField = NSTextField(string: "")
 
     private let globalHeaderLabel = NSTextField(labelWithString: "")
     private let editorHeaderLabel = NSTextField(labelWithString: "")
@@ -253,6 +257,10 @@ public final class SettingsWindowController: NSWindowController {
         genStack.addArrangedSubview(saveRow)
         genStack.addArrangedSubview(makeCardDivider())
         genStack.addArrangedSubview(delayRow)
+        genStack.addArrangedSubview(makeCardDivider())
+        genStack.addArrangedSubview(buildTextRow(label: saveDirLabel, field: saveDirField))
+        genStack.addArrangedSubview(makeCardDivider())
+        genStack.addArrangedSubview(buildTextRow(label: templateLabel, field: templateField))
 
         generalCard.addSubview(genStack)
         NSLayoutConstraint.activate([
@@ -403,6 +411,38 @@ public final class SettingsWindowController: NSWindowController {
     /// - Returns: Configured row `NSView`.
     /// - Throws: Never.
     /// - Example: `genStack.addArrangedSubview(buildDelayRow())`
+
+    /// Builds a label plus a single-line text field inside the general card.
+    ///
+    /// - Parameters:
+    ///   - label: Left caption.
+    ///   - field: Editable value.
+    /// - Returns: The row view.
+    /// - Throws: Never.
+    /// - Example: `buildTextRow(label: saveDirLabel, field: saveDirField)`
+    private func buildTextRow(label: NSTextField, field: NSTextField) -> NSView {
+        let row = NSView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+        label.translatesAutoresizingMaskIntoConstraints = false
+        field.translatesAutoresizingMaskIntoConstraints = false
+        field.isBezeled = true
+        field.isEditable = true
+        field.isSelectable = true
+        field.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        row.addSubview(label)
+        row.addSubview(field)
+        NSLayoutConstraint.activate([
+            row.widthAnchor.constraint(equalToConstant: 552),
+            row.heightAnchor.constraint(equalToConstant: 42),
+            label.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 18),
+            label.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            field.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -14),
+            field.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            field.widthAnchor.constraint(equalToConstant: 280),
+            field.heightAnchor.constraint(equalToConstant: 24),
+        ])
+        return row
+    }
     private func buildDelayRow() -> NSView {
         let row = NSView()
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -625,6 +665,20 @@ public final class SettingsWindowController: NSWindowController {
             button.title = "\(secs)"
             button.buttonStyle = .optionChip(selected: draftSnapshot.settings.capture_delay_secs == secs)
         }
+        saveDirLabel.attributedStringValue = DesignTextStyle.caption.attributed(
+            L.tr("settings.save_directory"),
+            color: DesignColors.ink
+        )
+        templateLabel.attributedStringValue = DesignTextStyle.caption.attributed(
+            L.tr("settings.filename_template"),
+            color: DesignColors.ink
+        )
+        if saveDirField.currentEditor() == nil {
+            saveDirField.stringValue = draftSnapshot.settings.save_directory
+        }
+        if templateField.currentEditor() == nil {
+            templateField.stringValue = draftSnapshot.settings.filename_template
+        }
         globalHeaderLabel.attributedStringValue = DesignTextStyle.captionStrong.attributed(
             L.tr("settings.section.global_shortcuts"),
             color: DesignColors.inkMuted80
@@ -757,6 +811,8 @@ public final class SettingsWindowController: NSWindowController {
     /// - Example: Triggered by Save & Apply button.
     private func saveChanges() {
         recordingActionKey = nil
+        draftSnapshot.settings.save_directory = saveDirField.stringValue
+        draftSnapshot.settings.filename_template = templateField.stringValue
         do {
             try AppStateManager.shared.saveAndApply(settings: draftSnapshot.settings)
             onShortcutsApplied()

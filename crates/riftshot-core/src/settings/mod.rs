@@ -377,6 +377,12 @@ pub struct AppSettings {
     /// Seconds to wait before the desktop freezes for box selection (`0` freezes immediately).
     #[serde(default = "default_capture_delay_secs")]
     pub capture_delay_secs: u32,
+    /// Quick-save directory. Empty uses `Pictures/RiftShot`.
+    #[serde(default)]
+    pub save_directory: String,
+    /// Filename template. Empty uses the built-in `RiftShot-{yyyy}{MM}{dd}-{HH}{mm}{ss}` pattern.
+    #[serde(default = "AppSettings::default_filename_template")]
+    pub filename_template: String,
     /// User-customizable shortcut bindings.
     pub shortcuts: ShortcutBindings,
 }
@@ -406,6 +412,10 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
+    fn default_filename_template() -> String {
+        crate::save_name::DEFAULT_FILENAME_TEMPLATE.to_string()
+    }
+
     /// Creates default [`AppSettings`] (`language = "en"`) for `platform`.
     ///
     /// # Arguments
@@ -431,6 +441,8 @@ impl AppSettings {
             copy_quality: default_copy_quality(),
             save_quality: default_save_quality(),
             capture_delay_secs: default_capture_delay_secs(),
+            save_directory: String::new(),
+            filename_template: Self::default_filename_template(),
             shortcuts: ShortcutBindings::default_for_platform(platform),
         }
     }
@@ -565,6 +577,8 @@ impl AppSettings {
             copy_quality: Option<OutputQuality>,
             save_quality: Option<OutputQuality>,
             capture_delay_secs: Option<u32>,
+            save_directory: Option<String>,
+            filename_template: Option<String>,
             shortcuts: Option<serde_json::Value>,
         }
         let partial: PartialSettings = serde_json::from_str(&raw)?;
@@ -580,6 +594,12 @@ impl AppSettings {
         }
         if let Some(delay) = partial.capture_delay_secs {
             settings.capture_delay_secs = delay;
+        }
+        if let Some(dir) = partial.save_directory {
+            settings.save_directory = dir;
+        }
+        if let Some(template) = partial.filename_template {
+            settings.filename_template = template;
         }
         if let Some(sc_val) = partial.shortcuts {
             // Merge partial JSON object over platform defaults so omitted keys keep platform defaults.
