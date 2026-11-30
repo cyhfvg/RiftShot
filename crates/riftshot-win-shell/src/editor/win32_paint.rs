@@ -113,6 +113,22 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
             tab_draw_info.push((tab_rc, close_rc, title, is_active));
         }
 
+        if let (Some(from), Some(to)) = (ed.dragging_tab, ed.drag_tab_target)
+            && from != to
+            && let Some(&(tab_rc, _)) = g.tab_pills.get(to)
+        {
+            let thickness = scale_for_dpi(2, dpi).max(2);
+            let line_x = if to > from {
+                tab_rc.right() - thickness
+            } else {
+                tab_rc.x
+            };
+            surf.fill_rect(
+                UiRect::new(line_x, tab_rc.y, thickness, tab_rc.height),
+                DesignTokens::PRIMARY,
+            );
+        }
+
         // Top `sub-nav` bottom hairline & bottom bar top hairline (`1px #e0e0e0`)
         surf.fill_rect(
             UiRect::new(0, (g.top_bar.bottom() - 1).max(0), g.top_bar.width, 1),

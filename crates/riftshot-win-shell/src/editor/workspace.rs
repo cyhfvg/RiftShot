@@ -23,6 +23,7 @@ pub struct WinEditorTab {
 ///
 /// Synchronizes active tool, color, stroke thickness, font family, and font size across panel
 /// tabs while preserving independent annotation sessions, Undo/Redo stacks, and scroll offsets per tab.
+/// Display order is the Stitch Tabs order and changes through [`Self::move_tab`].
 #[derive(Debug)]
 pub struct WinEditorWorkspace {
     tabs: Vec<WinEditorTab>,
@@ -310,6 +311,103 @@ impl WinEditorWorkspace {
         }
         self.sync_active_tab_styles();
         true
+    }
+
+    /// Moves the panel tab at `from` so it occupies final index `to`.
+    ///
+    /// The moved tab keeps its annotation session and scroll offsets. When that tab is active, it stays
+    /// active at `to`. Moving a different tab adjusts [`Self::active_index`] so the previously active tab
+    /// stays selected.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable workspace.
+    /// * `from` - Zero-based index of the tab to move.
+    /// * `to` - Zero-based destination index in the final order.
+    ///
+    /// # Returns
+    /// * `bool` - `true` when the tab was moved. `false` when an index is out of bounds or `from == to`.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Invalid indices leave the workspace unchanged.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// let mut ws = WinEditorWorkspace::new();
+    /// ws.open_tab(RgbaImage::filled(8, 8, RgbaColor::white()).unwrap(), Some("A".into()));
+    /// ws.open_tab(RgbaImage::filled(8, 8, RgbaColor::black()).unwrap(), Some("B".into()));
+    /// ws.open_tab(RgbaImage::filled(8, 8, RgbaColor::white()).unwrap(), Some("C".into()));
+    /// assert!(ws.move_tab(2, 0));
+    /// assert_eq!(ws.active_index(), 0);
+    /// assert_eq!(ws.tabs()[0].title, "C");
+    /// assert!(!ws.move_tab(0, 0));
+    /// ```
+    pub fn move_tab(&mut self, from: usize, to: usize) -> bool {
+        let len = self.tabs.len();
+        if from >= len || to >= len || from == to {
+            return false;
+        }
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        if self.active_index == from {
+            self.active_index = to;
+        } else if from < self.active_index && to >= self.active_index {
+            self.active_index -= 1;
+        } else if from > self.active_index && to <= self.active_index {
+            self.active_index += 1;
+        }
+        true
+    }
+
+    /// Resolves which horizontal tab span should receive a pointer drop.
+    ///
+    /// A pointer inside `[left, right)` selects that span. A pointer in a gap, or outside every span,
+    /// selects the span whose midpoint is nearest. Equal distances keep the earlier span.
+    ///
+    /// # Arguments
+    /// * `x` - Pointer X in the same coordinate space as `spans`.
+    /// * `spans` - Ordered `(left, right)` edges of the visible tab pills.
+    ///
+    /// # Returns
+    /// * `Option<usize>` - Destination tab index, or `None` when `spans` is empty.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// let spans = [(0, 40), (48, 88)];
+    /// assert_eq!(WinEditorWorkspace::tab_drop_index(10, &spans), Some(0));
+    /// assert_eq!(WinEditorWorkspace::tab_drop_index(60, &spans), Some(1));
+    /// assert_eq!(WinEditorWorkspace::tab_drop_index(200, &spans), Some(1));
+    /// assert_eq!(WinEditorWorkspace::tab_drop_index(0, &[]), None);
+    /// ```
+    #[must_use]
+    pub fn tab_drop_index(x: i32, spans: &[(i32, i32)]) -> Option<usize> {
+        if spans.is_empty() {
+            return None;
+        }
+        if let Some(idx) = spans
+            .iter()
+            .position(|&(left, right)| x >= left && x < right)
+        {
+            return Some(idx);
+        }
+        let mut best = 0usize;
+        let mut best_dist = i32::MAX;
+        for (idx, &(left, right)) in spans.iter().enumerate() {
+            let mid = left.saturating_add(right.saturating_sub(left) / 2);
+            let dist = (x - mid).saturating_abs();
+            if dist < best_dist {
+                best_dist = dist;
+                best = idx;
+            }
+        }
+        Some(best)
     }
 
     /// Returns whether the Editor's multi-tab Stitcher action is enabled (`tabs.len() >= 2`).

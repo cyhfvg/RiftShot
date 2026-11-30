@@ -28,11 +28,15 @@ final class EditorTabItem {
 }
 
 /// Light Parchment (`#f5f5f7`) horizontal panel tab strip (`44px` height, `1px #e0e0e0` bottom hairline)
-/// pinned to the top edge of the single macOS Editor window.
+/// pinned to the top edge of the single macOS Editor window. Drag a tab horizontally to change its order.
 @MainActor
 final class EditorTabBarView: NSView {
     var onSelectTab: ((UUID) -> Void)?
     var onCloseTab: ((UUID) -> Void)?
+    var onMoveTab: ((UUID, Int) -> Void)?
+
+    private var modelTabs: [EditorTabItem] = []
+    private var modelActiveTabID: UUID?
 
     private let scrollView = NSScrollView()
     private let stackView = NSStackView()
@@ -63,6 +67,8 @@ final class EditorTabBarView: NSView {
     /// - Throws: Never.
     /// - Example: `tabBar.reload(tabs: tabs, activeTabID: activeTabID)`
     func reload(tabs: [EditorTabItem], activeTabID: UUID?) {
+        modelTabs = tabs
+        modelActiveTabID = activeTabID
         for view in stackView.arrangedSubviews {
             stackView.removeArrangedSubview(view)
             view.removeFromSuperview()
@@ -76,8 +82,10 @@ final class EditorTabBarView: NSView {
                 title: tab.title,
                 tooltip: "\(tab.title) — \(tab.session.width) × \(tab.session.height) px",
                 isSelected: isSelected,
-                onSelect: { [weak self] id in self?.onSelectTab?(id) },
-                onClose: { [weak self] id in self?.onCloseTab?(id) }
+                onClose: { [weak self] id in self?.onCloseTab?(id) },
+                onDrag: { [weak self] id, event in
+                    self?.trackTabDrag(tabID: id, startEvent: event)
+                }
             )
             stackView.addArrangedSubview(pill)
             if isSelected {
@@ -90,6 +98,130 @@ final class EditorTabBarView: NSView {
             stackView.scrollToVisible(activePill.frame.insetBy(dx: -8, dy: 0))
         }
     }
+
+    /// Tracks a horizontal tab drag, live-reordering pills, then commits or cancels.
+    ///
+    /// - Parameters:
+    ///   - tabID: Identifier of the grabbed tab.
+    ///   - startEvent: `mouseDown` event that began the gesture.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called from `EditorTabPillView.mouseDown`.
+    private func trackTabDrag(tabID: UUID, startEvent: NSEvent) {
+        guard let window,
+              let pill = stackView.arrangedSubviews.first(where: { ($0 as? EditorTabPillView)?.tabID == tabID })
+        else {
+            return
+        }
+        let startX = startEvent.locationInWindow.x
+        var dragged = false
+        var cancelled = false
+        var latestIndex = stackView.arrangedSubviews.firstIndex(of: pill) ?? 0
+        let mask: NSEvent.EventTypeMask = [.leftMouseDragged, .leftMouseUp, .keyDown]
+
+        while let event = window.nextEvent(matching: mask, until: .distantFuture, inMode: .default, dequeue: true) {
+            if event.type == .keyDown && event.keyCode == 53 {
+                cancelled = true
+                break
+            }
+            if event.type == .leftMouseUp {
+                break
+            }
+            if event.type != .leftMouseDragged {
+                continue
+            }
+            let dx = event.locationInWindow.x - startX
+            if !dragged && abs(dx) < 4 {
+                continue
+            }
+            dragged = true
+            NSCursor.closedHand.set()
+            let mouseX = stackView.convert(event.locationInWindow, from: nil).x
+            let dest = destinationIndex(mouseX: mouseX, pill: pill)
+            if dest != latestIndex {
+                moveArranged(pill, to: dest)
+                latestIndex = stackView.arrangedSubviews.firstIndex(of: pill) ?? dest
+                window.displayIfNeeded()
+            }
+            autoscrollTabs(with: event)
+        }
+
+        NSCursor.pointingHand.set()
+        if cancelled {
+            reload(tabs: modelTabs, activeTabID: modelActiveTabID)
+            return
+        }
+        if dragged {
+            onMoveTab?(tabID, latestIndex)
+        } else {
+            onSelectTab?(tabID)
+        }
+    }
+
+    /// Computes the arranged-subview index `pill` should occupy for a pointer at `mouseX`.
+    ///
+    /// - Parameters:
+    ///   - mouseX: Pointer X in `stackView` coordinates.
+    ///   - pill: The view being dragged.
+    /// - Returns: Clamped destination index in the current arranged-subview list.
+    /// - Throws: Never.
+    /// - Example: `let dest = destinationIndex(mouseX: mouseX, pill: pill)`
+    private func destinationIndex(mouseX: CGFloat, pill: NSView) -> Int {
+        let views = stackView.arrangedSubviews
+        guard let current = views.firstIndex(of: pill) else { return 0 }
+        var raw = views.count
+        for (index, view) in views.enumerated() {
+            if mouseX < view.frame.midX {
+                raw = index
+                break
+            }
+        }
+        let dest = raw > current ? raw - 1 : raw
+        return min(max(dest, 0), max(views.count - 1, 0))
+    }
+
+    /// Moves `pill` to arranged index `index` without changing the editor model.
+    ///
+    /// - Parameters:
+    ///   - pill: Tab pill to move.
+    ///   - index: Destination arranged-subview index.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `moveArranged(pill, to: dest)`
+    private func moveArranged(_ pill: NSView, to index: Int) {
+        guard let current = stackView.arrangedSubviews.firstIndex(of: pill), current != index else { return }
+        stackView.removeArrangedSubview(pill)
+        pill.removeFromSuperview()
+        let clamped = min(max(index, 0), stackView.arrangedSubviews.count)
+        stackView.insertArrangedSubview(pill, at: clamped)
+        layoutSubtreeIfNeeded()
+    }
+
+    /// Scrolls the tab strip when the pointer sits near either visible edge during a drag.
+    ///
+    /// - Parameters:
+    ///   - event: Current drag event.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `autoscrollTabs(with: event)`
+    private func autoscrollTabs(with event: NSEvent) {
+        let clip = scrollView.contentView
+        let local = clip.convert(event.locationInWindow, from: nil)
+        let margin: CGFloat = 28
+        var origin = clip.bounds.origin
+        let maxOriginX = max(0, stackView.frame.width - clip.bounds.width)
+        if local.x < margin {
+            origin.x = max(0, origin.x - 16)
+        } else if local.x > clip.bounds.width - margin {
+            origin.x = min(maxOriginX, origin.x + 16)
+        } else {
+            return
+        }
+        guard origin.x != clip.bounds.origin.x else { return }
+        clip.scroll(to: origin)
+        scrollView.reflectScrolledClipView(clip)
+    }
+
 
     /// Configures the light Parchment (`#f5f5f7`) tab strip at exact `44px` height with a `1px #e0e0e0` bottom hairline.
     ///
@@ -140,9 +272,10 @@ final class EditorTabBarView: NSView {
 /// Full-pill clickable tab inside the light Parchment `EditorTabBarView` (`#0066cc` active / `#ffffff` + `1px #e0e0e0` inactive).
 @MainActor
 private final class EditorTabPillView: NSView {
-    private let tabID: UUID
-    private let onSelect: (UUID) -> Void
+    fileprivate let tabID: UUID
     private let onClose: (UUID) -> Void
+    private let onDrag: (UUID, NSEvent) -> Void
+    private let closeButton: NSButton
 
     /// Constructs a full-pill tab representing one open Editor panel tab.
     ///
@@ -151,8 +284,8 @@ private final class EditorTabPillView: NSView {
     ///   - title: Display caption.
     ///   - tooltip: Hover tooltip showing title and pixel dimensions.
     ///   - isSelected: Whether this tab is currently active.
-    ///   - onSelect: Selection callback.
     ///   - onClose: Close callback.
+    ///   - onDrag: `mouseDown` callback. The tab bar distinguishes a click from a horizontal drag.
     /// - Returns: Configured `EditorTabPillView`.
     /// - Throws: Never.
     /// - Example: `EditorTabPillView(tabID: id, title: "Capture #1", ...)`
@@ -161,12 +294,14 @@ private final class EditorTabPillView: NSView {
         title: String,
         tooltip: String,
         isSelected: Bool,
-        onSelect: @escaping (UUID) -> Void,
-        onClose: @escaping (UUID) -> Void
+        onClose: @escaping (UUID) -> Void,
+        onDrag: @escaping (UUID, NSEvent) -> Void
     ) {
         self.tabID = tabID
-        self.onSelect = onSelect
         self.onClose = onClose
+        self.onDrag = onDrag
+        let closeBtn = NSButton()
+        self.closeButton = closeBtn
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
@@ -182,16 +317,15 @@ private final class EditorTabPillView: NSView {
         let fgColor: NSColor = isSelected ? DesignColors.onPrimary : DesignColors.inkMuted80
         let titleBtn = NSButton()
         titleBtn.isBordered = false
-        titleBtn.target = self
-        titleBtn.action = #selector(selectClicked)
+        titleBtn.refusesFirstResponder = true
         titleBtn.attributedTitle = titleStyle.attributed(title, color: fgColor)
         titleBtn.lineBreakMode = .byTruncatingTail
         titleBtn.translatesAutoresizingMaskIntoConstraints = false
 
-        let closeBtn = NSButton()
         closeBtn.isBordered = false
         closeBtn.target = self
         closeBtn.action = #selector(closeClicked)
+        closeBtn.refusesFirstResponder = true
         closeBtn.attributedTitle = DesignTextStyle.navLinkStrong.attributed(
             "×",
             color: isSelected ? DesignColors.onPrimary.withAlphaComponent(0.9) : DesignColors.inkMuted48
@@ -221,6 +355,22 @@ private final class EditorTabPillView: NSView {
         nil
     }
 
+    /// Routes the close button to itself and the rest of the pill to the drag/click handler.
+    ///
+    /// - Parameters:
+    ///   - point: Hit point in the superview's coordinate space.
+    /// - Returns: The close button, this pill, or `nil` when `point` is outside `bounds`.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        guard bounds.contains(local) else { return nil }
+        if closeButton.frame.contains(local) {
+            return closeButton
+        }
+        return self
+    }
+
     /// Shows pointing-hand cursor over clickable tab pills.
     ///
     /// - Parameters: None.
@@ -232,14 +382,15 @@ private final class EditorTabPillView: NSView {
         addCursorRect(bounds, cursor: .pointingHand)
     }
 
-    /// Invokes `onSelect` with `scale(0.95)` pulse when the tab title is clicked.
+    /// Starts a click-or-drag gesture for this tab. The tab bar commits selection or reorder.
     ///
-    /// - Parameters: None.
+    /// - Parameters:
+    ///   - event: Mouse-down event.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Wired to `titleBtn`.
-    @objc private func selectClicked() {
-        onSelect(tabID)
+    /// - Example: Invoked automatically by AppKit.
+    override func mouseDown(with event: NSEvent) {
+        onDrag(tabID, event)
     }
 
     /// Invokes `onClose` when the tab's `×` close button is clicked.
@@ -247,7 +398,7 @@ private final class EditorTabPillView: NSView {
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Wired to `closeBtn`.
+    /// - Example: Wired to `closeButton`.
     @objc private func closeClicked() {
         onClose(tabID)
     }

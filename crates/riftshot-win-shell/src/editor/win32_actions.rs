@@ -233,6 +233,8 @@ fn close_editor_tab(hwnd: HWND, index: usize) {
         }
         ed.stroke_points.clear();
         ed.dragging_selection = false;
+        ed.dragging_tab = None;
+        ed.drag_tab_target = None;
         ed.active_dropdown = None;
         if let Some(tab) = ed.workspace.active_tab() {
             ed.rendered_bgra = rgba_to_bgra(&tab.ctrl.render());
@@ -259,6 +261,42 @@ fn close_editor_tab(hwnd: HWND, index: usize) {
     }
 }
 
+/// Reorders panel tabs inside the single Editor window and keeps the dragged tab active.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+/// * `from` - Zero-based index where the drag started.
+/// * `to` - Zero-based drop index in the final tab order.
+///
+/// # Returns
+/// * `()` - Updates tab order and the window caption. Canvas pixels stay on the already active tab.
+///
+/// # Errors / Exceptions
+/// * None. Invalid indices leave the tab strip unchanged.
+///
+/// # Examples
+/// ```ignore
+/// reorder_editor_tab(hwnd, 0, 2);
+/// ```
+pub(super) fn reorder_editor_tab(hwnd: HWND, from: usize, to: usize) {
+    let canvas_opt = EDITOR.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let ed = guard.as_mut().filter(|e| e.hwnd == hwnd)?;
+        if !ed.workspace.move_tab(from, to) {
+            return None;
+        }
+        Some(ed.canvas_hwnd)
+    });
+    if let Some(canvas_hwnd) = canvas_opt {
+        update_editor_window_title(hwnd);
+        // SAFETY: Repainting the reordered tab strip and restoring canvas focus.
+        unsafe {
+            InvalidateRect(hwnd, ptr::null(), 0);
+            SetFocus(canvas_hwnd);
+        }
+    }
+}
+
 /// Switches the active panel tab inside the single Editor window to `index`.
 ///
 /// # Arguments
@@ -275,7 +313,7 @@ fn close_editor_tab(hwnd: HWND, index: usize) {
 /// ```ignore
 /// switch_editor_tab(hwnd, 1);
 /// ```
-fn switch_editor_tab(hwnd: HWND, index: usize) {
+pub(super) fn switch_editor_tab(hwnd: HWND, index: usize) {
     let canvas_opt = EDITOR.with(|slot| {
         let mut guard = slot.borrow_mut();
         let ed = guard.as_mut().filter(|e| e.hwnd == hwnd)?;

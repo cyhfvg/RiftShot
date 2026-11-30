@@ -621,6 +621,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         tabBar.onCloseTab = { [weak self] id in
             self?.closeTab(id: id)
         }
+        tabBar.onMoveTab = { [weak self] id, index in
+            self?.moveTab(id: id, to: index)
+        }
         canvasView.onToolGestureFinished = { [weak self] points in
             self?.commitToolGesture(points: points)
         }
@@ -701,6 +704,31 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         }
         tabBar.reload(tabs: tabs, activeTabID: activeTabID)
         updateWindowTitleAndStitchTabsState()
+        window?.makeFirstResponder(canvasView)
+    }
+
+    /// Moves the panel tab `id` to `index` and activates it. Stitch Tabs follows this order.
+    ///
+    /// - Parameters:
+    ///   - id: Tab UUID to move.
+    ///   - index: Destination index in the final tab order.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `moveTab(id: tab.id, to: 0)`
+    private func moveTab(id: UUID, to index: Int) {
+        guard let from = tabs.firstIndex(where: { $0.id == id }) else { return }
+        if from != index, tabs.indices.contains(index) {
+            let item = tabs.remove(at: from)
+            tabs.insert(item, at: index)
+        }
+        if activeTabID != id {
+            saveCurrentTabScrollOrigin()
+            activeTabID = id
+            reloadActiveTabCanvas(reRender: false)
+        }
+        tabBar.reload(tabs: tabs, activeTabID: activeTabID)
+        updateWindowTitleAndStitchTabsState()
+        refreshReadyStatusLabel()
         window?.makeFirstResponder(canvasView)
     }
 

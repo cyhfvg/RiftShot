@@ -14,18 +14,20 @@ use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, DeleteObject, EndPaint, HFONT, InvalidateRect, PAINTSTRUCT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT, GetAncestor, GetClientRect, IDC_ARROW,
     IDC_CROSS, IsIconic, IsWindow, LoadCursorW, MINMAXINFO, RegisterClassW, SW_RESTORE, SW_SHOW,
-    SetForegroundWindow, SetWindowTextW, ShowWindow, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SIZE,
-    WM_SYSKEYDOWN, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_HSCROLL,
-    WS_OVERLAPPEDWINDOW, WS_VISIBLE, WS_VSCROLL,
+    SetForegroundWindow, SetWindowTextW, ShowWindow, WM_CAPTURECHANGED, WM_DESTROY, WM_ERASEBKGND,
+    WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
+    WM_SETCURSOR, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    WS_HSCROLL, WS_OVERLAPPEDWINDOW, WS_VISIBLE, WS_VSCROLL,
 };
 
 use super::tool::{FONT_SIZE_PRESETS, WINDOWS_FONT_FAMILIES};
-use super::win32_actions::{execute_editor_target, handle_editor_keydown};
+use super::win32_actions::{
+    execute_editor_target, handle_editor_keydown, reorder_editor_tab, switch_editor_tab,
+};
 use super::win32_canvas::editor_canvas_wnd_proc;
 use super::win32_geom::{EditorHitTarget, ModernEditorGeometry, layout_editor_controls};
 use super::win32_paint::paint_modern_editor_bars;
@@ -69,6 +71,10 @@ pub(super) struct EditorWindowState {
     pub(super) rendered_bgra: Vec<u8>,
     pub(super) stroke_points: Vec<Point2D>,
     pub(super) dragging_selection: bool,
+    /// Index of the panel tab currently being dragged, if a tab-body drag is active.
+    pub(super) dragging_tab: Option<usize>,
+    /// Pill index the pointer would drop onto. Equal to [`Self::dragging_tab`] until the pointer moves.
+    pub(super) drag_tab_target: Option<usize>,
     pub(super) last_select_pt: Point2D,
 }
 
@@ -423,6 +429,8 @@ pub fn open_editor_window(image: RgbaImage, title: Option<String>) -> Result<()>
             rendered_bgra,
             stroke_points: Vec::new(),
             dragging_selection: false,
+            dragging_tab: None,
+            drag_tab_target: None,
             last_select_pt: Point2D::new(0.0, 0.0),
         });
     });
@@ -606,6 +614,20 @@ unsafe extern "system" fn editor_wnd_proc(
                 let Some(ed) = guard.as_mut() else {
                     return false;
                 };
+                if ed.dragging_tab.is_some() {
+                    let spans: Vec<(i32, i32)> = ed
+                        .geom
+                        .tab_pills
+                        .iter()
+                        .map(|(rc, _)| (rc.x, rc.right()))
+                        .collect();
+                    let target = WinEditorWorkspace::tab_drop_index(mx, &spans);
+                    if ed.drag_tab_target != target {
+                        ed.drag_tab_target = target;
+                        return true;
+                    }
+                    return false;
+                }
                 let hit = ed.geom.hit_test(mx, my);
                 if ed.hovered != hit {
                     ed.hovered = hit;
@@ -615,7 +637,7 @@ unsafe extern "system" fn editor_wnd_proc(
                 }
             });
             if changed {
-                // SAFETY: Repainting hover highlight.
+                // SAFETY: Repainting hover highlight or the tab drop indicator.
                 unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
             }
             0
@@ -624,6 +646,7 @@ unsafe extern "system" fn editor_wnd_proc(
             let changed = EDITOR.with(|slot| {
                 let mut guard = slot.borrow_mut();
                 if let Some(ed) = guard.as_mut()
+                    && ed.dragging_tab.is_none()
                     && (ed.hovered.is_some() || ed.pressed.is_some())
                 {
                     ed.hovered = None;
@@ -639,24 +662,61 @@ unsafe extern "system" fn editor_wnd_proc(
             0
         }
         WM_LBUTTONDOWN => {
-            let changed = EDITOR.with(|slot| {
+            let tab_drag = EDITOR.with(|slot| {
                 let mut guard = slot.borrow_mut();
                 let Some(ed) = guard.as_mut() else {
-                    return false;
+                    return None;
                 };
                 let hit = ed.geom.hit_test(mx, my).filter(|&tgt| {
                     tgt != EditorHitTarget::StitchAllTabs || ed.workspace.can_stitch_tabs()
                 });
+                if let Some(EditorHitTarget::Tab(idx)) = hit {
+                    ed.pressed = None;
+                    ed.dragging_tab = Some(idx);
+                    ed.drag_tab_target = Some(idx);
+                    return Some(Some(idx));
+                }
+                ed.dragging_tab = None;
+                ed.drag_tab_target = None;
                 ed.pressed = hit;
-                ed.pressed.is_some()
+                hit.is_some().then_some(None)
             });
-            if changed {
-                // SAFETY: Repainting pressed pill state.
-                unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+            match tab_drag {
+                Some(Some(idx)) => {
+                    // SAFETY: Capturing the pointer so a tab drag can leave the tab strip.
+                    unsafe { SetCapture(hwnd) };
+                    switch_editor_tab(hwnd, idx);
+                    // SAFETY: Repainting the grabbed tab before the pointer moves.
+                    unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+                }
+                Some(None) => {
+                    // SAFETY: Repainting pressed pill state.
+                    unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+                }
+                None => {}
             }
             0
         }
         WM_LBUTTONUP => {
+            let dragged = EDITOR.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                let ed = guard.as_mut()?;
+                let from = ed.dragging_tab.take()?;
+                let to = ed.drag_tab_target.take().unwrap_or(from);
+                Some((from, to))
+            });
+            if let Some((from, to)) = dragged {
+                // SAFETY: Releasing the capture taken when the tab drag started.
+                // `WM_CAPTURECHANGED` runs before this returns; drag state is already cleared.
+                unsafe { ReleaseCapture() };
+                if from != to {
+                    reorder_editor_tab(hwnd, from, to);
+                } else {
+                    // SAFETY: Clearing the drop indicator after a click that did not move.
+                    unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+                }
+                return 0;
+            }
             let clicked = EDITOR.with(|slot| {
                 let mut guard = slot.borrow_mut();
                 let ed = guard.as_mut()?;
@@ -668,6 +728,25 @@ unsafe extern "system" fn editor_wnd_proc(
             unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
             if let Some(target) = clicked {
                 execute_editor_target(hwnd, target);
+            }
+            0
+        }
+        WM_CAPTURECHANGED => {
+            let cleared = EDITOR.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                let Some(ed) = guard.as_mut() else {
+                    return false;
+                };
+                if ed.dragging_tab.is_some() || ed.drag_tab_target.is_some() {
+                    ed.dragging_tab = None;
+                    ed.drag_tab_target = None;
+                    return true;
+                }
+                false
+            });
+            if cleared {
+                // SAFETY: Repainting after an external capture loss cancels the tab drag.
+                unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
             }
             0
         }

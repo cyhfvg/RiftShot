@@ -220,6 +220,84 @@ fn multi_tab_editor_workspace_isolates_history_and_exports_tabs_for_stitching() 
 }
 
 #[test]
+fn editor_tabs_move_preserves_active_session_scroll_and_stitch_order() {
+    let mut ws = WinEditorWorkspace::new();
+    ws.open_tab(
+        RgbaImage::filled(40, 20, RgbaColor::white()).expect("a"),
+        Some("A".to_string()),
+    );
+    ws.open_tab(
+        RgbaImage::filled(40, 20, RgbaColor::black()).expect("b"),
+        Some("B".to_string()),
+    );
+    ws.open_tab(
+        RgbaImage::filled(40, 20, RgbaColor::rgb(1, 2, 3)).expect("c"),
+        Some("C".to_string()),
+    );
+
+    assert!(ws.select_tab(0));
+    ws.set_tool(WinEditorTool::StepNumber);
+    ws.active_tab_mut()
+        .expect("tab A")
+        .ctrl
+        .commit_drag(Point2D::new(8.0, 8.0), Point2D::new(8.0, 8.0), None)
+        .expect("step");
+    ws.active_tab_mut().expect("tab A").scroll_x = 15;
+
+    assert!(ws.move_tab(0, 2));
+    assert_eq!(
+        ws.tabs()
+            .iter()
+            .map(|tab| tab.title.as_str())
+            .collect::<Vec<_>>(),
+        ["B", "C", "A"]
+    );
+    assert_eq!(ws.active_index(), 2);
+    assert_eq!(ws.active_tab().expect("active").scroll_x, 15);
+    assert!(ws.active_tab_mut().expect("active").ctrl.undo());
+
+    assert!(ws.move_tab(0, 2));
+    assert_eq!(
+        ws.tabs()
+            .iter()
+            .map(|tab| tab.title.as_str())
+            .collect::<Vec<_>>(),
+        ["C", "A", "B"]
+    );
+    assert_eq!(ws.active_tab().expect("active").title, "A");
+    assert_eq!(ws.active_index(), 1);
+
+    assert!(ws.move_tab(2, 0));
+    assert_eq!(
+        ws.tabs()
+            .iter()
+            .map(|tab| tab.title.as_str())
+            .collect::<Vec<_>>(),
+        ["B", "C", "A"]
+    );
+    assert_eq!(ws.active_index(), 2);
+    assert_eq!(
+        ws.render_all_tabs()
+            .into_iter()
+            .map(|(title, _)| title)
+            .collect::<Vec<_>>(),
+        ["B", "C", "A"]
+    );
+
+    assert!(!ws.move_tab(0, 0));
+    assert!(!ws.move_tab(9, 0));
+    assert!(!ws.move_tab(0, 9));
+
+    let spans = [(0, 40), (48, 88), (96, 136)];
+    assert_eq!(WinEditorWorkspace::tab_drop_index(5, &spans), Some(0));
+    assert_eq!(WinEditorWorkspace::tab_drop_index(100, &spans), Some(2));
+    assert_eq!(WinEditorWorkspace::tab_drop_index(-20, &spans), Some(0));
+    assert_eq!(WinEditorWorkspace::tab_drop_index(400, &spans), Some(2));
+    assert_eq!(WinEditorWorkspace::tab_drop_index(44, &spans), Some(0));
+    assert_eq!(WinEditorWorkspace::tab_drop_index(0, &[]), None);
+}
+
+#[test]
 fn editor_layout_accommodates_all_toolbar_buttons_at_wide_and_narrow_widths() {
     let wide = EditorLayout::compute(1040, 700, 96);
     assert_eq!(wide.top_bar.height, 42);
