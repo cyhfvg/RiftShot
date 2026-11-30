@@ -323,11 +323,35 @@ public enum MacScreenCapture {
         )
         let pb = NSPasteboard.general
         pb.clearContents()
-        pb.setData(pngData, forType: .png)
+        let item = NSPasteboardItem()
+        item.setData(pngData, forType: .png)
         if mode == .original, let nsImg = image.toNSImage(), let tiff = nsImg.tiffRepresentation {
-            pb.setData(tiff, forType: .tiff)
+            item.setData(tiff, forType: .tiff)
         }
+        if let fileURL = writeTempPng(pngData) {
+            item.setString(fileURL.absoluteString, forType: .fileURL)
+        }
+        pb.writeObjects([item])
         return pngData.count
+    }
+
+    /// Writes PNG bytes to a unique file in the temporary `RiftShot` directory.
+    ///
+    /// - Parameters:
+    ///   - data: Encoded PNG bytes.
+    /// - Returns: The file URL, or `nil` when the write fails.
+    /// - Throws: Never.
+    /// - Example: `let url = MacScreenCapture.writeTempPng(pngData)`
+    public static func writeTempPng(_ data: Data) -> URL? {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("RiftShot", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let url = dir.appendingPathComponent("riftshot-\(UUID().uuidString).png")
+            try data.write(to: url)
+            return url
+        } catch {
+            return nil
+        }
     }
 
     /// Copies plain UTF-8 text (such as a picked hex color) to the macOS general clipboard.

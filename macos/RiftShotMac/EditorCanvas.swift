@@ -408,7 +408,7 @@ private final class EditorTabPillView: NSView {
 /// studio mat with the ONE signature `DESIGN.md` product drop-shadow (`rgba(0,0,0,0.22) 3px 5px 30px`) and
 /// `#0066cc` (`primary`) rubber-band gesture preview.
 @MainActor
-final class EditorCanvasView: NSView {
+final class EditorCanvasView: NSView, NSDraggingSource {
     /// Generous gallery whitespace pedestal framing the screenshot so the product shadow breathes cleanly.
     private static let pedestalPadding: CGFloat = 28.0
 
@@ -420,6 +420,7 @@ final class EditorCanvasView: NSView {
     var onMoveSelected: ((CGFloat, CGFloat) -> Void)?
     var onBeginSelectionDrag: (() -> Void)?
     var onEndSelectionDrag: (() -> Void)?
+    var onExportDragFile: (() -> URL?)?
     var onUndoShortcut: (() -> Void)?
     var onRedoShortcut: (() -> Void)?
     var onDeleteShortcut: (() -> Void)?
@@ -432,6 +433,8 @@ final class EditorCanvasView: NSView {
     private var strokePoints: [CGPoint] = []
     private var draggingSelection: Bool = false
     private var lastSelectDragPt: CGPoint = .zero
+    private var fileDragArmed = false
+    private var fileDragOrigin: CGPoint = .zero
     private var livePixels: UnsafeMutablePointer<UInt8>?
     private var liveWidth = 0
     private var liveHeight = 0
@@ -730,6 +733,8 @@ final class EditorCanvasView: NSView {
         if activeTool == .select {
             draggingSelection = onSelectHitTest?(rawPt) ?? false
             lastSelectDragPt = rawPt
+            fileDragArmed = !draggingSelection
+            fileDragOrigin = rawPt
             if draggingSelection {
                 onBeginSelectionDrag?()
             }
@@ -758,6 +763,13 @@ final class EditorCanvasView: NSView {
                 let dy = pt.y - lastSelectDragPt.y
                 lastSelectDragPt = pt
                 onMoveSelected?(dx, dy)
+            } else if fileDragArmed {
+                let dx = pt.x - fileDragOrigin.x
+                let dy = pt.y - fileDragOrigin.y
+                if dx * dx + dy * dy > 36 {
+                    fileDragArmed = false
+                    beginFileDrag(with: event)
+                }
             }
             return
         }
@@ -774,6 +786,21 @@ final class EditorCanvasView: NSView {
             }
         }
         needsDisplay = true
+    }
+
+    /// Starts a Finder file drag of a temporary PNG for the current image.
+    private func beginFileDrag(with event: NSEvent) {
+        guard let url = onExportDragFile?() else { return }
+        let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+        item.setDraggingFrame(NSRect(x: 0, y: 0, width: 96, height: 96), contents: nil)
+        beginDraggingSession(with: [item], event: event, source: self)
+    }
+
+    func draggingSession(
+        _ session: NSDraggingSession,
+        sourceOperationMaskFor context: NSDraggingContext
+    ) -> NSDragOperation {
+        .copy
     }
 
     /// Finishes the current stroke and forwards image-space points to the editor controller.

@@ -636,6 +636,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         canvasView.onBeginSelectionDrag = { [weak self] in
             self?.beginSelectionDrag()
         }
+        canvasView.onExportDragFile = { [weak self] in
+            self?.exportDragFile()
+        }
         canvasView.onEndSelectionDrag = { [weak self] in
             self?.endSelectionDrag()
         }
@@ -650,6 +653,25 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 self?.closeTab(id: id)
             }
         }
+    }
+
+    /// Writes the active tab composite to a temporary PNG for a file drag.
+    ///
+    /// - Parameters: None.
+    /// - Returns: The file URL, or `nil` when there is no image.
+    /// - Throws: Never.
+    /// - Example: Assigned to `canvasView.onExportDragFile`.
+    private func exportDragFile() -> URL? {
+        guard let tab = activeTab,
+              let rendered = try? tab.session.renderRGBA(),
+              let png = try? CoreBridge.encode(
+                image: rendered,
+                format: "png",
+                quality: 100,
+                outputQuality: .original
+              )
+        else { return nil }
+        return MacScreenCapture.writeTempPng(png)
     }
 
     /// Saves the active tab's current scroll origin before switching away to another tab.

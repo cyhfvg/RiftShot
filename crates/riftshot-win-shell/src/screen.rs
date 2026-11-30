@@ -684,6 +684,10 @@ pub mod win32 {
             res
         };
 
+        if let Ok(path) = crate::clipboard_file::write_temp_png(&png_bytes) {
+            // SAFETY: This thread still owns the open clipboard.
+            let _ = unsafe { crate::clipboard_file::set_hdrop_on_open_clipboard(&path) };
+        }
         // SAFETY: Always close clipboard before returning.
         unsafe { CloseClipboard() };
         dib_res.map(|()| png_len)
