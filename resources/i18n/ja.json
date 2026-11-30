@@ -14,6 +14,8 @@
     "menu.capture_control": "コントロールをキャプチャ",
     "menu.history": "履歴",
     "menu.history_empty": "まだありません",
+    "menu.paste_editor": "エディタに貼り付け",
+    "menu.paste_stitch": "結合に貼り付け",
     "settings.save_directory": "保存フォルダ",
     "settings.filename_template": "ファイル名テンプレート",
     "menu.open_stitcher": "画像結合パネルを開く...",

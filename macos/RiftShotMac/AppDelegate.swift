@@ -171,6 +171,21 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         historyParent.submenu = HistoryStore.submenu(target: self, action: #selector(openHistoryItem(_:)))
         menu.addItem(historyParent)
 
+        let pasteEditorItem = NSMenuItem(
+            title: L.tr("menu.paste_editor"),
+            action: #selector(pasteClipboardToEditor),
+            keyEquivalent: ""
+        )
+        pasteEditorItem.target = self
+        menu.addItem(pasteEditorItem)
+        let pasteStitchItem = NSMenuItem(
+            title: L.tr("menu.paste_stitch"),
+            action: #selector(pasteClipboardToStitch),
+            keyEquivalent: ""
+        )
+        pasteStitchItem.target = self
+        menu.addItem(pasteStitchItem)
+
         menu.addItem(.separator())
 
         if let editor = editorController, editor.hasOpenTabs {
@@ -629,6 +644,21 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         historyParent.submenu = HistoryStore.submenu(target: self, action: #selector(openHistoryItem(_:)))
         menu.addItem(historyParent)
 
+        let pasteEditorItem = NSMenuItem(
+            title: L.tr("menu.paste_editor"),
+            action: #selector(pasteClipboardToEditor),
+            keyEquivalent: ""
+        )
+        pasteEditorItem.target = self
+        menu.addItem(pasteEditorItem)
+        let pasteStitchItem = NSMenuItem(
+            title: L.tr("menu.paste_stitch"),
+            action: #selector(pasteClipboardToStitch),
+            keyEquivalent: ""
+        )
+        pasteStitchItem.target = self
+        menu.addItem(pasteStitchItem)
+
         menu.addItem(.separator())
 
         if let editor = editorController, editor.hasOpenTabs {
@@ -922,6 +952,44 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         guard let path = sender.representedObject as? String,
               let image = HistoryStore.load(path: path) else { return }
         openEditor(with: image, title: sender.title)
+    }
+
+    /// Pastes a clipboard image into a new editor tab.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Triggered by Paste to Editor.
+    @objc private func pasteClipboardToEditor() {
+        guard let image = clipboardImage() else { return }
+        openEditor(with: image, title: nil)
+    }
+
+    /// Pastes a clipboard image into the stitcher queue.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Triggered by Paste to Stitcher.
+    @objc private func pasteClipboardToStitch() {
+        guard let image = clipboardImage() else { return }
+        let stitcher = ensureStitchController()
+        stitcher.appendImage(image)
+        presentStandaloneWindow(stitcher.window)
+    }
+
+    /// Reads a PNG or TIFF image from the general pasteboard.
+    private func clipboardImage() -> CoreImageData? {
+        let board = NSPasteboard.general
+        if let data = board.data(forType: .png) {
+            return try? CoreBridge.decode(data: data)
+        }
+        if let data = board.data(forType: .tiff),
+           let rep = NSBitmapImageRep(data: data),
+           let png = rep.representation(using: .png, properties: [:]) {
+            return try? CoreBridge.decode(data: png)
+        }
+        return nil
     }
 
     /// Captures all displays via `ScreenCaptureKit` and presents the multi-monitor selection overlay.

@@ -66,6 +66,8 @@ pub(crate) fn show_tray_context_menu(hwnd: HWND, id_lang_base: u16) {
     add_item(TrayCommand::CaptureWindow, wtr("menu.capture_window"));
     add_item(TrayCommand::CaptureControl, wtr("menu.capture_control"));
     crate::history_menu::append_history_submenu(hmenu);
+    add_item(TrayCommand::PasteEditor, wtr("menu.paste_editor"));
+    add_item(TrayCommand::PasteStitch, wtr("menu.paste_stitch"));
     add_sep();
     add_item(TrayCommand::OpenStitcher, wtr("menu.open_stitcher"));
     add_item(TrayCommand::OpenImageInEditor, wtr("menu.open_editor"));

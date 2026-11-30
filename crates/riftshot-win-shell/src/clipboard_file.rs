@@ -121,3 +121,85 @@ pub fn hdrop_bytes(path: &Path) -> Vec<u8> {
     bytes.extend_from_slice(&[0, 0]);
     bytes
 }
+
+/// Reads a 32-bit `CF_DIB` from the clipboard as an RGBA image.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `Option<RgbaImage>` - The clipboard image, or `None` when it is missing or not 32-bit.
+///
+/// # Errors / Exceptions
+/// * None. Clipboard or format failures return `None`.
+///
+/// # Examples
+/// ```ignore
+/// let _ = read_clipboard_rgba();
+/// ```
+pub fn read_clipboard_rgba() -> Option<riftshot_core::image_buf::RgbaImage> {
+    use std::ptr;
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, GetClipboardData, OpenClipboard,
+    };
+    use windows_sys::Win32::System::Memory::{GlobalSize, GlobalUnlock};
+    const CF_DIB: u32 = 8;
+    // SAFETY: Standard clipboard open/read/close on the UI thread.
+    unsafe {
+        if OpenClipboard(ptr::null_mut()) == 0 {
+            return None;
+        }
+        let handle = GetClipboardData(CF_DIB);
+        if handle.is_null() {
+            CloseClipboard();
+            return None;
+        }
+        let locked = GlobalLock(handle);
+        if locked.is_null() {
+            CloseClipboard();
+            return None;
+        }
+        let len = GlobalSize(handle);
+        let bytes = std::slice::from_raw_parts(locked.cast::<u8>(), len);
+        let image = decode_dib(bytes);
+        GlobalUnlock(handle);
+        CloseClipboard();
+        image
+    }
+}
+
+fn decode_dib(bytes: &[u8]) -> Option<riftshot_core::image_buf::RgbaImage> {
+    if bytes.len() < 40 {
+        return None;
+    }
+    let width = i32::from_le_bytes(bytes[4..8].try_into().ok()?);
+    let height_raw = i32::from_le_bytes(bytes[8..12].try_into().ok()?);
+    let bit_count = u16::from_le_bytes(bytes[14..16].try_into().ok()?);
+    if width <= 0 || bit_count != 32 {
+        return None;
+    }
+    let top_down = height_raw < 0;
+    let height = height_raw.unsigned_abs();
+    let width_u = width as u32;
+    let header = u32::from_le_bytes(bytes[0..4].try_into().ok()?) as usize;
+    let row_bytes = (width_u as usize) * 4;
+    let needed = header.checked_add(row_bytes.checked_mul(height as usize)?)?;
+    if bytes.len() < needed || height == 0 {
+        return None;
+    }
+    let pixels = &bytes[header..needed];
+    let mut data = vec![0u8; row_bytes * height as usize];
+    for y in 0..height as usize {
+        let src_y = if top_down { y } else { height as usize - 1 - y };
+        let src = &pixels[src_y * row_bytes..(src_y + 1) * row_bytes];
+        let dst = &mut data[y * row_bytes..(y + 1) * row_bytes];
+        for x in 0..width_u as usize {
+            let i = x * 4;
+            dst[i] = src[i + 2];
+            dst[i + 1] = src[i + 1];
+            dst[i + 2] = src[i];
+            dst[i + 3] = src[i + 3];
+        }
+    }
+    riftshot_core::image_buf::RgbaImage::new(width_u, height, data).ok()
+}

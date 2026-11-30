@@ -33,6 +33,10 @@ pub enum TrayCommand {
     CaptureWindow = 1012,
     /// Freeze the desktop and click a control into the editor.
     CaptureControl = 1013,
+    /// Paste the clipboard image into the editor.
+    PasteEditor = 1014,
+    /// Paste the clipboard image into the stitcher queue.
+    PasteStitch = 1015,
     /// Terminate `RiftShot` cleanly.
     Quit = 1099,
 }
@@ -899,6 +903,14 @@ pub mod win32 {
                     launch_pick_capture(OverlayPickMode::Window);
                 } else if cmd == TrayCommand::CaptureControl as u16 {
                     launch_pick_capture(OverlayPickMode::Control);
+                } else if cmd == TrayCommand::PasteEditor as u16 {
+                    if let Some(image) = crate::clipboard_file::read_clipboard_rgba() {
+                        open_editor_from_coordinator(image, None);
+                    }
+                } else if cmd == TrayCommand::PasteStitch as u16 {
+                    if let Some(image) = crate::clipboard_file::read_clipboard_rgba() {
+                        send_image_to_stitcher(image, None);
+                    }
                 } else if cmd == TrayCommand::OpenStitcher as u16 {
                     if let Err(err) = show_stitcher_window() {
                         // SAFETY: `hwnd` is the live tray coordinator window.
