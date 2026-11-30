@@ -432,6 +432,9 @@ final class EditorCanvasView: NSView {
     private var strokePoints: [CGPoint] = []
     private var draggingSelection: Bool = false
     private var lastSelectDragPt: CGPoint = .zero
+    private var livePixels: UnsafeMutablePointer<UInt8>?
+    private var liveWidth = 0
+    private var liveHeight = 0
 
     /// Creates a canvas view sized to the pixel dimensions of the screenshot plus gallery pedestal padding.
     ///
@@ -454,6 +457,10 @@ final class EditorCanvasView: NSView {
         nil
     }
 
+    deinit {
+        livePixels?.deallocate()
+    }
+
     /// Updates displayed bitmap and canvas frame dimensions cleanly when switching between panel tabs.
     ///
     /// - Parameters:
@@ -464,6 +471,7 @@ final class EditorCanvasView: NSView {
     /// - Throws: Never.
     /// - Example: `canvasView.setImage(cg, width: 1200, height: 800)`
     func setImage(_ image: CGImage?, width: Int, height: Int) {
+        releaseLivePixels()
         strokePoints.removeAll()
         draggingSelection = false
         displayImage = image
@@ -473,6 +481,103 @@ final class EditorCanvasView: NSView {
         let pad = Self.pedestalPadding
         frame = NSRect(x: 0, y: 0, width: w + pad * 2, height: h + pad * 2)
         needsDisplay = true
+    }
+
+    /// Copies a dirty RGBA rectangle into the live pixel buffer and redraws only that view rect.
+    ///
+    /// - Parameters:
+    ///   - x: Left edge in image pixels.
+    ///   - y: Top edge in image pixels.
+    ///   - width: Patch width in pixels.
+    ///   - height: Patch height in pixels.
+    ///   - rgba: Tightly packed RGBA8, `width * height * 4` bytes.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `canvasView.patchImage(x: 10, y: 12, width: 40, height: 24, rgba: patch.rgba)`
+    func patchImage(x: Int, y: Int, width: Int, height: Int, rgba: Data) {
+        if livePixels == nil, let cg = displayImage {
+            captureLivePixels(from: cg)
+        }
+        guard let pixels = livePixels, width > 0, height > 0 else { return }
+        guard x >= 0, y >= 0, x + width <= liveWidth, y + height <= liveHeight else { return }
+        guard rgba.count == width * height * 4 else { return }
+        rgba.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+            for row in 0..<height {
+                let dst = (y + row) * liveWidth * 4 + x * 4
+                let src = row * width * 4
+                pixels.advanced(by: dst).update(from: base.advanced(by: src), count: width * 4)
+            }
+        }
+        displayImage = imageFromLivePixels()
+        let pad = Self.pedestalPadding
+        setNeedsDisplay(
+            NSRect(
+                x: pad + CGFloat(x) - 2,
+                y: pad + CGFloat(y) - 2,
+                width: CGFloat(width) + 4,
+                height: CGFloat(height) + 4
+            )
+        )
+    }
+
+    private func releaseLivePixels() {
+        livePixels?.deallocate()
+        livePixels = nil
+        liveWidth = 0
+        liveHeight = 0
+    }
+
+    private func captureLivePixels(from cg: CGImage) {
+        releaseLivePixels()
+        let w = cg.width
+        let h = cg.height
+        guard w > 0, h > 0 else { return }
+        let count = w * h * 4
+        let ptr = UnsafeMutablePointer<UInt8>.allocate(capacity: count)
+        ptr.initialize(repeating: 0, count: count)
+        guard let ctx = CGContext(
+            data: ptr,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.last.rawValue
+        ) else {
+            ptr.deallocate()
+            return
+        }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: CGFloat(w), height: CGFloat(h)))
+        livePixels = ptr
+        liveWidth = w
+        liveHeight = h
+    }
+
+    private func imageFromLivePixels() -> CGImage? {
+        guard let pixels = livePixels, liveWidth > 0, liveHeight > 0 else { return nil }
+        let count = liveWidth * liveHeight * 4
+        guard let provider = CGDataProvider(
+            dataInfo: nil,
+            data: pixels,
+            size: count,
+            releaseData: { _, _, _ in }
+        ) else {
+            return nil
+        }
+        return CGImage(
+            width: liveWidth,
+            height: liveHeight,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: liveWidth * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        )
     }
 
     /// Uses top-left origin coordinates matching `riftshot-core` image pixels.

@@ -1105,7 +1105,19 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         guard let tab = activeTab, let id = tab.selectedAnnotationID else { return }
         do {
             try tab.session.move(id: id, dx: Float(dx), dy: Float(dy))
-            refreshRenderedImage()
+            if let patch = try? tab.session.patchDrag() {
+                if patch.width > 0 && patch.height > 0 {
+                    canvasView.patchImage(
+                        x: Int(patch.x),
+                        y: Int(patch.y),
+                        width: Int(patch.width),
+                        height: Int(patch.height),
+                        rgba: patch.rgba
+                    )
+                }
+            } else {
+                refreshRenderedImage()
+            }
         } catch {
             NSAlert(error: error).runModal()
         }
@@ -1123,6 +1135,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             try tab.session.beginGesture()
         } catch {
             NSAlert(error: error).runModal()
+            return
+        }
+        if let id = tab.selectedAnnotationID {
+            try? tab.session.beginDrag(id: id)
         }
     }
 
@@ -1134,6 +1150,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// - Example: Called from `EditorCanvasView.mouseUp`.
     private func endSelectionDrag() {
         guard let tab = activeTab else { return }
+        try? tab.session.endDrag()
         do {
             try tab.session.endGesture()
         } catch {

@@ -1,10 +1,12 @@
 //! `FastStone` Capture-style annotation model, interactive hit-testing, Undo/Redo stack, and burn-in rasterizer.
 
+mod drag;
 mod geometry;
 mod mosaic;
 mod raster;
 mod session;
 
+pub use drag::DragPatch;
 pub use session::AnnotationSession;
 
 use serde::{Deserialize, Serialize};

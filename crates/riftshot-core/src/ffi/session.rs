@@ -619,3 +619,124 @@ pub unsafe extern "C" fn riftshot_session_export_encoded(
         encode_image(&composited, options)
     })
 }
+
+/// Caches an underlay so later moves of `id` can patch one annotation.
+///
+/// # Arguments
+/// * `handle` - Mutable session handle.
+/// * `id` - Annotation that will be dragged.
+///
+/// # Returns
+/// * [`RiftShotResult`] - Empty success buffer, or an error when `id` is missing.
+///
+/// # Safety
+/// * `handle` must be a live handle from [`riftshot_session_create`].
+///
+/// # Errors / Exceptions
+/// * Returns [`FfiErrorCode::NullPointer`] if `handle` is null.
+/// * Returns [`FfiErrorCode::AnnotationNotFound`] if `id` does not exist.
+///
+/// # Examples
+/// ```ignore
+/// let began = unsafe { riftshot_session_begin_drag(handle, id) };
+/// ```
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn riftshot_session_begin_drag(
+    handle: *mut RiftShotSessionHandle,
+    id: u64,
+) -> RiftShotResult {
+    ffi_guard_result(|| {
+        // SAFETY: Caller guarantees a live mutable session pointer.
+        let session = unsafe { session_mut(handle) }?;
+        if session.begin_drag_preview(id) {
+            Ok(Vec::new())
+        } else {
+            Err(crate::error::CoreError::AnnotationNotFound { id })
+        }
+    })
+}
+
+/// Drops the drag-preview cache opened by [`riftshot_session_begin_drag`].
+///
+/// # Arguments
+/// * `handle` - Mutable session handle.
+///
+/// # Returns
+/// * [`RiftShotResult`] - Empty success buffer.
+///
+/// # Safety
+/// * `handle` must be a live handle from [`riftshot_session_create`].
+///
+/// # Errors / Exceptions
+/// * Returns [`FfiErrorCode::NullPointer`] if `handle` is null.
+///
+/// # Examples
+/// ```ignore
+/// let ended = unsafe { riftshot_session_end_drag(handle) };
+/// ```
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn riftshot_session_end_drag(
+    handle: *mut RiftShotSessionHandle,
+) -> RiftShotResult {
+    ffi_guard_result(|| {
+        // SAFETY: Caller guarantees a live mutable session pointer.
+        let session = unsafe { session_mut(handle) }?;
+        session.end_drag_preview();
+        Ok(Vec::new())
+    })
+}
+
+/// Returns the RGBA8 pixels changed by the latest selection move.
+///
+/// # Arguments
+/// * `handle` - Mutable session handle.
+/// * `out_x` - Receives the patch left edge in image pixels.
+/// * `out_y` - Receives the patch top edge in image pixels.
+/// * `out_width` - Receives the patch width. `0` means nothing visible changed.
+/// * `out_height` - Receives the patch height. `0` means nothing visible changed.
+///
+/// # Returns
+/// * [`RiftShotResult`] - Tightly packed RGBA8 bytes for the dirty rectangle.
+///
+/// # Safety
+/// * `handle` must be a live handle. The four output pointers must be non-null.
+///
+/// # Errors / Exceptions
+/// * Returns [`FfiErrorCode::NullPointer`] if `handle` or an output pointer is null.
+/// * Returns [`FfiErrorCode::InvalidArgument`] if no drag preview is active.
+///
+/// # Examples
+/// ```ignore
+/// let patch = unsafe { riftshot_session_patch_drag(handle, &mut x, &mut y, &mut w, &mut h) };
+/// ```
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn riftshot_session_patch_drag(
+    handle: *mut RiftShotSessionHandle,
+    out_x: *mut i32,
+    out_y: *mut i32,
+    out_width: *mut u32,
+    out_height: *mut u32,
+) -> RiftShotResult {
+    ffi_guard_result(|| {
+        if out_x.is_null() || out_y.is_null() || out_width.is_null() || out_height.is_null() {
+            return Err(crate::error::CoreError::InvalidArgument {
+                detail: "drag patch output pointers are null".to_string(),
+            });
+        }
+        // SAFETY: Caller guarantees a live mutable session pointer.
+        let session = unsafe { session_mut(handle) }?;
+        let Some(patch) = session.patch_drag_preview() else {
+            return Err(crate::error::CoreError::InvalidArgument {
+                detail: "no active drag preview".to_string(),
+            });
+        };
+        // SAFETY: Caller guarantees the four output pointers are non-null and writable.
+        unsafe {
+            *out_x = patch.x;
+            *out_y = patch.y;
+            *out_width = patch.width;
+            *out_height = patch.height;
+        }
+        Ok(patch.rgba)
+    })
+}

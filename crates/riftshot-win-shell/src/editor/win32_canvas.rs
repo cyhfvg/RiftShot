@@ -3,7 +3,7 @@
 use std::mem::size_of;
 use std::ptr;
 
-use riftshot_core::annotate::Point2D;
+use riftshot_core::annotate::{DragPatch, Point2D};
 use riftshot_core::image_buf::RgbaColor;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -272,8 +272,9 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         let sel_text_style = tab.ctrl.selected_text_style();
                         ed.dragging_selection = hit.is_some();
                         ed.last_select_pt = pt;
-                        if hit.is_some() {
+                        if let Some(id) = hit {
                             tab.ctrl.begin_move_gesture();
+                            tab.ctrl.session.begin_drag_preview(id);
                         }
                         let mut toolbar_dirty = false;
                         if let Some((_, fam, sz, col)) = sel_text_style {
@@ -404,28 +405,55 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             let (ix, iy) = vp.screen_to_image(low_x, low_y);
             let pt = Point2D::new(ix, iy);
 
-            let (moved_sel, active_preview) = EDITOR.with(|slot| {
+            enum DragPaint {
+                None,
+                Rubber,
+                Full,
+                Dirty { x: i32, y: i32, w: u32, h: u32 },
+            }
+
+            let paint = EDITOR.with(|slot| {
                 let mut guard = slot.borrow_mut();
                 let Some(ed) = guard.as_mut().filter(|e| e.hwnd == editor_hwnd) else {
-                    return (false, false);
+                    return DragPaint::None;
                 };
                 let active_tool = ed.workspace.tool();
                 if ed.dragging_selection {
                     let dx = pt.x - ed.last_select_pt.x;
                     let dy = pt.y - ed.last_select_pt.y;
                     ed.last_select_pt = pt;
-                    let moved = ed
-                        .workspace
-                        .active_tab_mut()
-                        .is_some_and(|tab| tab.ctrl.move_selected(dx, dy).unwrap_or(false));
-                    return (moved, false);
+                    let Some(tab) = ed.workspace.active_tab_mut() else {
+                        return DragPaint::None;
+                    };
+                    if !tab.ctrl.move_selected(dx, dy).unwrap_or(false) {
+                        return DragPaint::None;
+                    }
+                    let (iw, ih) = tab.ctrl.image_dimensions();
+                    let Some(patch) = tab.ctrl.session.patch_drag_preview() else {
+                        return DragPaint::Full;
+                    };
+                    let need = (iw as usize).saturating_mul(ih as usize).saturating_mul(4);
+                    if patch.width == 0 || patch.height == 0 {
+                        return DragPaint::None;
+                    }
+                    if ed.rendered_bgra.len() != need
+                        || !patch_rendered_bgra(&mut ed.rendered_bgra, iw, &patch)
+                    {
+                        return DragPaint::Full;
+                    }
+                    return DragPaint::Dirty {
+                        x: patch.x,
+                        y: patch.y,
+                        w: patch.width,
+                        h: patch.height,
+                    };
                 }
                 if ed.stroke_points.is_empty() {
-                    return (false, false);
+                    return DragPaint::None;
                 }
                 let Some((iw, ih)) = ed.workspace.active_tab().map(|t| t.ctrl.image_dimensions())
                 else {
-                    return (false, false);
+                    return DragPaint::None;
                 };
                 let clamped_pt = Point2D::new(
                     ix.clamp(0.0, (iw as f32 - 1.0).max(0.0)),
@@ -445,14 +473,28 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 } else {
                     ed.stroke_points.push(clamped_pt);
                 }
-                (false, true)
+                DragPaint::Rubber
             });
 
-            if moved_sel {
-                refresh_editor_canvas(editor_hwnd, None);
-            } else if active_preview {
-                // SAFETY: Repaint live dashed rubber-band preview.
-                unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+            match paint {
+                DragPaint::Full => refresh_editor_canvas(editor_hwnd, None),
+                DragPaint::Rubber => {
+                    // SAFETY: Repaint live dashed rubber-band preview.
+                    unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+                }
+                DragPaint::Dirty { x, y, w, h } => {
+                    let (x0, y0) = vp.image_to_screen(x as f32, y as f32);
+                    let (x1, y1) = vp.image_to_screen((x + w as i32) as f32, (y + h as i32) as f32);
+                    let rect = RECT {
+                        left: x0.saturating_sub(2),
+                        top: y0.saturating_sub(2),
+                        right: x1.saturating_add(2),
+                        bottom: y1.saturating_add(2),
+                    };
+                    // SAFETY: Repaint only the annotation pixels that moved.
+                    unsafe { InvalidateRect(hwnd, &rect, 0) };
+                }
+                DragPaint::None => {}
             }
             0
         }
@@ -472,6 +514,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     ed.dragging_selection = false;
                     if let Some(tab) = ed.workspace.active_tab_mut() {
                         tab.ctrl.end_move_gesture();
+                        tab.ctrl.session.end_drag_preview();
                     }
                     return None;
                 }
@@ -670,4 +713,49 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
     }
+}
+
+/// Copies one RGBA drag patch into a tightly packed top-down BGRA buffer.
+///
+/// # Arguments
+/// * `bgra` - Full-image BGRA8 pixels, `img_w * height * 4` bytes.
+/// * `img_w` - Image width in pixels.
+/// * `patch` - Dirty rectangle produced by [`DragPatch`].
+///
+/// # Returns
+/// * `bool` - `true` when every patched row fit in `bgra`.
+///
+/// # Errors / Exceptions
+/// * None. A short buffer returns `false` without writing past `bgra`.
+///
+/// # Examples
+/// ```ignore
+/// patch_rendered_bgra(&mut rendered, width, &patch);
+/// ```
+fn patch_rendered_bgra(bgra: &mut [u8], img_w: u32, patch: &DragPatch) -> bool {
+    if patch.width == 0 || patch.height == 0 {
+        return true;
+    }
+    let row_bytes = patch.width as usize * 4;
+    let stride = img_w as usize * 4;
+    if patch.rgba.len() < row_bytes * patch.height as usize {
+        return false;
+    }
+    for row in 0..patch.height as usize {
+        let dst = (patch.y as usize + row) * stride + patch.x as usize * 4;
+        let end = dst + row_bytes;
+        if end > bgra.len() {
+            return false;
+        }
+        let src = row * row_bytes;
+        for col in 0..patch.width as usize {
+            let s = src + col * 4;
+            let d = dst + col * 4;
+            bgra[d] = patch.rgba[s + 2];
+            bgra[d + 1] = patch.rgba[s + 1];
+            bgra[d + 2] = patch.rgba[s];
+            bgra[d + 3] = patch.rgba[s + 3];
+        }
+    }
+    true
 }

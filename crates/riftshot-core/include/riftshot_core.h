@@ -206,6 +206,24 @@ RiftShotImageResult riftshot_session_render_rgba(
     const RiftShotSessionHandle *handle
 );
 
+/** Caches an underlay so later moves of `id` patch one annotation instead of the whole image. */
+RiftShotResult riftshot_session_begin_drag(RiftShotSessionHandle *handle, uint64_t id);
+
+/** Drops the drag-preview cache opened by `riftshot_session_begin_drag`. */
+RiftShotResult riftshot_session_end_drag(RiftShotSessionHandle *handle);
+
+/**
+ * Returns tightly packed RGBA8 for the rectangle dirtied by the latest selection move.
+ * `*out_width` or `*out_height` of 0 means nothing visible changed.
+ */
+RiftShotResult riftshot_session_patch_drag(
+    RiftShotSessionHandle *handle,
+    int32_t *out_x,
+    int32_t *out_y,
+    uint32_t *out_width,
+    uint32_t *out_height
+);
+
 /** Renders and encodes the active session into PNG, JPEG, or WebP bytes. */
 RiftShotResult riftshot_session_export_encoded(
     const RiftShotSessionHandle *handle,

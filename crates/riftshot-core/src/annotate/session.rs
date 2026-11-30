@@ -6,6 +6,7 @@ use crate::capture_math::ResizeHandle;
 use crate::error::{CoreError, CoreResult};
 use crate::image_buf::RgbaImage;
 
+use super::drag::{DragPatch, DragPreview};
 use super::geometry::{hit_test_kind, resize_kind, translate_kind, validate_annotation};
 use super::raster::rasterize_kind;
 use super::{AnnotationItem, AnnotationKind, DEFAULT_MAX_HISTORY, LayerOrderOp, SessionSnapshot};
@@ -24,6 +25,7 @@ pub struct AnnotationSession {
     /// True after the open gesture has already recorded its undo snapshot.
     gesture_recorded: bool,
     max_history: usize,
+    drag_preview: Option<DragPreview>,
 }
 
 impl AnnotationSession {
@@ -65,6 +67,7 @@ impl AnnotationSession {
             } else {
                 max_history
             },
+            drag_preview: None,
         }
     }
 
@@ -257,6 +260,7 @@ impl AnnotationSession {
             *number = self.next_step_number;
         }
         validate_annotation(&kind)?;
+        self.drag_preview = None;
         self.end_gesture();
         self.push_undo_snapshot();
         let id = self.next_id;
@@ -302,6 +306,7 @@ impl AnnotationSession {
     /// ```
     pub fn update_item(&mut self, id: u64, kind: AnnotationKind) -> CoreResult<()> {
         validate_annotation(&kind)?;
+        self.drag_preview = None;
         let idx = self.find_index(id)?;
         self.end_gesture();
         self.push_undo_snapshot();
@@ -337,6 +342,7 @@ impl AnnotationSession {
     /// ```
     pub fn delete_item(&mut self, id: u64) -> CoreResult<AnnotationItem> {
         let idx = self.find_index(id)?;
+        self.drag_preview = None;
         self.end_gesture();
         self.push_undo_snapshot();
         let removed = self.items.remove(idx);
@@ -494,6 +500,7 @@ impl AnnotationSession {
             });
         }
         let idx = self.find_index(id)?;
+        self.drag_preview = None;
         if dx == 0.0 && dy == 0.0 {
             return Ok(());
         }
@@ -543,6 +550,7 @@ impl AnnotationSession {
         if target == idx {
             return Ok(());
         }
+        self.drag_preview = None;
         self.end_gesture();
         self.push_undo_snapshot();
         let item = self.items.remove(idx);
@@ -615,6 +623,7 @@ impl AnnotationSession {
         let Some(previous) = self.undo_stack.pop_back() else {
             return false;
         };
+        self.drag_preview = None;
         let current = std::mem::replace(&mut self.items, previous);
         if self.redo_stack.len() >= self.max_history {
             let _ = self.redo_stack.pop_front();
@@ -651,6 +660,7 @@ impl AnnotationSession {
         let Some(next) = self.redo_stack.pop_back() else {
             return false;
         };
+        self.drag_preview = None;
         let current = std::mem::replace(&mut self.items, next);
         if self.undo_stack.len() >= self.max_history {
             let _ = self.undo_stack.pop_front();
@@ -795,5 +805,69 @@ impl AnnotationSession {
             .max()
             .unwrap_or(0);
         self.next_step_number = max_num.saturating_add(1);
+    }
+
+    /// Builds a cached underlay so later selection moves can patch one annotation.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable editing session.
+    /// * `id` - Annotation that will be dragged.
+    ///
+    /// # Returns
+    /// * `bool` - `true` when the preview is ready.
+    ///
+    /// # Errors / Exceptions
+    /// * None. An unknown `id` returns `false`.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// session.begin_drag_preview(id);
+    /// session.move_item(id, 4.0, 0.0).unwrap();
+    /// let patch = session.patch_drag_preview().unwrap();
+    /// session.end_drag_preview();
+    /// ```
+    pub fn begin_drag_preview(&mut self, id: u64) -> bool {
+        self.drag_preview = super::drag::begin_preview(&self.base_image, &self.items, id);
+        self.drag_preview.is_some()
+    }
+
+    /// Patches the drag frame after [`Self::move_item`] and returns the changed pixels.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable editing session.
+    ///
+    /// # Returns
+    /// * `Option<DragPatch>` - Dirty rectangle, or `None` when no preview is active.
+    ///
+    /// # Errors / Exceptions
+    /// * None. A missing or stale preview returns `None`.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let patch = session.patch_drag_preview().unwrap();
+    /// assert!(patch.width > 0);
+    /// ```
+    pub fn patch_drag_preview(&mut self) -> Option<DragPatch> {
+        let preview = self.drag_preview.as_mut()?;
+        super::drag::patch_preview(&self.items, preview)
+    }
+
+    /// Drops the drag preview cache.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable editing session.
+    ///
+    /// # Returns
+    /// * `()` - Preview storage cleared.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// session.end_drag_preview();
+    /// ```
+    pub fn end_drag_preview(&mut self) {
+        self.drag_preview = None;
     }
 }

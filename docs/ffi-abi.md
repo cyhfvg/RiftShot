@@ -71,6 +71,9 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 - `RiftShotResult riftshot_session_undo(RiftShotSessionHandle *handle)`
 - `RiftShotResult riftshot_session_redo(RiftShotSessionHandle *handle)`
 - `RiftShotImageResult riftshot_session_render_rgba(const RiftShotSessionHandle *handle)`
+- `RiftShotResult riftshot_session_begin_drag(RiftShotSessionHandle *handle, uint64_t id)` — Caches an underlay so later moves of `id` patch one annotation.
+- `RiftShotResult riftshot_session_patch_drag(RiftShotSessionHandle *handle, int32_t *out_x, int32_t *out_y, uint32_t *out_width, uint32_t *out_height)` — Tightly packed RGBA8 of the dirty rectangle. Width or height `0` means nothing visible changed.
+- `RiftShotResult riftshot_session_end_drag(RiftShotSessionHandle *handle)` — Drops the drag preview cache.
 - `RiftShotResult riftshot_session_export_encoded(const RiftShotSessionHandle *handle, const char *options_json)`
 
 ### Multi-Image Stitcher

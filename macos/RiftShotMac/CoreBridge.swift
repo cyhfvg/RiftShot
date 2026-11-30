@@ -800,6 +800,54 @@ public final class AnnotationSessionBridge {
         _ = try CoreBridge.consumeResult(riftshot_session_end_gesture(h))
     }
 
+    /// RGBA8 rectangle changed by one selection-drag step.
+    public struct SessionDragPatch {
+        public var x: Int32
+        public var y: Int32
+        public var width: UInt32
+        public var height: UInt32
+        public var rgba: Data
+    }
+
+    /// Caches an underlay so a selection drag can patch one annotation.
+    ///
+    /// - Parameters:
+    ///   - id: Annotation that will be dragged.
+    /// - Returns: None.
+    /// - Throws: `CoreBridgeError` if the session is closed or `id` is missing.
+    /// - Example: `try session.beginDrag(id: 4)`
+    public func beginDrag(id: UInt64) throws {
+        guard let h = handle else { throw CoreBridgeError(code: 1, message: "session destroyed") }
+        _ = try CoreBridge.consumeResult(riftshot_session_begin_drag(h, id))
+    }
+
+    /// Drops the drag-preview cache opened by `beginDrag(id:)`.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: `CoreBridgeError` if the session is closed.
+    /// - Example: `try session.endDrag()`
+    public func endDrag() throws {
+        guard let h = handle else { throw CoreBridgeError(code: 1, message: "session destroyed") }
+        _ = try CoreBridge.consumeResult(riftshot_session_end_drag(h))
+    }
+
+    /// Returns the RGBA8 pixels changed by the latest selection move.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Dirty rectangle. `width` or `height` of `0` means nothing visible changed.
+    /// - Throws: `CoreBridgeError` if no drag preview is active.
+    /// - Example: `let patch = try session.patchDrag()`
+    public func patchDrag() throws -> SessionDragPatch {
+        guard let h = handle else { throw CoreBridgeError(code: 1, message: "session destroyed") }
+        var x: Int32 = 0
+        var y: Int32 = 0
+        var width: UInt32 = 0
+        var height: UInt32 = 0
+        let rgba = try CoreBridge.consumeResult(riftshot_session_patch_drag(h, &x, &y, &width, &height))
+        return SessionDragPatch(x: x, y: y, width: width, height: height, rgba: rgba)
+    }
+
     /// Resizes an annotation (or drags line/arrow endpoints) using a named resize handle.
     ///
     /// - Parameters:
