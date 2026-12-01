@@ -86,6 +86,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private let colorWell = NSColorWell()
     private let strokeLabel = NSTextField(labelWithString: "")
     private let strokeDropdown = AppleDropdownChip(size: .compact)
+    private let lineStyleDropdown = AppleDropdownChip(size: .compact)
     private let fontLabel = NSTextField(labelWithString: "")
     private let fontFamilyDropdown = AppleDropdownChip(size: .compact)
     private let fontSizeLabel = NSTextField(labelWithString: "")
@@ -349,13 +350,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             self.window?.makeFirstResponder(self.canvasView)
         }
 
-        let lineStyleDropdown = AppleDropdownChip(size: .compact)
-        lineStyleDropdown.setOptions(
-            [AppleDropdownOption(title: "Solid", value: "solid"),
-             AppleDropdownOption(title: "Dashed", value: "dashed")],
-            selectedIndex: activeLineStyle == "dashed" ? 1 : 0
-        )
-        lineStyleDropdown.widthAnchor.constraint(equalToConstant: 86).isActive = true
+        populateLineStyleDropdown()
+        lineStyleDropdown.widthAnchor.constraint(equalToConstant: 96).isActive = true
         lineStyleDropdown.onSelect = { [weak self] idx, _ in
             guard let self else { return }
             self.activeLineStyle = idx == 1 ? "dashed" : "solid"
@@ -517,6 +513,22 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         win.contentView = root
     }
 
+    /// Populates `lineStyleDropdown` with localized Solid and Dashed options while preserving selection.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `populateLineStyleDropdown()`
+    private func populateLineStyleDropdown() {
+        lineStyleDropdown.setOptions(
+            [
+                AppleDropdownOption(title: L.tr("editor.line_style.solid"), value: "solid"),
+                AppleDropdownOption(title: L.tr("editor.line_style.dashed"), value: "dashed"),
+            ],
+            selectedIndex: activeLineStyle == "dashed" ? 1 : 0
+        )
+    }
+
     /// Populates `fontFamilyDropdown` with localized `"System Default"` followed by installed macOS families.
     ///
     /// - Parameters:
@@ -573,6 +585,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             L.tr("editor.font_size"),
             color: DesignColors.inkMuted48
         )
+        populateLineStyleDropdown()
         populateFontFamilyDropdown(selectedFamily: activeFontFamily)
 
         undoBtn.title = L.tr("editor.undo")
@@ -682,7 +695,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         canvasView.onDeleteShortcut = { [weak self] in self?.deleteSelected() }
         canvasView.onRotateShortcut = { [weak self] in self?.transformActiveTab(flip: false) }
         canvasView.onFlipShortcut = { [weak self] in self?.transformActiveTab(flip: true) }
-        canvasView.onCopyShortcut = { [weak self] in self?.copyComposited(allowOptionOverride: false) }
+        canvasView.onCopyShortcut = { [weak self] in self?.handleCopyShortcut() }
         canvasView.onSaveShortcut = { [weak self] in self?.saveComposited(allowOptionOverride: false) }
         canvasView.onSendToStitchShortcut = { [weak self] in self?.sendToStitch() }
         canvasView.onCloseTabShortcut = { [weak self] in
@@ -750,7 +763,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         }
         activeTab?.magnification = scrollView.magnification
         let percent = Int((scrollView.magnification * 100).rounded())
-        statusLabel.stringValue = L.tr("editor.status.zoom", ["percent": String(percent)])
+        setStatusText(L.tr("editor.status.zoom", ["percent": String(percent)]))
     }
 
     /// Returns the canvas center in the scroll view's coordinate system.
@@ -915,6 +928,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 guard width >= 2, height >= 2 else { return }
                 try tab.session.crop(x: Int32(minX), y: Int32(minY), width: UInt32(width), height: UInt32(height))
                 tab.selectedAnnotationID = nil
+                tab.extraSelectedIDs.removeAll()
+                tabBar.reload(tabs: tabs, activeTabID: activeTabID)
+                updateWindowTitleAndStitchTabsState()
                 refreshRenderedImage()
                 return
             case .rect:
@@ -1051,6 +1067,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             if let json = jsonPayload {
                 let added = try tab.session.addAnnotationJSON(json)
                 tab.selectedAnnotationID = added.id
+                tab.extraSelectedIDs.removeAll()
                 setStatusText(
                     L.tr("editor.status.added", ["id": "\(added.id)", "next": "\(added.next_step_number)"])
                 )
@@ -1322,9 +1339,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             ids.append(id)
         }
         ids.append(contentsOf: tab.extraSelectedIDs)
+        guard !ids.isEmpty else { return }
         do {
             for id in ids {
                 try tab.session.move(id: id, dx: Float(dx), dy: Float(dy))
+            }
+            if ids.count >= 2 {
+                refreshRenderedImage()
+                return
             }
             if let patch = try? tab.session.patchDrag() {
                 if patch.width > 0 && patch.height > 0 {
@@ -1335,9 +1357,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                         height: Int(patch.height),
                         rgba: patch.rgba
                     )
-                    if !applied {
+                    if applied {
+                        syncCanvasSelection(tab: tab)
+                    } else {
                         refreshRenderedImage()
                     }
+                } else {
+                    syncCanvasSelection(tab: tab)
                 }
             } else {
                 refreshRenderedImage()
@@ -1361,7 +1387,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             NSAlert(error: error).runModal()
             return
         }
-        if let id = tab.selectedAnnotationID {
+        if let id = tab.selectedAnnotationID, tab.extraSelectedIDs.isEmpty {
             try? tab.session.beginDrag(id: id)
         }
     }
@@ -1380,6 +1406,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         } catch {
             NSAlert(error: error).runModal()
         }
+        syncCanvasSelection(tab: tab)
     }
 
     /// Parses and applies a user-entered font size string (such as `"24"` or `"24px"`) clamped to `8...200`.
@@ -1464,16 +1491,17 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         updateSelectedTextAnnotationIfNeeded()
     }
 
-    /// Clears the active selection when undo or redo removed that annotation.
+    /// Clears any primary or multi-selected annotation IDs that were removed by undo or redo.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Called after `performUndo` and `performRedo`.
     private func clearSelectionIfAnnotationGone() {
-        guard let tab = activeTab, let id = tab.selectedAnnotationID else { return }
-        if findAnnotationKindDict(in: tab.session, id: id) == nil {
-            tab.selectedAnnotationID = nil
+        guard let tab = activeTab else { return }
+        tab.extraSelectedIDs.removeAll { findAnnotationKindDict(in: tab.session, id: $0) == nil }
+        if let id = tab.selectedAnnotationID, findAnnotationKindDict(in: tab.session, id: id) == nil {
+            tab.selectedAnnotationID = tab.extraSelectedIDs.popLast()
         }
     }
 
@@ -1493,7 +1521,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                     : L.tr("editor.status.undo_empty")
             )
             clearSelectionIfAnnotationGone()
-            syncCanvasSelection(tab: tab)
+            tabBar.reload(tabs: tabs, activeTabID: activeTabID)
+            updateWindowTitleAndStitchTabsState()
             refreshRenderedImage()
         } catch {
             NSAlert(error: error).runModal()
@@ -1516,7 +1545,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                     : L.tr("editor.status.redo_empty")
             )
             clearSelectionIfAnnotationGone()
-            syncCanvasSelection(tab: tab)
+            tabBar.reload(tabs: tabs, activeTabID: activeTabID)
+            updateWindowTitleAndStitchTabsState()
             refreshRenderedImage()
         } catch {
             NSAlert(error: error).runModal()
@@ -1539,16 +1569,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 try tab.session.rotateClockwise()
             }
             tab.selectedAnnotationID = nil
-            tab.extraSelectedIDs = []
-            syncCanvasSelection(tab: tab)
+            tab.extraSelectedIDs.removeAll()
+            tabBar.reload(tabs: tabs, activeTabID: activeTabID)
+            updateWindowTitleAndStitchTabsState()
             refreshRenderedImage()
         } catch {
             NSAlert(error: error).runModal()
         }
     }
 
-
-    /// Deletes the currently selected annotation in the active tab via `riftshot-core`.
+    /// Deletes all currently selected annotations in the active tab as a single undo step via `riftshot-core`.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -1556,10 +1586,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// - Example: Triggered by Delete button or configured Delete shortcut.
     private func deleteSelected() {
         guard let tab = activeTab, let id = tab.selectedAnnotationID else { return }
+        let ids = [id] + tab.extraSelectedIDs
         do {
-            try tab.session.delete(id: id)
+            try tab.session.beginGesture()
+            defer { try? tab.session.endGesture() }
+            for targetID in ids {
+                try tab.session.delete(id: targetID)
+            }
             tab.selectedAnnotationID = nil
-            tab.extraSelectedIDs = []
+            tab.extraSelectedIDs.removeAll()
             syncCanvasSelection(tab: tab)
             setStatusText(L.tr("editor.status.deleted", ["id": "\(id)"]))
             refreshRenderedImage()
@@ -1594,16 +1629,31 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         refreshRenderedImage()
     }
 
-    /// Copies the active tab's composited (burned-in) image to the macOS clipboard using the effective quality mode.
+    /// Handles the keyboard Copy shortcut (`⌘C`): duplicates a multi-selection (if two or more annotations
+    /// are selected) inside one undo gesture, refreshes the canvas, and copies the composited image.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to `canvasView.onCopyShortcut`.
+    private func handleCopyShortcut() {
+        if let tab = activeTab, tab.selectedAnnotationID != nil, !tab.extraSelectedIDs.isEmpty {
+            duplicateMultiSelection(tab: tab)
+            refreshRenderedImage()
+        }
+        copyComposited(allowOptionOverride: false)
+    }
+
+    /// Copies the active tab's composited (burned-in) image to the macOS clipboard using the effective quality mode
+    /// without mutating annotations on the canvas.
     ///
     /// - Parameters:
     ///   - allowOptionOverride: `true` for button clicks (honors `⌥` one-shot inversion); `false` for shortcuts.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Triggered by Copy button or configured Copy shortcut.
+    /// - Example: Triggered by bottom-bar Copy button or `handleCopyShortcut()`.
     private func copyComposited(allowOptionOverride: Bool = false) {
         guard let tab = activeTab else { return }
-        duplicateMultiSelection(tab: tab)
         do {
             let img = try tab.session.renderRGBA()
             let quality = AppStateManager.shared.effectiveCopyQuality(
@@ -1624,7 +1674,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         }
     }
 
-    /// Duplicates the selection when two or more annotations are selected.
+    /// Duplicates the selection as a single undo step when two or more annotations are selected.
     ///
     /// - Parameters:
     ///   - tab: Active editor tab containing the multi-selection.
@@ -1638,6 +1688,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         }
         ids.append(contentsOf: tab.extraSelectedIDs)
         guard ids.count >= 2 else { return }
+        try? tab.session.beginGesture()
+        defer { try? tab.session.endGesture() }
         var created: [UInt64] = []
         for id in ids {
             if let copy = try? tab.session.duplicate(id: id, dx: 16, dy: 16) {
@@ -1704,7 +1756,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             )
             if let saved = try MacScreenCapture.saveImageInteractive(
                 img,
-                defaultName: "RiftShot-Annotated",
+                defaultName: "RiftShot-\(L.tr("editor.annotated_label"))",
                 initialQuality: initialQuality,
                 parentWindow: window
             ) {

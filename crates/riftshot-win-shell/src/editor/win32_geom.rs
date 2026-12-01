@@ -17,7 +17,8 @@ use crate::ui::{CanvasProjection, CanvasViewport, UiRect, estimate_pill_width_96
 
 pub(super) const STROKE_LABELS: [&str; 6] = ["2px", "3px", "5px", "8px", "14px", "22px"];
 pub(super) const STROKE_PRESETS: [f32; 6] = [2.0, 3.0, 5.0, 8.0, 14.0, 22.0];
-pub(super) const LINE_STYLE_LABELS: [&str; 2] = ["Solid", "Dashed"];
+pub(super) const LINE_STYLE_KEYS: [&str; 2] =
+    ["editor.line_style.solid", "editor.line_style.dashed"];
 
 /// Interactive tab, toolbar, style, and bottom-bar hit targets inside the Editor window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

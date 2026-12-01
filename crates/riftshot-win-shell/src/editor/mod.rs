@@ -604,6 +604,7 @@ impl WinEditorController {
     /// assert_eq!(ctrl.select_at(40.0, 40.0), id);
     /// ```
     pub fn select_at(&mut self, x: f32, y: f32) -> Option<u64> {
+        self.extra_ids.clear();
         self.selected_id = self.session.hit_test(x, y, 8.0);
         self.selected_id
     }
@@ -735,9 +736,12 @@ impl WinEditorController {
     /// ```
     pub fn undo(&mut self) -> bool {
         let changed = self.session.undo();
+        self.extra_ids
+            .retain(|id| self.session.items().iter().any(|item| item.id == *id));
         self.selected_id = self
             .selected_id
-            .filter(|id| self.session.items().iter().any(|item| item.id == *id));
+            .filter(|id| self.session.items().iter().any(|item| item.id == *id))
+            .or_else(|| self.extra_ids.pop());
         changed
     }
 
@@ -762,22 +766,25 @@ impl WinEditorController {
     /// ```
     pub fn redo(&mut self) -> bool {
         let changed = self.session.redo();
+        self.extra_ids
+            .retain(|id| self.session.items().iter().any(|item| item.id == *id));
         self.selected_id = self
             .selected_id
-            .filter(|id| self.session.items().iter().any(|item| item.id == *id));
+            .filter(|id| self.session.items().iter().any(|item| item.id == *id))
+            .or_else(|| self.extra_ids.pop());
         changed
     }
 
-    /// Deletes the currently selected annotation, if any.
+    /// Deletes all currently selected annotations (primary anchor + shift-selected extras) in one undo step.
     ///
     /// # Arguments
     /// * `&mut self` - Mutable controller.
     ///
     /// # Returns
-    /// * `CoreResult<bool>` - `true` if an annotation was deleted.
+    /// * `CoreResult<bool>` - `true` if at least one annotation was deleted.
     ///
     /// # Errors / Exceptions
-    /// * Returns [`riftshot_core::error::CoreError::AnnotationNotFound`] if the selected ID no longer exists.
+    /// * Returns [`riftshot_core::error::CoreError::AnnotationNotFound`] if any selected ID no longer exists.
     ///
     /// # Examples
     /// ```
@@ -788,10 +795,25 @@ impl WinEditorController {
     /// assert!(!ctrl.delete_selected().unwrap());
     /// ```
     pub fn delete_selected(&mut self) -> CoreResult<bool> {
-        let Some(id) = self.selected_id.take() else {
+        let ids = selection::selected_ids(self);
+        if ids.is_empty() {
             return Ok(false);
-        };
-        let _ = self.session.delete_item(id)?;
+        }
+        self.selected_id = None;
+        self.extra_ids.clear();
+        self.session.begin_gesture();
+        let mut first_err = None;
+        for id in ids {
+            if let Err(err) = self.session.delete_item(id)
+                && first_err.is_none()
+            {
+                first_err = Some(err);
+            }
+        }
+        self.session.end_gesture();
+        if let Some(err) = first_err {
+            return Err(err);
+        }
         Ok(true)
     }
 

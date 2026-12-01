@@ -68,6 +68,18 @@ pub(crate) fn show_tray_context_menu(hwnd: HWND, id_lang_base: u16) {
     crate::history_menu::append_history_submenu(hmenu);
     add_item(TrayCommand::PasteEditor, wtr("menu.paste_editor"));
     add_item(TrayCommand::PasteStitch, wtr("menu.paste_stitch"));
+    let (pin_total, pin_ct) = crate::pin::active_pin_counts();
+    if pin_total > 0 {
+        add_sep();
+        if pin_ct > 0 {
+            add_item(
+                TrayCommand::UnlockClickThroughPins,
+                wtr("menu.pin_unlock_all"),
+            );
+        }
+        let close_pins_lbl = wtr_args("menu.pin_close_all", &[("count", &pin_total.to_string())]);
+        add_item(TrayCommand::CloseAllPins, &close_pins_lbl);
+    }
     add_sep();
     add_item(TrayCommand::OpenStitcher, wtr("menu.open_stitcher"));
     add_item(TrayCommand::OpenImageInEditor, wtr("menu.open_editor"));

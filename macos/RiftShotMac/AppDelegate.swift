@@ -186,6 +186,8 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         pasteStitchItem.target = self
         menu.addItem(pasteStitchItem)
 
+        appendPinManagementItems(to: menu)
+
         menu.addItem(.separator())
 
         if let editor = editorController, editor.hasOpenTabs {
@@ -317,6 +319,16 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in
                 guard let self, let win = target, self.isStandaloneWindow(win) else { return }
                 self.syncDockActivationPolicy(excluding: nil)
+            }
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: .riftShotPinsChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.rebuildStatusBarMenu()
             }
         }
 
@@ -495,13 +507,13 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(.separator())
 
         let hideItem = NSMenuItem(
-            title: "Hide \(L.tr("app.name"))",
+            title: L.tr("menu.hide_app", ["app": L.tr("app.name")]),
             action: #selector(NSApplication.hide(_:)),
             keyEquivalent: "h"
         )
         appMenu.addItem(hideItem)
         let hideOthersItem = NSMenuItem(
-            title: "Hide Others",
+            title: L.tr("menu.hide_others"),
             action: #selector(NSApplication.hideOtherApplications(_:)),
             keyEquivalent: "h"
         )
@@ -509,7 +521,7 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(hideOthersItem)
         appMenu.addItem(
             NSMenuItem(
-                title: "Show All",
+                title: L.tr("menu.show_all"),
                 action: #selector(NSApplication.unhideAllApplications(_:)),
                 keyEquivalent: ""
             )
@@ -525,10 +537,10 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         // Edit menu (enables native Cut/Copy/Paste/Select All inside text prompt & numeric fields)
         let editMenuItem = NSMenuItem()
         let editMenu = NSMenu(title: L.tr("menu.edit"))
-        editMenu.addItem(NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
-        editMenu.addItem(NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
-        editMenu.addItem(NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
-        editMenu.addItem(NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+        editMenu.addItem(NSMenuItem(title: L.tr("menu.cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        editMenu.addItem(NSMenuItem(title: L.tr("menu.copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        editMenu.addItem(NSMenuItem(title: L.tr("menu.paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        editMenu.addItem(NSMenuItem(title: L.tr("menu.select_all"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
         editMenuItem.submenu = editMenu
         mainMenu.addItem(editMenuItem)
 
@@ -658,6 +670,8 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         )
         pasteStitchItem.target = self
         menu.addItem(pasteStitchItem)
+
+        appendPinManagementItems(to: menu)
 
         menu.addItem(.separator())
 
@@ -1291,6 +1305,55 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         NSApp.keyWindow?.performClose(nil)
+    }
+
+    /// Appends **Unlock Click-Through Pins** and **Close All Pins** items to `menu` when pins are active.
+    ///
+    /// - Parameters:
+    ///   - menu: Target status bar or Dock `NSMenu`.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `appendPinManagementItems(to: menu)`
+    private func appendPinManagementItems(to menu: NSMenu) {
+        let total = PinWindowController.shared.pinCount
+        guard total > 0 else { return }
+        menu.addItem(.separator())
+        if PinWindowController.shared.clickThroughCount > 0 {
+            let unlockItem = NSMenuItem(
+                title: L.tr("menu.pin_unlock_all"),
+                action: #selector(unlockClickThroughPinsAction),
+                keyEquivalent: ""
+            )
+            unlockItem.target = self
+            menu.addItem(unlockItem)
+        }
+        let closePinsItem = NSMenuItem(
+            title: L.tr("menu.pin_close_all", ["count": "\(total)"]),
+            action: #selector(closeAllPinsAction),
+            keyEquivalent: ""
+        )
+        closePinsItem.target = self
+        menu.addItem(closePinsItem)
+    }
+
+    /// Disables Click-Through on every open pin window so they can be dragged or closed again.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to Menu Bar and Dock menu.
+    @objc private func unlockClickThroughPinsAction() {
+        PinWindowController.shared.unlockAllClickThroughPins()
+    }
+
+    /// Closes every currently open desktop pin window.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to Menu Bar and Dock menu.
+    @objc private func closeAllPinsAction() {
+        PinWindowController.shared.closeAllPins()
     }
 
     /// Terminates the macOS RiftShot application.

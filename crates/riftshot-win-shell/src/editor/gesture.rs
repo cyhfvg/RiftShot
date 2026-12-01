@@ -54,17 +54,20 @@ impl WinEditorController {
         let w = raw_w.max(2.0);
         let h = raw_h.max(2.0);
         if self.tool == WinEditorTool::Crop {
-            return tool::apply_editor_crop(
+            let res = tool::apply_editor_crop(
                 &mut self.session,
                 &mut self.selected_id,
                 x,
                 y,
                 raw_w,
                 raw_h,
-            );
+            )?;
+            self.extra_ids.clear();
+            return Ok(res);
         }
         let kind = match self.tool {
             WinEditorTool::Select => {
+                self.extra_ids.clear();
                 self.selected_id = self.session.hit_test(start.x, start.y, 8.0);
                 if let Some(id) = self.selected_id {
                     let dx = end.x - start.x;
@@ -264,6 +267,7 @@ impl WinEditorController {
 
         let id = self.session.add_item(kind)?;
         self.selected_id = Some(id);
+        self.extra_ids.clear();
         Ok(Some(id))
     }
 }

@@ -278,9 +278,13 @@ pub unsafe fn save_image_dialog(
     let copy_len = initial.len().min(file_buf.len() - 1);
     file_buf[..copy_len].copy_from_slice(&initial[..copy_len]);
 
-    let filter: Vec<u16> = "PNG Image (*.png)\0*.png\0JPEG Image (*.jpg)\0*.jpg;*.jpeg\0WebP Image (*.webp)\0*.webp\0\0"
-        .encode_utf16()
-        .collect();
+    let filter_str = format!(
+        "{}\0*.png\0{}\0*.jpg;*.jpeg\0{}\0*.webp\0\0",
+        crate::state::wtr("dialog.filter_png"),
+        crate::state::wtr("dialog.filter_jpeg"),
+        crate::state::wtr("dialog.filter_webp"),
+    );
+    let filter: Vec<u16> = filter_str.encode_utf16().collect();
     let def_ext = to_wide_null("png");
     let dlg_title = to_wide_null(crate::state::wtr("dialog.save_title"));
 
@@ -350,9 +354,11 @@ pub unsafe fn open_images_dialog(
     multi_select: bool,
 ) -> Result<Vec<(String, RgbaImage)>> {
     let mut file_buf = vec![0u16; 8192];
-    let filter: Vec<u16> = "Images (*.png;*.jpg;*.jpeg;*.webp)\0*.png;*.jpg;*.jpeg;*.webp\0\0"
-        .encode_utf16()
-        .collect();
+    let filter_str = format!(
+        "{}\0*.png;*.jpg;*.jpeg;*.webp\0\0",
+        crate::state::wtr("dialog.filter_images")
+    );
+    let filter: Vec<u16> = filter_str.encode_utf16().collect();
     let dlg_title = to_wide_null(crate::state::wtr(if multi_select {
         "dialog.open_stitch_title"
     } else {

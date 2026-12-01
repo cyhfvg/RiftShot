@@ -110,14 +110,21 @@ pub(super) fn duplicate_selected(editor: &mut WinEditorController) -> CoreResult
     if ids.len() < 2 {
         return Ok(0);
     }
+    editor.session.begin_gesture();
     let mut created = Vec::with_capacity(ids.len());
+    let mut first_err = None;
     for id in &ids {
-        created.push(riftshot_core::annotate::duplicate_item(
-            &mut editor.session,
-            *id,
-            16.0,
-            16.0,
-        )?);
+        match riftshot_core::annotate::duplicate_item(&mut editor.session, *id, 16.0, 16.0) {
+            Ok(copy_id) => created.push(copy_id),
+            Err(err) => {
+                first_err = Some(err);
+                break;
+            }
+        }
+    }
+    editor.session.end_gesture();
+    if let Some(err) = first_err {
+        return Err(err);
     }
     editor.selected_id = created.first().copied();
     editor.extra_ids = created.into_iter().skip(1).collect();

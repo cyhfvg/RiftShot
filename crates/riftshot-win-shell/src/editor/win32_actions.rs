@@ -16,7 +16,8 @@ use super::win32::{
     EDITOR, EditorDropdown, format_ready_status, show_error_box, update_editor_window_title,
 };
 use super::win32_geom::{
-    EditorHitTarget, LINE_STYLE_LABELS, STROKE_LABELS, STROKE_PRESETS, layout_editor_controls,
+    EditorHitTarget, LINE_STYLE_KEYS, STROKE_LABELS, STROKE_PRESETS, layout_editor_controls,
+    sync_canvas_scrollbars,
 };
 pub(super) use super::win32_keys::handle_editor_keydown;
 use crate::modern_ui::win32::show_modern_dropdown_menu;
@@ -416,7 +417,10 @@ fn open_style_dropdown(hwnd: HWND, dropdown: EditorDropdown) {
             ),
             EditorDropdown::LineStyle => (
                 ed.geom.line_style_pill,
-                LINE_STYLE_LABELS.iter().map(|&s| s.to_string()).collect(),
+                LINE_STYLE_KEYS
+                    .iter()
+                    .map(|&k| wtr(k).to_string())
+                    .collect(),
                 if ed.workspace.line_style() == LineStyle::Dashed {
                     1
                 } else {
@@ -617,6 +621,8 @@ pub(super) fn execute_editor_target_inner(
                 "editor.status.undo_empty"
             })
             .to_string();
+            update_editor_window_title(hwnd);
+            sync_canvas_scrollbars(hwnd);
             refresh_editor_canvas(hwnd, Some(msg));
         }
         EditorHitTarget::Redo => {
@@ -634,6 +640,8 @@ pub(super) fn execute_editor_target_inner(
                 "editor.status.redo_empty"
             })
             .to_string();
+            update_editor_window_title(hwnd);
+            sync_canvas_scrollbars(hwnd);
             refresh_editor_canvas(hwnd, Some(msg));
         }
         EditorHitTarget::Delete => {
@@ -686,43 +694,7 @@ pub(super) fn execute_editor_target_inner(
             }
         }
         EditorHitTarget::Copy => {
-            let _ = EDITOR.with(|slot| {
-                slot.borrow_mut()
-                    .as_mut()
-                    .filter(|e| e.hwnd == hwnd)
-                    .and_then(|ed| ed.workspace.active_tab_mut())
-                    .map(|tab| super::selection::duplicate_selected(&mut tab.ctrl))
-            });
-            let img = EDITOR.with(|slot| {
-                slot.borrow()
-                    .as_ref()
-                    .filter(|e| e.hwnd == hwnd)
-                    .and_then(|ed| ed.workspace.active_tab())
-                    .map(|tab| tab.ctrl.render())
-            });
-            if let Some(rendered) = img {
-                let quality = resolve_effective_quality(
-                    current_copy_quality(),
-                    allow_alt_override && is_alt_key_down(),
-                );
-                // SAFETY: `hwnd` is the live editor window; no `RefCell` borrow held.
-                match unsafe { copy_image_to_clipboard(hwnd, &rendered, quality) } {
-                    Ok(bytes) => set_editor_status(
-                        hwnd,
-                        wtr_args(
-                            "editor.status.copied_detail",
-                            &[
-                                ("mode", quality_short_label(quality)),
-                                ("size", &format_byte_size(bytes)),
-                            ],
-                        ),
-                    ),
-                    Err(err) => {
-                        // SAFETY: `hwnd` is the live editor window.
-                        unsafe { show_error_box(hwnd, &err.to_string()) };
-                    }
-                }
-            }
+            execute_copy_action(hwnd, false, allow_alt_override);
         }
         EditorHitTarget::SendToStitch => {
             let img_with_lbl = EDITOR.with(|slot| {
@@ -771,10 +743,9 @@ pub(super) fn execute_editor_target_inner(
                     current_save_quality(),
                     allow_alt_override && is_alt_key_down(),
                 );
+                let default_file = format!("RiftShot-{}.png", wtr("editor.annotated_label"));
                 // SAFETY: `hwnd` is the live editor window.
-                match unsafe {
-                    save_image_dialog(hwnd, &rendered, "RiftShot-Annotated.png", quality)
-                } {
+                match unsafe { save_image_dialog(hwnd, &rendered, &default_file, quality) } {
                     Ok(Some((path, bytes))) => {
                         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
                         set_editor_status(
@@ -817,5 +788,73 @@ pub(super) fn execute_editor_target_inner(
     if let Some(ch) = canvas {
         // SAFETY: Returning keyboard focus to canvas after an action that stays in the Editor.
         unsafe { SetFocus(ch) };
+    }
+}
+
+/// Copies the active tab's composited image to the Windows clipboard, optionally duplicating a
+/// `>= 2` multi-selection first when triggered via the `Ctrl+C` keyboard shortcut.
+///
+/// Clicking the bottom-bar **Copy** button (`from_shortcut == false`) never mutates the canvas.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+/// * `from_shortcut` - `true` when invoked via keyboard shortcut; `false` when clicked in UI.
+/// * `allow_alt_override` - `true` to honor `Alt` temporary quality inversion.
+///
+/// # Returns
+/// * `()` - Copies composited image to clipboard and refreshes canvas if multi-selection duplicated.
+///
+/// # Errors / Exceptions
+/// * Clipboard failures are surfaced via [`show_error_box`].
+///
+/// # Examples
+/// ```ignore
+/// execute_copy_action(hwnd, true, false);
+/// ```
+pub(super) fn execute_copy_action(hwnd: HWND, from_shortcut: bool, allow_alt_override: bool) {
+    let duplicated = if from_shortcut {
+        EDITOR.with(|slot| {
+            slot.borrow_mut()
+                .as_mut()
+                .filter(|e| e.hwnd == hwnd)
+                .and_then(|ed| ed.workspace.active_tab_mut())
+                .and_then(|tab| super::selection::duplicate_selected(&mut tab.ctrl).ok())
+                .unwrap_or(0)
+        })
+    } else {
+        0
+    };
+    if duplicated > 0 {
+        refresh_editor_canvas(hwnd, None);
+    }
+    let img = EDITOR.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|e| e.hwnd == hwnd)
+            .and_then(|ed| ed.workspace.active_tab())
+            .map(|tab| tab.ctrl.render())
+    });
+    if let Some(rendered) = img {
+        let quality = resolve_effective_quality(
+            current_copy_quality(),
+            allow_alt_override && is_alt_key_down(),
+        );
+        // SAFETY: `hwnd` is the live editor window; no `RefCell` borrow held.
+        match unsafe { copy_image_to_clipboard(hwnd, &rendered, quality) } {
+            Ok(bytes) => set_editor_status(
+                hwnd,
+                wtr_args(
+                    "editor.status.copied_detail",
+                    &[
+                        ("mode", quality_short_label(quality)),
+                        ("size", &format_byte_size(bytes)),
+                    ],
+                ),
+            ),
+            Err(err) => {
+                // SAFETY: `hwnd` is the live editor window.
+                unsafe { show_error_box(hwnd, &err.to_string()) };
+            }
+        }
     }
 }

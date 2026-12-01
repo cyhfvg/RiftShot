@@ -6,7 +6,6 @@
 
 #[cfg(windows)]
 pub mod capture_delay;
-#[cfg(windows)]
 mod clipboard_file;
 pub mod dialogs;
 pub mod editor;

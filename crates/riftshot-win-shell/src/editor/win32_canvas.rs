@@ -476,6 +476,9 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     if !tab.ctrl.move_selected(dx, dy).unwrap_or(false) {
                         return DragPaint::None;
                     }
+                    if tab.ctrl.selected_count() > 1 {
+                        return DragPaint::Full;
+                    }
                     let (iw, ih) = tab.ctrl.image_dimensions();
                     let Some(patch) = tab.ctrl.session.patch_drag_preview() else {
                         return DragPaint::Full;
@@ -538,10 +541,10 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     let (x0, y0) = vp.image_to_screen(x as f32, y as f32);
                     let (x1, y1) = vp.image_to_screen((x + w as i32) as f32, (y + h as i32) as f32);
                     let rect = RECT {
-                        left: x0.saturating_sub(2),
-                        top: y0.saturating_sub(2),
-                        right: x1.saturating_add(2),
-                        bottom: y1.saturating_add(2),
+                        left: x0.saturating_sub(14),
+                        top: y0.saturating_sub(14),
+                        right: x1.saturating_add(14),
+                        bottom: y1.saturating_add(14),
                     };
                     // SAFETY: Repaint only the annotation pixels that moved.
                     unsafe { InvalidateRect(hwnd, &rect, 0) };
@@ -593,11 +596,11 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 }
                 let res = tab.ctrl.commit_stroke(&pts, None, None);
                 let next_step = tab.ctrl.next_step_number();
-                Some((res, next_step))
+                Some((res, next_step, active_tool == WinEditorTool::Crop))
             });
 
             match commit {
-                Some((Ok(Some(id)), next_step)) => {
+                Some((Ok(Some(id)), next_step, _)) => {
                     refresh_editor_canvas(
                         editor_hwnd,
                         Some(wtr_args(
@@ -606,11 +609,16 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         )),
                     );
                 }
-                Some((Ok(None), _)) => {
+                Some((Ok(None), _, true)) => {
+                    super::win32::update_editor_window_title(editor_hwnd);
+                    sync_canvas_scrollbars(editor_hwnd);
+                    refresh_editor_canvas(editor_hwnd, None);
+                }
+                Some((Ok(None), _, false)) => {
                     // SAFETY: Clear any ephemeral preview strokes.
                     unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
                 }
-                Some((Err(err), _)) => {
+                Some((Err(err), _, _)) => {
                     // SAFETY: `editor_hwnd` is live.
                     unsafe { show_error_box(editor_hwnd, &err.to_string()) };
                 }

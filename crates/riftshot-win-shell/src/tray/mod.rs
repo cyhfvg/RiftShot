@@ -37,6 +37,10 @@ pub enum TrayCommand {
     PasteEditor = 1014,
     /// Paste the clipboard image into the stitcher queue.
     PasteStitch = 1015,
+    /// Unlock all desktop pins that currently have Click-Through enabled.
+    UnlockClickThroughPins = 1016,
+    /// Close all open desktop pin windows.
+    CloseAllPins = 1017,
     /// Terminate `RiftShot` cleanly.
     Quit = 1099,
 }
@@ -530,6 +534,7 @@ pub mod win32 {
         }
 
         dismiss_active_overlay();
+        crate::pin::close_all_pins();
         close_all_editor_windows();
         destroy_stitcher_window();
         destroy_settings_window();

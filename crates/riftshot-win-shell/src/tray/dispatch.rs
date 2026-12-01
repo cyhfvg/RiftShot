@@ -374,6 +374,10 @@ pub(super) unsafe extern "system" fn tray_wnd_proc(
                 if let Some(image) = crate::clipboard_file::read_clipboard_rgba() {
                     send_image_to_stitcher(image, None);
                 }
+            } else if cmd == TrayCommand::UnlockClickThroughPins as u16 {
+                crate::pin::unlock_all_click_through_pins();
+            } else if cmd == TrayCommand::CloseAllPins as u16 {
+                crate::pin::close_all_pins();
             } else if cmd == TrayCommand::OpenStitcher as u16 {
                 if let Err(err) = show_stitcher_window() {
                     // SAFETY: `hwnd` is the live tray coordinator window.

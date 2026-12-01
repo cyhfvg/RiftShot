@@ -252,9 +252,9 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
     let dc = dib.hdc();
     let stroke_lbl = STROKE_LABELS[ed.stroke_idx.min(STROKE_LABELS.len() - 1)];
     let line_style_lbl = if ed.line_style_idx == 0 {
-        "Solid"
+        wtr("editor.line_style.solid")
     } else {
-        "Dashed"
+        wtr("editor.line_style.dashed")
     };
     let font_fam_lbl = if ed.font_family_idx == 0 {
         wtr("editor.font_default")

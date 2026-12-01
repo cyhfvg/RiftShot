@@ -335,7 +335,7 @@ public enum MacScreenCapture {
         return pngData.count
     }
 
-    /// Writes PNG bytes to a unique file in the temporary `RiftShot` directory.
+    /// Writes PNG bytes to a unique file in the temporary `RiftShot` directory and prunes stale files.
     ///
     /// - Parameters:
     ///   - data: Encoded PNG bytes.
@@ -343,14 +343,47 @@ public enum MacScreenCapture {
     /// - Throws: Never.
     /// - Example: `let url = MacScreenCapture.writeTempPng(pngData)`
     public static func writeTempPng(_ data: Data) -> URL? {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("RiftShot", isDirectory: true)
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("RiftShot", isDirectory: true)
         do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
             let url = dir.appendingPathComponent("riftshot-\(UUID().uuidString).png")
             try data.write(to: url)
+            pruneTempPngs(in: dir, keep: 20)
             return url
         } catch {
             return nil
+        }
+    }
+
+    /// Retains at most `keep` recent `riftshot-*.png` files inside `dir`, deleting older files best-effort.
+    ///
+    /// - Parameters:
+    ///   - dir: Temporary `RiftShot` directory URL.
+    ///   - keep: Maximum number of temporary PNG files to keep.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `pruneTempPngs(in: tempDir, keep: 20)`
+    private static func pruneTempPngs(in dir: URL, keep: Int) {
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return
+        }
+        let matching = urls.filter {
+            $0.lastPathComponent.hasPrefix("riftshot-") && $0.pathExtension.lowercased() == "png"
+        }
+        guard matching.count > keep else { return }
+        let sorted = matching.sorted { a, b in
+            let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return da < db
+        }
+        for stale in sorted.prefix(matching.count - keep) {
+            try? fm.removeItem(at: stale)
         }
     }
 
@@ -452,7 +485,7 @@ public enum MacScreenCapture {
         formatChip.setOptions([
             AppleDropdownOption(title: "PNG", value: "png"),
             AppleDropdownOption(title: "JPEG", value: "jpeg"),
-            AppleDropdownOption(title: "WebP (Lossless)", value: "webp"),
+            AppleDropdownOption(title: L.tr("dialog.format_webp_lossless"), value: "webp"),
         ], selectedIndex: 0)
         formatChip.onSelect = { _, opt in
             let current = panel.nameFieldStringValue

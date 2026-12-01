@@ -1,4 +1,9 @@
 import AppKit
+import Foundation
+
+extension Notification.Name {
+    static let riftShotPinsChanged = Notification.Name("dev.csan.riftshot.pinsChanged")
+}
 
 /// Always-on-top floating image. Drag moves it, the scroll wheel zooms it, and Escape closes it.
 @MainActor
@@ -6,6 +11,24 @@ final class PinWindowController {
     static let shared = PinWindowController()
 
     private var windows: [PinWindow] = []
+
+    /// Number of currently open desktop pin windows.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Count of live `PinWindow` instances.
+    /// - Throws: Never.
+    /// - Example: `let count = PinWindowController.shared.pinCount`
+    var pinCount: Int { windows.count }
+
+    /// Number of open desktop pin windows with Click-Through currently enabled.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Count of click-through `PinWindow` instances.
+    /// - Throws: Never.
+    /// - Example: `let locked = PinWindowController.shared.clickThroughCount`
+    var clickThroughCount: Int {
+        windows.filter(\.clickThroughEnabled).count
+    }
 
     /// Shows `image` pinned above other windows.
     ///
@@ -32,11 +55,39 @@ final class PinWindowController {
             onEdit: onEdit,
             onClose: { [weak self] closed in
                 self?.windows.removeAll { $0 === closed }
+                NotificationCenter.default.post(name: .riftShotPinsChanged, object: nil)
             }
         )
         windows.append(window)
         window.center()
         window.makeKeyAndOrderFront(nil)
+        NotificationCenter.default.post(name: .riftShotPinsChanged, object: nil)
+    }
+
+    /// Disables Click-Through (`ignoresMouseEvents`) on every open pin window so the user can drag or close them.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `PinWindowController.shared.unlockAllClickThroughPins()`
+    func unlockAllClickThroughPins() {
+        for win in windows where win.clickThroughEnabled {
+            win.clickThroughEnabled = false
+        }
+        NotificationCenter.default.post(name: .riftShotPinsChanged, object: nil)
+    }
+
+    /// Closes all currently open desktop pin windows.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `PinWindowController.shared.closeAllPins()`
+    func closeAllPins() {
+        let current = windows
+        for win in current {
+            win.close()
+        }
     }
 }
 
@@ -112,6 +163,7 @@ private final class PinWindow: NSWindow {
         set {
             clickThrough = newValue
             ignoresMouseEvents = newValue
+            NotificationCenter.default.post(name: .riftShotPinsChanged, object: nil)
         }
     }
 
@@ -211,6 +263,9 @@ private final class PinContentView: NSView {
     /// - Example: `PinContentView(image: nsImage)`
     init(image: NSImage) {
         super.init(frame: NSRect(origin: .zero, size: image.size))
+        wantsLayer = true
+        layer?.borderWidth = 1.0
+        layer?.borderColor = DesignColors.hairline.cgColor
         imageView.image = image
         imageView.imageScaling = .scaleProportionallyUpOrDown
         imageView.imageFrameStyle = .none
@@ -257,8 +312,24 @@ private final class PinContentView: NSView {
         menu.addItem(item("overlay.copy", #selector(copyPin)))
         menu.addItem(item("overlay.save", #selector(savePin)))
         menu.addItem(item("overlay.edit", #selector(editPin)))
-        menu.addItem(item("pin.click_through", #selector(toggleClickThrough)))
-        menu.addItem(item("pin.opacity", #selector(showOpacityMenu)))
+
+        let ctItem = item("pin.click_through", #selector(toggleClickThrough))
+        ctItem.state = (owner?.clickThroughEnabled == true) ? .on : .off
+        menu.addItem(ctItem)
+
+        let opacityItem = NSMenuItem(title: L.tr("pin.opacity"), action: nil, keyEquivalent: "")
+        let opacitySubmenu = NSMenu(title: L.tr("pin.opacity"))
+        let currentPct = Int(((owner?.pinOpacity ?? 1.0) * 100.0).rounded())
+        for percent in [100, 80, 60, 40, 20] {
+            let entry = NSMenuItem(title: "\(percent)%", action: #selector(setOpacity(_:)), keyEquivalent: "")
+            entry.target = self
+            entry.tag = percent
+            entry.state = (currentPct == percent) ? .on : .off
+            opacitySubmenu.addItem(entry)
+        }
+        opacityItem.submenu = opacitySubmenu
+        menu.addItem(opacityItem)
+
         menu.addItem(item("pin.close", #selector(closePin)))
         NSMenu.popUpContextMenu(menu, with: event, for: self)
     }
@@ -286,30 +357,6 @@ private final class PinContentView: NSView {
     @objc private func toggleClickThrough() {
         guard let owner else { return }
         owner.clickThroughEnabled.toggle()
-    }
-
-    /// Shows the opacity percentage submenu (`100%` down to `20%`) at the current event location.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Wired to the Opacity context menu item.
-    @objc private func showOpacityMenu() {
-        guard let owner, let event = NSApp.currentEvent, event.type == .rightMouseUp else { return }
-        let menu = NSMenu()
-        for percent in [100, 80, 60, 40, 20] {
-            let entry = NSMenuItem(title: "\(percent)%", action: #selector(setOpacity(_:)), keyEquivalent: "")
-            entry.target = self
-            entry.tag = percent
-            if Int(owner.pinOpacity * 100) == percent {
-                entry.state = .on
-            }
-            menu.addItem(entry)
-        }
-        let top = NSMenuItem(title: L.tr("pin.opacity"), action: nil, keyEquivalent: "")
-        top.isEnabled = false
-        menu.insertItem(top, at: 0)
-        NSMenu.popUpContextMenu(menu, with: event, for: self)
     }
 
     /// Applies the selected opacity percentage stored in `sender.tag` to the owning `PinWindow`.

@@ -1,18 +1,18 @@
 //! Keyboard shortcut, zoom, transform, and single-key tool hotkey dispatch for the Win32 Editor.
 
 use windows_sys::Win32::Foundation::{HWND, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 
 use super::WinEditorTool;
 use super::canvas_zoom::{CanvasZoomCommand, apply_canvas_zoom};
-use super::win32::EDITOR;
+use super::win32::{EDITOR, update_editor_window_title};
 use super::win32_actions::{
-    close_editor_tab, execute_editor_target, execute_editor_target_inner, select_editor_tool,
+    close_editor_tab, execute_copy_action, execute_editor_target, execute_editor_target_inner,
+    refresh_editor_canvas, select_editor_tool,
 };
-use super::win32_geom::EditorHitTarget;
+use super::win32_geom::{EditorHitTarget, sync_canvas_scrollbars};
 use crate::state::current_shortcuts;
 
 /// Processes customizable keyboard shortcuts, `Ctrl+W` tab close, and single-key tool hotkeys.
@@ -74,15 +74,20 @@ pub(super) fn handle_editor_keydown(hwnd: HWND, wparam: WPARAM) -> bool {
 
     if !ctrl_down && !alt_down && !shift_down && !win_down && (vk == 0x52 || vk == 0x46) {
         let flip = vk == 0x46;
-        EDITOR.with(|slot| {
-            if let Some(ed) = slot.borrow_mut().as_mut().filter(|ed| ed.hwnd == hwnd)
-                && let Some(tab) = ed.workspace.active_tab_mut()
-                && crate::editor::tool::apply_editor_transform(&mut tab.ctrl, flip).is_ok()
-            {
-                // SAFETY: Repainting the editor after the image changes size.
-                unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
-            }
+        let transformed = EDITOR.with(|slot| {
+            slot.borrow_mut()
+                .as_mut()
+                .filter(|ed| ed.hwnd == hwnd)
+                .and_then(|ed| ed.workspace.active_tab_mut())
+                .is_some_and(|tab| {
+                    crate::editor::tool::apply_editor_transform(&mut tab.ctrl, flip).is_ok()
+                })
         });
+        if transformed {
+            update_editor_window_title(hwnd);
+            sync_canvas_scrollbars(hwnd);
+            refresh_editor_canvas(hwnd, None);
+        }
         return true;
     }
 
@@ -104,7 +109,7 @@ pub(super) fn handle_editor_keydown(hwnd: HWND, wparam: WPARAM) -> bool {
         .editor_copy
         .matches_win32_keydown(vk, ctrl_down, alt_down, shift_down, win_down)
     {
-        execute_editor_target_inner(hwnd, EditorHitTarget::Copy, false);
+        execute_copy_action(hwnd, true, false);
         return true;
     }
     if sc

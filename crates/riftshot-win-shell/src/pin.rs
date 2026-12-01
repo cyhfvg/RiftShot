@@ -27,11 +27,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
 
+use crate::modern_ui::DesignTokens;
 use crate::screen::rgba_to_bgra;
 use crate::screen::to_wide_null;
 use crate::screen::win32::{copy_image_to_clipboard, is_alt_key_down, save_image_dialog};
 use crate::state::{current_copy_quality, current_save_quality, resolve_effective_quality, wtr};
-use crate::ui::gdi::show_error_box;
+use crate::ui::UiRect;
+use crate::ui::gdi::{draw_stroked_rect, show_error_box};
 
 const PIN_COPY: usize = 1;
 const PIN_SAVE: usize = 2;
@@ -145,6 +147,95 @@ pub fn show_pin_window(image: RgbaImage) {
         SetForegroundWindow(hwnd);
     }
     apply_pin_extended_style(hwnd, false, DEFAULT_OPACITY);
+}
+
+/// Returns `(total_pins, click_through_pins)` across all currently open desktop pin windows.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `(usize, usize)` - Total open pin count and count of pins with Click-Through active.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let (total, locked) = active_pin_counts();
+/// ```
+pub fn active_pin_counts() -> (usize, usize) {
+    PINS.with(|slot| {
+        let map = slot.borrow();
+        let total = map.len();
+        let ct = map.values().filter(|p| p.click_through).count();
+        (total, ct)
+    })
+}
+
+/// Disables Click-Through (`WS_EX_TRANSPARENT`) on every open pin window so the user can interact with or close them.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `()` - Restores normal mouse hit-testing on all open pins while preserving their opacity.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// unlock_all_click_through_pins();
+/// ```
+pub fn unlock_all_click_through_pins() {
+    let targets: Vec<(HWND, u8)> = PINS.with(|slot| {
+        let mut map = slot.borrow_mut();
+        let mut out = Vec::new();
+        for (&raw_hwnd, pin) in map.iter_mut() {
+            if pin.click_through {
+                pin.click_through = false;
+                out.push((raw_hwnd as HWND, pin.opacity));
+            }
+        }
+        out
+    });
+    for (hwnd, opacity) in targets {
+        apply_pin_extended_style(hwnd, false, opacity);
+    }
+}
+
+/// Closes and destroys all currently open desktop pin windows.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `()` - Destroys every live pin `HWND`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// close_all_pins();
+/// ```
+pub fn close_all_pins() {
+    let hwnds: Vec<HWND> = PINS.with(|slot| {
+        slot.borrow()
+            .keys()
+            .copied()
+            .map(|raw| raw as HWND)
+            .collect()
+    });
+    for hwnd in hwnds {
+        if !hwnd.is_null() {
+            // SAFETY: Each `hwnd` is an active pin window created on this UI thread.
+            unsafe {
+                DestroyWindow(hwnd);
+            }
+        }
+    }
 }
 
 /// Computes the initial scale factor (`0.2..=1.0`) so large captures fit within `1200x800` pixels.
@@ -836,6 +927,12 @@ fn paint_pin(hwnd: HWND) {
                 &bmi,
                 DIB_RGB_COLORS,
                 SRCCOPY,
+            );
+            draw_stroked_rect(
+                hdc,
+                UiRect::new(0, 0, client.right.max(1), client.bottom.max(1)),
+                1,
+                DesignTokens::HAIRLINE,
             );
         }
     });
