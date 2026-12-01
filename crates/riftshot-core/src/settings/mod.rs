@@ -412,6 +412,21 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
+    /// Returns the default quick-save filename template string for serde field defaults.
+    ///
+    /// # Arguments
+    /// * None.
+    ///
+    /// # Returns
+    /// * `String` - Copy of [`crate::save_name::DEFAULT_FILENAME_TEMPLATE`].
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let tmpl = AppSettings::default_filename_template();
+    /// ```
     fn default_filename_template() -> String {
         crate::save_name::DEFAULT_FILENAME_TEMPLATE.to_string()
     }

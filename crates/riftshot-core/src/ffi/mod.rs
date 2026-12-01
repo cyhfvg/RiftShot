@@ -663,7 +663,7 @@ pub unsafe extern "C" fn riftshot_decode_image(
 /// riftshot_core::ffi::ensure_ffi_symbols_linked();
 /// ```
 pub fn ensure_ffi_symbols_linked() {
-    let symbols: [usize; 24] = [
+    let symbols: [usize; 26] = [
         riftshot_core_version as *const () as usize,
         riftshot_free_bytes as *const () as usize,
         riftshot_free_buffer as *const () as usize,
@@ -686,14 +686,22 @@ pub fn ensure_ffi_symbols_linked() {
         riftshot_session_resize as *const () as usize,
         riftshot_session_reorder as *const () as usize,
         riftshot_session_hit_test as *const () as usize,
+        riftshot_session_annotation_bounds as *const () as usize,
         riftshot_session_snapshot_json as *const () as usize,
-        riftshot_stitch_encoded as *const () as usize,
-    ];
-    let extra: [usize; 14] = [
         riftshot_session_undo as *const () as usize,
         riftshot_session_redo as *const () as usize,
+    ];
+    let extra: [usize; 26] = [
         riftshot_session_render_rgba as *const () as usize,
         riftshot_session_export_encoded as *const () as usize,
+        riftshot_session_begin_drag as *const () as usize,
+        riftshot_session_end_drag as *const () as usize,
+        riftshot_session_patch_drag as *const () as usize,
+        riftshot_session_crop as *const () as usize,
+        riftshot_session_duplicate as *const () as usize,
+        riftshot_session_rotate_cw as *const () as usize,
+        riftshot_session_flip_horizontal as *const () as usize,
+        riftshot_stitch_encoded as *const () as usize,
         riftshot_stitch_estimate_json as *const () as usize,
         riftshot_stitch_rgba as *const () as usize,
         riftshot_i18n_locales_json as *const () as usize,
@@ -704,6 +712,12 @@ pub fn ensure_ffi_symbols_linked() {
         riftshot_settings_default_json as *const () as usize,
         riftshot_settings_save_json as *const () as usize,
         riftshot_settings_set_shortcut_macos_json as *const () as usize,
+        riftshot_update_config_json as *const () as usize,
+        riftshot_update_evaluate_release_json as *const () as usize,
+        riftshot_update_verify_sha256 as *const () as usize,
+        riftshot_history_record_rgba as *const () as usize,
+        riftshot_history_list_json as *const () as usize,
+        riftshot_quick_save_rgba as *const () as usize,
     ];
     let _ = std::hint::black_box((symbols, extra));
 }

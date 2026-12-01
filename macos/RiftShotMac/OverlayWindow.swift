@@ -273,7 +273,7 @@ private final class OverlayView: NSView {
     private var copiedHexFeedback: String?
     private var trackingArea: NSTrackingArea?
 
-    private var actionBar: OverlayActionBarView!
+    private var actionBar: OverlayActionBarView?
     private let handleSize: CGFloat = 8.0
 
     /// Creates an interactive `OverlayView` for a single monitor snapshot.
@@ -307,6 +307,13 @@ private final class OverlayView: NSView {
         setupActionBar()
     }
 
+    /// Unavailable Interface Builder initializer.
+    ///
+    /// - Parameters:
+    ///   - coder: Archive decoder.
+    /// - Returns: Always `nil`.
+    /// - Throws: Never.
+    /// - Example: Not supported; instantiate programmatically with `init(frame:display:...)`.
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         nil
@@ -365,13 +372,13 @@ private final class OverlayView: NSView {
     /// - Throws: Never.
     /// - Example: `overlayView.clearSelection()`
     func clearSelection() {
-        guard hasSelection || !actionBar.isHidden else { return }
+        guard hasSelection || actionBar?.isHidden == false else { return }
         hasSelection = false
         selection = .zero
         dragMode = .none
         spacePressed = false
         lastPanPoint = nil
-        actionBar.isHidden = true
+        actionBar?.isHidden = true
         needsDisplay = true
     }
 
@@ -382,7 +389,7 @@ private final class OverlayView: NSView {
     /// - Throws: Never.
     /// - Example: `overlayView.refreshLocalizedStrings()`
     func refreshLocalizedStrings() {
-        actionBar.refreshLocalizedStrings()
+        actionBar?.refreshLocalizedStrings()
         updateActionBarPosition()
         needsDisplay = true
     }
@@ -432,6 +439,7 @@ private final class OverlayView: NSView {
     /// - Throws: Never.
     /// - Example: `updateActionBarPosition()`
     private func updateActionBarPosition() {
+        guard let actionBar else { return }
         guard hasSelection,
               !isSelectionGestureActive,
               selection.width >= 4,
@@ -496,8 +504,9 @@ private final class OverlayView: NSView {
             drawDimensionBadge()
         }
 
-        let hoveringActionBar = !actionBar.isHidden
-            && actionBar.frame.insetBy(dx: -8, dy: -8).contains(cursorPoint)
+        let hoveringActionBar = actionBar.map { bar in
+            !bar.isHidden && bar.frame.insetBy(dx: -8, dy: -8).contains(cursorPoint)
+        } ?? false
         if !hoveringActionBar {
             drawMagnifierLoupe(in: ctx)
         }
@@ -528,7 +537,7 @@ private final class OverlayView: NSView {
         var py = selection.minY >= pillH + 10 ? selection.minY - pillH - 8 : selection.minY + 8
         var pill = NSRect(x: px, y: py, width: pillW, height: pillH)
 
-        if !actionBar.isHidden && pill.intersects(actionBar.frame.insetBy(dx: -6, dy: -4)) {
+        if let actionBar, !actionBar.isHidden && pill.intersects(actionBar.frame.insetBy(dx: -6, dy: -4)) {
             py = min(bounds.height - pillH - 8, max(8, selection.minY + 8))
             pill = NSRect(x: px, y: py, width: pillW, height: pillH)
         }
@@ -768,6 +777,14 @@ private final class OverlayView: NSView {
         needsDisplay = true
     }
 
+    /// Updates hover highlight in window/control pick mode, pans the selection when Space is held,
+    /// and refreshes the cursor magnifier loupe.
+    ///
+    /// - Parameters:
+    ///   - event: AppKit mouse-moved event.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered automatically by AppKit.
     override func mouseMoved(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
         if pickMode != .region && !spacePressed {
@@ -808,7 +825,7 @@ private final class OverlayView: NSView {
         cursorPoint = pt
         copiedHexFeedback = nil
 
-        if !actionBar.isHidden && actionBar.frame.contains(pt) {
+        if let actionBar, !actionBar.isHidden && actionBar.frame.contains(pt) {
             return
         }
 

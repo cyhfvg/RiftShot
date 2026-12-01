@@ -173,6 +173,13 @@ public final class AppleActionButton: NSControl {
         rebuildSymbolImage()
     }
 
+    /// Unavailable Interface Builder initializer.
+    ///
+    /// - Parameters:
+    ///   - coder: Archive decoder.
+    /// - Returns: Always `nil`.
+    /// - Throws: Never.
+    /// - Example: Not supported; instantiate programmatically with `init(...)`.
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         nil
@@ -695,6 +702,13 @@ public final class AppleUtilityCard: NSView {
         }
     }
 
+    /// Unavailable Interface Builder initializer.
+    ///
+    /// - Parameters:
+    ///   - coder: Archive decoder.
+    /// - Returns: Always `nil`.
+    /// - Throws: Never.
+    /// - Example: Not supported; instantiate programmatically with `init(...)`.
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         nil
@@ -765,6 +779,13 @@ public final class AppleTileView: NSView {
         }
     }
 
+    /// Unavailable Interface Builder initializer.
+    ///
+    /// - Parameters:
+    ///   - coder: Archive decoder.
+    /// - Returns: Always `nil`.
+    /// - Throws: Never.
+    /// - Example: Not supported; instantiate programmatically with `init(...)`.
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         nil
@@ -836,6 +857,13 @@ public final class AppleFrostedBarView: NSView {
         }
     }
 
+    /// Unavailable Interface Builder initializer.
+    ///
+    /// - Parameters:
+    ///   - coder: Archive decoder.
+    /// - Returns: Always `nil`.
+    /// - Throws: Never.
+    /// - Example: Not supported; instantiate programmatically with `init(...)`.
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         nil
@@ -859,6 +887,13 @@ public final class AppleHairlineView: NSView {
         layer?.backgroundColor = color.cgColor
     }
 
+    /// Unavailable Interface Builder initializer.
+    ///
+    /// - Parameters:
+    ///   - coder: Archive decoder.
+    /// - Returns: Always `nil`.
+    /// - Throws: Never.
+    /// - Example: Not supported; instantiate programmatically with `init(...)`.
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         nil
@@ -945,6 +980,13 @@ public final class AppleDropdownChip: NSControl {
         setAccessibilityRole(.popUpButton)
     }
 
+    /// Unavailable Interface Builder initializer.
+    ///
+    /// - Parameters:
+    ///   - coder: Archive decoder.
+    /// - Returns: Always `nil`.
+    /// - Throws: Never.
+    /// - Example: Not supported; instantiate programmatically with `init(...)`.
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         nil
@@ -1221,6 +1263,13 @@ public final class ApplePillInputView: NSView, NSTextFieldDelegate {
         ])
     }
 
+    /// Unavailable Interface Builder initializer.
+    ///
+    /// - Parameters:
+    ///   - coder: Archive decoder.
+    /// - Returns: Always `nil`.
+    /// - Throws: Never.
+    /// - Example: Not supported; instantiate programmatically with `init(...)`.
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         nil
@@ -1315,7 +1364,9 @@ public final class AppleProductShadowImageView: NSView {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
-        DesignShadow.applyProductShadow(to: layer!, isFlipped: false)
+        if let layer {
+            DesignShadow.applyProductShadow(to: layer, isFlipped: false)
+        }
 
         imageView.image = image
         imageView.imageScaling = .scaleProportionallyUpOrDown
@@ -1332,6 +1383,13 @@ public final class AppleProductShadowImageView: NSView {
         ])
     }
 
+    /// Unavailable Interface Builder initializer.
+    ///
+    /// - Parameters:
+    ///   - coder: Archive decoder.
+    /// - Returns: Always `nil`.
+    /// - Throws: Never.
+    /// - Example: Not supported; instantiate programmatically with `init(...)`.
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         nil
@@ -1366,6 +1424,13 @@ public final class AppleProgressBarView: NSView {
         ])
     }
 
+    /// Unavailable Interface Builder initializer.
+    ///
+    /// - Parameters:
+    ///   - coder: Archive decoder.
+    /// - Returns: Always `nil`.
+    /// - Throws: Never.
+    /// - Example: Not supported; instantiate programmatically with `init(...)`.
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         nil

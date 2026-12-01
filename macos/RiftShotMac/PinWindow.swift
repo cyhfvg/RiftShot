@@ -54,6 +54,18 @@ private final class PinWindow: NSWindow {
     /// Window alpha in `0...1` (`1` is fully opaque).
     private var opacity: CGFloat = 1
 
+    /// Creates a borderless always-on-top window displaying `bitmap` with context menu actions.
+    ///
+    /// - Parameters:
+    ///   - image: Original RGBA pixel data passed to action callbacks.
+    ///   - bitmap: Rendered `CGImage` used to size and display the pinned window.
+    ///   - onCopy: Callback invoked when the user chooses Copy.
+    ///   - onSave: Callback invoked when the user chooses Save.
+    ///   - onEdit: Callback invoked when the user chooses Edit.
+    ///   - onClose: Callback invoked after the window closes so the controller drops its reference.
+    /// - Returns: Initialized `PinWindow`.
+    /// - Throws: Never.
+    /// - Example: `PinWindow(image: img, bitmap: cg, onCopy: copy, onSave: save, onEdit: edit, onClose: cleanup)`
     init(
         image: CoreImageData,
         bitmap: CGImage,
@@ -112,6 +124,13 @@ private final class PinWindow: NSWindow {
         }
     }
 
+    /// Closes the pinned window when Escape (`keyCode == 53`) is pressed.
+    ///
+    /// - Parameters:
+    ///   - event: AppKit key-down event.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered automatically by AppKit.
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 {
             closePin()
@@ -120,6 +139,13 @@ private final class PinWindow: NSWindow {
         }
     }
 
+    /// Zooms the pinned window around its center within `0.2x...4.0x` on scroll wheel input.
+    ///
+    /// - Parameters:
+    ///   - event: AppKit scroll-wheel event.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered automatically by AppKit.
     override func scrollWheel(with event: NSEvent) {
         let factor: CGFloat = event.scrollingDeltaY > 0 ? 1.1 : 1.0 / 1.1
         let next = min(max(scale * factor, 0.2), 4.0)
@@ -133,16 +159,35 @@ private final class PinWindow: NSWindow {
         scale = next
     }
 
+    /// Closes the window and notifies `onClose` so `PinWindowController` releases it.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `pinWindow.close()`
     override func close() {
         let notify = onClose
         super.close()
         notify(self)
     }
 
+    /// Closes the pinned window from internal callbacks.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `closePin()`
     private func closePin() {
         close()
     }
 
+    /// Computes an initial display scale that fits `size` inside a `1200x800` bounding box without upscaling.
+    ///
+    /// - Parameters:
+    ///   - size: Bitmap dimensions in points/pixels.
+    /// - Returns: Scale factor in `(0, 1]`, or `1` for degenerate dimensions.
+    /// - Throws: Never.
+    /// - Example: `PinWindow.fitScale(NSSize(width: 2400, height: 1200))`
     private static func fitScale(_ size: NSSize) -> CGFloat {
         guard size.width > 0, size.height > 0 else { return 1 }
         let fitW = 1200 / size.width
@@ -157,6 +202,13 @@ private final class PinContentView: NSView {
     var onClose: (() -> Void)?
     private weak var owner: PinWindow?
 
+    /// Creates the image-backed content view for a `PinWindow`.
+    ///
+    /// - Parameters:
+    ///   - image: `NSImage` rendered edge-to-edge inside the pinned window.
+    /// - Returns: Initialized `PinContentView`.
+    /// - Throws: Never.
+    /// - Example: `PinContentView(image: nsImage)`
     init(image: NSImage) {
         super.init(frame: NSRect(origin: .zero, size: image.size))
         imageView.image = image
@@ -172,14 +224,34 @@ private final class PinContentView: NSView {
         ])
     }
 
+    /// Unavailable Interface Builder initializer.
+    ///
+    /// - Parameters:
+    ///   - coder: Archive decoder.
+    /// - Returns: Always `nil`.
+    /// - Throws: Never.
+    /// - Example: Not supported; instantiate programmatically with `init(image:)`.
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    /// Caches the enclosing `PinWindow` reference once attached to its window.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         owner = window as? PinWindow
     }
 
+    /// Presents the right-click context menu for Copy, Save, Edit, Click-Through, Opacity, and Close.
+    ///
+    /// - Parameters:
+    ///   - event: AppKit right-mouse-down event.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered automatically by AppKit.
     override func rightMouseDown(with event: NSEvent) {
         let menu = NSMenu()
         menu.addItem(item("overlay.copy", #selector(copyPin)))
@@ -191,17 +263,37 @@ private final class PinContentView: NSView {
         NSMenu.popUpContextMenu(menu, with: event, for: self)
     }
 
+    /// Builds a localized `NSMenuItem` targeting `self`.
+    ///
+    /// - Parameters:
+    ///   - key: Localization lookup key.
+    ///   - action: Selector dispatched to `self`.
+    /// - Returns: Configured `NSMenuItem`.
+    /// - Throws: Never.
+    /// - Example: `item("overlay.copy", #selector(copyPin))`
     private func item(_ key: String, _ action: Selector) -> NSMenuItem {
         let entry = NSMenuItem(title: L.tr(key), action: action, keyEquivalent: "")
         entry.target = self
         return entry
     }
 
+    /// Toggles mouse click-through mode on the owning `PinWindow`.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to the Click-Through context menu item.
     @objc private func toggleClickThrough() {
         guard let owner else { return }
         owner.clickThroughEnabled.toggle()
     }
 
+    /// Shows the opacity percentage submenu (`100%` down to `20%`) at the current event location.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to the Opacity context menu item.
     @objc private func showOpacityMenu() {
         guard let owner, let event = NSApp.currentEvent, event.type == .rightMouseUp else { return }
         let menu = NSMenu()
@@ -220,20 +312,74 @@ private final class PinContentView: NSView {
         NSMenu.popUpContextMenu(menu, with: event, for: self)
     }
 
+    /// Applies the selected opacity percentage stored in `sender.tag` to the owning `PinWindow`.
+    ///
+    /// - Parameters:
+    ///   - sender: Menu item whose `tag` encodes an opacity percentage (`20...100`).
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to opacity percentage menu items.
     @objc private func setOpacity(_ sender: NSMenuItem) {
         guard let owner else { return }
         owner.pinOpacity = CGFloat(sender.tag) / 100
     }
 
+    /// Forwards the Copy context menu action to the owning `PinWindow`.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to the Copy context menu item.
     @objc private func copyPin() { owner?.performCopy() }
+
+    /// Forwards the Save context menu action to the owning `PinWindow`.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to the Save context menu item.
     @objc private func savePin() { owner?.performSave() }
+
+    /// Forwards the Edit context menu action to the owning `PinWindow`.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to the Edit context menu item.
     @objc private func editPin() { owner?.performEdit() }
+
+    /// Invokes `onClose` to close the pinned window from its context menu.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to the Close context menu item.
     @objc private func closePin() { onClose?() }
 }
 
 extension PinWindow {
+    /// Invokes `onCopy` with the pinned window's original pixel data.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `owner?.performCopy()`
     fileprivate func performCopy() { onCopy(source) }
+
+    /// Invokes `onSave` with the pinned window's original pixel data.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `owner?.performSave()`
     fileprivate func performSave() { onSave(source) }
+
+    /// Invokes `onEdit` with the pinned window's original pixel data.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `owner?.performEdit()`
     fileprivate func performEdit() { onEdit(source) }
 
 }

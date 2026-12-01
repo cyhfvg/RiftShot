@@ -64,6 +64,13 @@ final class OverlayActionBarView: NSView {
         self.isHidden = true
     }
 
+    /// Unavailable Interface Builder initializer.
+    ///
+    /// - Parameters:
+    ///   - coder: Archive decoder.
+    /// - Returns: Always `nil`.
+    /// - Throws: Never.
+    /// - Example: Not supported; instantiate programmatically with `init(defaultAction:handlers:)`.
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         nil
@@ -420,6 +427,13 @@ private final class OverlayToolbarButton: NSControl {
         self.refreshToolTip()
     }
 
+    /// Unavailable Interface Builder initializer.
+    ///
+    /// - Parameters:
+    ///   - coder: Archive decoder.
+    /// - Returns: Always `nil`.
+    /// - Throws: Never.
+    /// - Example: Not supported; instantiate programmatically with `init(symbolName:title:...)`.
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         nil

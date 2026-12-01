@@ -134,6 +134,22 @@ pub fn quick_save_image(
     Ok(path)
 }
 
+/// Finds the first unused `.png` file path for `stem` inside `dir` (`{stem}.png`, `{stem}-2.png`, ...).
+///
+/// # Arguments
+/// * `dir` - Target output directory.
+/// * `stem` - Sanitized filename stem without extension.
+///
+/// # Returns
+/// * `CoreResult<PathBuf>` - Unused `.png` path under `dir`.
+///
+/// # Errors / Exceptions
+/// * Returns [`CoreError::InvalidArgument`] if all `1..10_000` candidate names already exist.
+///
+/// # Examples
+/// ```ignore
+/// let path = unique_png(Path::new("/tmp"), "RiftShot-1")?;
+/// ```
 fn unique_png(dir: &Path, stem: &str) -> CoreResult<PathBuf> {
     let first = dir.join(format!("{stem}.png"));
     if !first.exists() {
@@ -150,6 +166,21 @@ fn unique_png(dir: &Path, stem: &str) -> CoreResult<PathBuf> {
     })
 }
 
+/// Resolves the user's `Pictures` directory from `USERPROFILE` or `HOME` (falling back to `.`).
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `PathBuf` - User `Pictures` directory path.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let pics = pictures_dir();
+/// ```
 fn pictures_dir() -> PathBuf {
     if let Some(user) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
         return PathBuf::from(user).join("Pictures");
@@ -169,6 +200,22 @@ struct Stamp {
     second: String,
 }
 
+/// Captures zero-padded date and time strings for filename token substitution.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `Stamp` - Formatted `yyyy`, `MM`, `dd`, `HH`, `mm`, and `ss` strings.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let s = local_stamp();
+/// assert_eq!(s.year.len(), 4);
+/// ```
 fn local_stamp() -> Stamp {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -188,7 +235,21 @@ fn local_stamp() -> Stamp {
     }
 }
 
-/// Howard Hinnant's `civil_from_days`, days since the Unix epoch.
+/// Converts days since the Unix epoch (`1970-01-01`) into Gregorian `(year, month, day)` using Howard Hinnant's algorithm.
+///
+/// # Arguments
+/// * `z` - Signed day count relative to `1970-01-01`.
+///
+/// # Returns
+/// * `(i32, u32, u32)` - Calendar `(year, month, day)` with `month` in `1..=12` and `day` in `1..=31`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// assert_eq!(civil_from_days(0), (1970, 1, 1));
+/// ```
 fn civil_from_days(z: i64) -> (i32, u32, u32) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -203,6 +264,21 @@ fn civil_from_days(z: i64) -> (i32, u32, u32) {
     (y as i32, m as u32, d as u32)
 }
 
+/// Replaces illegal path/control characters in `raw` with `_` and falls back to `"RiftShot"` when empty.
+///
+/// # Arguments
+/// * `raw` - Candidate filename stem.
+///
+/// # Returns
+/// * `String` - Cross-platform safe single path component.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// assert_eq!(sanitize_component("a/b:c"), "a_b_c");
+/// ```
 fn sanitize_component(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {

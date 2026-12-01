@@ -152,6 +152,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         }
     }
 
+    /// Unavailable Interface Builder initializer.
+    ///
+    /// - Parameters:
+    ///   - coder: Archive decoder.
+    /// - Returns: Always `nil`.
+    /// - Throws: Never.
+    /// - Example: Not supported; instantiate programmatically with `init(...)`.
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         nil
@@ -1181,6 +1188,13 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     }
 
     /// Adds or removes `hit` from the shift-click selection.
+    ///
+    /// - Parameters:
+    ///   - tab: Active editor tab whose selection state is updated.
+    ///   - hit: Annotation identifier under the pointer, or `nil` when clicking empty space.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `applyExtendedSelection(tab: tab, hit: hitID)`
     private func applyExtendedSelection(tab: EditorTabItem, hit: UInt64?) {
         guard let hit else { return }
         if tab.selectedAnnotationID == hit {
@@ -1611,6 +1625,12 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     }
 
     /// Duplicates the selection when two or more annotations are selected.
+    ///
+    /// - Parameters:
+    ///   - tab: Active editor tab containing the multi-selection.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `duplicateMultiSelection(tab: tab)`
     private func duplicateMultiSelection(tab: EditorTabItem) {
         var ids: [UInt64] = []
         if let id = tab.selectedAnnotationID {

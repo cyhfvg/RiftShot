@@ -12,6 +12,9 @@ unsafe extern "C" {
     /// # Returns
     /// * `i32` - `0` on clean exit, non-zero on initialization failure.
     ///
+    /// # Safety
+    /// * Must be called on the macOS main thread with `libriftshot_mac_shell.a` linked.
+    ///
     /// # Errors / Exceptions
     /// * Never unwinds across the C ABI boundary.
     ///

@@ -540,6 +540,21 @@ mod tests {
 
     use super::*;
 
+    /// Builds an in-memory `.zip` archive from `(entry_name, bytes, compression_method)` tuples for unit tests.
+    ///
+    /// # Arguments
+    /// * `entries` - Slice of `(archive_path, payload, compression_method)` entries.
+    ///
+    /// # Returns
+    /// * `Vec<u8>` - Serialized `.zip` archive bytes.
+    ///
+    /// # Errors / Exceptions
+    /// * Panics only if in-memory zip writing fails during test setup.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let zip = build_test_zip(&[("RiftShot.exe", b"MZ...", CompressionMethod::Deflated)]);
+    /// ```
     fn build_test_zip(entries: &[(&str, &[u8], CompressionMethod)]) -> Vec<u8> {
         let mut buf = Cursor::new(Vec::new());
         {

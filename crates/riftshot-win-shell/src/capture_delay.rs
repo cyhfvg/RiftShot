@@ -78,7 +78,21 @@ pub fn begin_delayed_capture(action: WinOverlayAction) {
     }
 }
 
-/// Destroys a visible countdown without starting a capture.
+/// Destroys a visible countdown window without starting a capture.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `()` - Closes the active countdown window when present.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// dismiss_countdown();
+/// ```
 fn dismiss_countdown() {
     let hwnd = DELAY.with(|slot| slot.borrow().as_ref().map(|st| st.hwnd));
     if let Some(hwnd) = hwnd.filter(|hwnd| !hwnd.is_null()) {
@@ -88,6 +102,21 @@ fn dismiss_countdown() {
 }
 
 /// Creates the topmost countdown window and starts a 1-second timer.
+///
+/// # Arguments
+/// * `secs` - Initial countdown duration in seconds (`>= 1`).
+/// * `action` - Confirm action forwarded to the capture overlay when the timer expires.
+///
+/// # Returns
+/// * `bool` - `true` when the countdown window was created; `false` on Win32 window creation failure.
+///
+/// # Errors / Exceptions
+/// * None. Failures return `false` so the caller can fall back to immediate capture.
+///
+/// # Examples
+/// ```ignore
+/// let shown = show_countdown(5, WinOverlayAction::Edit);
+/// ```
 fn show_countdown(secs: u32, action: WinOverlayAction) -> bool {
     let class_name = to_wide_null("RiftShotCaptureDelayClass");
     // SAFETY: Process module handle for window-class registration.
@@ -160,6 +189,27 @@ fn show_countdown(secs: u32, action: WinOverlayAction) -> bool {
     true
 }
 
+/// Win32 window procedure driving the 1-second capture countdown timer, `Esc` cancel, and paint.
+///
+/// # Arguments
+/// * `hwnd` - Countdown window handle.
+/// * `msg` - Win32 message identifier.
+/// * `wparam` - Message `WPARAM`.
+/// * `lparam` - Message `LPARAM`.
+///
+/// # Returns
+/// * `LRESULT` - Message result code.
+///
+/// # Safety
+/// * Invoked by the Win32 window manager on the UI thread for a valid countdown `hwnd`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// wc.lpfnWndProc = Some(delay_wnd_proc);
+/// ```
 unsafe extern "system" fn delay_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -227,7 +277,21 @@ unsafe extern "system" fn delay_wnd_proc(
     }
 }
 
-/// Paints the remaining seconds and the cancel hint.
+/// Paints the remaining seconds and localized `Esc` cancel hint inside the countdown window.
+///
+/// # Arguments
+/// * `hwnd` - Countdown window handle receiving `WM_PAINT`.
+///
+/// # Returns
+/// * `()` - Renders the countdown card via GDI `BeginPaint` / `EndPaint`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// paint_countdown(hwnd);
+/// ```
 fn paint_countdown(hwnd: HWND) {
     let mut ps = PAINTSTRUCT {
         hdc: ptr::null_mut(),

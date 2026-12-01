@@ -784,10 +784,28 @@ pub unsafe extern "C" fn riftshot_session_patch_drag(
     })
 }
 
-/// Replaces the session with a crop of its current composite.
+/// Crops the active session to `(x, y, width, height)` in image pixels.
+///
+/// # Arguments
+/// * `handle` - Mutable session handle.
+/// * `x` - Crop left X in image pixels.
+/// * `y` - Crop top Y in image pixels.
+/// * `width` - Crop width in pixels (`>= 1`).
+/// * `height` - Crop height in pixels (`>= 1`).
+///
+/// # Returns
+/// * [`RiftShotResult`] - Empty success buffer on success.
 ///
 /// # Safety
-/// * `handle` must be a live session from [`riftshot_session_create`].
+/// * `handle` must be a live session from [`riftshot_session_create`] with exclusive access.
+///
+/// # Errors / Exceptions
+/// * Returns [`FfiErrorCode::NullPointer`] if `handle` is null, or crop/dimension error codes when out of bounds.
+///
+/// # Examples
+/// ```ignore
+/// let res = unsafe { riftshot_session_crop(handle, 10, 10, 100, 80) };
+/// ```
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn riftshot_session_crop(
     handle: *mut RiftShotSessionHandle,
@@ -805,10 +823,27 @@ pub unsafe extern "C" fn riftshot_session_crop(
     })
 }
 
-/// Duplicates one annotation and returns the new id as UTF-8 digits.
+/// Duplicates one annotation offset by `(dx, dy)` and returns the new id as UTF-8 digits.
+///
+/// # Arguments
+/// * `handle` - Mutable session handle.
+/// * `id` - Existing annotation identifier to clone.
+/// * `dx` - Horizontal translation offset in image pixels.
+/// * `dy` - Vertical translation offset in image pixels.
+///
+/// # Returns
+/// * [`RiftShotResult`] - UTF-8 decimal string of the newly created annotation ID.
 ///
 /// # Safety
-/// * `handle` must be a live session from [`riftshot_session_create`].
+/// * `handle` must be a live session from [`riftshot_session_create`] with exclusive access.
+///
+/// # Errors / Exceptions
+/// * Returns [`FfiErrorCode::NullPointer`] if `handle` is null, or [`FfiErrorCode::AnnotationNotFound`] if `id` is missing.
+///
+/// # Examples
+/// ```ignore
+/// let res = unsafe { riftshot_session_duplicate(handle, 1, 16.0, 16.0) };
+/// ```
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn riftshot_session_duplicate(
     handle: *mut RiftShotSessionHandle,
@@ -824,10 +859,24 @@ pub unsafe extern "C" fn riftshot_session_duplicate(
     })
 }
 
-/// Replaces the session with its composite rotated 90 degrees clockwise.
+/// Rotates the active session 90 degrees clockwise in place.
+///
+/// # Arguments
+/// * `handle` - Mutable session handle.
+///
+/// # Returns
+/// * [`RiftShotResult`] - Empty success buffer on success.
 ///
 /// # Safety
-/// * `handle` must be a live session from [`riftshot_session_create`].
+/// * `handle` must be a live session from [`riftshot_session_create`] with exclusive access.
+///
+/// # Errors / Exceptions
+/// * Returns [`FfiErrorCode::NullPointer`] if `handle` is null.
+///
+/// # Examples
+/// ```ignore
+/// let res = unsafe { riftshot_session_rotate_cw(handle) };
+/// ```
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn riftshot_session_rotate_cw(
     handle: *mut RiftShotSessionHandle,
@@ -840,10 +889,24 @@ pub unsafe extern "C" fn riftshot_session_rotate_cw(
     })
 }
 
-/// Replaces the session with its composite mirrored left to right.
+/// Mirrors the active session horizontally (left to right) in place.
+///
+/// # Arguments
+/// * `handle` - Mutable session handle.
+///
+/// # Returns
+/// * [`RiftShotResult`] - Empty success buffer on success.
 ///
 /// # Safety
-/// * `handle` must be a live session from [`riftshot_session_create`].
+/// * `handle` must be a live session from [`riftshot_session_create`] with exclusive access.
+///
+/// # Errors / Exceptions
+/// * Returns [`FfiErrorCode::NullPointer`] if `handle` is null.
+///
+/// # Examples
+/// ```ignore
+/// let res = unsafe { riftshot_session_flip_horizontal(handle) };
+/// ```
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn riftshot_session_flip_horizontal(
     handle: *mut RiftShotSessionHandle,

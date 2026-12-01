@@ -979,6 +979,11 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Reads a PNG or TIFF image from the general pasteboard.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Decoded `CoreImageData`, or `nil` when no supported image is on the pasteboard.
+    /// - Throws: Never.
+    /// - Example: `if let image = clipboardImage() { ... }`
     private func clipboardImage() -> CoreImageData? {
         let board = NSPasteboard.general
         if let data = board.data(forType: .png) {

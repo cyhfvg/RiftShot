@@ -172,6 +172,21 @@ pub fn read_clipboard_rgba() -> Option<riftshot_core::image_buf::RgbaImage> {
     }
 }
 
+/// Decodes a Win32 `CF_DIB` payload (`BITMAPINFOHEADER` + BGRA/BGR scanlines) into an [`RgbaImage`](riftshot_core::image_buf::RgbaImage).
+///
+/// # Arguments
+/// * `bytes` - Raw `CF_DIB` memory block locked from the Windows clipboard.
+///
+/// # Returns
+/// * `Option<RgbaImage>` - Decoded top-down RGBA8 image, or `None` when unsupported or truncated.
+///
+/// # Errors / Exceptions
+/// * None. Malformed headers or unsupported bit depths return `None`.
+///
+/// # Examples
+/// ```ignore
+/// let img = decode_dib(dib_bytes);
+/// ```
 fn decode_dib(bytes: &[u8]) -> Option<riftshot_core::image_buf::RgbaImage> {
     if bytes.len() < 40 {
         return None;

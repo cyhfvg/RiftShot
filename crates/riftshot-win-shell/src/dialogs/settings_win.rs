@@ -530,6 +530,24 @@ fn commit_settings_save(hwnd: HWND) {
     }
 }
 
+/// Creates a child Win32 `EDIT` control owned by the Settings window and assigns `font`.
+///
+/// # Arguments
+/// * `parent` - Parent Settings window handle.
+/// * `instance` - Executable module `HINSTANCE`.
+/// * `text` - Initial UTF-8 text value.
+/// * `font` - GDI font handle applied via `WM_SETFONT`.
+///
+/// # Returns
+/// * `HWND` - Newly created child edit handle (or null on failure).
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let hwnd_edit = create_settings_edit(hwnd, hinstance, &cfg.save_directory, font);
+/// ```
 fn create_settings_edit(
     parent: HWND,
     instance: *mut core::ffi::c_void,
@@ -562,6 +580,21 @@ fn create_settings_edit(
     edit
 }
 
+/// Reads the current UTF-8 text from a child Win32 `EDIT` control.
+///
+/// # Arguments
+/// * `hwnd` - Child `EDIT` window handle (may be null).
+///
+/// # Returns
+/// * `String` - Current control text (empty when `hwnd` is null or empty).
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let value = edit_text(st.save_dir_edit);
+/// ```
 fn edit_text(hwnd: HWND) -> String {
     if hwnd.is_null() {
         return String::new();

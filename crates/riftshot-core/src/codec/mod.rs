@@ -716,6 +716,23 @@ mod tests {
     use super::*;
     use crate::image_buf::RgbaColor;
 
+    /// Generates a synthetic color gradient image for codec round-trip tests.
+    ///
+    /// # Arguments
+    /// * `w` - Image width in pixels.
+    /// * `h` - Image height in pixels.
+    /// * `with_alpha` - Whether every fifth diagonal pixel should be translucent (`a = 180`).
+    ///
+    /// # Returns
+    /// * [`RgbaImage`] - Deterministic gradient bitmap.
+    ///
+    /// # Errors / Exceptions
+    /// * Panics only if `w` or `h` is zero in test setup.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let img = sample_gradient(16, 16, true);
+    /// ```
     fn sample_gradient(w: u32, h: u32, with_alpha: bool) -> RgbaImage {
         let mut img = RgbaImage::filled(w, h, RgbaColor::black()).expect("valid");
         for y in 0..h {

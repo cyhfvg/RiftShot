@@ -4,7 +4,23 @@ use riftshot_core::error::CoreResult;
 
 use super::WinEditorController;
 
-/// Moves the primary selection and every shift-clicked annotation.
+/// Moves the primary selection and every shift-clicked annotation by `(dx, dy)` pixels.
+///
+/// # Arguments
+/// * `editor` - Mutable editor controller.
+/// * `dx` - Horizontal translation delta in image pixels.
+/// * `dy` - Vertical translation delta in image pixels.
+///
+/// # Returns
+/// * `CoreResult<bool>` - `true` when at least one selected item was moved.
+///
+/// # Errors / Exceptions
+/// * Returns [`riftshot_core::error::CoreError::AnnotationNotFound`] if a selected ID is stale.
+///
+/// # Examples
+/// ```ignore
+/// let moved = move_selected(&mut ctrl, 10.0, 5.0)?;
+/// ```
 pub(super) fn move_selected(
     editor: &mut WinEditorController,
     dx: f32,
@@ -23,7 +39,24 @@ pub(super) fn move_selected(
     Ok(true)
 }
 
-/// Hit-tests `(x, y)`. Shift adds or removes the hit from the extra set.
+/// Hit-tests `(x, y)` and replaces or toggles membership in the multi-selection set when `extend` is `true`.
+///
+/// # Arguments
+/// * `editor` - Mutable editor controller.
+/// * `x` - Image pixel X coordinate.
+/// * `y` - Image pixel Y coordinate.
+/// * `extend` - `true` when `Shift` is held to toggle multi-selection membership.
+///
+/// # Returns
+/// * `Option<u64>` - Active primary or hit annotation ID, if any.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let hit = select_extending(&mut ctrl, 40.0, 40.0, true);
+/// ```
 #[cfg(windows)]
 pub(super) fn select_extending(
     editor: &mut WinEditorController,
@@ -56,7 +89,21 @@ pub(super) fn select_extending(
     Some(hit)
 }
 
-/// Duplicates the selection when at least two annotations are selected.
+/// Duplicates all selected annotations offset by `(16, 16)` when at least two annotations are selected.
+///
+/// # Arguments
+/// * `editor` - Mutable editor controller.
+///
+/// # Returns
+/// * `CoreResult<usize>` - Number of duplicated annotations (`0` when fewer than 2 are selected).
+///
+/// # Errors / Exceptions
+/// * Returns [`riftshot_core::error::CoreError::AnnotationNotFound`] if any selected ID is missing.
+///
+/// # Examples
+/// ```ignore
+/// let count = duplicate_selected(&mut ctrl)?;
+/// ```
 #[cfg(windows)]
 pub(super) fn duplicate_selected(editor: &mut WinEditorController) -> CoreResult<usize> {
     let ids = selected_ids(editor);
@@ -77,6 +124,21 @@ pub(super) fn duplicate_selected(editor: &mut WinEditorController) -> CoreResult
     Ok(ids.len())
 }
 
+/// Collects all currently selected annotation IDs (primary anchor followed by shift-selected extras).
+///
+/// # Arguments
+/// * `editor` - Immutable editor controller reference.
+///
+/// # Returns
+/// * `Vec<u64>` - Ordered list of selected annotation IDs.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let ids = selected_ids(&ctrl);
+/// ```
 pub(super) fn selected_ids(editor: &WinEditorController) -> Vec<u64> {
     let mut ids = Vec::new();
     if let Some(id) = editor.selected_id {

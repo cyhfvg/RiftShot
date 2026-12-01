@@ -155,8 +155,23 @@ pub unsafe extern "C" fn riftshot_quick_save_rgba(
 
 /// Reads a NUL-terminated UTF-8 string, or returns an empty string for null.
 ///
+/// # Arguments
+/// * `ptr` - Nullable pointer to a NUL-terminated C string.
+///
+/// # Returns
+/// * `String` - Decoded UTF-8 string (lossy) or empty string when `ptr` is null.
+///
 /// # Safety
-/// * `ptr` must be null or point at a NUL-terminated UTF-8 string.
+/// * `ptr` must be null or point at a valid NUL-terminated C string.
+///
+/// # Errors / Exceptions
+/// * None. Invalid UTF-8 bytes are replaced with `U+FFFD`.
+///
+/// # Examples
+/// ```ignore
+/// let s = unsafe { cstr_or_empty(std::ptr::null()) };
+/// assert!(s.is_empty());
+/// ```
 unsafe fn cstr_or_empty(ptr: *const std::ffi::c_char) -> String {
     if ptr.is_null() {
         return String::new();

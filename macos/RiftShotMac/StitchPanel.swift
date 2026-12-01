@@ -117,6 +117,13 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         }
     }
 
+    /// Unavailable Interface Builder initializer.
+    ///
+    /// - Parameters:
+    ///   - coder: Archive decoder.
+    /// - Returns: Always `nil`.
+    /// - Throws: Never.
+    /// - Example: Not supported; instantiate programmatically with `init(onSave:onCopy:onEdit:)`.
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         nil

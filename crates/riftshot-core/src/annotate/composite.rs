@@ -315,6 +315,24 @@ pub(super) fn union_bounds(
     (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))
 }
 
+/// Expands `dirty` transitively until every overlapping annotation's damage box is enclosed.
+///
+/// # Arguments
+/// * `items` - Active annotations in bottom-to-top Z-order.
+/// * `dirty` - Initial exclusive damage rectangle `(x0, y0, x1, y1)`.
+/// * `canvas_w` - Canvas width in pixels.
+/// * `canvas_h` - Canvas height in pixels.
+///
+/// # Returns
+/// * `(i32, i32, i32, i32)` - Expanded exclusive damage rectangle.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let grown = expand_damage(items, dirty, 800, 600);
+/// ```
 fn expand_damage(
     items: &[AnnotationItem],
     mut dirty: (i32, i32, i32, i32),
@@ -348,6 +366,25 @@ fn expand_damage(
     dirty
 }
 
+/// Computes an integer exclusive bounding box `(x0, y0, x1, y1)` around `(x, y, width, height)` inflated by `pad`.
+///
+/// # Arguments
+/// * `x` - Rectangle left X.
+/// * `y` - Rectangle top Y.
+/// * `width` - Rectangle width.
+/// * `height` - Rectangle height.
+/// * `pad` - Outward padding in pixels.
+///
+/// # Returns
+/// * `(i32, i32, i32, i32)` - Quantized exclusive pixel rectangle.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let rc = pad_box(10.0, 20.0, 40.0, 30.0, 2.0);
+/// ```
 fn pad_box(x: f32, y: f32, width: f32, height: f32, pad: f32) -> (i32, i32, i32, i32) {
     bounds_of_points(
         [Point2D::new(x, y), Point2D::new(x + width, y + height)],
@@ -355,6 +392,22 @@ fn pad_box(x: f32, y: f32, width: f32, height: f32, pad: f32) -> (i32, i32, i32,
     )
 }
 
+/// Computes the quantized exclusive bounding box enclosing all finite `pts` inflated by `pad`.
+///
+/// # Arguments
+/// * `pts` - Iterator of 2D coordinates.
+/// * `pad` - Outward padding in pixels.
+///
+/// # Returns
+/// * `(i32, i32, i32, i32)` - Exclusive pixel bounds, or `(0, 0, 0, 0)` when no finite point exists.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let rc = bounds_of_points([Point2D::new(1.0, 2.0)], 3.0);
+/// ```
 fn bounds_of_points(pts: impl IntoIterator<Item = Point2D>, pad: f32) -> (i32, i32, i32, i32) {
     let mut min_x = f32::MAX;
     let mut min_y = f32::MAX;
@@ -382,6 +435,23 @@ fn bounds_of_points(pts: impl IntoIterator<Item = Point2D>, pad: f32) -> (i32, i
     )
 }
 
+/// Clamps `v` into `[-1_000_000.0, 1_000_000.0]` and rounds toward `-inf` (`floor = true`) or `+inf` (`floor = false`).
+///
+/// # Arguments
+/// * `v` - Coordinate value in pixels.
+/// * `floor` - `true` for lower edge (`floor`), `false` for exclusive upper edge (`ceil`).
+///
+/// # Returns
+/// * `i32` - Quantized integer coordinate.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// assert_eq!(quantize(4.2, true), 4);
+/// assert_eq!(quantize(4.2, false), 5);
+/// ```
 fn quantize(v: f32, floor: bool) -> i32 {
     let clamped = v.clamp(-1_000_000.0, 1_000_000.0);
     if floor {
@@ -391,14 +461,63 @@ fn quantize(v: f32, floor: bool) -> i32 {
     }
 }
 
+/// Returns `true` when two exclusive rectangles `(x0, y0, x1, y1)` have a non-empty intersection.
+///
+/// # Arguments
+/// * `a` - First exclusive rectangle.
+/// * `b` - Second exclusive rectangle.
+///
+/// # Returns
+/// * `bool` - `true` if `a` and `b` overlap by at least 1 pixel.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// assert!(intersects((0, 0, 10, 10), (5, 5, 15, 15)));
+/// ```
 fn intersects(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
     a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3
 }
 
+/// Returns `true` when `outer` completely encloses `inner`.
+///
+/// # Arguments
+/// * `outer` - Candidate enclosing exclusive rectangle.
+/// * `inner` - Candidate enclosed exclusive rectangle.
+///
+/// # Returns
+/// * `bool` - `true` when `inner` lies wholly inside `outer`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// assert!(contains((0, 0, 20, 20), (2, 2, 10, 10)));
+/// ```
 fn contains(outer: (i32, i32, i32, i32), inner: (i32, i32, i32, i32)) -> bool {
     inner.0 >= outer.0 && inner.1 >= outer.1 && inner.2 <= outer.2 && inner.3 <= outer.3
 }
 
+/// Clips an exclusive rectangle `bounds` to `[0..width, 0..height]`.
+///
+/// # Arguments
+/// * `bounds` - Unclipped exclusive rectangle `(x0, y0, x1, y1)`.
+/// * `width` - Canvas width in pixels.
+/// * `height` - Canvas height in pixels.
+///
+/// # Returns
+/// * `(i32, i32, i32, i32)` - Clipped exclusive rectangle with `x0 <= x1` and `y0 <= y1`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// assert_eq!(clip_bounds((-5, -5, 10, 10), 8, 8), (0, 0, 8, 8));
+/// ```
 fn clip_bounds(bounds: (i32, i32, i32, i32), width: i32, height: i32) -> (i32, i32, i32, i32) {
     let x0 = bounds.0.clamp(0, width);
     let y0 = bounds.1.clamp(0, height);
@@ -407,6 +526,23 @@ fn clip_bounds(bounds: (i32, i32, i32, i32), width: i32, height: i32) -> (i32, i
     (x0, y0, x1, y1)
 }
 
+/// Copies the clipped exclusive rectangle `rect` verbatim from `src` into `dst`.
+///
+/// # Arguments
+/// * `dst` - Destination RGBA8 frame buffer (same dimensions as `src`).
+/// * `src` - Source unmodified RGBA8 base image.
+/// * `rect` - Clipped exclusive pixel bounds `(x0, y0, x1, y1)`.
+///
+/// # Returns
+/// * `()` - Restores pixels inside `rect` in place.
+///
+/// # Errors / Exceptions
+/// * None. Empty rectangles are ignored.
+///
+/// # Examples
+/// ```ignore
+/// copy_rect(&mut frame, base, (0, 0, 32, 32));
+/// ```
 fn copy_rect(dst: &mut RgbaImage, src: &RgbaImage, rect: (i32, i32, i32, i32)) {
     let (x0, y0, x1, y1) = rect;
     if x1 <= x0 || y1 <= y0 {

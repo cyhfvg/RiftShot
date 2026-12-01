@@ -56,6 +56,13 @@ final class EditorTabBarView: NSView {
         setupView()
     }
 
+    /// Unavailable Interface Builder initializer.
+    ///
+    /// - Parameters:
+    ///   - coder: Archive decoder.
+    /// - Returns: Always `nil`.
+    /// - Throws: Never.
+    /// - Example: Not supported; instantiate programmatically with `init(...)`.
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         nil
@@ -353,6 +360,13 @@ private final class EditorTabPillView: NSView {
         ])
     }
 
+    /// Unavailable Interface Builder initializer.
+    ///
+    /// - Parameters:
+    ///   - coder: Archive decoder.
+    /// - Returns: Always `nil`.
+    /// - Throws: Never.
+    /// - Example: Not supported; instantiate programmatically with `init(...)`.
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         nil
@@ -480,6 +494,13 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         super.init(frame: NSRect(x: 0, y: 0, width: w + pad * 2, height: h + pad * 2))
     }
 
+    /// Unavailable Interface Builder initializer.
+    ///
+    /// - Parameters:
+    ///   - coder: Archive decoder.
+    /// - Returns: Always `nil`.
+    /// - Throws: Never.
+    /// - Example: Not supported; instantiate programmatically with `init(...)`.
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         nil
@@ -554,6 +575,12 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         return true
     }
 
+    /// Deallocates the backing RGBA pixel buffer and resets its dimensions.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `releaseLivePixels()`
     private func releaseLivePixels() {
         livePixels?.deallocate()
         livePixels = nil
@@ -590,6 +617,13 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         return true
     }
 
+    /// Allocates and populates the mutable RGBA pixel buffer from `cg` for incremental patch updates.
+    ///
+    /// - Parameters:
+    ///   - cg: Source `CGImage` whose pixel bytes are copied into `livePixels`.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `captureLivePixels(from: cg)`
     private func captureLivePixels(from cg: CGImage) {
         releaseLivePixels()
         let w = cg.width
@@ -617,6 +651,12 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         liveHeight = h
     }
 
+    /// Wraps `livePixels` into a zero-copy `CGImage` backed by the active live pixel buffer.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `CGImage` backed by `livePixels`, or `nil` if no buffer is allocated.
+    /// - Throws: Never.
+    /// - Example: `if let image = imageFromLivePixels() { displayImage = image }`
     private func imageFromLivePixels() -> CGImage? {
         guard let pixels = livePixels, liveWidth > 0, liveHeight > 0 else { return nil }
         let count = liveWidth * liveHeight * 4
@@ -846,6 +886,12 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     }
 
     /// Starts a Finder file drag of a temporary PNG for the current image.
+    ///
+    /// - Parameters:
+    ///   - event: Mouse-dragged event initiating the AppKit dragging session.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `beginFileDrag(with: event)`
     private func beginFileDrag(with event: NSEvent) {
         guard let url = onExportDragFile?() else { return }
         let item = NSDraggingItem(pasteboardWriter: url as NSURL)
@@ -853,6 +899,14 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         beginDraggingSession(with: [item], event: event, source: self)
     }
 
+    /// Reports supported drag operations for exported temporary screenshot file drags.
+    ///
+    /// - Parameters:
+    ///   - session: Active AppKit dragging session.
+    ///   - context: Drag destination context (within or outside the application).
+    /// - Returns: Always `.copy`.
+    /// - Throws: Never.
+    /// - Example: Queried automatically by `NSDraggingSource`.
     func draggingSession(
         _ session: NSDraggingSession,
         sourceOperationMaskFor context: NSDraggingContext

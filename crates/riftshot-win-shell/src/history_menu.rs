@@ -92,6 +92,21 @@ pub(crate) fn open_history_command(cmd: u16) -> bool {
     true
 }
 
+/// Decodes a history PNG file at `path` and opens it as a tab in the Editor window.
+///
+/// # Arguments
+/// * `path` - Filesystem path to the saved history `.png` file.
+///
+/// # Returns
+/// * `()` - Opens the image in the Editor when readable and valid; silently ignores missing files.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// open_history_file("C:\\Users\\demo\\AppData\\Roaming\\RiftShot\\history\\shot.png");
+/// ```
 fn open_history_file(path: &str) {
     let Ok(bytes) = fs::read(path) else {
         return;
@@ -107,6 +122,24 @@ fn open_history_file(path: &str) {
     let _ = crate::editor::win32::open_editor_window(image, Some(name));
 }
 
+/// Appends a UTF-8 menu entry (with `&` escaped) onto `menu`.
+///
+/// # Arguments
+/// * `menu` - Destination Win32 `HMENU` handle.
+/// * `id` - Menu command identifier.
+/// * `label` - Raw UTF-8 item text.
+/// * `flags` - Win32 `MF_*` item flags.
+///
+/// # Returns
+/// * `()` - Mutates `menu` in place.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// append_item(submenu, 1500, "shot-1.png", MF_STRING);
+/// ```
 fn append_item(menu: HMENU, id: usize, label: &str, flags: u32) {
     let wide = to_wide_null(&escape_win32_menu_amp(label));
     // SAFETY: `menu` is live and `wide` is NUL-terminated.

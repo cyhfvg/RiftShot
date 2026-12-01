@@ -86,6 +86,24 @@ pub(super) fn pick_logical_rect(
     ))
 }
 
+/// Finds the smallest visible child control rectangle inside `root` containing virtual-screen point `(x, y)`.
+///
+/// # Arguments
+/// * `root` - Top-level window handle under the cursor.
+/// * `overlay` - Capture overlay window handle to exclude.
+/// * `x` - Cursor X in virtual-screen physical pixels.
+/// * `y` - Cursor Y in virtual-screen physical pixels.
+///
+/// # Returns
+/// * `Option<PickRect>` - Tightest visible child or root rectangle containing `(x, y)`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let rect = tightest_in_window(root_hwnd, overlay_hwnd, 400, 300);
+/// ```
 fn tightest_in_window(root: HWND, overlay: HWND, x: i32, y: i32) -> Option<PickRect> {
     let mut collect = ChildCollect {
         overlay,
@@ -106,6 +124,22 @@ fn tightest_in_window(root: HWND, overlay: HWND, x: i32, y: i32) -> Option<PickR
     collect.rects.get(idx).copied()
 }
 
+/// Returns the screen bounding box of `hwnd` when it is visible, unminimized, uncloaked, and not `overlay`.
+///
+/// # Arguments
+/// * `hwnd` - Candidate window or control handle.
+/// * `overlay` - Capture overlay handle to skip.
+///
+/// # Returns
+/// * `Option<PickRect>` - Validated screen rectangle (`>= MIN_PICK_PX`), or `None`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let rc = visible_pick_rect(hwnd, overlay);
+/// ```
 fn visible_pick_rect(hwnd: HWND, overlay: HWND) -> Option<PickRect> {
     if hwnd.is_null() || hwnd == overlay {
         return None;
@@ -135,6 +169,21 @@ fn visible_pick_rect(hwnd: HWND, overlay: HWND) -> Option<PickRect> {
     Some(PickRect::new(rect.left, rect.top, width, height))
 }
 
+/// Checks whether DWM has cloaked `hwnd` (e.g., hidden UWP background shell or inactive virtual desktop window).
+///
+/// # Arguments
+/// * `hwnd` - Candidate window handle.
+///
+/// # Returns
+/// * `bool` - `true` when `DWMWA_CLOAKED` is non-zero.
+///
+/// # Errors / Exceptions
+/// * None. Failed attribute queries return `false`.
+///
+/// # Examples
+/// ```ignore
+/// if is_cloaked(hwnd) { return None; }
+/// ```
 fn is_cloaked(hwnd: HWND) -> bool {
     let mut cloaked = 0u32;
     // SAFETY: `cloaked` is a writable `u32` and `hwnd` is a window handle.
@@ -149,6 +198,25 @@ fn is_cloaked(hwnd: HWND) -> bool {
     hr == 0 && cloaked != 0
 }
 
+/// `EnumWindows` callback recording the frontmost visible top-level window containing `(search.x, search.y)`.
+///
+/// # Arguments
+/// * `hwnd` - Enumerated top-level window handle.
+/// * `lparam` - Pointer to mutable `TopSearch` state.
+///
+/// # Returns
+/// * `BOOL` - `0` once a matching window is found (stopping enumeration); `1` to continue.
+///
+/// # Safety
+/// * `lparam` must be a valid non-null `*mut TopSearch` passed by `EnumWindows`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// unsafe { EnumWindows(Some(find_top_window), ptr) };
+/// ```
 unsafe extern "system" fn find_top_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
     // SAFETY: `lparam` is the `TopSearch` pointer passed to `EnumWindows`.
     let search = unsafe { &mut *(lparam as *mut TopSearch) };
@@ -161,6 +229,25 @@ unsafe extern "system" fn find_top_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
     1
 }
 
+/// `EnumChildWindows` callback appending each visible child control's screen rectangle to `ChildCollect`.
+///
+/// # Arguments
+/// * `hwnd` - Enumerated child window handle.
+/// * `lparam` - Pointer to mutable `ChildCollect` state.
+///
+/// # Returns
+/// * `BOOL` - Always `1` (`TRUE`) to visit all descendants.
+///
+/// # Safety
+/// * `lparam` must be a valid non-null `*mut ChildCollect` passed by `EnumChildWindows`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// unsafe { EnumChildWindows(root, Some(collect_child), ptr) };
+/// ```
 unsafe extern "system" fn collect_child(hwnd: HWND, lparam: LPARAM) -> BOOL {
     // SAFETY: `lparam` is the `ChildCollect` pointer passed to `EnumChildWindows`.
     let collect = unsafe { &mut *(lparam as *mut ChildCollect) };

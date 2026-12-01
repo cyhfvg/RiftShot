@@ -105,6 +105,13 @@ public final class SettingsWindowController: NSWindowController {
         }
     }
 
+    /// Unavailable Interface Builder initializer.
+    ///
+    /// - Parameters:
+    ///   - coder: Archive decoder.
+    /// - Returns: Always `nil`.
+    /// - Throws: Never.
+    /// - Example: Not supported; instantiate programmatically with `init(onSettingsApplied:)`.
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         nil
@@ -443,6 +450,12 @@ public final class SettingsWindowController: NSWindowController {
         ])
         return row
     }
+    /// Builds the capture delay option row containing the localized title label and delay chip stack.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Configured `NSView` row for the settings card.
+    /// - Throws: Never.
+    /// - Example: `stack.addArrangedSubview(buildDelayRow())`
     private func buildDelayRow() -> NSView {
         let row = NSView()
         row.translatesAutoresizingMaskIntoConstraints = false

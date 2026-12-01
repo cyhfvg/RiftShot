@@ -39,6 +39,13 @@ enum WindowPicker {
     }
 
     /// Returns the picked rectangle in AppKit screen coordinates.
+    ///
+    /// - Parameters:
+    ///   - screenPoint: Pointer in AppKit screen coordinates (bottom-left origin).
+    ///   - mode: Selection mode (`.window` or `.control`).
+    /// - Returns: Matching screen-space rectangle, or `nil` if no target window exists.
+    /// - Throws: Never.
+    /// - Example: `WindowPicker.screenRect(at: point, mode: .window)`
     private static func screenRect(at screenPoint: NSPoint, mode: OverlayPickMode) -> NSRect? {
         guard let window = frontWindow(containing: screenPoint) else { return nil }
         if mode == .control, let control = controlRect(at: screenPoint, ownerPid: window.pid) {
@@ -48,6 +55,12 @@ enum WindowPicker {
     }
 
     /// Front-most normal on-screen window whose bounds contain `screenPoint`.
+    ///
+    /// - Parameters:
+    ///   - screenPoint: Pointer in AppKit screen coordinates (bottom-left origin).
+    /// - Returns: Tuple of window frame and owning PID, or `nil` if none matches.
+    /// - Throws: Never.
+    /// - Example: `WindowPicker.frontWindow(containing: point)`
     private static func frontWindow(containing screenPoint: NSPoint) -> (rect: NSRect, pid: pid_t)? {
         guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] else {
@@ -75,6 +88,13 @@ enum WindowPicker {
     }
 
     /// Accessibility element frame under `screenPoint` inside `ownerPid`'s tree.
+    ///
+    /// - Parameters:
+    ///   - screenPoint: Pointer in AppKit screen coordinates (bottom-left origin).
+    ///   - ownerPid: Process identifier of the window owner.
+    /// - Returns: Control rectangle in AppKit screen coordinates, or `nil` if unavailable.
+    /// - Throws: Never.
+    /// - Example: `WindowPicker.controlRect(at: point, ownerPid: pid)`
     private static func controlRect(at screenPoint: NSPoint, ownerPid: pid_t) -> NSRect? {
         guard ownerPid > 0 else { return nil }
         let app = AXUIElementCreateApplication(ownerPid)
@@ -88,6 +108,12 @@ enum WindowPicker {
     }
 
     /// Converts a `kCGWindowBounds` dictionary from top-left main-display space into AppKit space.
+    ///
+    /// - Parameters:
+    ///   - bounds: Raw `kCGWindowBounds` dictionary value from `CGWindowListCopyWindowInfo`.
+    /// - Returns: Converted `NSRect` in AppKit coordinates, or `nil` if malformed.
+    /// - Throws: Never.
+    /// - Example: `WindowPicker.appKitRect(fromWindowBounds: entry[kCGWindowBounds as String])`
     private static func appKitRect(fromWindowBounds bounds: Any?) -> NSRect? {
         guard let dict = bounds as? [String: Any] else { return nil }
         guard let x = cgFloat(dict["X"]),
@@ -100,6 +126,12 @@ enum WindowPicker {
     }
 
     /// Reads `kAXPosition` and `kAXSize` and converts them into AppKit screen space.
+    ///
+    /// - Parameters:
+    ///   - element: Accessibility UI element to inspect.
+    /// - Returns: Element frame in AppKit screen coordinates, or `nil` when attributes are missing.
+    /// - Throws: Never.
+    /// - Example: `WindowPicker.appKitRect(fromAxElement: element)`
     private static func appKitRect(fromAxElement element: AXUIElement) -> NSRect? {
         guard let position = axPointValue(element, attribute: kAXPositionAttribute as CFString),
               let size = axSizeValue(element, attribute: kAXSizeAttribute as CFString) else {
@@ -109,6 +141,15 @@ enum WindowPicker {
     }
 
     /// Flips a top-left main-display rectangle into AppKit's bottom-left screen space.
+    ///
+    /// - Parameters:
+    ///   - topLeftX: Left coordinate in top-left display space.
+    ///   - topLeftY: Top coordinate in top-left display space.
+    ///   - width: Rectangle width in points.
+    ///   - height: Rectangle height in points.
+    /// - Returns: Equivalent `NSRect` in AppKit screen coordinates.
+    /// - Throws: Never.
+    /// - Example: `WindowPicker.appKitRect(topLeftX: 0, topLeftY: 0, width: 200, height: 100)`
     private static func appKitRect(topLeftX: CGFloat, topLeftY: CGFloat, width: CGFloat, height: CGFloat) -> NSRect {
         NSRect(
             x: topLeftX,
@@ -119,21 +160,47 @@ enum WindowPicker {
     }
 
     /// Converts an AppKit screen point into accessibility top-left coordinates.
+    ///
+    /// - Parameters:
+    ///   - point: Point in AppKit bottom-left screen coordinates.
+    /// - Returns: Equivalent `CGPoint` in top-left accessibility coordinates.
+    /// - Throws: Never.
+    /// - Example: `WindowPicker.axPoint(from: screenPoint)`
     private static func axPoint(from point: NSPoint) -> CGPoint {
         CGPoint(x: point.x, y: primaryHeight() - point.y)
     }
 
     /// Height of the display whose AppKit origin is zero. That display is the flip origin.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Primary display height in points, or `0` if unavailable.
+    /// - Throws: Never.
+    /// - Example: `let h = WindowPicker.primaryHeight()`
     private static func primaryHeight() -> CGFloat {
         NSScreen.screens.first { $0.frame.origin == .zero }?.frame.height
             ?? NSScreen.main?.frame.height
             ?? 0
     }
 
+    /// Extracts a `CGFloat` from an optional bridged numeric value.
+    ///
+    /// - Parameters:
+    ///   - value: Bridged dictionary value expected to be an `NSNumber`.
+    /// - Returns: Converted `CGFloat`, or `nil` when `value` is not numeric.
+    /// - Throws: Never.
+    /// - Example: `WindowPicker.cgFloat(dict["X"])`
     private static func cgFloat(_ value: Any?) -> CGFloat? {
         (value as? NSNumber).map { CGFloat($0.doubleValue) }
     }
 
+    /// Reads a `CGPoint` accessibility attribute from `element`.
+    ///
+    /// - Parameters:
+    ///   - element: Target accessibility UI element.
+    ///   - attribute: Accessibility attribute name such as `kAXPositionAttribute`.
+    /// - Returns: Decoded `CGPoint`, or `nil` if the attribute is missing or not an `AXValue`.
+    /// - Throws: Never.
+    /// - Example: `WindowPicker.axPointValue(element, attribute: kAXPositionAttribute as CFString)`
     private static func axPointValue(_ element: AXUIElement, attribute: CFString) -> CGPoint? {
         var ref: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute, &ref) == .success, let ref else {
@@ -141,9 +208,17 @@ enum WindowPicker {
         }
         guard CFGetTypeID(ref) == AXValueGetTypeID() else { return nil }
         var point = CGPoint.zero
-        return AXValueGetValue(ref as! AXValue, .cgPoint, &point) ? point : nil
+        return AXValueGetValue(unsafeDowncast(ref, to: AXValue.self), .cgPoint, &point) ? point : nil
     }
 
+    /// Reads a `CGSize` accessibility attribute from `element`.
+    ///
+    /// - Parameters:
+    ///   - element: Target accessibility UI element.
+    ///   - attribute: Accessibility attribute name such as `kAXSizeAttribute`.
+    /// - Returns: Decoded `CGSize`, or `nil` if the attribute is missing or not an `AXValue`.
+    /// - Throws: Never.
+    /// - Example: `WindowPicker.axSizeValue(element, attribute: kAXSizeAttribute as CFString)`
     private static func axSizeValue(_ element: AXUIElement, attribute: CFString) -> CGSize? {
         var ref: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute, &ref) == .success, let ref else {
@@ -151,6 +226,6 @@ enum WindowPicker {
         }
         guard CFGetTypeID(ref) == AXValueGetTypeID() else { return nil }
         var size = CGSize.zero
-        return AXValueGetValue(ref as! AXValue, .cgSize, &size) ? size : nil
+        return AXValueGetValue(unsafeDowncast(ref, to: AXValue.self), .cgSize, &size) ? size : nil
     }
 }

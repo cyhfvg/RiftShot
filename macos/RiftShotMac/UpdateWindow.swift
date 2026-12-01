@@ -57,6 +57,13 @@ public final class UpdateWindowController: NSWindowController {
         }
     }
 
+    /// Unavailable Interface Builder initializer.
+    ///
+    /// - Parameters:
+    ///   - coder: Archive decoder.
+    /// - Returns: Always `nil`.
+    /// - Throws: Never.
+    /// - Example: Not supported; instantiate programmatically with `init()`.
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         nil

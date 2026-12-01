@@ -162,6 +162,21 @@ pub fn list_history_in(dir: &Path) -> Vec<HistoryEntry> {
         .collect()
 }
 
+/// Deletes the oldest `.png` files in `dir` when the count exceeds [`HISTORY_LIMIT`].
+///
+/// # Arguments
+/// * `dir` - History directory path.
+///
+/// # Returns
+/// * `CoreResult<()>` - `Ok(())` once `dir` holds at most [`HISTORY_LIMIT`] PNG files.
+///
+/// # Errors / Exceptions
+/// * Returns [`CoreError::InvalidArgument`] if an overflow file cannot be deleted.
+///
+/// # Examples
+/// ```ignore
+/// prune_history_dir(Path::new("/tmp/riftshot-history"))?;
+/// ```
 fn prune_history_dir(dir: &Path) -> CoreResult<()> {
     let mut files = png_files(dir);
     files.sort();
@@ -175,6 +190,21 @@ fn prune_history_dir(dir: &Path) -> CoreResult<()> {
     Ok(())
 }
 
+/// Collects all `.png` file paths directly inside `dir`.
+///
+/// # Arguments
+/// * `dir` - Directory to scan.
+///
+/// # Returns
+/// * `Vec<PathBuf>` - Unsorted list of PNG paths (empty when `dir` cannot be read).
+///
+/// # Errors / Exceptions
+/// * None. Unreadable directories return an empty vector.
+///
+/// # Examples
+/// ```ignore
+/// let paths = png_files(Path::new("/tmp/riftshot-history"));
+/// ```
 fn png_files(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
@@ -190,12 +220,42 @@ fn png_files(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Returns current Unix epoch time in milliseconds (or `0` if system clock precedes 1970).
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `u128` - Milliseconds elapsed since `UNIX_EPOCH`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let now_ms = unix_millis();
+/// ```
 fn unix_millis() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis())
 }
 
+/// Converts a [`std::io::Error`] into a descriptive [`CoreError::InvalidArgument`].
+///
+/// # Arguments
+/// * `err` - Underlying filesystem error.
+///
+/// # Returns
+/// * [`CoreError`] - Formatted `InvalidArgument` variant.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let core_err = io_detail(&io_err);
+/// ```
 fn io_detail(err: &std::io::Error) -> CoreError {
     CoreError::InvalidArgument {
         detail: err.to_string(),

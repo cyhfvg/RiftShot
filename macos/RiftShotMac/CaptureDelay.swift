@@ -69,6 +69,11 @@ public final class CaptureDelayController {
     }
 
     /// Decrements the visible second. At zero, hides the panel before invoking `onFire`.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Invoked every second by the countdown `Timer`.
     private func tick() {
         remaining -= 1
         if remaining <= 0 {
@@ -83,6 +88,11 @@ public final class CaptureDelayController {
     }
 
     /// Builds the parchment countdown panel once.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `ensurePanel()`
     private func ensurePanel() {
         if panel != nil {
             return
@@ -122,6 +132,11 @@ public final class CaptureDelayController {
     }
 
     /// Refreshes the localized title, remaining seconds, and cancel hint.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `refresh()`
     private func refresh() {
         panel?.title = L.tr("capture.delay_window")
         numberLabel.attributedStringValue = DesignTextStyle.displayLg.attributed(
@@ -141,6 +156,13 @@ public final class CaptureDelayController {
 private final class CountdownCloseProxy: NSObject, NSWindowDelegate {
     static let shared = CountdownCloseProxy()
 
+    /// Cancels the active countdown when the user clicks the panel close button.
+    ///
+    /// - Parameters:
+    ///   - sender: Countdown `NSPanel` attempting to close.
+    /// - Returns: Always `false` because `cancel()` orders the panel out directly.
+    /// - Throws: Never.
+    /// - Example: Delivered automatically by `NSWindowDelegate`.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         CaptureDelayController.shared.cancel()
         return false
