@@ -67,24 +67,25 @@ Open **Settings & Shortcuts...** from the macOS menu bar or Windows tray menu, c
 | Capture & Add to Stitcher | `⌥⌘S` | `Ctrl+Alt+S` | Global |
 | Undo | `⌘Z` | `Ctrl+Z` | Editor |
 | Redo | `⇧⌘Z` | `Ctrl+Y` (also `Ctrl+Shift+Z`) | Editor |
-| Copy Annotated Image | `⌘C` | `Ctrl+C` | Editor |
+| Copy Annotated Image (or Duplicate Multi-Selection + Copy) | `⌘C` | `Ctrl+C` | Editor |
 | Save Annotated Image | `⌘S` | `Ctrl+S` | Editor |
 | Send to Stitcher | `⌘T` | `Ctrl+T` | Editor |
 | Close Active Panel Tab | `⌘W` | `Ctrl+W` | Editor |
+| Rotate 90° Clockwise / Flip Horizontal | `R` / `F` | `R` / `F` | Editor |
 | Zoom In | `⌘+` | `Ctrl++` | Editor |
 | Zoom Out | `⌘-` | `Ctrl+-` | Editor |
 | Zoom to Fit | `⌘0` | `Ctrl+0` | Editor |
 | Zoom to 100% | `⌘1` | `Ctrl+1` | Editor |
-| Delete Selected Annotation | `⌫` (`Backspace`) | `Delete` | Editor |
+| Delete Selected Annotation(s) | `⌫` (`Backspace`) | `Delete` | Editor |
 | Copy Hovered Pixel `#RRGGBB` | `C` | `C` | Capture Overlay |
 
 - Global shortcuts require at least one modifier (`Ctrl`, `Alt`/`Option`, `Shift`, `Cmd`/`Win`) unless bound to `F1`–`F12`, and are rebound live with the OS as soon as you click **Save & Apply**.
 
-## 5. Rectangular Selection Overlay Controls
+## 5. Rectangular Selection Overlay & Pin Controls
 
-**Delayed Capture** (menu bar / tray) waits the freeze delay from Settings (`0`, `3`, `5`, or `10` seconds, default `3`, stored as `capture_delay_secs`). The countdown can be cancelled with `Esc` or the close button. At zero the countdown leaves the screen, then RiftShot freezes the desktop and opens the same box-selection overlay. `0` freezes immediately. **Capture Window** and **Capture Control** freeze immediately, highlight the front-most window or the accessibility control under the pointer, and confirm with a click or Enter. **Pin** on the overlay toolbar keeps that crop in an always-on-top window: drag to move, scroll to zoom, right-click to copy, save, edit, toggle click-through so clicks reach windows underneath, or pick transparency (100/80/60/40/20%), and `Esc` closes it.
+**Delayed Capture** (menu bar / tray) waits the freeze delay from Settings (`0`, `3`, `5`, or `10` seconds, default `3`, stored as `capture_delay_secs`). The countdown can be cancelled with `Esc` or the close button. At zero the countdown leaves the screen, then RiftShot freezes the desktop and opens the same box-selection overlay. `0` freezes immediately. **Capture Window** and **Capture Control** freeze immediately, highlight the front-most window or the accessibility control under the pointer, and confirm with a click or Enter. **Pin** on the overlay toolbar keeps that crop in a `1px`-bordered always-on-top window: drag to move, scroll to zoom, right-click to copy, save, edit, toggle click-through so clicks reach windows underneath, or pick transparency (`100`/`80`/`60`/`40`/`20%`), and `Esc` closes it. Whenever Pin windows are open, the macOS menu bar / Dock menu and Windows system tray also show **Unlock Click-Through Pins** (when any pin is click-through) and **Close All Pins** so click-through pins can always be recovered or dismissed cleanly.
 
-Every confirmed capture is also written to a local history folder next to `settings.json` and pruned to the newest **20** PNG files. The menu bar and tray **History** submenu opens one in the editor. **Save** on the capture toolbar writes a PNG immediately into the Settings save folder (`Pictures/RiftShot` when that folder is empty) using the filename template (`RiftShot-{yyyy}{MM}{dd}-{HH}{mm}{ss}` by default). Copy places both the image and a PNG file on the clipboard. In the editor, drag with the Select tool from empty space to drag that PNG file out. The **Crop** tool drags a rectangle and, on release, crops the image and its annotations to that rectangle. Shift-click adds annotations to the selection; the active annotation is outlined solid blue and shift-click extras thinner dashed blue, and the status bar reports how many annotations are selected. Copy with two or more selected annotations duplicates them 16 pixels down and right. Mosaic and blur use the size chips as strength, from 1 to 32: that value is the mosaic block size and the blur radius. Press `R` in the editor to rotate the image 90 degrees clockwise, or `F` to flip it horizontally. **Paste to Editor** and **Paste to Stitcher** read an image from the clipboard.
+Every confirmed capture is also written to a local history folder next to `settings.json` and pruned to the newest **20** PNG files. The menu bar and tray **History** submenu opens one in the editor. **Save** on the capture toolbar writes a PNG immediately into the Settings save folder (`Pictures/RiftShot` when that folder is empty) using local wall-clock time (`RiftShot-{yyyy}{MM}{dd}-{HH}{mm}{ss}` by default, with `{index}` collision avoidance). Copy places both the image and a PNG file on the clipboard. In the editor, drag with the Select tool from empty space to drag that PNG file out. The **Crop** tool drags a rectangle and, on release, undoably crops the image and its annotations to that rectangle without double-burning. Shift-click adds annotations to the selection; the active annotation is outlined solid blue and shift-click extras thinner dashed blue, and the status bar reports how many annotations are selected. Pressing `⌘C` / `Ctrl+C` with two or more selected annotations duplicates them 16 pixels down and right in one undo step and copies the image, whereas clicking the bottom-bar **Copy** button copies the image without altering the canvas. Deleting a multi-selection removes all selected items in one undo step. Mosaic and blur use the size chips as strength, from 1 to 32: that value is the mosaic block size and the blur radius. Press `R` in the editor to undoably rotate the image 90 degrees clockwise, or `F` to undoably flip it horizontally. **Paste to Editor** and **Paste to Stitcher** read an image (`PNG`, 24/32-bit `CF_DIB`, or copied image file) from the clipboard.
 
 | Input | Behavior |
 | :--- | :--- |
@@ -104,8 +105,8 @@ Every confirmed capture is also written to a local history folder next to `setti
 - **Single Window with Panel Tabs**: Capturing multiple screenshots into Edit (or opening multiple image files) adds each image as a new **panel tab** inside one shared Editor window instead of spawning multiple Editor windows. Each tab keeps its own independent 50-step Undo/Redo stack and scroll position; click a tab to switch, drag a tab horizontally to change its order (Stitch Tabs follows that order), click its `×` button or press `⌘W` / `Ctrl+W` to close the active tab.
 - **Canvas Zoom & Pan**: Pinch or `⌘`+scroll on macOS, and `Ctrl`+wheel on Windows, zoom around the pointer. `⌘+` / `⌘-` / `⌘0` / `⌘1` (`Ctrl++` / `Ctrl+-` / `Ctrl+0` / `Ctrl+1`) zoom in, out, to fit, or to 100%. Hold Space and drag, or drag with the middle button, to pan. Scrollbars and a normal wheel still scroll. Each tab keeps its own zoom and scroll. Copy and Save stay at full resolution.
 - **Direct Multi-Tab Stitching (`Stitch Tabs`)**: Whenever **2 or more panel tabs** are open, the bottom bar's **Stitch Tabs (`N`)** button becomes enabled (disabled when fewer than 2 tabs are open). Clicking it burns in each tab's annotations and opens all tabs directly inside the Multi-Image Stitcher, which comes to the front of the Editor.
-- **Dedicated Text Font Family & Font Size**: Alongside Color and Stroke Width (`2px`–`22px`), the style bar provides independent **Font Family** and **Font Size** (`12px`–`72px`, plus custom numeric entry on macOS `8`–`200px` and live preview inside the macOS text prompt) controls. Selecting an existing Text annotation with **Select** syncs the toolbar to its style and lets you change Font Family, Font Size, or Color live with full Undo/Redo support.
-- **15 Tools & Export**: `Select`, `Rect`, `Round`, `Ellipse`, `Line`, `Arrow`, `Highlighter`, `Pen`, `Eraser`, `Step Number (1,2,3)`, `Text` (native CoreText / Win32 GDI rasterization for ASCII & CJK), `Mosaic Rect`, `Mosaic Brush`, `Blur Rect`, and `Blur Brush`, plus Z-order (**Front** / **Back**), **Copy**, **Send to Stitcher**, **Stitch Tabs**, and **Save...** (`PNG` / `JPEG` / `WebP`, with automatic local `_YYYYMMDD_HHMMSS` timestamped default filenames such as `RiftShot-Annotated_20261129_201321.png`).
+- **Dedicated Line Style, Text Font Family & Font Size**: Alongside Color, Stroke Width (`2px`–`22px`, or `1`–`32` strength for Mosaic/Blur), and localized **Solid / Dashed** line style, the style bar provides independent **Font Family** and **Font Size** (`12px`–`72px`, plus custom numeric entry on macOS `8`–`200px` and live preview inside the macOS text prompt) controls. Selecting an existing Text annotation with **Select** syncs the toolbar to its style and lets you change Font Family, Font Size, or Color live with full Undo/Redo support.
+- **18 Tools & Export**: `Select`, `Spotlight`, `Mask`, `Crop`, `Rect`, `Round`, `Ellipse`, `Line`, `Arrow`, `Pen`, `Eraser` (restores underlying base-screenshot pixels without punching alpha holes), `Highlighter`, `Step Number (1,2,3)`, `Text` (native CoreText / Win32 GDI rasterization for ASCII & CJK), `Mosaic Rect`, `Mosaic Brush`, `Blur Rect`, and `Blur Brush`, plus Z-order (**Front** / **Back**), **Copy**, **Send to Stitcher**, **Stitch Tabs**, and **Save...** (`PNG` / `JPEG` / `WebP`, with localized automatic `_YYYYMMDD_HHMMSS` timestamped default filenames).
 
 ## 7. Modern Multi-Image Stitcher with Zoomable Thumbnail Preview (macOS & Windows)
 
@@ -131,7 +132,7 @@ RiftShot **never checks for or installs updates automatically**. Network request
 
 Choosing **About RiftShot** from the menu bar / system tray (or running `RiftShot about`) displays the application icon and strictly the 5 core project fields:
 - **Software Name**: `RiftShot`
-- **Version**: `0.1.5`
+- **Version**: `0.1.11`
 - **Slogan**: Localized one-sentence slogan
 - **Author**: `cSan`
 - **Repository**: Clickable link to `https://github.com/cyhfvg/RiftShot`
@@ -147,10 +148,10 @@ RiftShot update --check --api-url https://api.github.com/repos/cyhfvg/RiftShot/r
 # Display About metadata (localized)
 RiftShot about --lang zh-CN
 
-# Inspect or update language & keyboard shortcuts from the CLI
+# Inspect or update language, copy/save quality & keyboard shortcuts from the CLI
 RiftShot settings --list-languages
 RiftShot settings
-RiftShot settings --set-language ja
+RiftShot settings --set-language ja --set-copy-quality compressed --set-save-quality original
 RiftShot settings --set-shortcut capture-area="Ctrl+Shift+A" --set-shortcut editor-copy="Ctrl+C"
 RiftShot settings --reset
 

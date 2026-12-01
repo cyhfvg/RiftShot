@@ -38,7 +38,7 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 | `15` | `InvalidArgument` | Generic invalid input parameter (including shortcut validation conflicts) |
 | `99` | `InternalPanic` | Unexpected panic caught at the FFI boundary |
 
-## 3. Exported C ABI Functions
+## 3. Exported C ABI Functions (52 Symbols)
 
 ### Version & Cleanup
 - `const char *riftshot_core_version(void)`
@@ -61,12 +61,17 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 - `RiftShotResult riftshot_session_add_json(RiftShotSessionHandle *handle, const char *kind_json)`
 - `RiftShotResult riftshot_session_update_json(RiftShotSessionHandle *handle, uint64_t id, const char *kind_json)`
 - `RiftShotResult riftshot_session_delete(RiftShotSessionHandle *handle, uint64_t id)`
+- `RiftShotResult riftshot_session_crop(RiftShotSessionHandle *handle, int32_t x, int32_t y, uint32_t width, uint32_t height)` — Undoably crops `base_image` and translates surviving annotations without double-burning.
+- `RiftShotResult riftshot_session_duplicate(RiftShotSessionHandle *handle, uint64_t id, float dx, float dy)` — Clones annotation `id` translated by `(dx, dy)` in one undo step; returns the new ID as UTF-8 digits.
+- `RiftShotResult riftshot_session_rotate_cw(RiftShotSessionHandle *handle)` — Undoably bakes annotations and rotates the session 90 degrees clockwise.
+- `RiftShotResult riftshot_session_flip_horizontal(RiftShotSessionHandle *handle)` — Undoably bakes annotations and mirrors the session horizontally.
 - `RiftShotResult riftshot_session_move(RiftShotSessionHandle *handle, uint64_t id, float dx, float dy)`
-- `RiftShotResult riftshot_session_begin_gesture(RiftShotSessionHandle *handle)` — Opens a pointer-drag undo group. Moves and resizes inside the group share one undo step.
-- `RiftShotResult riftshot_session_end_gesture(RiftShotSessionHandle *handle)` — Closes the pointer-drag undo group.
+- `RiftShotResult riftshot_session_begin_gesture(RiftShotSessionHandle *handle)` — Opens a pointer-drag or batch undo group. Mutations inside the group share one undo step.
+- `RiftShotResult riftshot_session_end_gesture(RiftShotSessionHandle *handle)` — Closes the undo group.
 - `RiftShotResult riftshot_session_resize(RiftShotSessionHandle *handle, uint64_t id, const char *handle_json, float dx, float dy)`
 - `RiftShotResult riftshot_session_reorder(RiftShotSessionHandle *handle, uint64_t id, const char *op_json)`
 - `RiftShotResult riftshot_session_hit_test(const RiftShotSessionHandle *handle, float x, float y, float tolerance)`
+- `RiftShotResult riftshot_session_annotation_bounds(const RiftShotSessionHandle *handle, uint64_t id)` — Returns padded pixel bounds `{"x": i32, "y": i32, "w": i32, "h": i32}` (or `AnnotationNotFound` if `id` does not exist).
 - `RiftShotResult riftshot_session_snapshot_json(const RiftShotSessionHandle *handle)`
 - `RiftShotResult riftshot_session_undo(RiftShotSessionHandle *handle)`
 - `RiftShotResult riftshot_session_redo(RiftShotSessionHandle *handle)`
@@ -96,6 +101,11 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 - `RiftShotResult riftshot_update_evaluate_release_json(const char *current_version, const char *platform_target, const char *github_release_json)` — Evaluates a GitHub Releases API JSON payload against `current_version` and `platform_target` (`"aarch64-apple-darwin"` / `"x86_64-pc-windows-msvc"`), returning `UpdateCheckResult` JSON (`has_update`, matched platform `asset`, `checksums_url`, `release_notes`).
 - `RiftShotResult riftshot_update_verify_sha256(const uint8_t *data_ptr, size_t data_len, const char *manifest_text, const char *asset_name)` — Computes a pure-Rust FIPS 180-4 SHA-256 digest over `(data_ptr, data_len)` and constant-time verifies it against the entry for `asset_name` in `SHA256SUMS.txt` (`manifest_text`), returning `{"sha256":"<hex>"}` on match or `FfiErrorCode::InvalidArgument` on mismatch/missing entry.
 
+### Screenshot History & Local-Time Quick Save
+- `RiftShotResult riftshot_history_record_rgba(const uint8_t *data, size_t len, uint32_t width, uint32_t height)` — Encodes and saves a confirmed RGBA8 screenshot into the local history folder, pruning to the newest 20 entries and returning one `HistoryEntry` JSON object.
+- `RiftShotResult riftshot_history_list_json(void)` — Returns the newest local history entries (up to 20) as a JSON array.
+- `RiftShotResult riftshot_quick_save_rgba(const uint8_t *data, size_t len, uint32_t width, uint32_t height, const char *directory_utf8, const char *template_utf8, int32_t quality_original)` — Expands local wall-clock tokens (`{yyyy}`, `{MM}`, `{dd}`, `{HH}`, `{mm}`, `{ss}`, `{index}`) with collision avoidance, writes a PNG to `directory_utf8` (defaulting to `Pictures/RiftShot` when empty), and returns the saved UTF-8 path.
+
 ## 4. JSON Payload Schemas
 
 ### `DisplayGeometry` & `LogicalRect`
@@ -121,7 +131,7 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 ```json
 {
   "name": "RiftShot",
-  "version": "0.1.5",
+  "version": "0.1.11",
   "slogan": "Capture, annotate, and stitch screenshots with native speed.",
   "author": "cSan",
   "repository": "https://github.com/cyhfvg/RiftShot"
@@ -135,6 +145,9 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
   "language": "en",
   "copy_quality": "compressed",
   "save_quality": "original",
+  "capture_delay_secs": 3,
+  "save_directory": "",
+  "filename_template": "RiftShot-{yyyy}{MM}{dd}-{HH}{mm}{ss}",
   "shortcuts": {
     "capture_area": { "modifiers": { "ctrl": false, "alt": true, "shift": false, "meta": true }, "key": "A" },
     "capture_to_stitch": { "modifiers": { "ctrl": false, "alt": true, "shift": false, "meta": true }, "key": "S" },
@@ -171,11 +184,15 @@ Supported `format` values: `"png"`, `"jpeg"`, `"webp"`.
 
 ### `AnnotationKind` (Internally Tagged by `"type"`)
 Supported `"type"` variants:
-- `"rect"` (`x`, `y`, `width`, `height`, `stroke_color`, `stroke_width`, optional `fill_color`, `corner_radius`)
-- `"ellipse"` (`x`, `y`, `width`, `height`, `stroke_color`, `stroke_width`, optional `fill_color`)
+- `"rect"` (`x`, `y`, `width`, `height`, `stroke_color`, `stroke_width`, optional `line_style` (`"solid"` | `"dashed"`), optional `fill_color`, `corner_radius`)
+- `"ellipse"` (`x`, `y`, `width`, `height`, `stroke_color`, `stroke_width`, optional `line_style` (`"solid"` | `"dashed"`), optional `fill_color`)
 - `"line"` (`start`, `end`, `color`, `stroke_width`)
 - `"arrow"` (`start`, `end`, `color`, `stroke_width`, `head_length`, `head_width`)
+- `"pen"` (`points`, `color`, `stroke_width`)
+- `"eraser"` (`points`, `stroke_width` — restores underlying `base_image` pixels along the stroke)
 - `"highlighter"` (`points`, `color`, `stroke_width`)
+- `"spotlight"` (`x`, `y`, `width`, `height`, `mask_color` — dims canvas outside the highlight rectangle)
+- `"mask"` (`x`, `y`, `width`, `height`, `mask_color` — fills the rectangle with translucent/solid mask color)
 - `"step_number"` (`center`, `number` (`0` = auto-increment), `radius`, `fill_color`, `text_color`, optional `border_color`, `font_size`)
 - `"text"` (`x`, `y`, `text`, optional `font_family`, `font_size`, `text_color`, optional `background_color`, `padding`, `corner_radius`, optional `raster_bitmap`). Live re-styling of a selected text annotation uses `riftshot_session_snapshot_json` to inspect current style fields and `riftshot_session_update_json` to commit re-rasterized updates with Undo/Redo support.
 - `"mosaic_rect"` (`x`, `y`, `width`, `height`, `block_size`)
@@ -206,7 +223,7 @@ Supported `"type"` variants:
 `riftshot_update_config_json()` returns:
 ```json
 {
-  "current_version": "0.1.5",
+  "current_version": "0.1.11",
   "api_url": "https://api.github.com/repos/cyhfvg/RiftShot/releases/latest",
   "releases_url": "https://github.com/cyhfvg/RiftShot/releases",
   "target_triple": "aarch64-apple-darwin"
@@ -215,19 +232,19 @@ Supported `"type"` variants:
 `riftshot_update_evaluate_release_json(...)` returns:
 ```json
 {
-  "current_version": "0.1.5",
-  "latest_version": "0.1.6",
-  "tag_name": "v0.1.6",
+  "current_version": "0.1.11",
+  "latest_version": "0.1.12",
+  "tag_name": "v0.1.12",
   "has_update": true,
   "release_notes": "### Highlights\n...",
-  "html_url": "https://github.com/cyhfvg/RiftShot/releases/tag/v0.1.6",
-  "published_at": "2026-11-30T00:00:00Z",
+  "html_url": "https://github.com/cyhfvg/RiftShot/releases/tag/v0.1.12",
+  "published_at": "2026-12-01T00:00:00Z",
   "asset": {
-    "name": "RiftShot-v0.1.6-aarch64-apple-darwin.tar.gz",
-    "download_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.1.6/RiftShot-v0.1.6-aarch64-apple-darwin.tar.gz",
+    "name": "RiftShot-v0.1.12-aarch64-apple-darwin.tar.gz",
+    "download_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.1.12/RiftShot-v0.1.12-aarch64-apple-darwin.tar.gz",
     "size": 4194304
   },
-  "checksums_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.1.6/SHA256SUMS.txt",
+  "checksums_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.1.12/SHA256SUMS.txt",
   "target_triple": "aarch64-apple-darwin"
 }
 ```

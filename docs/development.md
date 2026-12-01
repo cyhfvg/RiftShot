@@ -54,7 +54,7 @@ scripts/pre_commit_check.sh
 scripts/pre_commit_check.sh --fix
 ```
 
-This validates shell syntax, CI workflow hygiene, `cargo fmt --check`, `cargo clippy --locked --all-targets --all-features -- -D warnings`, `cargo test --locked`, and `cargo build --locked`.
+This validates shell syntax (`scripts/*.sh`), CI workflow hygiene (`.github/workflows/*.yml`, `.gitea/workflows/*.yml`), `cargo fmt --check`, the `<= 1000`-line limit across all Rust `.rs` files, `cargo clippy --locked --all-targets --all-features -- -D warnings`, cross-target `cargo clippy --locked --all-targets --all-features --target x86_64-pc-windows-msvc -- -D warnings` (when installed), strict macOS `swiftc -typecheck -warnings-as-errors`, `cargo test --locked`, and `cargo build --locked`.
 
 ## 5. Building Release Single-File Binaries & App Bundles
 
