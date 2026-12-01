@@ -303,8 +303,8 @@ unsafe fn paint_floating_toolbar(
     dpi: u32,
 ) {
     let font_regular =
-        create_ui_font_weighted(scale_for_dpi(13, dpi), UiFontWeight::Regular, false);
-    let font_semi = create_ui_font_weighted(scale_for_dpi(13, dpi), UiFontWeight::Semibold, false);
+        create_ui_font_weighted(scale_for_dpi(14, dpi), UiFontWeight::Regular, false);
+    let font_semi = create_ui_font_weighted(scale_for_dpi(14, dpi), UiFontWeight::Semibold, false);
     let patch = toolbar.bar_rect.inset(-2, -2);
 
     // SAFETY: `hdc` is the live offscreen back-buffer DC.
@@ -536,7 +536,7 @@ unsafe fn paint_magnifier_loupe(
         center_color.r, center_color.g, center_color.b
     );
 
-    let hex_font = create_ui_font_weighted(scale_for_dpi(11, dpi), UiFontWeight::Semibold, true);
+    let hex_font = create_ui_font_weighted(scale_for_dpi(12, dpi), UiFontWeight::Semibold, true);
     let rgb_font = create_ui_font_weighted(scale_for_dpi(10, dpi), UiFontWeight::Regular, true);
 
     // SAFETY: Drawing center crosshair (`#2997ff` + inner `#ffffff`), HEX/RGB labels, and presenting onto `hdc`.

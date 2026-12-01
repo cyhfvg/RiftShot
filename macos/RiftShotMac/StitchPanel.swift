@@ -21,7 +21,8 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     private let queueTitleLabel = NSTextField(labelWithString: "")
     private let queueCountChip = AppleUtilityCard(
         backgroundColor: DesignColors.canvasParchment,
-        borderColor: nil
+        borderColor: nil,
+        cornerRadius: DesignRadius.pillRadius(forHeight: 20)
     )
     private let queueCountLabel = NSTextField(labelWithString: "0")
     private let tableView = NSTableView()
@@ -34,7 +35,8 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     private let btnZoomOut = AppleActionButton(title: "−", style: .circularIcon, size: .circular(diameter: 28))
     private let zoomBadgeCard = AppleUtilityCard(
         backgroundColor: DesignColors.canvas,
-        borderColor: DesignColors.hairline
+        borderColor: DesignColors.hairline,
+        cornerRadius: DesignRadius.pillRadius(forHeight: 28)
     )
     private let zoomReadoutLabel = NSTextField(labelWithString: "")
     private let btnZoomIn = AppleActionButton(title: "+", style: .circularIcon, size: .circular(diameter: 28))
@@ -537,7 +539,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     /// - Throws: Never.
     /// - Example: `refreshQueueCountBadge()`
     private func refreshQueueCountBadge() {
-        queueCountLabel.attributedStringValue = DesignTextStyle.navLinkStrong.attributed(
+        queueCountLabel.attributedStringValue = DesignTextStyle.navLink.attributed(
             "\(entries.count)",
             color: DesignColors.inkMuted80,
             alignment: .center,
@@ -554,7 +556,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     /// - Example: `updateZoomReadout("Fit (50%)")`
     private func updateZoomReadout(_ text: String) {
         let ready = lastRendered != nil && previewView.hasImage
-        zoomReadoutLabel.attributedStringValue = DesignTextStyle.navLinkStrong.attributed(
+        zoomReadoutLabel.attributedStringValue = DesignTextStyle.navLink.attributed(
             text,
             color: ready ? DesignColors.ink : DesignColors.inkMuted48,
             alignment: .center,
@@ -644,10 +646,10 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         let padding = UInt32(max(0, Int(paddingField.textField.stringValue) ?? 0))
         let bg: RgbaColorDTO
         switch bgDropdown.selectedIndex {
-        case 1: bg = RgbaColorDTO(r: 39, g: 39, b: 41, a: 255)
-        case 2: bg = RgbaColorDTO(r: 0, g: 0, b: 0, a: 0)
+        case 1: bg = RgbaColorDTO.from(nsColor: DesignColors.surfaceTile1)
+        case 2: bg = RgbaColorDTO.from(nsColor: DesignColors.surfaceBlack.withAlphaComponent(0.0))
         case 3: bg = RgbaColorDTO.from(nsColor: customBgWell.color)
-        default: bg = RgbaColorDTO(r: 255, g: 255, b: 255, a: 255)
+        default: bg = RgbaColorDTO.from(nsColor: DesignColors.canvas)
         }
         let limits = StitchLimitsDTO(
             max_width: 16_384,

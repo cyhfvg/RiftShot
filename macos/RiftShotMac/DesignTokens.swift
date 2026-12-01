@@ -49,8 +49,6 @@ public enum DesignColors {
     public static let canvas = srgb(0xFF, 0xFF, 0xFF)
     /// Parchment (`#f5f5f7`) — signature Apple off-white for alternating light tiles, utility pages, and footers.
     public static let canvasParchment = srgb(0xF5, 0xF5, 0xF7)
-    /// Soft Studio Light Gray (`#e8e8ed`) — gentle neutral light canvas for the image editing area.
-    public static let canvasStudioLight = srgb(0xE8, 0xE8, 0xED)
     /// Parchment at 80% opacity (`rgba(245, 245, 247, 0.80)`) for frosted sub-nav and floating sticky bars.
     public static let canvasParchmentFrosted = srgb(0xF5, 0xF5, 0xF7, alpha: 0.80)
     /// Pearl Button (`#fafafc`) — near-white secondary capsule fill distinct against Parchment.
@@ -230,8 +228,6 @@ public enum DesignTextStyle: Sendable {
     case microLegal
     /// `12px` / weight `400` / line-height `1.00` / tracking `-0.12px`.
     case navLink
-    /// `12px` / weight `600` / line-height `1.00` / tracking `-0.12px` (emphasized compact nav/tab caption).
-    case navLinkStrong
 
     /// Point size specified by `DESIGN.md`.
     ///
@@ -250,7 +246,7 @@ public enum DesignTextStyle: Sendable {
         case .bodyStrong, .body, .denseLink: return 17.0
         case .caption, .captionStrong, .buttonUtility: return 14.0
         case .buttonLarge: return 18.0
-        case .finePrint, .navLink, .navLinkStrong: return 12.0
+        case .finePrint, .navLink: return 12.0
         case .microLegal: return 10.0
         }
     }
@@ -267,7 +263,7 @@ public enum DesignTextStyle: Sendable {
             return .light
         case .lead, .body, .denseLink, .caption, .buttonUtility, .finePrint, .microLegal, .navLink:
             return .regular
-        case .heroDisplay, .displayLg, .displayMd, .tagline, .bodyStrong, .captionStrong, .navLinkStrong:
+        case .heroDisplay, .displayLg, .displayMd, .tagline, .bodyStrong, .captionStrong:
             return .semibold
         }
     }
@@ -293,7 +289,7 @@ public enum DesignTextStyle: Sendable {
         case .captionStrong: return 1.29
         case .buttonLarge: return 1.00
         case .buttonUtility: return 1.29
-        case .finePrint, .navLink, .navLinkStrong: return 1.00
+        case .finePrint, .navLink: return 1.00
         case .microLegal: return 1.30
         }
     }
@@ -312,7 +308,7 @@ public enum DesignTextStyle: Sendable {
         case .lead: return 0.196
         case .tagline: return 0.231
         case .caption, .captionStrong, .buttonUtility: return -0.224
-        case .finePrint, .navLink, .navLinkStrong: return -0.12
+        case .finePrint, .navLink: return -0.12
         case .microLegal: return -0.08
         }
     }

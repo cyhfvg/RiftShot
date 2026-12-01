@@ -48,9 +48,17 @@ public final class SettingsWindowController: NSWindowController {
     }
     private let delayPresets: [UInt32] = [0, 3, 5, 10]
     private let saveDirLabel = NSTextField(labelWithString: "")
-    private let saveDirField = NSTextField(string: "")
+    private let saveDirInput = ApplePillInputView(
+        height: 28,
+        textStyle: .finePrint,
+        pillRadius: true
+    )
     private let templateLabel = NSTextField(labelWithString: "")
-    private let templateField = NSTextField(string: "")
+    private let templateInput = ApplePillInputView(
+        height: 28,
+        textStyle: .finePrint,
+        pillRadius: true
+    )
 
     private let globalHeaderLabel = NSTextField(labelWithString: "")
     private let editorHeaderLabel = NSTextField(labelWithString: "")
@@ -265,9 +273,9 @@ public final class SettingsWindowController: NSWindowController {
         genStack.addArrangedSubview(makeCardDivider())
         genStack.addArrangedSubview(delayRow)
         genStack.addArrangedSubview(makeCardDivider())
-        genStack.addArrangedSubview(buildTextRow(label: saveDirLabel, field: saveDirField))
+        genStack.addArrangedSubview(buildTextRow(label: saveDirLabel, input: saveDirInput))
         genStack.addArrangedSubview(makeCardDivider())
-        genStack.addArrangedSubview(buildTextRow(label: templateLabel, field: templateField))
+        genStack.addArrangedSubview(buildTextRow(label: templateLabel, input: templateInput))
 
         generalCard.addSubview(genStack)
         NSLayoutConstraint.activate([
@@ -412,41 +420,30 @@ public final class SettingsWindowController: NSWindowController {
         return row
     }
 
-    /// Builds the freeze-delay chip row (`0` / `3` / `5` / `10` seconds).
-    ///
-    /// - Parameters: None.
-    /// - Returns: Configured row `NSView`.
-    /// - Throws: Never.
-    /// - Example: `genStack.addArrangedSubview(buildDelayRow())`
-
-    /// Builds a label plus a single-line text field inside the general card.
+    /// Builds a label plus a `DESIGN.md` full-pill text input inside the general card.
     ///
     /// - Parameters:
     ///   - label: Left caption.
-    ///   - field: Editable value.
+    ///   - input: Editable full-pill input view (`#ffffff`, `1px #e0e0e0`, `2px #0071e3` focus ring).
     /// - Returns: The row view.
     /// - Throws: Never.
-    /// - Example: `buildTextRow(label: saveDirLabel, field: saveDirField)`
-    private func buildTextRow(label: NSTextField, field: NSTextField) -> NSView {
+    /// - Example: `buildTextRow(label: saveDirLabel, input: saveDirInput)`
+    private func buildTextRow(label: NSTextField, input: ApplePillInputView) -> NSView {
         let row = NSView()
         row.translatesAutoresizingMaskIntoConstraints = false
         label.translatesAutoresizingMaskIntoConstraints = false
-        field.translatesAutoresizingMaskIntoConstraints = false
-        field.isBezeled = true
-        field.isEditable = true
-        field.isSelectable = true
-        field.font = DesignTextStyle.finePrint.font(monospaced: true)
+        input.textField.font = DesignTextStyle.finePrint.font(monospaced: true)
         row.addSubview(label)
-        row.addSubview(field)
+        row.addSubview(input)
         NSLayoutConstraint.activate([
             row.widthAnchor.constraint(equalToConstant: 552),
             row.heightAnchor.constraint(equalToConstant: 42),
             label.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 18),
             label.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-            field.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -14),
-            field.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-            field.widthAnchor.constraint(equalToConstant: 280),
-            field.heightAnchor.constraint(equalToConstant: 24),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: input.leadingAnchor, constant: -12),
+            input.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -14),
+            input.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            input.widthAnchor.constraint(equalToConstant: 280),
         ])
         return row
     }
@@ -686,11 +683,11 @@ public final class SettingsWindowController: NSWindowController {
             L.tr("settings.filename_template"),
             color: DesignColors.ink
         )
-        if saveDirField.currentEditor() == nil {
-            saveDirField.stringValue = draftSnapshot.settings.save_directory
+        if saveDirInput.textField.currentEditor() == nil {
+            saveDirInput.textField.stringValue = draftSnapshot.settings.save_directory
         }
-        if templateField.currentEditor() == nil {
-            templateField.stringValue = draftSnapshot.settings.filename_template
+        if templateInput.textField.currentEditor() == nil {
+            templateInput.textField.stringValue = draftSnapshot.settings.filename_template
         }
         globalHeaderLabel.attributedStringValue = DesignTextStyle.captionStrong.attributed(
             L.tr("settings.section.global_shortcuts"),
@@ -824,8 +821,8 @@ public final class SettingsWindowController: NSWindowController {
     /// - Example: Triggered by Save & Apply button.
     private func saveChanges() {
         recordingActionKey = nil
-        draftSnapshot.settings.save_directory = saveDirField.stringValue
-        draftSnapshot.settings.filename_template = templateField.stringValue
+        draftSnapshot.settings.save_directory = saveDirInput.textField.stringValue
+        draftSnapshot.settings.filename_template = templateInput.textField.stringValue
         do {
             try AppStateManager.shared.saveAndApply(settings: draftSnapshot.settings)
             onShortcutsApplied()

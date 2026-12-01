@@ -227,6 +227,14 @@ public final class AppleActionButton: NSControl {
         }
     }
 
+    /// Participates in Tab keyboard focus traversal when enabled.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `true` while enabled.
+    /// - Throws: Never.
+    /// - Example: Queried automatically by AppKit key-view loop.
+    public override var acceptsFirstResponder: Bool { isEnabled }
+
     /// Updates keyboard focus ring visibility on focus acquisition.
     ///
     /// - Parameters: None.
@@ -249,6 +257,27 @@ public final class AppleActionButton: NSControl {
         isKeyboardFocused = false
         needsDisplay = true
         return super.resignFirstResponder()
+    }
+
+    /// Activates the focused button when `Space` or `Return` is pressed via keyboard navigation.
+    ///
+    /// - Parameters:
+    ///   - event: Incoming keyboard event.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered automatically by AppKit responder chain.
+    public override func keyDown(with event: NSEvent) {
+        guard isEnabled else {
+            super.keyDown(with: event)
+            return
+        }
+        if event.keyCode == 49 || event.keyCode == 36 {
+            applyApplePressScale(to: self, pressed: true)
+            triggerActivation()
+            applyApplePressScale(to: self, pressed: false)
+            return
+        }
+        super.keyDown(with: event)
     }
 
     /// Displays the pointing-hand cursor over enabled interactive buttons.
@@ -484,13 +513,13 @@ public final class AppleActionButton: NSControl {
         switch buttonStyle {
         case .optionChip(let selected):
             if case .compact = buttonSize {
-                return selected ? .navLinkStrong : .navLink
+                return .navLink
             }
             return selected ? .captionStrong : .caption
         case .primary, .secondaryPill:
             switch buttonSize {
             case .regular: return .buttonUtility
-            case .compact: return .navLinkStrong
+            case .compact: return .captionStrong
             case .circular: return .captionStrong
             }
         case .pearlCapsule, .darkUtility:
@@ -596,7 +625,7 @@ public final class AppleActionButton: NSControl {
         case .secondaryPill:
             return (DesignColors.canvas, DesignColors.primary, 1.0, DesignColors.primary)
         case .pearlCapsule:
-            return (DesignColors.surfacePearl, DesignColors.dividerSoft, 2.0, DesignColors.inkMuted80)
+            return (DesignColors.surfacePearl, DesignColors.dividerSoft, 3.0, DesignColors.inkMuted80)
         case .darkUtility:
             return (DesignColors.ink, nil, 0, DesignColors.onDark)
         case .optionChip(let selected):
@@ -942,6 +971,7 @@ public final class AppleDropdownChip: NSControl {
     private var currentIndex: Int = 0
     private var isMenuOpen: Bool = false
     private var isPressed: Bool = false
+    private var isKeyboardFocused: Bool = false
 
     /// Currently selected zero-based option index.
     ///
@@ -1017,6 +1047,57 @@ public final class AppleDropdownChip: NSControl {
     /// - Example: Queried automatically by AppKit.
     public override var wantsUpdateLayer: Bool { false }
 
+    /// Participates in keyboard Tab focus traversal when enabled.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `true` while enabled.
+    /// - Throws: Never.
+    /// - Example: Queried automatically by AppKit key-view loop.
+    public override var acceptsFirstResponder: Bool { isEnabled }
+
+    /// Displays `2px #0071e3` keyboard focus ring when focused via Tab navigation.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `true` if focus was accepted.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit.
+    public override func becomeFirstResponder() -> Bool {
+        isKeyboardFocused = true
+        needsDisplay = true
+        return super.becomeFirstResponder()
+    }
+
+    /// Clears keyboard focus ring on focus loss.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `true` if focus was resigned.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit.
+    public override func resignFirstResponder() -> Bool {
+        isKeyboardFocused = false
+        needsDisplay = true
+        return super.resignFirstResponder()
+    }
+
+    /// Opens the popup `NSMenu` when `Space`, `Return`, or `DownArrow` is pressed while focused.
+    ///
+    /// - Parameters:
+    ///   - event: Incoming keyboard event.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered automatically by AppKit responder chain.
+    public override func keyDown(with event: NSEvent) {
+        guard isEnabled, !options.isEmpty else {
+            super.keyDown(with: event)
+            return
+        }
+        if event.keyCode == 49 || event.keyCode == 36 || event.keyCode == 125 {
+            presentDropdownMenu()
+            return
+        }
+        super.keyDown(with: event)
+    }
+
     /// Shows pointing-hand cursor over enabled dropdown chips.
     ///
     /// - Parameters: None.
@@ -1079,7 +1160,7 @@ public final class AppleDropdownChip: NSControl {
         return NSSize(width: NSView.noIntrinsicMetric, height: h)
     }
 
-    /// Applies `scale(0.95)` press feedback and opens the anchored `NSMenu` on release/press.
+    /// Applies `scale(0.95)` press feedback and opens the anchored `NSMenu` on press.
     ///
     /// - Parameters:
     ///   - event: Incoming mouse-down event.
@@ -1087,11 +1168,22 @@ public final class AppleDropdownChip: NSControl {
     /// - Throws: Never.
     /// - Example: Delivered automatically by AppKit.
     public override func mouseDown(with event: NSEvent) {
+        presentDropdownMenu()
+    }
+
+    /// Presents the anchored popup `NSMenu` with visible `scale(0.95)` press feedback and `2px #0071e3` active ring.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `presentDropdownMenu()`
+    private func presentDropdownMenu() {
         guard isEnabled, !options.isEmpty else { return }
         isPressed = true
         isMenuOpen = true
         applyApplePressScale(to: self, pressed: true)
         needsDisplay = true
+        CATransaction.flush()
 
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -1109,11 +1201,11 @@ public final class AppleDropdownChip: NSControl {
             menu.addItem(item)
         }
 
-        isPressed = false
-        applyApplePressScale(to: self, pressed: false)
         let anchor = NSPoint(x: 0, y: bounds.height + 4.0)
         menu.popUp(positioning: menu.item(at: currentIndex), at: anchor, in: self)
+        isPressed = false
         isMenuOpen = false
+        applyApplePressScale(to: self, pressed: false)
         needsDisplay = true
     }
 
@@ -1141,8 +1233,9 @@ public final class AppleDropdownChip: NSControl {
     /// - Throws: Never.
     /// - Example: Invoked automatically by AppKit.
     public override func draw(_ dirtyRect: NSRect) {
-        let borderW: CGFloat = isMenuOpen ? 2.0 : 1.0
-        let borderColor: NSColor = isMenuOpen ? DesignColors.primaryFocus : DesignColors.hairline
+        let showFocus = isMenuOpen || (isKeyboardFocused && isEnabled)
+        let borderW: CGFloat = showFocus ? 2.0 : 1.0
+        let borderColor: NSColor = showFocus ? DesignColors.primaryFocus : DesignColors.hairline
         let fillColor: NSColor = isEnabled ? DesignColors.canvas : DesignColors.canvasParchment
         let fgColor: NSColor = isEnabled ? DesignColors.ink : DesignColors.inkMuted48
         let r = DesignRadius.pillRadius(forHeight: bounds.height)

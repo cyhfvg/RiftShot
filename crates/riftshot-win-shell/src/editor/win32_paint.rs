@@ -8,7 +8,7 @@ use super::tool::{FONT_SIZE_PRESETS, WINDOWS_FONT_FAMILIES};
 use super::win32::{EditorDropdown, EditorWindowState};
 use super::win32_geom::{EditorHitTarget, STROKE_LABELS, stitch_tabs_button_label};
 use crate::modern_ui::win32::{OffscreenDib, draw_left_label};
-use crate::modern_ui::{ButtonVisualStyle, DesignRadius, DesignTokens};
+use crate::modern_ui::{ButtonVisualStyle, DesignRadius, DesignTokens, scale_rect_centered};
 use crate::state::{
     current_copy_quality, current_save_quality, quality_short_label, wtr, wtr_args,
 };
@@ -83,14 +83,21 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
         let bw = scale_for_dpi(1, dpi).max(1) as f32;
         for (idx, &(tab_rc, close_rc)) in g.tab_pills.iter().enumerate() {
             let is_active = idx == active_tab_idx;
+            let is_tab_prs =
+                ed.pressed == Some(EditorHitTarget::Tab(idx)) && ed.dragging_tab.is_none();
             let is_close_prs = ed.pressed == Some(EditorHitTarget::TabClose(idx));
-            let pill_r = DesignRadius::pill_radius(tab_rc.height);
+            let draw_tab_rc = if is_tab_prs {
+                scale_rect_centered(tab_rc, 0.95)
+            } else {
+                tab_rc
+            };
+            let pill_r = DesignRadius::pill_radius(draw_tab_rc.height);
             let (bg, border) = if is_active {
                 (DesignTokens::PRIMARY, None)
             } else {
                 (DesignTokens::CANVAS, Some((DesignTokens::HAIRLINE, bw)))
             };
-            surf.draw_rounded_rect(tab_rc, pill_r, bg, border);
+            surf.draw_rounded_rect(draw_tab_rc, pill_r, bg, border);
 
             if is_close_prs {
                 let close_prs_bg = if is_active {
@@ -98,9 +105,10 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
                 } else {
                     DesignTokens::DIVIDER_SOFT
                 };
+                let draw_close_rc = scale_rect_centered(close_rc, 0.95);
                 surf.draw_rounded_rect(
-                    close_rc,
-                    DesignRadius::pill_radius(close_rc.height),
+                    draw_close_rc,
+                    DesignRadius::pill_radius(draw_close_rc.height),
                     close_prs_bg,
                     None,
                 );
@@ -111,7 +119,7 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
                 .tabs()
                 .get(idx)
                 .map_or_else(String::new, |t| t.title.clone());
-            tab_draw_info.push((tab_rc, close_rc, title, is_active));
+            tab_draw_info.push((draw_tab_rc, close_rc, title, is_active));
         }
 
         if let (Some(from), Some(to)) = (ed.dragging_tab, ed.drag_tab_target)
@@ -164,21 +172,25 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
         stroke_txt_rc = surf.draw_dropdown_chip(
             g.stroke_pill,
             ed.active_dropdown == Some(EditorDropdown::Stroke),
+            ed.pressed == Some(EditorHitTarget::StrokeDropdown),
             chev_w,
         );
         line_style_txt_rc = surf.draw_dropdown_chip(
             g.line_style_pill,
             ed.active_dropdown == Some(EditorDropdown::LineStyle),
+            ed.pressed == Some(EditorHitTarget::LineStyleDropdown),
             chev_w,
         );
         font_fam_txt_rc = surf.draw_dropdown_chip(
             g.font_family_pill,
             ed.active_dropdown == Some(EditorDropdown::FontFamily),
+            ed.pressed == Some(EditorHitTarget::FontFamilyDropdown),
             chev_w,
         );
         font_sz_txt_rc = surf.draw_dropdown_chip(
             g.font_size_pill,
             ed.active_dropdown == Some(EditorDropdown::FontSize),
+            ed.pressed == Some(EditorHitTarget::FontSizeDropdown),
             chev_w,
         );
 

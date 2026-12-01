@@ -385,6 +385,7 @@ private final class OverlayToolbarButton: NSControl {
     private let textStyle: DesignTextStyle
     private let symbolImage: NSImage?
     private var isPressed: Bool = false
+    private var isKeyboardFocused: Bool = false
 
     /// Creates a custom-drawn floating toolbar pill button conforming to `DESIGN.md`.
     ///
@@ -463,6 +464,55 @@ private final class OverlayToolbarButton: NSControl {
     /// - Throws: Never.
     /// - Example: Queried automatically by AppKit.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// Participates in keyboard Tab focus traversal.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Always `true`.
+    /// - Throws: Never.
+    /// - Example: Queried automatically by AppKit key-view loop.
+    override var acceptsFirstResponder: Bool { true }
+
+    /// Displays `2px #0071e3` keyboard focus ring on focus acquisition.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `true` if focus was accepted.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit.
+    override func becomeFirstResponder() -> Bool {
+        isKeyboardFocused = true
+        needsDisplay = true
+        return super.becomeFirstResponder()
+    }
+
+    /// Clears keyboard focus ring on focus loss.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `true` if focus was resigned.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit.
+    override func resignFirstResponder() -> Bool {
+        isKeyboardFocused = false
+        needsDisplay = true
+        return super.resignFirstResponder()
+    }
+
+    /// Activates the focused button when `Space` or `Return` is pressed via keyboard navigation.
+    ///
+    /// - Parameters:
+    ///   - event: Incoming keyboard event.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered automatically by AppKit responder chain.
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 49 || event.keyCode == 36 {
+            applyApplePressScale(to: self, pressed: true)
+            onActivate()
+            applyApplePressScale(to: self, pressed: false)
+            return
+        }
+        super.keyDown(with: event)
+    }
 
     /// Shows the macOS pointing-hand cursor over clickable toolbar buttons.
     ///
@@ -593,11 +643,18 @@ private final class OverlayToolbarButton: NSControl {
             pillPath.fill()
         }
         if let border = borderColor {
-            let insetRect = bounds.insetBy(dx: 0.5, dy: 0.5)
+            let insetRect = bounds.insetBy(dx: 1.5, dy: 1.5)
             let borderPath = NSBezierPath(roundedRect: insetRect, xRadius: radius, yRadius: radius)
             border.setStroke()
-            borderPath.lineWidth = 1.0
+            borderPath.lineWidth = 3.0
             borderPath.stroke()
+        }
+        if isKeyboardFocused {
+            let focusRect = bounds.insetBy(dx: 1.0, dy: 1.0)
+            let focusPath = NSBezierPath(roundedRect: focusRect, xRadius: radius, yRadius: radius)
+            DesignColors.primaryFocus.setStroke()
+            focusPath.lineWidth = 2.0
+            focusPath.stroke()
         }
 
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0

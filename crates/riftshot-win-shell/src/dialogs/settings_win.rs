@@ -11,7 +11,8 @@ use riftshot_core::settings::{
 };
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, DeleteObject, EndPaint, HFONT, InvalidateRect, PAINTSTRUCT,
+    BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, HBRUSH, HDC, HFONT, InvalidateRect,
+    PAINTSTRUCT, SetBkColor, SetTextColor,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -20,10 +21,10 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, ES_AUTOHSCROLL, GetClientRect, GetWindowTextW,
     IDC_ARROW, IsIconic, IsWindow, LoadCursorW, RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOW,
-    SendMessageW, SetForegroundWindow, SetWindowTextW, ShowWindow, WM_CLOSE, WM_DESTROY,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR,
-    WM_SETFONT, WM_SYSKEYDOWN, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_OVERLAPPED,
-    WS_SYSMENU, WS_VISIBLE,
+    SendMessageW, SetForegroundWindow, SetWindowTextW, ShowWindow, WM_CLOSE, WM_COMMAND,
+    WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SETFONT, WM_SYSKEYDOWN, WNDCLASSW, WS_CAPTION,
+    WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
 
 use super::settings_paint::paint_settings_frame;
@@ -38,7 +39,7 @@ use crate::state::{apply_and_save_settings, current_settings, switch_language, w
 use crate::ui::gdi::{
     UiFontWeight, center_window_on_cursor_monitor, create_ui_font_weighted, get_window_dpi,
 };
-use crate::ui::{UiRect, scale_for_dpi};
+use crate::ui::{UiRect, rgb_to_colorref, scale_for_dpi};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum SettingsHitTarget {
@@ -66,6 +67,7 @@ pub(super) struct SettingsWindowState {
     pub(super) body_font: HFONT,
     pub(super) caption_font: HFONT,
     pub(super) mono_font: HFONT,
+    pub(super) white_brush: HBRUSH,
     pub(super) lang_pill_rect: UiRect,
     pub(super) copy_compressed_rect: UiRect,
     pub(super) copy_original_rect: UiRect,
@@ -108,6 +110,8 @@ pub fn show_settings_window() -> Result<()> {
                     s.draft = current_settings();
                     s.recording = None;
                     s.error_msg = None;
+                    set_edit_text(s.dir_edit, &s.draft.save_directory);
+                    set_edit_text(s.template_edit, &s.draft.filename_template);
                 }
             });
             refresh_settings_if_open();
@@ -151,7 +155,7 @@ pub fn show_settings_window() -> Result<()> {
             0,
             cls.as_ptr(),
             title.as_ptr(),
-            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
+            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN,
             100,
             100,
             584,
@@ -182,7 +186,9 @@ pub fn show_settings_window() -> Result<()> {
     let body_font = create_ui_font_weighted(scale_for_dpi(14, dpi), UiFontWeight::Regular, false);
     let caption_font =
         create_ui_font_weighted(scale_for_dpi(12, dpi), UiFontWeight::Regular, false);
-    let mono_font = create_ui_font_weighted(scale_for_dpi(13, dpi), UiFontWeight::Semibold, true);
+    let mono_font = create_ui_font_weighted(scale_for_dpi(12, dpi), UiFontWeight::Semibold, true);
+    // SAFETY: Creating pure white brush for borderless pill `EDIT` controls.
+    let white_brush = unsafe { CreateSolidBrush(rgb_to_colorref(DesignTokens::CANVAS)) };
 
     SETTINGS_WIN.with(|slot| {
         *slot.borrow_mut() = Some(SettingsWindowState {
@@ -199,6 +205,7 @@ pub fn show_settings_window() -> Result<()> {
             body_font,
             caption_font,
             mono_font,
+            white_brush,
             lang_pill_rect: UiRect::default(),
             copy_compressed_rect: UiRect::default(),
             copy_original_rect: UiRect::default(),
@@ -213,13 +220,13 @@ pub fn show_settings_window() -> Result<()> {
                 hwnd,
                 hinstance,
                 &current_settings().save_directory,
-                body_font,
+                mono_font,
             ),
             template_edit: create_settings_edit(
                 hwnd,
                 hinstance,
                 &current_settings().filename_template,
-                body_font,
+                mono_font,
             ),
         });
     });
@@ -333,6 +340,9 @@ pub fn destroy_settings_window() {
                 if !f.is_null() {
                     DeleteObject(f);
                 }
+            }
+            if !s.white_brush.is_null() {
+                DeleteObject(s.white_brush);
             }
         }
     }
@@ -556,13 +566,13 @@ fn create_settings_edit(
 ) -> HWND {
     let class_name = to_wide_null("EDIT");
     let wide = to_wide_null(text);
-    // SAFETY: Creating a child edit owned by the Settings window.
+    // SAFETY: Creating a borderless child edit inset inside the drawn full-pill capsule.
     let edit = unsafe {
         CreateWindowExW(
             0,
             class_name.as_ptr(),
             wide.as_ptr(),
-            WS_CHILD | WS_VISIBLE | WS_BORDER | (ES_AUTOHSCROLL as u32),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | (ES_AUTOHSCROLL as u32),
             0,
             0,
             10,
@@ -578,6 +588,32 @@ fn create_settings_edit(
         unsafe { SendMessageW(edit, WM_SETFONT, font as usize, 1) };
     }
     edit
+}
+
+/// Replaces the current UTF-8 text of a child Win32 `EDIT` control.
+///
+/// # Arguments
+/// * `hwnd` - Child `EDIT` window handle (may be null).
+/// * `text` - Replacement UTF-8 text string.
+///
+/// # Returns
+/// * `()` - Updates control text when `hwnd` is non-null.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// set_edit_text(s.dir_edit, &s.draft.save_directory);
+/// ```
+fn set_edit_text(hwnd: HWND, text: &str) {
+    if !hwnd.is_null() {
+        let wide = to_wide_null(text);
+        // SAFETY: `hwnd` is a live child edit handle and `wide` is NUL-terminated.
+        unsafe {
+            SetWindowTextW(hwnd, wide.as_ptr());
+        }
+    }
 }
 
 /// Reads the current UTF-8 text from a child Win32 `EDIT` control.
@@ -641,6 +677,32 @@ unsafe extern "system" fn settings_wnd_proc(
 
     match msg {
         WM_ERASEBKGND => 1,
+        WM_COMMAND => {
+            let notify_code = ((wparam >> 16) & 0xFFFF) as u16;
+            if notify_code == 0x0100 || notify_code == 0x0200 {
+                // SAFETY: Repainting `2px #0071e3` pill focus ring when `EDIT` focus changes.
+                unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+            }
+            0
+        }
+        WM_CTLCOLOREDIT => {
+            let hdc_edit = wparam as HDC;
+            let brush = SETTINGS_WIN.with(|slot| {
+                slot.borrow()
+                    .as_ref()
+                    .map_or(ptr::null_mut(), |s| s.white_brush)
+            });
+            if !hdc_edit.is_null() && !brush.is_null() {
+                // SAFETY: Styling borderless pill `EDIT` interior with `#ffffff` and `#1d1d1f` ink.
+                unsafe {
+                    SetBkColor(hdc_edit, rgb_to_colorref(DesignTokens::CANVAS));
+                    SetTextColor(hdc_edit, rgb_to_colorref(DesignTokens::INK));
+                }
+                return brush as LRESULT;
+            }
+            // SAFETY: Default handler fallback.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
         WM_SETCURSOR => {
             let on_hit = SETTINGS_WIN
                 .with(|slot| slot.borrow().as_ref().is_some_and(|s| s.hovered.is_some()));
@@ -816,6 +878,8 @@ unsafe extern "system" fn settings_wnd_proc(
                             s.draft = AppSettings::default_for_platform(PlatformKind::Windows);
                             s.recording = None;
                             s.error_msg = None;
+                            set_edit_text(s.dir_edit, &s.draft.save_directory);
+                            set_edit_text(s.template_edit, &s.draft.filename_template);
                         }
                     });
                     // SAFETY: Repainting draft reset state (applied on Save & Apply).

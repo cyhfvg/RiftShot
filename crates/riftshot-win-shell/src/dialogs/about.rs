@@ -31,8 +31,8 @@ use crate::modern_ui::{ButtonVisualStyle, DesignRadius, DesignTokens};
 use crate::screen::to_wide_null;
 use crate::state::{current_settings, wtr};
 use crate::ui::gdi::{
-    UiFontWeight, center_window_on_cursor_monitor, create_ui_font_weighted, draw_centered_label,
-    get_window_dpi, to_win_rect,
+    UiFontWeight, center_window_on_cursor_monitor, create_ui_font_weighted,
+    draw_centered_display_label, draw_centered_label, get_window_dpi, to_win_rect,
 };
 use crate::ui::{UiRect, rgb_to_colorref, scale_for_dpi};
 
@@ -537,12 +537,13 @@ unsafe extern "system" fn about_wnd_proc(
                     let ver_str = format!("{} {}", wtr("about.version_label"), meta.version);
                     // SAFETY: Drawing localized ClearType labels onto `dc`.
                     unsafe {
-                        draw_centered_label(
+                        draw_centered_display_label(
                             dc,
                             name_rc,
                             &meta.name,
                             s.title_font,
                             DesignTokens::INK,
+                            -1,
                         );
                         draw_centered_label(
                             dc,

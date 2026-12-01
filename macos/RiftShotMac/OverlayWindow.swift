@@ -198,7 +198,7 @@ public final class OverlayWindow: NSWindow {
         self.level = .screenSaver
         self.isOpaque = true
         self.hasShadow = false
-        self.backgroundColor = .black
+        self.backgroundColor = DesignColors.surfaceBlack
         self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         self.acceptsMouseMovedEvents = true
         self.contentView = overlayView
@@ -524,7 +524,7 @@ private final class OverlayView: NSView {
         let pw = Int((Double(selection.width) * scale).rounded())
         let ph = Int((Double(selection.height) * scale).rounded())
         let text = "\(pw) × \(ph) px"
-        let attrStr = DesignTextStyle.navLinkStrong.attributed(
+        let attrStr = DesignTextStyle.captionStrong.attributed(
             text,
             color: DesignColors.ink,
             alignment: .center,

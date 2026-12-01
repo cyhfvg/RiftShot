@@ -667,11 +667,11 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 ))
             });
 
-            // SAFETY: Double-buffered `#e8e8ed` soft light gray canvas with THE single signature `DESIGN.md` product drop-shadow.
+            // SAFETY: Double-buffered `#f5f5f7` Parchment canvas with THE single signature `DESIGN.md` product drop-shadow.
             if let Some(mut dib) = unsafe { OffscreenDib::create(hdc, cw, ch) } {
                 {
                     let mut surf = dib.surface();
-                    surf.clear(DesignTokens::CANVAS_STUDIO_LIGHT);
+                    surf.clear(DesignTokens::CANVAS_PARCHMENT);
                     if let Some((_, _, dpi, _, _, _, ref vp, _)) = paint_data {
                         surf.draw_product_shadow(
                             UiRect::new(vp.origin_x, vp.origin_y, vp.draw_w, vp.draw_h),

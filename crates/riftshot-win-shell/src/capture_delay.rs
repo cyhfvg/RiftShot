@@ -25,16 +25,14 @@ use crate::overlay::WinOverlayAction;
 use crate::screen::to_wide_null;
 use crate::state::{current_settings, wtr};
 use crate::ui::gdi::{
-    UiFontWeight, center_window_on_cursor_monitor, create_ui_font_weighted, draw_centered_label,
-    get_window_dpi,
+    UiFontWeight, center_window_on_cursor_monitor, create_ui_font_weighted,
+    draw_centered_display_label, draw_centered_label, get_window_dpi,
 };
-use crate::ui::{UiRect, scale_for_dpi};
+use crate::ui::{UiRect, rgb_to_colorref, scale_for_dpi};
 
 const TIMER_ID: usize = 1;
 const WINDOW_W: i32 = 320;
 const WINDOW_H: i32 = 168;
-/// `#f5f5f7` parchment as a GDI `COLORREF` (`0x00BBGGRR`).
-const PARCHMENT_COLORREF: u32 = 0x00F7_F5F5;
 
 struct CountdownState {
     hwnd: HWND,
@@ -163,7 +161,7 @@ fn show_countdown(secs: u32, action: WinOverlayAction) -> bool {
     let dpi = unsafe { get_window_dpi(hwnd) };
     let win_w = scale_for_dpi(WINDOW_W, dpi);
     let win_h = scale_for_dpi(WINDOW_H, dpi);
-    let title_font = create_ui_font_weighted(scale_for_dpi(42, dpi), UiFontWeight::Semibold, false);
+    let title_font = create_ui_font_weighted(scale_for_dpi(40, dpi), UiFontWeight::Semibold, false);
     let hint_font = create_ui_font_weighted(scale_for_dpi(12, dpi), UiFontWeight::Regular, false);
     // SAFETY: Icons, chrome, and cursor-monitor centering on the new window.
     unsafe {
@@ -320,7 +318,7 @@ fn paint_countdown(hwnd: HWND) {
     // SAFETY: `hwnd` and `hdc` are live for this paint cycle.
     unsafe {
         GetClientRect(hwnd, &mut client);
-        let brush = CreateSolidBrush(PARCHMENT_COLORREF);
+        let brush = CreateSolidBrush(rgb_to_colorref(DesignTokens::CANVAS_PARCHMENT));
         if !brush.is_null() {
             FillRect(hdc, &client, brush);
             DeleteObject(brush);
@@ -341,12 +339,13 @@ fn paint_countdown(hwnd: HWND) {
         let number_h = height * 2 / 3;
         // SAFETY: Fonts belong to the live countdown state and `hdc` is the paint DC.
         unsafe {
-            draw_centered_label(
+            draw_centered_display_label(
                 hdc,
                 UiRect::new(8, 8, (width - 16).max(1), number_h.max(1)),
                 &remaining.to_string(),
                 title_font,
                 DesignTokens::INK,
+                -1,
             );
             draw_centered_label(
                 hdc,

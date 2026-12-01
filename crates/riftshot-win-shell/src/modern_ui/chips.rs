@@ -14,6 +14,7 @@ impl<'a> AaSurface<'a> {
     /// * `&mut self` - Target surface.
     /// * `rect` - Full dropdown chip bounds.
     /// * `active` - `true` while popover menu is expanded (upgrades border to `2px #0071e3`).
+    /// * `pressed` - `true` while pointer is held down (`transform: scale(0.95)`).
     /// * `chevron_pad` - Right-side chevron width in pixels.
     ///
     /// # Returns
@@ -29,21 +30,32 @@ impl<'a> AaSurface<'a> {
     ///
     /// let mut buf = vec![245u8; 120 * 32 * 4];
     /// let mut s = AaSurface::new(120, 32, &mut buf).unwrap();
-    /// let text_rc = s.draw_dropdown_chip(UiRect::new(4, 2, 112, 28), false, 24);
+    /// let text_rc = s.draw_dropdown_chip(UiRect::new(4, 2, 112, 28), false, false, 24);
     /// assert!(text_rc.width > 60);
     /// ```
-    pub fn draw_dropdown_chip(&mut self, rect: UiRect, active: bool, chevron_pad: i32) -> UiRect {
-        let radius = DesignRadius::pill_radius(rect.height);
+    pub fn draw_dropdown_chip(
+        &mut self,
+        rect: UiRect,
+        active: bool,
+        pressed: bool,
+        chevron_pad: i32,
+    ) -> UiRect {
+        let target = if pressed {
+            scale_rect_centered(rect, 0.95)
+        } else {
+            rect
+        };
+        let radius = DesignRadius::pill_radius(target.height);
         let (border, bw) = if active {
             (DesignTokens::PRIMARY_FOCUS, 2.0)
         } else {
             (DesignTokens::HAIRLINE, 1.0)
         };
-        self.draw_rounded_rect(rect, radius, DesignTokens::CANVAS, Some((border, bw)));
+        self.draw_rounded_rect(target, radius, DesignTokens::CANVAS, Some((border, bw)));
 
-        let cx = rect.right() - chevron_pad / 2 - 2;
-        let cy = rect.y + rect.height / 2;
-        let chev_r = (rect.height as f32 * 0.14).clamp(3.0, 5.5);
+        let cx = target.right() - chevron_pad / 2 - 2;
+        let cy = target.y + target.height / 2;
+        let chev_r = (target.height as f32 * 0.14).clamp(3.0, 5.5);
         let chev_col = if active {
             DesignTokens::PRIMARY
         } else {
@@ -68,10 +80,10 @@ impl<'a> AaSurface<'a> {
 
         let left_pad = (chevron_pad / 2).max(10);
         UiRect::new(
-            rect.x + left_pad,
-            rect.y,
-            (rect.width - left_pad - chevron_pad).max(1),
-            rect.height,
+            target.x + left_pad,
+            target.y,
+            (target.width - left_pad - chevron_pad).max(1),
+            target.height,
         )
     }
 
@@ -82,6 +94,8 @@ impl<'a> AaSurface<'a> {
     /// * `&mut self` - Target surface.
     /// * `rect` - Full stepper bounds.
     /// * `focused` - Upgrades border to `2px #0071e3` when keyboard digit entry is active.
+    /// * `minus_pressed` - Applies `0.95` active press feedback to the decrement `−` button.
+    /// * `plus_pressed` - Applies `0.95` active press feedback to the increment `+` button.
     ///
     /// # Returns
     /// * `(UiRect, UiRect, UiRect)` - Hit/label rectangles for `(minus_btn, value_box, plus_btn)`.
@@ -96,11 +110,22 @@ impl<'a> AaSurface<'a> {
     ///
     /// let mut buf = vec![245u8; 120 * 30 * 4];
     /// let mut s = AaSurface::new(120, 30, &mut buf).unwrap();
-    /// let (m, c, p) = s.draw_stepper_chip(UiRect::new(4, 2, 112, 26), false);
+    /// let (m, c, p) = s.draw_stepper_chip(UiRect::new(4, 2, 112, 26), false, false, false);
     /// assert!(m.width > 16 && c.width > 20 && p.width > 16);
     /// ```
-    pub fn draw_stepper_chip(&mut self, rect: UiRect, focused: bool) -> (UiRect, UiRect, UiRect) {
-        let radius = DesignRadius::pill_radius(rect.height);
+    pub fn draw_stepper_chip(
+        &mut self,
+        rect: UiRect,
+        focused: bool,
+        minus_pressed: bool,
+        plus_pressed: bool,
+    ) -> (UiRect, UiRect, UiRect) {
+        let target = if minus_pressed || plus_pressed {
+            scale_rect_centered(rect, 0.95)
+        } else {
+            rect
+        };
+        let radius = DesignRadius::pill_radius(target.height);
         let btn_w = rect.height.clamp(24, (rect.width / 3).max(24));
         let minus_rc = UiRect::new(rect.x, rect.y, btn_w, rect.height);
         let plus_rc = UiRect::new(rect.right() - btn_w, rect.y, btn_w, rect.height);
@@ -116,27 +141,58 @@ impl<'a> AaSurface<'a> {
         } else {
             (DesignTokens::HAIRLINE, 1.0)
         };
-        self.draw_rounded_rect(rect, radius, DesignTokens::CANVAS, Some((border, bw)));
+        self.draw_rounded_rect(target, radius, DesignTokens::CANVAS, Some((border, bw)));
 
         // Subtle soft dividers flanking the numeric readout
         self.fill_rect(
-            UiRect::new(minus_rc.right(), rect.y + 5, 1, (rect.height - 10).max(1)),
+            UiRect::new(
+                minus_rc.right(),
+                target.y + 5,
+                1,
+                (target.height - 10).max(1),
+            ),
             DesignTokens::DIVIDER_SOFT,
         );
         self.fill_rect(
-            UiRect::new(plus_rc.x, rect.y + 5, 1, (rect.height - 10).max(1)),
+            UiRect::new(plus_rc.x, target.y + 5, 1, (target.height - 10).max(1)),
             DesignTokens::DIVIDER_SOFT,
         );
 
-        let arm = (rect.height as f32 * 0.18).clamp(3.5, 5.5);
+        let base_arm = (target.height as f32 * 0.18).clamp(3.5, 5.5);
+        let m_arm = if minus_pressed {
+            base_arm * 0.95
+        } else {
+            base_arm
+        };
         let mcx = minus_rc.x as f32 + minus_rc.width as f32 * 0.5;
         let mcy = minus_rc.y as f32 + minus_rc.height as f32 * 0.5;
-        self.draw_aa_line(mcx - arm, mcy, mcx + arm, mcy, 1.5, DesignTokens::INK);
+        self.draw_aa_line(
+            mcx - m_arm,
+            mcy,
+            mcx + m_arm,
+            mcy,
+            1.5,
+            if minus_pressed {
+                DesignTokens::PRIMARY
+            } else {
+                DesignTokens::INK
+            },
+        );
 
+        let p_arm = if plus_pressed {
+            base_arm * 0.95
+        } else {
+            base_arm
+        };
         let pcx = plus_rc.x as f32 + plus_rc.width as f32 * 0.5;
         let pcy = plus_rc.y as f32 + plus_rc.height as f32 * 0.5;
-        self.draw_aa_line(pcx - arm, pcy, pcx + arm, pcy, 1.5, DesignTokens::INK);
-        self.draw_aa_line(pcx, pcy - arm, pcx, pcy + arm, 1.5, DesignTokens::INK);
+        let p_col = if plus_pressed {
+            DesignTokens::PRIMARY
+        } else {
+            DesignTokens::INK
+        };
+        self.draw_aa_line(pcx - p_arm, pcy, pcx + p_arm, pcy, 1.5, p_col);
+        self.draw_aa_line(pcx, pcy - p_arm, pcx, pcy + p_arm, 1.5, p_col);
 
         (minus_rc, center_rc, plus_rc)
     }

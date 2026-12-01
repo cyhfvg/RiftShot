@@ -54,7 +54,7 @@ public enum EditorTool: String, CaseIterable, Sendable {
 
 /// Shared single-window, multi-tab annotation editor adhering to `DESIGN.md`:
 /// light Parchment tab strip (`#f5f5f7`, `44px`, `1px #e0e0e0` bottom hairline) → Parchment `sub-nav` (`#f5f5f7`)
-/// hosting `configurator-option-chip` tool/style selectors → soft light gray `#e8e8ed` stage with signature
+/// hosting `configurator-option-chip` tool/style selectors → `#f5f5f7` Parchment stage with signature
 /// product drop-shadow → Parchment `floating-sticky-bar` footer with Action Blue primary Save pill.
 @MainActor
 public final class EditorWindowController: NSWindowController, NSWindowDelegate {
@@ -274,7 +274,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         return tabs.first
     }
 
-    /// Builds the light Parchment tab bar, Parchment `sub-nav` tool/style surface, `#e8e8ed` soft light gray canvas,
+    /// Builds the light Parchment tab bar, Parchment `sub-nav` tool/style surface, `#f5f5f7` Parchment canvas,
     /// and Parchment `floating-sticky-bar` bottom action bar.
     ///
     /// - Parameters:
@@ -426,14 +426,14 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             styleBar.bottomAnchor.constraint(equalTo: subNavTile.bottomAnchor),
         ])
 
-        // Center Soft Light Gray Studio Canvas (`#e8e8ed`)
+        // Center Parchment Studio Canvas (`#f5f5f7`)
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
         scrollView.drawsBackground = true
-        scrollView.backgroundColor = DesignColors.canvasStudioLight
+        scrollView.backgroundColor = DesignColors.canvasParchment
         scrollView.documentView = canvasView
         scrollView.allowsMagnification = true
         scrollView.minMagnification = 0.1

@@ -15,7 +15,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     DeleteObject, DrawTextW, FF_MODERN, FF_SWISS, FW_BOLD, FW_LIGHT, FW_NORMAL, FW_SEMIBOLD,
     FillRect, GetMonitorInfoW, GetStockObject, HDC, HFONT, MONITOR_DEFAULTTONEAREST, MONITORINFO,
     MonitorFromPoint, NULL_BRUSH, OUT_DEFAULT_PRECIS, PS_SOLID, SelectObject, SetBkMode,
-    SetTextColor, TRANSPARENT,
+    SetTextCharacterExtra, SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::UI::Controls::Dialogs::{
     CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW, ChooseColorW,
@@ -325,6 +325,50 @@ pub unsafe fn draw_centered_label(
         );
         if !old_font.is_null() {
             SelectObject(hdc, old_font);
+        }
+    }
+}
+
+/// Draws single-line centered display headline text inside `rect` with `DESIGN.md` negative character tracking.
+///
+/// # Arguments
+/// * `hdc` - Active GDI device context.
+/// * `rect` - Target text box.
+/// * `text` - UTF-8 display headline string.
+/// * `font` - Display `HFONT` (`34px` `display-md` or `40px` `display-lg`).
+/// * `color` - Foreground text color.
+/// * `tracking_px` - GDI `SetTextCharacterExtra` delta in pixels (e.g. `-1` for tight Apple display cadence).
+///
+/// # Returns
+/// * `()` - Renders text onto `hdc` and restores prior `SetTextCharacterExtra`.
+///
+/// # Safety
+/// * `hdc` must be a valid live GDI DC; `font` must be null or a valid live `HFONT`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// // SAFETY: `hdc` and `title_font` are live GDI handles.
+/// unsafe { draw_centered_display_label(hdc, name_rc, "RiftShot", title_font, DesignTokens::INK, -1) };
+/// ```
+pub unsafe fn draw_centered_display_label(
+    hdc: HDC,
+    rect: UiRect,
+    text: &str,
+    font: HFONT,
+    color: RgbaColor,
+    tracking_px: i32,
+) {
+    // SAFETY: Caller guarantees `hdc` is a valid live GDI DC; restoring previous character extra.
+    unsafe {
+        let prev_extra = SetTextCharacterExtra(hdc, tracking_px);
+        draw_centered_label(hdc, rect, text, font, color);
+        if prev_extra != 0x8000_0000u32 as i32 {
+            SetTextCharacterExtra(hdc, prev_extra);
+        } else {
+            SetTextCharacterExtra(hdc, 0);
         }
     }
 }

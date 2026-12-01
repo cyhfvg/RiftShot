@@ -249,32 +249,42 @@ pub(super) unsafe fn paint_modern_stitcher(
         dd_dir_txt = surf.draw_dropdown_chip(
             g.dd_dir,
             rt.active_dropdown == Some(DropdownField::Direction),
+            rt.pressed == Some(StitchHitTarget::Dropdown(DropdownField::Direction)),
             chev,
         );
         dd_align_txt = surf.draw_dropdown_chip(
             g.dd_align,
             rt.active_dropdown == Some(DropdownField::Alignment),
+            rt.pressed == Some(StitchHitTarget::Dropdown(DropdownField::Alignment)),
             chev,
         );
         dd_resize_txt = surf.draw_dropdown_chip(
             g.dd_resize,
             rt.active_dropdown == Some(DropdownField::Resize),
+            rt.pressed == Some(StitchHitTarget::Dropdown(DropdownField::Resize)),
             chev,
         );
 
-        let (_, g_center, _) =
-            surf.draw_stepper_chip(g.step_gap, rt.focused_stepper == Some(StepperField::Gap));
+        let (_, g_center, _) = surf.draw_stepper_chip(
+            g.step_gap,
+            rt.focused_stepper == Some(StepperField::Gap),
+            rt.pressed == Some(StitchHitTarget::StepperMinus(StepperField::Gap)),
+            rt.pressed == Some(StitchHitTarget::StepperPlus(StepperField::Gap)),
+        );
         gap_val_rc = g_center;
 
         let (_, p_center, _) = surf.draw_stepper_chip(
             g.step_pad,
             rt.focused_stepper == Some(StepperField::Padding),
+            rt.pressed == Some(StitchHitTarget::StepperMinus(StepperField::Padding)),
+            rt.pressed == Some(StitchHitTarget::StepperPlus(StepperField::Padding)),
         );
         pad_val_rc = p_center;
 
         dd_bg_txt = surf.draw_dropdown_chip(
             g.dd_bg,
             rt.active_dropdown == Some(DropdownField::Background),
+            rt.pressed == Some(StitchHitTarget::Dropdown(DropdownField::Background)),
             chev,
         );
         let swatch_col = if rt.ctrl.config().background.a == 0 {

@@ -5,6 +5,7 @@ use riftshot_core::i18n::available_locales;
 use riftshot_core::image_buf::RgbaColor;
 use riftshot_core::settings::{CAPTURE_DELAY_PRESETS, PlatformKind, ShortcutAction};
 use windows_sys::Win32::Graphics::Gdi::HDC;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::MoveWindow;
 
 use super::SETTINGS_SHORTCUT_ROWS;
@@ -183,25 +184,27 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         pill_w,
         pill_h,
     );
+    let dir_inner = dir_edit_rc.inset(scale_for_dpi(12, dpi), scale_for_dpi(5, dpi));
+    let template_inner = template_edit_rc.inset(scale_for_dpi(12, dpi), scale_for_dpi(5, dpi));
     // SAFETY: The edit handles belong to this Settings window and stay live while it is open.
     unsafe {
         if !s.dir_edit.is_null() {
             MoveWindow(
                 s.dir_edit,
-                dir_edit_rc.x,
-                dir_edit_rc.y,
-                dir_edit_rc.width,
-                dir_edit_rc.height,
+                dir_inner.x,
+                dir_inner.y,
+                dir_inner.width,
+                dir_inner.height,
                 1,
             );
         }
         if !s.template_edit.is_null() {
             MoveWindow(
                 s.template_edit,
-                template_edit_rc.x,
-                template_edit_rc.y,
-                template_edit_rc.width,
-                template_edit_rc.height,
+                template_inner.x,
+                template_inner.y,
+                template_inner.width,
+                template_inner.height,
                 1,
             );
         }
@@ -282,7 +285,7 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     let copy_orig_fg;
     let save_comp_fg;
     let save_orig_fg;
-    let mut delay_fgs = [RgbaColor::new(0, 0, 0, 255); 4];
+    let mut delay_fgs = [DesignTokens::INK; 4];
     let mut pill_fgs: Vec<(ShortcutAction, UiRect, RgbaColor)> =
         Vec::with_capacity(s.shortcut_rects.len());
     let reset_fg;
@@ -345,8 +348,37 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         }
 
         // Full-pill Language configurator chip + Copy/Save quality option chips
-        lang_txt_rc =
-            surf.draw_dropdown_chip(lang_pill_rc, s.dropdown_open, scale_for_dpi(26, dpi));
+        lang_txt_rc = surf.draw_dropdown_chip(
+            lang_pill_rc,
+            s.dropdown_open,
+            s.pressed == Some(SettingsHitTarget::LanguageDropdown),
+            scale_for_dpi(26, dpi),
+        );
+        // SAFETY: `GetFocus` queries active focus on this UI thread.
+        let focused_hwnd = unsafe { GetFocus() };
+        let edit_pill_r = DesignRadius::pill_radius(pill_h);
+        let dir_border = if !s.dir_edit.is_null() && focused_hwnd == s.dir_edit {
+            (DesignTokens::PRIMARY_FOCUS, 2.0)
+        } else {
+            (DesignTokens::HAIRLINE, 1.0)
+        };
+        let tpl_border = if !s.template_edit.is_null() && focused_hwnd == s.template_edit {
+            (DesignTokens::PRIMARY_FOCUS, 2.0)
+        } else {
+            (DesignTokens::HAIRLINE, 1.0)
+        };
+        surf.draw_rounded_rect(
+            dir_edit_rc,
+            edit_pill_r,
+            DesignTokens::CANVAS,
+            Some(dir_border),
+        );
+        surf.draw_rounded_rect(
+            template_edit_rc,
+            edit_pill_r,
+            DesignTokens::CANVAS,
+            Some(tpl_border),
+        );
         copy_comp_fg = surf.draw_button(
             copy_comp_rc,
             dpi,

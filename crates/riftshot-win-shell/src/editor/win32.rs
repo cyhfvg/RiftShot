@@ -396,8 +396,8 @@ pub fn open_editor_window(image: RgbaImage, title: Option<String>) -> Result<()>
         center_window_on_cursor_monitor(hwnd, win_w, win_h);
     }
 
-    let ui_font = create_ui_font_weighted(scale_for_dpi(13, dpi), UiFontWeight::Semibold, false);
-    let status_font = create_ui_font_weighted(scale_for_dpi(13, dpi), UiFontWeight::Regular, false);
+    let ui_font = create_ui_font_weighted(scale_for_dpi(14, dpi), UiFontWeight::Semibold, false);
+    let status_font = create_ui_font_weighted(scale_for_dpi(14, dpi), UiFontWeight::Regular, false);
 
     let empty = to_wide_null("");
     // SAFETY: Creating scrollable studio canvas child window inside `hwnd`.

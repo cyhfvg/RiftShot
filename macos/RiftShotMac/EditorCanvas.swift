@@ -92,6 +92,7 @@ final class EditorTabBarView: NSView {
                 title: tab.title,
                 tooltip: "\(tab.title) — \(tab.session.width) × \(tab.session.height) px",
                 isSelected: isSelected,
+                onSelect: { [weak self] id in self?.onSelectTab?(id) },
                 onClose: { [weak self] id in self?.onCloseTab?(id) },
                 onDrag: { [weak self] id, event in
                     self?.trackTabDrag(tabID: id, startEvent: event)
@@ -143,6 +144,9 @@ final class EditorTabBarView: NSView {
             let dx = event.locationInWindow.x - startX
             if !dragged && abs(dx) < 4 {
                 continue
+            }
+            if !dragged {
+                applyApplePressScale(to: pill, pressed: false)
             }
             dragged = true
             NSCursor.closedHand.set()
@@ -283,9 +287,12 @@ final class EditorTabBarView: NSView {
 @MainActor
 private final class EditorTabPillView: NSView {
     fileprivate let tabID: UUID
+    private let isSelectedTab: Bool
+    private let onSelect: (UUID) -> Void
     private let onClose: (UUID) -> Void
     private let onDrag: (UUID, NSEvent) -> Void
     private let closeButton: NSButton
+    private var isKeyboardFocused: Bool = false
 
     /// Constructs a full-pill tab representing one open Editor panel tab.
     ///
@@ -294,6 +301,7 @@ private final class EditorTabPillView: NSView {
     ///   - title: Display caption.
     ///   - tooltip: Hover tooltip showing title and pixel dimensions.
     ///   - isSelected: Whether this tab is currently active.
+    ///   - onSelect: Keyboard activation callback.
     ///   - onClose: Close callback.
     ///   - onDrag: `mouseDown` callback. The tab bar distinguishes a click from a horizontal drag.
     /// - Returns: Configured `EditorTabPillView`.
@@ -304,10 +312,13 @@ private final class EditorTabPillView: NSView {
         title: String,
         tooltip: String,
         isSelected: Bool,
+        onSelect: @escaping (UUID) -> Void,
         onClose: @escaping (UUID) -> Void,
         onDrag: @escaping (UUID, NSEvent) -> Void
     ) {
         self.tabID = tabID
+        self.isSelectedTab = isSelected
+        self.onSelect = onSelect
         self.onClose = onClose
         self.onDrag = onDrag
         let closeBtn = NSButton()
@@ -315,15 +326,17 @@ private final class EditorTabPillView: NSView {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
+        layer?.masksToBounds = false
         toolTip = tooltip
+        setAccessibilityRole(.radioButton)
+        setAccessibilityLabel(title)
 
         let pillH: CGFloat = 28.0
         layer?.cornerRadius = DesignRadius.pillRadius(forHeight: pillH)
         layer?.backgroundColor = (isSelected ? DesignColors.primary : DesignColors.canvas).cgColor
-        layer?.borderWidth = isSelected ? 0.0 : 1.0
-        layer?.borderColor = isSelected ? nil : DesignColors.hairline.cgColor
+        updateBorderRing()
 
-        let titleStyle: DesignTextStyle = isSelected ? .navLinkStrong : .navLink
+        let titleStyle: DesignTextStyle = isSelected ? .captionStrong : .navLink
         let fgColor: NSColor = isSelected ? DesignColors.onPrimary : DesignColors.inkMuted80
         let titleBtn = NSButton()
         titleBtn.isBordered = false
@@ -336,7 +349,7 @@ private final class EditorTabPillView: NSView {
         closeBtn.target = self
         closeBtn.action = #selector(closeClicked)
         closeBtn.refusesFirstResponder = true
-        closeBtn.attributedTitle = DesignTextStyle.navLinkStrong.attributed(
+        closeBtn.attributedTitle = DesignTextStyle.captionStrong.attributed(
             "×",
             color: isSelected ? DesignColors.onPrimary.withAlphaComponent(0.9) : DesignColors.inkMuted48
         )
@@ -399,7 +412,75 @@ private final class EditorTabPillView: NSView {
         addCursorRect(bounds, cursor: .pointingHand)
     }
 
-    /// Starts a click-or-drag gesture for this tab. The tab bar commits selection or reorder.
+    /// Participates in keyboard Tab focus traversal.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Always `true`.
+    /// - Throws: Never.
+    /// - Example: Queried automatically by AppKit key-view loop.
+    override var acceptsFirstResponder: Bool { true }
+
+    /// Applies `2px #0071e3` (`primary-focus`) focus ring on keyboard focus acquisition.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `true` if focus was accepted.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit.
+    override func becomeFirstResponder() -> Bool {
+        isKeyboardFocused = true
+        updateBorderRing()
+        return super.becomeFirstResponder()
+    }
+
+    /// Restores idle border appearance on keyboard focus loss.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `true` if focus was resigned.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit.
+    override func resignFirstResponder() -> Bool {
+        isKeyboardFocused = false
+        updateBorderRing()
+        return super.resignFirstResponder()
+    }
+
+    /// Activates the tab when `Space` or `Return` is pressed while focused.
+    ///
+    /// - Parameters:
+    ///   - event: Incoming keyboard event.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered automatically by AppKit responder chain.
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 49 || event.keyCode == 36 {
+            applyApplePressScale(to: self, pressed: true)
+            onSelect(tabID)
+            applyApplePressScale(to: self, pressed: false)
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    /// Synchronizes pill border width and color with selection and keyboard focus states.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `updateBorderRing()`
+    private func updateBorderRing() {
+        if isKeyboardFocused {
+            layer?.borderWidth = 2.0
+            layer?.borderColor = DesignColors.primaryFocus.cgColor
+        } else if isSelectedTab {
+            layer?.borderWidth = 0.0
+            layer?.borderColor = nil
+        } else {
+            layer?.borderWidth = 1.0
+            layer?.borderColor = DesignColors.hairline.cgColor
+        }
+    }
+
+    /// Starts a click-or-drag gesture for this tab with `scale(0.95)` press feedback.
     ///
     /// - Parameters:
     ///   - event: Mouse-down event.
@@ -407,7 +488,10 @@ private final class EditorTabPillView: NSView {
     /// - Throws: Never.
     /// - Example: Invoked automatically by AppKit.
     override func mouseDown(with event: NSEvent) {
+        applyApplePressScale(to: self, pressed: true)
+        CATransaction.flush()
         onDrag(tabID, event)
+        applyApplePressScale(to: self, pressed: false)
     }
 
     /// Invokes `onClose` when the tab's `×` close button is clicked.
@@ -431,7 +515,7 @@ enum EditorCanvasZoomCommand {
     case actual
 }
 
-/// Interactive flipped `NSView` rendering the screenshot artifact on a soft `#e8e8ed` (`canvas-studio-light`)
+/// Interactive flipped `NSView` rendering the screenshot artifact on a `#f5f5f7` (`canvas-parchment`)
 /// studio mat with the ONE signature `DESIGN.md` product drop-shadow (`rgba(0,0,0,0.22) 3px 5px 30px`) and
 /// `#0066cc` (`primary`) rubber-band gesture preview.
 @MainActor
@@ -699,7 +783,7 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     /// - Example: Queried automatically by AppKit.
     override var acceptsFirstResponder: Bool { true }
 
-    /// Draws the soft `#e8e8ed` light gray canvas background, signature product drop-shadow under the screenshot,
+    /// Draws the `#f5f5f7` Parchment canvas background, signature product drop-shadow under the screenshot,
     /// crisp composited bitmap, and `#0066cc` live rubber-band gesture preview.
     ///
     /// - Parameters:
@@ -708,7 +792,7 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     /// - Throws: Never.
     /// - Example: Invoked automatically by AppKit.
     override func draw(_ dirtyRect: NSRect) {
-        DesignColors.canvasStudioLight.setFill()
+        DesignColors.canvasParchment.setFill()
         dirtyRect.fill()
 
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }

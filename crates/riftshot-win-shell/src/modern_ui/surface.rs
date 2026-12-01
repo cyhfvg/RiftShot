@@ -384,11 +384,12 @@ impl<'a> AaSurface<'a> {
                 DesignTokens::PRIMARY
             }
             ButtonVisualStyle::PearlCapsule => {
+                let pearl_ring = scale_for_dpi(3, dpi).max(3) as f32;
                 self.draw_rounded_rect(
                     target,
                     md_r,
                     DesignTokens::SURFACE_PEARL,
-                    Some((DesignTokens::DIVIDER_SOFT, 2.0)),
+                    Some((DesignTokens::DIVIDER_SOFT, pearl_ring)),
                 );
                 DesignTokens::INK_MUTED_80
             }
@@ -433,6 +434,36 @@ impl<'a> AaSurface<'a> {
                 DesignTokens::INK_MUTED_48
             }
         }
+    }
+
+    /// Draws a crisp `2px #0071e3` (`primary-focus`) anti-aliased keyboard focus outline around `rect`.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Target surface.
+    /// * `rect` - Focused control bounding rectangle.
+    /// * `radius` - Corner rounding radius matching the control (`pill_radius`, `11px`, or `8px`).
+    ///
+    /// # Returns
+    /// * `()` - Alpha-blends a `2px` Focus Blue ring without altering interior fill.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::modern_ui::AaSurface;
+    /// use riftshot_win_shell::ui::UiRect;
+    ///
+    /// let mut buf = vec![245u8; 80 * 32 * 4];
+    /// AaSurface::new(80, 32, &mut buf).unwrap().draw_focus_ring(UiRect::new(4, 2, 72, 28), 14.0);
+    /// ```
+    pub fn draw_focus_ring(&mut self, rect: UiRect, radius: f32) {
+        self.draw_rounded_rect(
+            rect,
+            radius,
+            RgbaColor::new(0, 0, 0, 0),
+            Some((DesignTokens::PRIMARY_FOCUS, 2.0)),
+        );
     }
 
     /// Draws an anti-aliased line segment from `(x0, y0)` to `(x1, y1)` with thickness `stroke_width`.
@@ -610,7 +641,7 @@ impl<'a> AaSurface<'a> {
 /// let pressed_rc = scale_rect_centered(btn_rc, 0.95);
 /// ```
 #[inline]
-pub(super) fn scale_rect_centered(rect: UiRect, factor: f32) -> UiRect {
+pub(crate) fn scale_rect_centered(rect: UiRect, factor: f32) -> UiRect {
     let nw = ((rect.width as f32) * factor).round().max(2.0) as i32;
     let nh = ((rect.height as f32) * factor).round().max(2.0) as i32;
     let nx = rect.x + (rect.width - nw) / 2;

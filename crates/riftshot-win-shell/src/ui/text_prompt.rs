@@ -11,16 +11,16 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    EnableWindow, GetKeyState, SetFocus, VK_ESCAPE, VK_RETURN, VK_SHIFT,
+    EnableWindow, GetFocus, GetKeyState, SetFocus, VK_ESCAPE, VK_RETURN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     ES_AUTOVSCROLL, ES_MULTILINE, ES_WANTRETURN, GWLP_WNDPROC, GetClientRect, GetMessageW,
     IDC_ARROW, LoadCursorW, MSG, PostMessageW, RegisterClassW, SW_SHOW, SetForegroundWindow,
-    SetWindowLongPtrW, ShowWindow, TranslateMessage, WM_CLOSE, WM_CTLCOLOREDIT, WM_DESTROY,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_PAINT,
-    WM_SETCURSOR, WNDCLASSW, WNDPROC, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_POPUP, WS_SYSMENU,
-    WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    SetWindowLongPtrW, ShowWindow, TranslateMessage, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT,
+    WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL,
+    WM_PAINT, WM_SETCURSOR, WNDCLASSW, WNDPROC, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_POPUP,
+    WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
 use super::gdi::{
@@ -155,7 +155,7 @@ pub unsafe fn prompt_text_dialog(owner: HWND, dpi: u32) -> Option<String> {
     let client_h = (client_rc.bottom - client_rc.top).max(120);
 
     let font = create_ui_font_weighted(scale_for_dpi(14, dpi), UiFontWeight::Regular, false);
-    let bold_font = create_ui_font_weighted(scale_for_dpi(13, dpi), UiFontWeight::Semibold, false);
+    let bold_font = create_ui_font_weighted(scale_for_dpi(14, dpi), UiFontWeight::Semibold, false);
     // SAFETY: Creating pure white brush for borderless `EDIT` control interior.
     let white_brush = unsafe { CreateSolidBrush(rgb_to_colorref(DesignTokens::CANVAS)) };
 
@@ -455,6 +455,14 @@ unsafe extern "system" fn text_prompt_wnd_proc(
 
     match msg {
         WM_ERASEBKGND => 1,
+        WM_COMMAND => {
+            let notify_code = ((wparam >> 16) & 0xFFFF) as u16;
+            if notify_code == 0x0100 || notify_code == 0x0200 {
+                // SAFETY: Repainting focus ring when `edit_hwnd` gains or loses focus.
+                unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+            }
+            0
+        }
         WM_CTLCOLOREDIT => {
             let hdc_edit = wparam as HDC;
             let brush = TEXT_PROMPT.with(|slot| {
@@ -590,6 +598,13 @@ unsafe extern "system" fn text_prompt_wnd_proc(
                     let cancel_fg;
                     let add_fg;
                     {
+                        // SAFETY: `GetFocus` queries active focus on this UI thread.
+                        let edit_focused = unsafe { GetFocus() } == s.edit_hwnd;
+                        let card_border = if edit_focused {
+                            (DesignTokens::PRIMARY_FOCUS, 2.0)
+                        } else {
+                            (DesignTokens::HAIRLINE, 1.0)
+                        };
                         let mut surf = dib.surface();
                         surf.clear(DesignTokens::CANVAS_PARCHMENT);
                         let card_r = scale_for_dpi(DesignRadius::LG, s.dpi) as f32;
@@ -597,7 +612,7 @@ unsafe extern "system" fn text_prompt_wnd_proc(
                             s.card_rect,
                             card_r,
                             DesignTokens::CANVAS,
-                            Some((DesignTokens::PRIMARY_FOCUS, 2.0)),
+                            Some(card_border),
                         );
                         cancel_fg = surf.draw_button(
                             s.cancel_rect,

@@ -519,9 +519,9 @@ fn create_stitcher_window() -> Result<()> {
         center_window_on_cursor_monitor(hwnd, win_w, win_h);
     }
 
-    let ui_font = create_ui_font_weighted(scale_for_dpi(13, dpi), UiFontWeight::Regular, false);
-    let bold_font = create_ui_font_weighted(scale_for_dpi(13, dpi), UiFontWeight::Semibold, false);
-    let mono_font = create_ui_font_weighted(scale_for_dpi(13, dpi), UiFontWeight::Semibold, true);
+    let ui_font = create_ui_font_weighted(scale_for_dpi(14, dpi), UiFontWeight::Regular, false);
+    let bold_font = create_ui_font_weighted(scale_for_dpi(14, dpi), UiFontWeight::Semibold, false);
+    let mono_font = create_ui_font_weighted(scale_for_dpi(12, dpi), UiFontWeight::Semibold, true);
 
     STITCHER.with(|slot| {
         let mut rt = slot.borrow_mut();

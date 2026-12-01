@@ -12,6 +12,8 @@ mod surface;
 pub mod win32;
 
 pub use surface::AaSurface;
+#[cfg(windows)]
+pub(crate) use surface::scale_rect_centered;
 
 use riftshot_core::image_buf::RgbaColor;
 
@@ -51,8 +53,6 @@ impl DesignTokens {
     pub const CANVAS: RgbaColor = RgbaColor::rgb(0xFF, 0xFF, 0xFF);
     /// Parchment (`#f5f5f7`) — signature Apple off-white for alternating light tiles and utility views.
     pub const CANVAS_PARCHMENT: RgbaColor = RgbaColor::rgb(0xF5, 0xF5, 0xF7);
-    /// Soft Studio Light Gray (`#e8e8ed`) — gentle neutral light canvas for the image editing area.
-    pub const CANVAS_STUDIO_LIGHT: RgbaColor = RgbaColor::rgb(0xE8, 0xE8, 0xED);
     /// Frosted Parchment (`rgba(245, 245, 247, 0.80)`) for floating bars over imagery.
     pub const CANVAS_PARCHMENT_FROSTED: RgbaColor = RgbaColor::new(0xF5, 0xF5, 0xF7, 204);
     /// Pearl Button (`#fafafc`) — near-white secondary capsule surface distinct against Parchment.
@@ -121,7 +121,7 @@ pub enum ButtonVisualStyle {
     Primary,
     /// `button-secondary-pill` — White fill, `1px #0066cc` border, Action Blue text, full pill, `scale(0.95)` press.
     SecondaryPill,
-    /// `button-pearl-capsule` — Pearl (`#fafafc`), `2px #f0f0f0` soft ring, `#333333` text, `11px` radius.
+    /// `button-pearl-capsule` — Pearl (`#fafafc`), `3px #f0f0f0` soft ring, `#333333` text, `11px` radius.
     PearlCapsule,
     /// `button-dark-utility` — Near-Black Ink (`#1d1d1f`), white text, `8px` radius.
     DarkUtility,
@@ -154,11 +154,12 @@ mod tests {
             false,
         );
         assert_eq!(fg, DesignTokens::ON_PRIMARY);
-        let dd_txt = surf.draw_dropdown_chip(UiRect::new(20, 60, 120, 28), true, 24);
+        let dd_txt = surf.draw_dropdown_chip(UiRect::new(20, 60, 120, 28), true, false, 24);
         assert!(dd_txt.width > 60);
-        let (m, c, p) = surf.draw_stepper_chip(UiRect::new(148, 60, 88, 28), true);
+        let (m, c, p) = surf.draw_stepper_chip(UiRect::new(148, 60, 88, 28), true, false, false);
         assert_eq!(m.right(), c.x);
         assert_eq!(c.right(), p.x);
+        surf.draw_focus_ring(UiRect::new(20, 20, 88, 30), 15.0);
         surf.draw_product_shadow(UiRect::new(40, 30, 60, 40), 0.0, 96);
     }
 }

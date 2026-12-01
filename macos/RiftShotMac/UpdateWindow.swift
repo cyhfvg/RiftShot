@@ -369,7 +369,13 @@ public final class UpdateWindowController: NSWindowController {
         }
 
         let notes = res.release_notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        notesTextView.string = notes.isEmpty ? L.tr("update.notes_empty") : notes
+        let displayNotes = notes.isEmpty ? L.tr("update.notes_empty") : notes
+        let styledNotes = DesignTextStyle.caption.attributed(
+            displayNotes,
+            color: DesignColors.inkMuted80,
+            lineBreakMode: .byWordWrapping
+        )
+        notesTextView.textStorage?.setAttributedString(styledNotes)
     }
 
     /// Enables or disables action buttons based on current check/download/install state.
