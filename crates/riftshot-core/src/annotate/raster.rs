@@ -1,12 +1,13 @@
-//! Anti-aliased SDF shape rendering, text callouts, step badges, and irreversible mosaic/blur redaction.
+//! Anti-aliased SDF shape rendering, text callouts, step badges, and spotlight/mask veils.
 
 use std::collections::HashMap;
 
-use crate::error::CoreResult;
 use crate::image_buf::{RgbaColor, RgbaImage};
 use crate::text_render::{dist_point_to_segment, draw_centered_text, draw_text, measure_text};
 
-use super::geometry::{arrow_head_corners, for_each_stroke_run, sdf_triangle, step_label_font};
+use super::blur::{apply_blur_brush, apply_blur_rect};
+use super::dash::{dash_pattern, ellipse_outline_gauge, rounded_rect_outline_gauge};
+use super::geometry::{arrow_head_corners, sdf_triangle, step_label_font};
 use super::{AnnotationKind, LineStyle, Point2D};
 
 /// Rasterizes a single [`AnnotationKind`] onto `canvas`.
@@ -275,6 +276,7 @@ pub(super) fn sdf_rounded_rect(
 /// * `stroke_color` - Border color.
 /// * `stroke_width` - Border thickness in pixels (`0.0` disables stroke).
 /// * `fill_color` - Optional interior fill color.
+/// * `line_style` - Solid or dashed perimeter style.
 ///
 /// # Returns
 /// * `()` - Blends rectangle into `canvas`.
@@ -284,7 +286,7 @@ pub(super) fn sdf_rounded_rect(
 ///
 /// # Examples
 /// ```ignore
-/// draw_rounded_rect(&mut img, 10.0, 10.0, 50.0, 30.0, 4.0, RgbaColor::black(), 2.0, None);
+/// draw_rounded_rect(&mut img, 10.0, 10.0, 50.0, 30.0, 4.0, RgbaColor::black(), 2.0, None, LineStyle::Solid);
 /// ```
 #[allow(clippy::too_many_arguments)]
 fn draw_rounded_rect(
@@ -334,286 +336,6 @@ fn draw_rounded_rect(
     }
 }
 
-/// Perimeter position (gauge) and total perimeter length of the nearest outline
-/// point on a rounded rectangle, walking clockwise from the top-left corner.
-///
-/// # Arguments
-/// * `px` - Sample point X.
-/// * `py` - Sample point Y.
-/// * `x` - Rectangle left X.
-/// * `y` - Rectangle top Y.
-/// * `w` - Rectangle width.
-/// * `h` - Rectangle height.
-/// * `r` - Corner radius clamped to `min(w, h) * 0.5`.
-///
-/// # Returns
-/// * `(f32, f32)` - `(gauge, perimeter)`; `(0.0, 0.0)` when the shape is degenerate.
-///
-/// # Errors / Exceptions
-/// * None. Infallible geometry.
-///
-/// # Examples
-/// ```ignore
-/// let (gauge, per) = rounded_rect_outline_gauge(50.0, 50.0, 0.0, 0.0, 100.0, 100.0, 4.0);
-/// assert!(gauge >= 0.0 && gauge <= per);
-/// ```
-type Piece = fn(f32, f32, f32, f32, f32, f32, f32) -> (f32, f32);
-
-fn rounded_rect_outline_gauge(
-    px: f32,
-    py: f32,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    r: f32,
-) -> (f32, f32) {
-    if w <= 0.0 || h <= 0.0 {
-        return (0.0, 0.0);
-    }
-    let r = r.clamp(0.0, (w * 0.5).min(h * 0.5));
-    let straight_top = (w - 2.0 * r).max(0.0);
-    let straight_side = (h - 2.0 * r).max(0.0);
-    let arc = r * std::f32::consts::FRAC_PI_2;
-    let perimeter = 2.0 * straight_top + 2.0 * straight_side + 4.0 * arc;
-    if perimeter <= 0.0 {
-        return (0.0, 0.0);
-    }
-
-    // Outline pieces in clockwise order: top edge, top-right arc, right edge,
-    // bottom-right arc, bottom edge, bottom-left arc, left edge, top-left arc.
-    // Each entry: (gauge at piece start, nearest point fn).
-    let pieces: [(f32, Piece); 8] = [
-        (0.0, piece_top),
-        (straight_top + arc, piece_tr_arc),
-        (straight_top + 2.0 * arc, piece_right),
-        (straight_top + 2.0 * arc + straight_side, piece_br_arc),
-        (straight_top + 2.0 * arc + straight_side + arc, piece_bottom),
-        (
-            straight_top + 2.0 * arc + straight_side + arc + straight_top,
-            piece_bl_arc,
-        ),
-        (
-            straight_top + 2.0 * arc + straight_side + 2.0 * arc + straight_top,
-            piece_left,
-        ),
-        (perimeter - arc, piece_tl_arc),
-    ];
-
-    let mut best_gauge = 0.0;
-    let mut best_d2 = f32::INFINITY;
-    for &(base, piece) in &pieces {
-        let (nx, ny) = piece(px, py, x, y, w, h, r);
-        let d2 = (px - nx).powi(2) + (py - ny).powi(2);
-        if d2 < best_d2 {
-            best_d2 = d2;
-            best_gauge = base + gauge_offset(piece, px, py, nx, ny, x, y, w, h, r);
-        }
-    }
-    (best_gauge, perimeter)
-}
-
-/// Distance along the winning outline piece from the piece's start point.
-///
-/// Walks clockwise from the top-left corner, so straight edges contribute the
-/// coordinate delta and corner arcs contribute the swept angle.
-///
-/// # Arguments
-/// * `piece` - Winning piece nearest-point function.
-/// * `px` - Sample point X (unused for edges, used for arcs).
-/// * `py` - Sample point Y (unused for edges, used for arcs).
-/// * `nx` - Nearest outline point X.
-/// * `ny` - Nearest outline point Y.
-/// * `x` - Rectangle left X.
-/// * `y` - Rectangle top Y.
-/// * `w` - Rectangle width.
-/// * `h` - Rectangle height.
-/// * `r` - Corner radius.
-///
-/// # Returns
-/// * `f32` - Offset along the piece in pixels.
-///
-/// # Errors / Exceptions
-/// * None. Infallible geometry.
-///
-/// # Examples
-/// ```ignore
-/// let off = gauge_offset(piece_top, 50.0, 20.5, 50.0, 20.0, 20.0, 20.0, 60.0, 40.0, 0.0);
-/// assert_eq!(off, 30.0);
-/// ```
-#[allow(clippy::too_many_arguments)]
-fn gauge_offset(
-    piece: Piece,
-    _px: f32,
-    _py: f32,
-    nx: f32,
-    ny: f32,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    r: f32,
-) -> f32 {
-    let is = |f: Piece| std::ptr::eq(piece as *const (), f as *const ());
-    if is(piece_top) {
-        (nx - (x + r)).max(0.0)
-    } else if is(piece_right) {
-        (ny - (y + r)).max(0.0)
-    } else if is(piece_bottom) {
-        ((x + w - r) - nx).max(0.0)
-    } else if is(piece_left) {
-        ((y + h - r) - ny).max(0.0)
-    } else if r > 0.0 {
-        // Corner arc: swept angle from the arc's start.
-        let (ccx, ccy) = if is(piece_tr_arc) {
-            (x + w - r, y + r)
-        } else if is(piece_br_arc) {
-            (x + w - r, y + h - r)
-        } else if is(piece_bl_arc) {
-            (x + r, y + h - r)
-        } else {
-            (x + r, y + r)
-        };
-        let phi = (ny - ccy).atan2(nx - ccx);
-        let psi = if is(piece_tr_arc) {
-            phi.clamp(0.0, std::f32::consts::FRAC_PI_2)
-        } else if is(piece_br_arc) {
-            (phi - std::f32::consts::FRAC_PI_2).clamp(0.0, std::f32::consts::FRAC_PI_2)
-        } else if is(piece_bl_arc) {
-            (phi + std::f32::consts::PI).clamp(0.0, std::f32::consts::FRAC_PI_2)
-        } else {
-            (phi + std::f32::consts::FRAC_PI_2).clamp(0.0, std::f32::consts::FRAC_PI_2)
-        };
-        r * psi
-    } else {
-        0.0
-    }
-}
-
-/// Nearest outline point on the top straight edge of a rounded rectangle.
-#[inline]
-fn piece_top(px: f32, _py: f32, x: f32, y: f32, w: f32, _h: f32, r: f32) -> (f32, f32) {
-    let inner_l = x + r;
-    let inner_r = x + w - r;
-    (px.clamp(inner_l, inner_r), y)
-}
-
-/// Nearest outline point on the right straight edge of a rounded rectangle.
-#[inline]
-fn piece_right(_px: f32, py: f32, x: f32, y: f32, w: f32, _h: f32, r: f32) -> (f32, f32) {
-    let inner_t = y + r;
-    let inner_b = y + _h - r;
-    let _ = inner_t;
-    (x + w, py.clamp(inner_t, inner_b))
-}
-
-/// Nearest outline point on the bottom straight edge of a rounded rectangle.
-#[inline]
-fn piece_bottom(px: f32, _py: f32, x: f32, y: f32, w: f32, h: f32, r: f32) -> (f32, f32) {
-    let inner_l = x + r;
-    let inner_r = x + w - r;
-    (px.clamp(inner_l, inner_r), y + h)
-}
-
-/// Nearest outline point on the left straight edge of a rounded rectangle.
-#[inline]
-fn piece_left(_px: f32, _py: f32, x: f32, y: f32, _w: f32, h: f32, r: f32) -> (f32, f32) {
-    let inner_t = y + r;
-    let inner_b = y + h - r;
-    (x, _py.clamp(inner_t, inner_b))
-}
-
-/// Nearest outline point on the top-right quarter arc of a rounded rectangle.
-#[inline]
-fn piece_tr_arc(px: f32, py: f32, x: f32, y: f32, w: f32, _h: f32, r: f32) -> (f32, f32) {
-    arc_point(px, py, x + w - r, y + r, r, 1)
-}
-
-/// Nearest outline point on the bottom-right quarter arc of a rounded rectangle.
-#[inline]
-fn piece_br_arc(px: f32, py: f32, x: f32, y: f32, w: f32, h: f32, r: f32) -> (f32, f32) {
-    arc_point(px, py, x + w - r, y + h - r, r, 2)
-}
-
-/// Nearest outline point on the bottom-left quarter arc of a rounded rectangle.
-#[inline]
-fn piece_bl_arc(px: f32, py: f32, x: f32, y: f32, _w: f32, h: f32, r: f32) -> (f32, f32) {
-    arc_point(px, py, x + r, y + h - r, r, 3)
-}
-
-/// Nearest outline point on the top-left quarter arc of a rounded rectangle.
-#[inline]
-fn piece_tl_arc(px: f32, py: f32, x: f32, y: f32, _w: f32, _h: f32, r: f32) -> (f32, f32) {
-    arc_point(px, py, x + r, y + r, r, 0)
-}
-
-/// Nearest point on one quarter arc of a rounded-rectangle corner circle.
-///
-/// # Arguments
-/// * `px` - Sample point X.
-/// * `py` - Sample point Y.
-/// * `ccx` - Corner circle center X.
-/// * `ccy` - Corner circle center Y.
-/// * `r` - Corner radius.
-/// * `quadrant` - `0` top-left, `1` top-right, `2` bottom-right, `3` bottom-left.
-///
-/// # Returns
-/// * `(f32, f32)` - Nearest outline point on the arc.
-///
-/// # Errors / Exceptions
-/// * None. Infallible geometry.
-///
-/// # Examples
-/// ```ignore
-/// let p = arc_point(5.0, 5.0, 10.0, 10.0, 4.0, 0);
-/// assert!((p.0 - 10.0).abs() < 1e-3);
-/// ```
-#[inline]
-fn arc_point(px: f32, py: f32, ccx: f32, ccy: f32, r: f32, quadrant: u32) -> (f32, f32) {
-    if r <= 0.0 {
-        return (ccx, ccy);
-    }
-    let phi = (py - ccy).atan2(px - ccx);
-    let psi = match quadrant {
-        0 => (phi + std::f32::consts::FRAC_PI_2).clamp(0.0, std::f32::consts::FRAC_PI_2),
-        1 => phi.clamp(0.0, std::f32::consts::FRAC_PI_2),
-        2 => (phi - std::f32::consts::FRAC_PI_2).clamp(0.0, std::f32::consts::FRAC_PI_2),
-        _ => (phi + std::f32::consts::PI).clamp(0.0, std::f32::consts::FRAC_PI_2),
-    };
-    (ccx + r * psi.cos(), ccy + r * psi.sin())
-}
-
-/// Returns `1.0` inside a dash run and `0.0` inside a gap for the given perimeter gauge.
-///
-/// The dash runs `3 * stroke_width` long and the gaps `2 * stroke_width`, with the
-/// period clamped to a minimum of `6` pixels so thin strokes stay visible.
-///
-/// # Arguments
-/// * `gauge` - Perimeter position in pixels.
-/// * `perimeter` - Total outline length in pixels.
-/// * `stroke_width` - Stroke thickness used to derive the dash period.
-///
-/// # Returns
-/// * `f32` - Dash modulation factor in `0.0..=1.0`.
-///
-/// # Errors / Exceptions
-/// * None. Infallible arithmetic.
-///
-/// # Examples
-/// ```ignore
-/// assert_eq!(dash_pattern(0.0, 100.0, 4.0), 1.0);
-/// assert_eq!(dash_pattern(5.0 * 4.0, 100.0, 4.0), 0.0);
-/// ```
-fn dash_pattern(gauge: f32, perimeter: f32, stroke_width: f32) -> f32 {
-    if perimeter <= 0.0 || stroke_width <= 0.0 {
-        return 1.0;
-    }
-    let period = (5.0 * stroke_width).max(6.0);
-    let pos = (gauge / period).fract();
-    let dash = (3.0 * stroke_width).max(2.0) / period;
-    if pos < dash { 1.0 } else { 0.0 }
-}
-
 /// Draws an anti-aliased ellipse with optional interior fill and border stroke.
 ///
 /// # Arguments
@@ -625,6 +347,7 @@ fn dash_pattern(gauge: f32, perimeter: f32, stroke_width: f32) -> f32 {
 /// * `stroke_color` - Outline color.
 /// * `stroke_width` - Outline width in pixels.
 /// * `fill_color` - Optional interior fill color.
+/// * `line_style` - Solid or dashed perimeter style.
 ///
 /// # Returns
 /// * `()` - Blends ellipse into `canvas`.
@@ -634,7 +357,7 @@ fn dash_pattern(gauge: f32, perimeter: f32, stroke_width: f32) -> f32 {
 ///
 /// # Examples
 /// ```ignore
-/// draw_ellipse(&mut img, 10.0, 10.0, 40.0, 20.0, RgbaColor::black(), 2.0, None);
+/// draw_ellipse(&mut img, 10.0, 10.0, 40.0, 20.0, RgbaColor::black(), 2.0, None, LineStyle::Solid);
 /// ```
 #[allow(clippy::too_many_arguments)]
 fn draw_ellipse(
@@ -696,46 +419,6 @@ fn draw_ellipse(
             }
         }
     }
-}
-
-/// Perimeter position (gauge) and total perimeter length of the nearest outline
-/// point on an ellipse, walking counterclockwise from the top.
-///
-/// # Arguments
-/// * `px` - Sample point X.
-/// * `py` - Sample point Y.
-/// * `x` - Bounding box left X.
-/// * `y` - Bounding box top Y.
-/// * `w` - Bounding box width.
-/// * `h` - Bounding box height.
-///
-/// # Returns
-/// * `(f32, f32)` - `(gauge, perimeter)`; `(0.0, 0.0)` when the shape is degenerate.
-///
-/// # Errors / Exceptions
-/// * None. Infallible geometry.
-///
-/// # Examples
-/// ```ignore
-/// let (gauge, per) = ellipse_outline_gauge(50.0, 30.0, 20.0, 10.0, 60.0, 40.0);
-/// assert!(gauge >= 0.0 && gauge <= per);
-/// ```
-fn ellipse_outline_gauge(px: f32, py: f32, x: f32, y: f32, w: f32, h: f32) -> (f32, f32) {
-    if w <= 0.0 || h <= 0.0 {
-        return (0.0, 0.0);
-    }
-    let rx = w * 0.5;
-    let ry = h * 0.5;
-    let perimeter = std::f32::consts::PI * (rx + ry);
-    if perimeter <= 0.0 {
-        return (0.0, 0.0);
-    }
-    let cx = x + rx;
-    let cy = y + ry;
-    let phi = ((py - cy) / ry).atan2((px - cx) / rx);
-    // Gauge starts at the top (phi = -pi/2) and walks clockwise.
-    let gauge = (phi + std::f32::consts::FRAC_PI_2) * (perimeter / (2.0 * std::f32::consts::PI));
-    (gauge, perimeter)
 }
 
 /// Draws an anti-aliased line segment with round caps.
@@ -1049,21 +732,21 @@ fn draw_eraser(canvas: &mut RgbaImage, points: &[Point2D], stroke_width: f32) {
     }
 }
 
-/// Draws a filled anti-aliased circle with an optional crisp outer border ring (for step badges).
+/// Draws a spotlight veil that dims the entire canvas outside the focus box `(x, y, w, h)` with `mask_color`.
 ///
 /// # Arguments
-/// * `canvas` - Target RGBA8 image.
-/// * `cx` - Circle center X.
-/// * `cy` - Circle center Y.
-/// * `radius` - Circle radius in pixels.
-/// * `fill_color` - Interior fill color.
-/// * `border_color` - Optional outer border color.
+/// * `canvas` - Mutable target RGBA8 image.
+/// * `x` - Focus rectangle left X.
+/// * `y` - Focus rectangle top Y.
+/// * `w` - Focus rectangle width.
+/// * `h` - Focus rectangle height.
+/// * `mask_color` - Outer veil color (`a == 0` is a no-op).
 ///
 /// # Returns
-/// * `()` - Blends circle onto `canvas`.
+/// * `()` - Blends `mask_color` over all pixels outside `(x, y, w, h)`.
 ///
 /// # Errors / Exceptions
-/// * None. Out-of-bounds pixels are clipped.
+/// * None. Out-of-bounds coordinates are clipped.
 ///
 /// # Examples
 /// ```ignore
@@ -1126,6 +809,23 @@ fn draw_mask(canvas: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, mask_color:
     }
 }
 
+/// Draws a filled anti-aliased circle with an optional crisp outer border ring (for step badges).
+///
+/// # Arguments
+/// * `canvas` - Target RGBA8 image.
+/// * `cx` - Circle center X.
+/// * `cy` - Circle center Y.
+/// * `radius` - Circle radius in pixels.
+/// * `fill_color` - Interior fill color.
+/// * `border_color` - Optional outer border color.
+///
+/// # Returns
+/// * `()` - Blends circle onto `canvas`.
+///
+/// # Errors / Exceptions
+/// * None. Out-of-bounds pixels are clipped.
+///
+/// # Examples
 /// ```ignore
 /// draw_filled_circle(&mut img, 25.0, 25.0, 14.0, RgbaColor::rgb(220, 38, 38), Some(RgbaColor::white()));
 /// ```
@@ -1161,244 +861,6 @@ fn draw_filled_circle(
             }
         }
     }
-}
-
-/// Applies irreversible separable two-pass box blur (approximating Gaussian blur) inside a rectangle.
-///
-/// # Arguments
-/// * `canvas` - Target RGBA8 image modified in place.
-/// * `x` - Left X coordinate.
-/// * `y` - Top Y coordinate.
-/// * `w` - Region width.
-/// * `h` - Region height.
-/// * `radius` - Blur kernel radius in pixels (`1..=64`).
-///
-/// # Returns
-/// * `()` - Replaces the rectangle pixels with blurred values.
-///
-/// # Errors / Exceptions
-/// * None. Clamps safely to image bounds.
-///
-/// # Examples
-/// ```ignore
-/// apply_blur_rect(&mut img, 20.0, 20.0, 80.0, 40.0, 8);
-/// ```
-fn apply_blur_rect(canvas: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, radius: u32) {
-    let x0 = (x.floor() as i32).clamp(0, canvas.width() as i32) as u32;
-    let y0 = (y.floor() as i32).clamp(0, canvas.height() as i32) as u32;
-    let x1 = ((x + w).ceil() as i32).clamp(0, canvas.width() as i32) as u32;
-    let y1 = ((y + h).ceil() as i32).clamp(0, canvas.height() as i32) as u32;
-    if x0 >= x1 || y0 >= y1 {
-        return;
-    }
-
-    let Ok(blurred) = box_blur_region(canvas, x0, y0, x1, y1, radius) else {
-        return;
-    };
-    let rw = (x1 - x0) as usize;
-    let rh = (y1 - y0) as usize;
-    let dst_stride = canvas.width() as usize * 4;
-    let src_bytes = blurred.as_bytes();
-    let dst = canvas.as_bytes_mut();
-    for ry in 0..rh {
-        let src_off = ry * rw * 4;
-        let dst_off = (y0 as usize + ry) * dst_stride + x0 as usize * 4;
-        let row_bytes = rw * 4;
-        dst[dst_off..dst_off + row_bytes].copy_from_slice(&src_bytes[src_off..src_off + row_bytes]);
-    }
-}
-
-/// Applies irreversible blur redaction along a freehand brush path.
-///
-/// # Arguments
-/// * `canvas` - Target RGBA8 image modified in place.
-/// * `points` - Brush stroke vertices.
-/// * `brush_radius` - Brush radius in pixels.
-/// * `blur_radius` - Blur kernel radius in pixels (`1..=64`).
-///
-/// # Returns
-/// * `()` - Overwrites brush pixels with a blur sampled `blur_radius` past the stroke.
-///
-/// # Errors / Exceptions
-/// * None. Out-of-bounds pixels are clipped.
-///
-/// # Examples
-/// ```ignore
-/// apply_blur_brush(&mut img, &pts, 14.0, 8);
-/// ```
-fn apply_blur_brush(
-    canvas: &mut RgbaImage,
-    points: &[Point2D],
-    brush_radius: f32,
-    blur_radius: u32,
-) {
-    if points.is_empty() {
-        return;
-    }
-    let (mut min_xf, mut max_xf) = (f32::MAX, f32::MIN);
-    let (mut min_yf, mut max_yf) = (f32::MAX, f32::MIN);
-    for p in points {
-        min_xf = min_xf.min(p.x);
-        max_xf = max_xf.max(p.x);
-        min_yf = min_yf.min(p.y);
-        max_yf = max_yf.max(p.y);
-    }
-
-    let x0 = ((min_xf - brush_radius).floor() as i32).clamp(0, canvas.width() as i32) as u32;
-    let y0 = ((min_yf - brush_radius).floor() as i32).clamp(0, canvas.height() as i32) as u32;
-    let x1 = ((max_xf + brush_radius).ceil() as i32).clamp(0, canvas.width() as i32) as u32;
-    let y1 = ((max_yf + brush_radius).ceil() as i32).clamp(0, canvas.height() as i32) as u32;
-    if x0 >= x1 || y0 >= y1 {
-        return;
-    }
-
-    let sample_x0 = x0.saturating_sub(blur_radius);
-    let sample_y0 = y0.saturating_sub(blur_radius);
-    let sample_x1 = x1.saturating_add(blur_radius).min(canvas.width());
-    let sample_y1 = y1.saturating_add(blur_radius).min(canvas.height());
-    let Ok(blurred) = box_blur_region(
-        canvas,
-        sample_x0,
-        sample_y0,
-        sample_x1,
-        sample_y1,
-        blur_radius,
-    ) else {
-        return;
-    };
-    let src_stride = blurred.width() as usize * 4;
-    let dst_stride = canvas.width() as usize * 4;
-    let src_bytes = blurred.as_bytes();
-    for_each_stroke_run(points, brush_radius, x0, y0, x1, y1, |py, start, end| {
-        let count = (end - start) as usize;
-        let src_off = (py - sample_y0) as usize * src_stride + (start - sample_x0) as usize * 4;
-        let dst_off = py as usize * dst_stride + start as usize * 4;
-        let nbytes = count * 4;
-        canvas.as_bytes_mut()[dst_off..dst_off + nbytes]
-            .copy_from_slice(&src_bytes[src_off..src_off + nbytes]);
-    });
-}
-
-/// Computes a 2-pass separable box blur over region `[x0..x1, y0..y1)` of `source`.
-///
-/// Each window is truncated to pixels inside the region, then averaged with integer division.
-/// Prefix sums produce the same averages as a direct sum, with cost independent of `radius`.
-/// The region must lie inside `source`.
-///
-/// # Arguments
-/// * `source` - Source image buffer.
-/// * `x0` - Inclusive region left X.
-/// * `y0` - Inclusive region top Y.
-/// * `x1` - Exclusive region right X.
-/// * `y1` - Exclusive region bottom Y.
-/// * `radius` - Kernel radius (`>= 1`).
-///
-/// # Returns
-/// * `CoreResult<RgbaImage>` - Blurred sub-image of size `(x1 - x0) x (y1 - y0)`.
-///
-/// # Errors / Exceptions
-/// * Returns [`CoreError`](crate::error::CoreError) if the region is empty or its byte length does not match.
-///
-/// # Examples
-/// ```ignore
-/// let blurred = box_blur_region(&img, 0, 0, 32, 32, 4)?;
-/// ```
-fn box_blur_region(
-    source: &RgbaImage,
-    x0: u32,
-    y0: u32,
-    x1: u32,
-    y1: u32,
-    radius: u32,
-) -> CoreResult<RgbaImage> {
-    let rw = (x1 - x0) as usize;
-    let rh = (y1 - y0) as usize;
-    let r = radius as i32;
-    let src = source.as_bytes();
-    let src_stride = source.width() as usize * 4;
-    let mut cur = vec![0u8; rw * rh * 4];
-    for ry in 0..rh {
-        let src_off = (y0 as usize + ry) * src_stride + x0 as usize * 4;
-        let dst_off = ry * rw * 4;
-        let row_bytes = rw * 4;
-        cur[dst_off..dst_off + row_bytes].copy_from_slice(&src[src_off..src_off + row_bytes]);
-    }
-
-    let mut tmp = vec![0u8; cur.len()];
-    let prefix_len = rw.max(rh) + 1;
-    let mut pr = vec![0u64; prefix_len];
-    let mut pg = vec![0u64; prefix_len];
-    let mut pb = vec![0u64; prefix_len];
-    let mut pa = vec![0u64; prefix_len];
-    for _ in 0..2 {
-        for ry in 0..rh {
-            let row = ry * rw * 4;
-            pr[0] = 0;
-            pg[0] = 0;
-            pb[0] = 0;
-            pa[0] = 0;
-            for rx in 0..rw {
-                let off = row + rx * 4;
-                pr[rx + 1] = pr[rx] + u64::from(cur[off]);
-                pg[rx + 1] = pg[rx] + u64::from(cur[off + 1]);
-                pb[rx + 1] = pb[rx] + u64::from(cur[off + 2]);
-                pa[rx + 1] = pa[rx] + u64::from(cur[off + 3]);
-            }
-            for rx in 0..rw {
-                let lo = (rx as i32 - r).max(0) as usize;
-                let hi = (rx as i32 + r).min(rw as i32 - 1) as usize;
-                let cnt = (hi - lo + 1) as u64;
-                let dst = row + rx * 4;
-                tmp[dst] = ((pr[hi + 1] - pr[lo]) / cnt) as u8;
-                tmp[dst + 1] = ((pg[hi + 1] - pg[lo]) / cnt) as u8;
-                tmp[dst + 2] = ((pb[hi + 1] - pb[lo]) / cnt) as u8;
-                tmp[dst + 3] = ((pa[hi + 1] - pa[lo]) / cnt) as u8;
-            }
-        }
-        pr[..rw].fill(0);
-        pg[..rw].fill(0);
-        pb[..rw].fill(0);
-        pa[..rw].fill(0);
-        let mut win_lo = 0usize;
-        let mut win_hi = 0usize;
-        for ry in 0..rh {
-            let lo = (ry as i32 - r).max(0) as usize;
-            let hi = (ry as i32 + r).min(rh as i32 - 1) as usize;
-            while win_hi <= hi {
-                let row = win_hi * rw * 4;
-                for rx in 0..rw {
-                    let off = row + rx * 4;
-                    pr[rx] += u64::from(tmp[off]);
-                    pg[rx] += u64::from(tmp[off + 1]);
-                    pb[rx] += u64::from(tmp[off + 2]);
-                    pa[rx] += u64::from(tmp[off + 3]);
-                }
-                win_hi += 1;
-            }
-            while win_lo < lo {
-                let row = win_lo * rw * 4;
-                for rx in 0..rw {
-                    let off = row + rx * 4;
-                    pr[rx] -= u64::from(tmp[off]);
-                    pg[rx] -= u64::from(tmp[off + 1]);
-                    pb[rx] -= u64::from(tmp[off + 2]);
-                    pa[rx] -= u64::from(tmp[off + 3]);
-                }
-                win_lo += 1;
-            }
-            let cnt = (hi - lo + 1) as u64;
-            let dst_row = ry * rw * 4;
-            for rx in 0..rw {
-                let dst = dst_row + rx * 4;
-                cur[dst] = (pr[rx] / cnt) as u8;
-                cur[dst + 1] = (pg[rx] / cnt) as u8;
-                cur[dst + 2] = (pb[rx] / cnt) as u8;
-                cur[dst + 3] = (pa[rx] / cnt) as u8;
-            }
-        }
-    }
-
-    RgbaImage::new(rw as u32, rh as u32, cur)
 }
 
 /// Copies shared RGBA8 bytes onto `canvas` at a signed origin, clipping to the visible canvas.

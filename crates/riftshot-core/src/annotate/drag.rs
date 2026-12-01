@@ -3,8 +3,8 @@
 //! Each move restores the damaged rectangle from the base image and redraws every
 //! annotation that touches that rectangle.
 
-use super::AnnotationItem;
 use super::composite::{self, CompositeFrame, annotation_bounds};
+use super::{AnnotationItem, AnnotationSession};
 use crate::image_buf::RgbaImage;
 
 /// Exclusive pixel rectangle of a drag preview update, plus tightly packed RGBA8 pixels.
@@ -97,6 +97,22 @@ pub(super) fn patch_preview(
     Some(extract_patch(frame.image(), clipped))
 }
 
+/// Copies the clipped exclusive rectangle `(x0, y0, x1, y1)` out of `frame` into a [`DragPatch`].
+///
+/// # Arguments
+/// * `frame` - Full composited RGBA8 frame.
+/// * `rect` - Clipped exclusive pixel bounds `(x0, y0, x1, y1)`.
+///
+/// # Returns
+/// * [`DragPatch`] - Packed RGBA8 patch (zero-sized when `rect` is empty).
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let patch = extract_patch(&frame, (0, 0, 16, 16));
+/// ```
 fn extract_patch(frame: &RgbaImage, rect: (i32, i32, i32, i32)) -> DragPatch {
     let (x0, y0, x1, y1) = rect;
     if x1 <= x0 || y1 <= y0 {
@@ -128,12 +144,183 @@ fn extract_patch(frame: &RgbaImage, rect: (i32, i32, i32, i32)) -> DragPatch {
     }
 }
 
+impl AnnotationSession {
+    /// Paints a drag that was not patched, then drops the preview.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable editing session.
+    ///
+    /// # Returns
+    /// * `()` - The composited frame matches `items` for the previewed annotation.
+    ///
+    /// # Errors / Exceptions
+    /// * None. A preview whose index no longer matches its id rebuilds the whole frame.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// session.sync_drag_preview();
+    /// ```
+    pub(super) fn sync_drag_preview(&mut self) {
+        let Some(preview) = self.drag_preview.take() else {
+            return;
+        };
+        let Some(item) = self.items.get(preview.index) else {
+            self.repaint(preview.prev);
+            return;
+        };
+        if item.id != preview.id {
+            self.rebuild_composite();
+            return;
+        }
+        let now = composite::annotation_bounds(&item.kind);
+        if now != preview.prev {
+            self.repaint(composite::union_bounds(preview.prev, now));
+        }
+    }
+
+    /// Builds a cached underlay so later selection moves can patch one annotation.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable editing session.
+    /// * `id` - Annotation that will be dragged.
+    ///
+    /// # Returns
+    /// * `bool` - `true` when the preview is ready.
+    ///
+    /// # Errors / Exceptions
+    /// * None. An unknown `id` returns `false`.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// session.begin_drag_preview(id);
+    /// session.move_item(id, 4.0, 0.0).unwrap();
+    /// let patch = session.patch_drag_preview().unwrap();
+    /// session.end_drag_preview();
+    /// ```
+    pub fn begin_drag_preview(&mut self, id: u64) -> bool {
+        self.sync_drag_preview();
+        self.drag_preview = begin_preview(&self.items, id);
+        self.drag_preview.is_some()
+    }
+
+    /// Patches the drag frame after [`Self::move_item`] and returns the changed pixels.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable editing session.
+    ///
+    /// # Returns
+    /// * `Option<DragPatch>` - Dirty rectangle, or `None` when no preview is active.
+    ///
+    /// # Errors / Exceptions
+    /// * None. A missing or stale preview returns `None`.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let patch = session.patch_drag_preview().unwrap();
+    /// assert!(patch.width > 0);
+    /// ```
+    pub fn patch_drag_preview(&mut self) -> Option<DragPatch> {
+        let mut preview = self.drag_preview.take()?;
+        let patch = patch_preview(
+            &mut self.composite,
+            self.base_image.as_ref(),
+            &self.items,
+            &mut preview,
+        );
+        if patch.is_none() {
+            self.rebuild_composite();
+            return None;
+        }
+        self.drag_preview = Some(preview);
+        patch
+    }
+
+    /// Drops the drag preview after painting any move that was not patched yet.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable editing session.
+    ///
+    /// # Returns
+    /// * `()` - Preview storage cleared.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// session.end_drag_preview();
+    /// ```
+    pub fn end_drag_preview(&mut self) {
+        self.sync_drag_preview();
+    }
+
+    /// Repaints annotations that touch `dirty`, restoring those pixels from the base image first.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable editing session.
+    /// * `dirty` - Damaged rectangle as `(x0, y0, x1, y1)`, exclusive.
+    ///
+    /// # Returns
+    /// * `()` - Updates the cached composite in place.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// self.repaint(bounds);
+    /// ```
+    pub(super) fn repaint(&mut self, dirty: (i32, i32, i32, i32)) {
+        composite::patch_frame(
+            &mut self.composite,
+            self.base_image.as_ref(),
+            &self.items,
+            dirty,
+        );
+    }
+
+    /// Rebuilds the composite from the base image and every annotation.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable editing session.
+    ///
+    /// # Returns
+    /// * `()` - Replaces the cached composite.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// self.rebuild_composite();
+    /// ```
+    pub(super) fn rebuild_composite(&mut self) {
+        composite::rebuild(&mut self.composite, self.base_image.as_ref(), &self.items);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::annotate::{AnnotationKind, AnnotationSession, LineStyle, Point2D};
     use crate::image_buf::RgbaColor;
 
+    /// Blits a [`DragPatch`] back onto `dst` at `(patch.x, patch.y)` for test verification.
+    ///
+    /// # Arguments
+    /// * `dst` - Mutable accumulated frame buffer.
+    /// * `patch` - Dirty-rectangle patch emitted by [`AnnotationSession::patch_drag_preview`].
+    ///
+    /// # Returns
+    /// * `()` - Overwrites the patched sub-rectangle in place.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// paint_patch(&mut accum, &patch);
+    /// ```
     fn paint_patch(dst: &mut RgbaImage, patch: &DragPatch) {
         if patch.width == 0 || patch.height == 0 {
             return;

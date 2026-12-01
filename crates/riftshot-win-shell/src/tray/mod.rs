@@ -148,20 +148,19 @@ pub fn escape_win32_menu_amp(label: &str) -> String {
     label.replace('&', "&&")
 }
 
+#[cfg(windows)]
+mod dispatch;
+
 /// Native Win32 system tray icon, popup menu, customizable global hotkeys, and modeless window coordinator.
 #[cfg(windows)]
 pub mod win32 {
     use std::cell::{Cell, RefCell};
     use std::mem::size_of;
     use std::ptr;
-    use std::time::Duration;
 
     use anyhow::{Result, anyhow};
-    use riftshot_core::i18n::available_locales;
-    use riftshot_core::image_buf::RgbaImage;
     use riftshot_core::settings::{PlatformKind, ShortcutAction};
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-    use windows_sys::Win32::Graphics::Dwm::DwmFlush;
+    use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::System::Console::FreeConsole;
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey};
@@ -170,45 +169,36 @@ pub mod win32 {
         Shell_NotifyIconW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, IsWindow,
-        MSG, PostQuitMessage, RegisterClassW, TranslateMessage, WM_APP, WM_COMMAND, WM_DESTROY,
-        WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONUP, WM_RBUTTONUP, WM_SYSKEYDOWN, WNDCLASSW,
+        CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, IsWindow, MSG,
+        RegisterClassW, TranslateMessage, WM_APP, WM_KEYDOWN, WM_SYSKEYDOWN, WNDCLASSW,
     };
 
-    use super::{TrayCommand, hotkey_bindings_from_shortcuts};
+    pub(crate) use super::dispatch::launch_region_capture;
+    pub use super::dispatch::{
+        handle_overlay_cancelled, handle_overlay_completed, open_editor_from_coordinator,
+        send_image_to_stitcher, start_capture_from_stitcher, stitch_editor_tabs,
+    };
+    use super::hotkey_bindings_from_shortcuts;
     use crate::dialogs::win32::{
         destroy_about_window, destroy_settings_window, destroy_update_window,
-        refresh_about_if_open, refresh_settings_if_open, refresh_update_if_open, show_about_window,
-        show_settings_window, show_update_window, try_dispatch_settings_recorder,
+        refresh_about_if_open, refresh_settings_if_open, refresh_update_if_open,
+        try_dispatch_settings_recorder,
     };
     use crate::editor::win32::{
-        close_all_editor_windows, open_editor_window, refresh_all_editors_i18n,
-        try_dispatch_editor_shortcut,
+        close_all_editor_windows, refresh_all_editors_i18n, try_dispatch_editor_shortcut,
     };
     use crate::icons::win32::{destroy_cached_icons, get_or_create_hicon};
-    use crate::overlay::win32::{dismiss_active_overlay, start_selection_overlay};
-    use crate::overlay::{OverlayPickMode, WinOverlayAction};
+    use crate::overlay::win32::dismiss_active_overlay;
     use crate::screen::to_wide_null;
-    use crate::screen::win32::{
-        copy_image_to_clipboard, enable_per_monitor_dpi_aware_v2, is_alt_key_down,
-        open_images_dialog,
-    };
-    use crate::state::{
-        current_copy_quality, current_save_quality, current_settings, current_shortcuts,
-        resolve_effective_quality, shortcut_badge, switch_language, wtr, wtr_args,
-    };
-    use crate::stitcher::win32::{
-        append_image_and_show, clear_stitch_queue, destroy_stitcher_window,
-        export_stitch_queue_direct, hide_stitcher_for_capture, refresh_stitcher_i18n,
-        replace_images_and_show, show_stitcher_window,
-    };
-    use crate::tray_menu::show_tray_context_menu;
+    use crate::screen::win32::enable_per_monitor_dpi_aware_v2;
+    use crate::state::{current_settings, current_shortcuts, shortcut_badge, wtr, wtr_args};
+    use crate::stitcher::win32::{destroy_stitcher_window, refresh_stitcher_i18n};
     use crate::ui::gdi::{get_window_dpi, show_error_box, show_info_box};
     use crate::ui::scale_for_dpi;
     use crate::update::win32::{spawn_relaunched_gui, spawn_stale_update_backup_cleanup};
 
-    const WM_TRAY_ICON: u32 = WM_APP + 1;
-    const ID_LANG_BASE: u16 = 1300;
+    pub(super) const WM_TRAY_ICON: u32 = WM_APP + 1;
+    pub(super) const ID_LANG_BASE: u16 = 1300;
 
     thread_local! {
         static TRAY_HWND: Cell<HWND> = const { Cell::new(ptr::null_mut()) };
@@ -231,7 +221,7 @@ pub mod win32 {
     /// ```ignore
     /// let owner = tray_owner_hwnd();
     /// ```
-    fn tray_owner_hwnd() -> HWND {
+    pub(super) fn tray_owner_hwnd() -> HWND {
         TRAY_HWND.with(Cell::get)
     }
 
@@ -475,7 +465,7 @@ pub mod win32 {
         let hinstance = unsafe { GetModuleHandleW(ptr::null()) };
         let wc = WNDCLASSW {
             style: 0,
-            lpfnWndProc: Some(tray_wnd_proc),
+            lpfnWndProc: Some(super::dispatch::tray_wnd_proc),
             cbClsExtra: 0,
             cbWndExtra: 0,
             hInstance: hinstance,
@@ -564,422 +554,5 @@ pub mod win32 {
             }
         }
         Ok(())
-    }
-
-    /// Waits briefly for DWM composition so closing menus or hidden windows vanish before screen `BitBlt`.
-    ///
-    /// # Arguments
-    /// * None.
-    ///
-    /// # Returns
-    /// * `()` - Flushes DWM and sleeps `70ms`.
-    ///
-    /// # Errors / Exceptions
-    /// * None.
-    ///
-    /// # Examples
-    /// ```ignore
-    /// settle_desktop_before_capture();
-    /// ```
-    fn settle_desktop_before_capture() {
-        // SAFETY: `DwmFlush` has no preconditions and safely returns an HRESULT if DWM is inactive.
-        let _ = unsafe { DwmFlush() };
-        std::thread::sleep(Duration::from_millis(70));
-    }
-
-    /// Launches a modeless selection overlay session for `default_action`.
-    ///
-    /// # Arguments
-    /// * `default_action` - Primary overlay action (`Edit` or `AddToStitch`).
-    /// * `wait_settle` - Whether to wait for menu/window dismissal before capturing desktop pixels.
-    /// * `restore_stitcher_on_cancel` - Whether cancelling should restore a hidden Stitcher window.
-    ///
-    /// # Returns
-    /// * `()` - Opens the full-desktop selection overlay.
-    ///
-    /// # Errors / Exceptions
-    /// * Capture failures are displayed via `show_error_box`.
-    ///
-    /// # Examples
-    /// ```ignore
-    /// start_capture(WinOverlayAction::Edit, false, false);
-    /// ```
-    fn start_capture(
-        default_action: WinOverlayAction,
-        wait_settle: bool,
-        restore_stitcher_on_cancel: bool,
-    ) {
-        if wait_settle {
-            settle_desktop_before_capture();
-        }
-        if let Err(err) = start_selection_overlay(
-            default_action,
-            restore_stitcher_on_cancel,
-            OverlayPickMode::Region,
-        ) {
-            if restore_stitcher_on_cancel {
-                let _ = show_stitcher_window();
-            }
-            let owner = tray_owner_hwnd();
-            // SAFETY: `owner` is the live hidden tray coordinator handle.
-            unsafe { show_error_box(owner, &err.to_string()) };
-        }
-    }
-
-    /// Starts the existing freeze-then-box-select overlay.
-    ///
-    /// # Arguments
-    /// * `default_action` - Confirm action for Enter or double-click.
-    /// * `wait_settle` - When true, flush DWM so a just-closed window is not in the bitmap.
-    ///
-    /// # Returns
-    /// * `()` - Opens the selection overlay.
-    ///
-    /// # Errors / Exceptions
-    /// * Capture failures are shown with `show_error_box`.
-    ///
-    /// # Examples
-    /// ```ignore
-    /// launch_region_capture(WinOverlayAction::Edit, true);
-    /// ```
-    pub(crate) fn launch_region_capture(default_action: WinOverlayAction, wait_settle: bool) {
-        start_capture(default_action, wait_settle, false);
-    }
-
-    /// Freezes the desktop and opens the overlay in window or control pick mode.
-    ///
-    /// # Arguments
-    /// * `pick` - `Window` or `Control`. `Region` is ignored by the caller.
-    ///
-    /// # Returns
-    /// * `()` - Opens the selection overlay after the tray menu has closed.
-    ///
-    /// # Errors / Exceptions
-    /// * Capture failures are shown with `show_error_box`.
-    ///
-    /// # Examples
-    /// ```ignore
-    /// launch_pick_capture(OverlayPickMode::Window);
-    /// ```
-    pub(crate) fn launch_pick_capture(pick: OverlayPickMode) {
-        settle_desktop_before_capture();
-        if let Err(err) = start_selection_overlay(WinOverlayAction::Edit, false, pick) {
-            let owner = tray_owner_hwnd();
-            // SAFETY: `owner` is the live hidden tray coordinator handle.
-            unsafe { show_error_box(owner, &err.to_string()) };
-        }
-    }
-
-    /// Triggered by the Stitcher window's `Capture+` button: temporarily hides the Stitcher window,
-    /// launches the selection overlay in `AddToStitch` mode, and restores the Stitcher afterwards.
-    ///
-    /// # Arguments
-    /// * None.
-    ///
-    /// # Returns
-    /// * `()` - Starts capture overlay.
-    ///
-    /// # Errors / Exceptions
-    /// * None. Errors are displayed via `MessageBoxW`.
-    ///
-    /// # Examples
-    /// ```ignore
-    /// start_capture_from_stitcher();
-    /// ```
-    pub fn start_capture_from_stitcher() {
-        let was_visible = hide_stitcher_for_capture();
-        start_capture(WinOverlayAction::AddToStitch, was_visible, was_visible);
-    }
-
-    /// Handles a confirmed capture overlay result by routing to clipboard, editor, Stitcher window, or Save dialog.
-    ///
-    /// # Arguments
-    /// * `img` - Pixel-accurate cropped RGBA8 screenshot.
-    /// * `action` - User-chosen confirm action.
-    ///
-    /// # Returns
-    /// * `()` - Dispatches action cleanly.
-    ///
-    /// # Errors / Exceptions
-    /// * None. Errors are surfaced via `show_error_box`.
-    ///
-    /// # Examples
-    /// ```ignore
-    /// handle_overlay_completed(cropped, WinOverlayAction::AddToStitch);
-    /// ```
-    pub fn handle_overlay_completed(img: RgbaImage, action: WinOverlayAction) {
-        let _ = riftshot_core::history::record_history(&img);
-        let owner = tray_owner_hwnd();
-        match action {
-            WinOverlayAction::Copy => {
-                let quality = resolve_effective_quality(current_copy_quality(), is_alt_key_down());
-                // SAFETY: `owner` is the live tray coordinator window handle.
-                if let Err(err) = unsafe { copy_image_to_clipboard(owner, &img, quality) } {
-                    // SAFETY: `owner` is live.
-                    unsafe { show_error_box(owner, &err.to_string()) };
-                }
-            }
-            WinOverlayAction::Save => {
-                let quality = resolve_effective_quality(current_save_quality(), is_alt_key_down());
-                let settings = current_settings();
-                if let Err(err) = riftshot_core::save_name::quick_save_image(
-                    &img,
-                    &settings.save_directory,
-                    &settings.filename_template,
-                    quality,
-                ) {
-                    // SAFETY: `owner` is live.
-                    unsafe { show_error_box(owner, &err.to_string()) };
-                }
-            }
-            WinOverlayAction::Edit => {
-                open_editor_from_coordinator(img, None);
-            }
-            WinOverlayAction::AddToStitch => {
-                send_image_to_stitcher(img, None);
-            }
-            WinOverlayAction::Pin => {
-                crate::pin::show_pin_window(img);
-            }
-        }
-    }
-
-    /// Handles capture cancellation (`Esc`, right-click, or toolbar `Cancel`), restoring the Stitcher window if needed.
-    ///
-    /// # Arguments
-    /// * `restore_stitcher` - `true` when capture was triggered from Stitcher's `Capture+` button.
-    ///
-    /// # Returns
-    /// * `()` - Restores Stitcher visibility if requested.
-    ///
-    /// # Errors / Exceptions
-    /// * None.
-    ///
-    /// # Examples
-    /// ```ignore
-    /// handle_overlay_cancelled(true);
-    /// ```
-    pub fn handle_overlay_cancelled(restore_stitcher: bool) {
-        if restore_stitcher {
-            let _ = show_stitcher_window();
-        }
-    }
-
-    /// Opens `image` as a panel tab in the single shared modern annotation editor window.
-    ///
-    /// # Arguments
-    /// * `image` - RGBA8 image to annotate.
-    /// * `title` - Optional explicit tab title (defaults to localized `"Capture #N"`).
-    ///
-    /// # Returns
-    /// * `()` - Displays error box if window creation fails.
-    ///
-    /// # Errors / Exceptions
-    /// * None.
-    ///
-    /// # Examples
-    /// ```ignore
-    /// open_editor_from_coordinator(img, None);
-    /// ```
-    pub fn open_editor_from_coordinator(image: RgbaImage, title: Option<String>) {
-        if let Err(err) = open_editor_window(image, title) {
-            let owner = tray_owner_hwnd();
-            // SAFETY: `owner` is the live tray coordinator handle.
-            unsafe { show_error_box(owner, &err.to_string()) };
-        }
-    }
-
-    /// Loads multiple rendered Editor panel tabs directly into the Multi-Image Stitcher window.
-    ///
-    /// # Arguments
-    /// * `items` - Ordered `(tab_title, image)` pairs from the single Editor window.
-    ///
-    /// # Returns
-    /// * `()` - Displays error box if Stitcher window creation fails.
-    ///
-    /// # Errors / Exceptions
-    /// * None.
-    ///
-    /// # Examples
-    /// ```ignore
-    /// stitch_editor_tabs(tabs);
-    /// ```
-    pub fn stitch_editor_tabs(items: Vec<(String, RgbaImage)>) {
-        if let Err(err) = replace_images_and_show(items) {
-            let owner = tray_owner_hwnd();
-            // SAFETY: `owner` is the live tray coordinator handle.
-            unsafe { show_error_box(owner, &err.to_string()) };
-        }
-    }
-
-    /// Appends `image` to the Stitcher queue and immediately opens & focuses the Multi-Image Stitcher window.
-    ///
-    /// # Arguments
-    /// * `image` - RGBA8 image to enqueue.
-    /// * `label` - Optional entry display label (e.g. `"Annotated"`).
-    ///
-    /// # Returns
-    /// * `()` - Displays error box if Stitcher window creation fails.
-    ///
-    /// # Errors / Exceptions
-    /// * None.
-    ///
-    /// # Examples
-    /// ```ignore
-    /// send_image_to_stitcher(img, Some("Annotated".into()));
-    /// ```
-    pub fn send_image_to_stitcher(image: RgbaImage, label: Option<String>) {
-        if let Err(err) = append_image_and_show(image, label) {
-            let owner = tray_owner_hwnd();
-            // SAFETY: `owner` is the live tray coordinator handle.
-            unsafe { show_error_box(owner, &err.to_string()) };
-        }
-    }
-
-    /// Win32 message procedure for the hidden tray coordinator window.
-    ///
-    /// # Arguments
-    /// * `hwnd` - Hidden tray window handle.
-    /// * `msg` - Win32 message identifier.
-    /// * `wparam` - Message `WPARAM`.
-    /// * `lparam` - Message `LPARAM`.
-    ///
-    /// # Returns
-    /// * `LRESULT` - Message result code.
-    ///
-    /// # Safety
-    /// * Invoked by the Win32 window manager on the UI thread with a valid `hwnd`.
-    ///
-    /// # Errors / Exceptions
-    /// * None.
-    ///
-    /// # Examples
-    /// ```ignore
-    /// wc.lpfnWndProc = Some(tray_wnd_proc);
-    /// ```
-    unsafe extern "system" fn tray_wnd_proc(
-        hwnd: HWND,
-        msg: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-    ) -> LRESULT {
-        match msg {
-            WM_HOTKEY => {
-                if wparam == 1 {
-                    start_capture(WinOverlayAction::Edit, false, false);
-                } else if wparam == 2 {
-                    start_capture(WinOverlayAction::AddToStitch, false, false);
-                }
-                0
-            }
-            WM_TRAY_ICON => {
-                let mouse_msg = lparam as u32;
-                if mouse_msg == WM_RBUTTONUP || mouse_msg == WM_LBUTTONUP {
-                    show_tray_context_menu(hwnd, ID_LANG_BASE);
-                }
-                0
-            }
-            WM_COMMAND => {
-                let cmd = (wparam & 0xFFFF) as u16;
-                let locales = available_locales();
-                if cmd >= ID_LANG_BASE && usize::from(cmd - ID_LANG_BASE) < locales.len() {
-                    let chosen = &locales[usize::from(cmd - ID_LANG_BASE)];
-                    let _ = switch_language(&chosen.code);
-                    notify_settings_updated(false);
-                    return 0;
-                }
-
-                if crate::history_menu::open_history_command(cmd) {
-                    return 0;
-                }
-
-                if cmd == TrayCommand::CaptureArea as u16 {
-                    start_capture(WinOverlayAction::Edit, true, false);
-                } else if cmd == TrayCommand::CaptureToStitch as u16 {
-                    start_capture(WinOverlayAction::AddToStitch, true, false);
-                } else if cmd == TrayCommand::CaptureDelayed as u16 {
-                    crate::capture_delay::begin_delayed_capture(WinOverlayAction::Edit);
-                } else if cmd == TrayCommand::CaptureWindow as u16 {
-                    launch_pick_capture(OverlayPickMode::Window);
-                } else if cmd == TrayCommand::CaptureControl as u16 {
-                    launch_pick_capture(OverlayPickMode::Control);
-                } else if cmd == TrayCommand::PasteEditor as u16 {
-                    if let Some(image) = crate::clipboard_file::read_clipboard_rgba() {
-                        open_editor_from_coordinator(image, None);
-                    }
-                } else if cmd == TrayCommand::PasteStitch as u16 {
-                    if let Some(image) = crate::clipboard_file::read_clipboard_rgba() {
-                        send_image_to_stitcher(image, None);
-                    }
-                } else if cmd == TrayCommand::OpenStitcher as u16 {
-                    if let Err(err) = show_stitcher_window() {
-                        // SAFETY: `hwnd` is the live tray coordinator window.
-                        unsafe { show_error_box(hwnd, &err.to_string()) };
-                    }
-                } else if cmd == TrayCommand::OpenImageInEditor as u16 {
-                    // SAFETY: `hwnd` is the live tray coordinator window.
-                    match unsafe { open_images_dialog(hwnd, true) } {
-                        Ok(imgs) => {
-                            for (name, img) in imgs {
-                                open_editor_from_coordinator(img, Some(name));
-                            }
-                        }
-                        Err(err) => {
-                            // SAFETY: `hwnd` is live.
-                            unsafe { show_error_box(hwnd, &err.to_string()) };
-                        }
-                    }
-                } else if cmd == TrayCommand::ImportToStitchQueue as u16 {
-                    // SAFETY: `hwnd` is the live tray coordinator window.
-                    match unsafe { open_images_dialog(hwnd, true) } {
-                        Ok(imgs) => {
-                            for (name, img) in imgs {
-                                send_image_to_stitcher(img, Some(name));
-                            }
-                        }
-                        Err(err) => {
-                            // SAFETY: `hwnd` is live.
-                            unsafe { show_error_box(hwnd, &err.to_string()) };
-                        }
-                    }
-                } else if cmd == TrayCommand::ExportStitchQueue as u16 {
-                    // SAFETY: `hwnd` is the live tray coordinator window.
-                    if let Err(err) = unsafe { export_stitch_queue_direct(hwnd) } {
-                        // SAFETY: `hwnd` is live.
-                        unsafe { show_error_box(hwnd, &err.to_string()) };
-                    }
-                } else if cmd == TrayCommand::ClearStitchQueue as u16 {
-                    clear_stitch_queue();
-                } else if cmd == TrayCommand::SettingsShortcuts as u16 {
-                    if let Err(err) = show_settings_window() {
-                        // SAFETY: `hwnd` is live.
-                        unsafe { show_error_box(hwnd, &err.to_string()) };
-                    }
-                } else if cmd == TrayCommand::CheckForUpdates as u16 {
-                    if let Err(err) = show_update_window() {
-                        // SAFETY: `hwnd` is live.
-                        unsafe { show_error_box(hwnd, &err.to_string()) };
-                    }
-                } else if cmd == TrayCommand::About as u16 {
-                    if let Err(err) = show_about_window() {
-                        // SAFETY: `hwnd` is live.
-                        unsafe { show_error_box(hwnd, &err.to_string()) };
-                    }
-                } else if cmd == TrayCommand::Quit as u16 {
-                    // SAFETY: Terminates tray window and main message loop.
-                    unsafe { DestroyWindow(hwnd) };
-                }
-                0
-            }
-            WM_DESTROY => {
-                // SAFETY: Signals main loop to exit cleanly.
-                unsafe { PostQuitMessage(0) };
-                0
-            }
-            _ => {
-                // SAFETY: Default Win32 handler.
-                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-            }
-        }
     }
 }

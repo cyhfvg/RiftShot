@@ -1,0 +1,189 @@
+//! Keyboard shortcut, zoom, transform, and single-key tool hotkey dispatch for the Win32 Editor.
+
+use windows_sys::Win32::Foundation::{HWND, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+};
+
+use super::WinEditorTool;
+use super::canvas_zoom::{CanvasZoomCommand, apply_canvas_zoom};
+use super::win32::EDITOR;
+use super::win32_actions::{
+    close_editor_tab, execute_editor_target, execute_editor_target_inner, select_editor_tool,
+};
+use super::win32_geom::EditorHitTarget;
+use crate::state::current_shortcuts;
+
+/// Processes customizable keyboard shortcuts, `Ctrl+W` tab close, and single-key tool hotkeys.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+/// * `wparam` - Virtual-key code from `WM_KEYDOWN` / `WM_SYSKEYDOWN`.
+///
+/// # Returns
+/// * `bool` - `true` if the key press matched an Editor shortcut or tool hotkey.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let handled = handle_editor_keydown(hwnd, wparam);
+/// ```
+pub(super) fn handle_editor_keydown(hwnd: HWND, wparam: WPARAM) -> bool {
+    // SAFETY: `GetKeyState` has no preconditions.
+    let (ctrl_down, alt_down, shift_down, win_down) = unsafe {
+        let c = (GetKeyState(i32::from(VK_CONTROL)) as u16 & 0x8000) != 0;
+        let a = (GetKeyState(i32::from(VK_MENU)) as u16 & 0x8000) != 0;
+        let sh = (GetKeyState(i32::from(VK_SHIFT)) as u16 & 0x8000) != 0;
+        let lw = (GetKeyState(i32::from(VK_LWIN)) as u16 & 0x8000) != 0;
+        let rw = (GetKeyState(i32::from(VK_RWIN)) as u16 & 0x8000) != 0;
+        (c, a, sh, lw || rw)
+    };
+    let vk = wparam as u16;
+    let sc = current_shortcuts();
+
+    // Ctrl+W closes the currently active panel tab (or the Editor window if it is the last tab)
+    if ctrl_down && !alt_down && !shift_down && !win_down && vk == 0x57 {
+        let active_idx = EDITOR.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .filter(|e| e.hwnd == hwnd)
+                .map(|ed| ed.workspace.active_index())
+        });
+        if let Some(idx) = active_idx {
+            close_editor_tab(hwnd, idx);
+            return true;
+        }
+    }
+
+    if ctrl_down && !alt_down && !win_down {
+        let command = match vk {
+            0xBB | 0x6B => Some(CanvasZoomCommand::Factor(1.25)),
+            0xBD | 0x6D => Some(CanvasZoomCommand::Factor(0.8)),
+            0x30 if !shift_down => Some(CanvasZoomCommand::Fit),
+            0x31 if !shift_down => Some(CanvasZoomCommand::Actual),
+            _ => None,
+        };
+        if let Some(command) = command {
+            apply_canvas_zoom(hwnd, command, None);
+            return true;
+        }
+    }
+
+    if !ctrl_down && !alt_down && !shift_down && !win_down && (vk == 0x52 || vk == 0x46) {
+        let flip = vk == 0x46;
+        EDITOR.with(|slot| {
+            if let Some(ed) = slot.borrow_mut().as_mut().filter(|ed| ed.hwnd == hwnd)
+                && let Some(tab) = ed.workspace.active_tab_mut()
+                && crate::editor::tool::apply_editor_transform(&mut tab.ctrl, flip).is_ok()
+            {
+                // SAFETY: Repainting the editor after the image changes size.
+                unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
+            }
+        });
+        return true;
+    }
+
+    if sc
+        .editor_undo
+        .matches_win32_keydown(vk, ctrl_down, alt_down, shift_down, win_down)
+    {
+        execute_editor_target(hwnd, EditorHitTarget::Undo);
+        return true;
+    }
+    if sc
+        .editor_redo
+        .matches_win32_keydown(vk, ctrl_down, alt_down, shift_down, win_down)
+    {
+        execute_editor_target(hwnd, EditorHitTarget::Redo);
+        return true;
+    }
+    if sc
+        .editor_copy
+        .matches_win32_keydown(vk, ctrl_down, alt_down, shift_down, win_down)
+    {
+        execute_editor_target_inner(hwnd, EditorHitTarget::Copy, false);
+        return true;
+    }
+    if sc
+        .editor_save
+        .matches_win32_keydown(vk, ctrl_down, alt_down, shift_down, win_down)
+    {
+        execute_editor_target_inner(hwnd, EditorHitTarget::Save, false);
+        return true;
+    }
+    if sc
+        .editor_send_to_stitch
+        .matches_win32_keydown(vk, ctrl_down, alt_down, shift_down, win_down)
+    {
+        execute_editor_target(hwnd, EditorHitTarget::SendToStitch);
+        return true;
+    }
+    if sc
+        .editor_delete
+        .matches_win32_keydown(vk, ctrl_down, alt_down, shift_down, win_down)
+    {
+        execute_editor_target(hwnd, EditorHitTarget::Delete);
+        return true;
+    }
+
+    // Standard Ctrl+Shift+Z secondary alias for Redo
+    if ctrl_down && shift_down && !alt_down && !win_down && vk == 0x5A {
+        execute_editor_target(hwnd, EditorHitTarget::Redo);
+        return true;
+    }
+
+    if ctrl_down || alt_down || shift_down || win_down {
+        return false;
+    }
+
+    match vk {
+        0x30 => {
+            select_editor_tool(hwnd, WinEditorTool::Select);
+            true
+        }
+        0x31 => {
+            select_editor_tool(hwnd, WinEditorTool::Arrow);
+            true
+        }
+        0x32 => {
+            select_editor_tool(hwnd, WinEditorTool::Rect);
+            true
+        }
+        0x33 => {
+            select_editor_tool(hwnd, WinEditorTool::RoundedRect);
+            true
+        }
+        0x34 => {
+            select_editor_tool(hwnd, WinEditorTool::Ellipse);
+            true
+        }
+        0x35 => {
+            select_editor_tool(hwnd, WinEditorTool::Line);
+            true
+        }
+        0x36 => {
+            select_editor_tool(hwnd, WinEditorTool::Highlighter);
+            true
+        }
+        0x37 => {
+            select_editor_tool(hwnd, WinEditorTool::StepNumber);
+            true
+        }
+        0x38 => {
+            select_editor_tool(hwnd, WinEditorTool::MosaicRect);
+            true
+        }
+        0x39 => {
+            select_editor_tool(hwnd, WinEditorTool::BlurRect);
+            true
+        }
+        0x54 => {
+            select_editor_tool(hwnd, WinEditorTool::Text);
+            true
+        }
+        _ => false,
+    }
+}

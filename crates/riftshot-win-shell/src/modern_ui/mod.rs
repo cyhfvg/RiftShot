@@ -6,6 +6,7 @@
 //! (`0 / 5 / 8 / 11 / 18 / pill`), zero chrome drop-shadows, the single product-imagery shadow
 //! (`rgba(0, 0, 0, 0.22) 3px 5px 30px`), and system-wide `scale(0.95)` press feedback.
 
+mod chips;
 mod surface;
 #[cfg(windows)]
 pub mod win32;

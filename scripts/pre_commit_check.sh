@@ -21,8 +21,8 @@ Options:
   -h, --help Print this help message.
 
 Checks:
-  bash syntax, protocol labs stay out of workflows, rustfmt, clippy, Windows MSVC clippy cross-check,
-  macOS Swift strict typecheck, tests, and a debug build.
+  bash syntax, protocol labs stay out of workflows, rustfmt, <=1000-line Rust file limit, clippy,
+  Windows MSVC clippy cross-check, macOS Swift strict typecheck, tests, and a debug build.
 EOF
 }
 
@@ -91,6 +91,20 @@ main() {
     else
         log "checking Rust formatting"
         cargo fmt --all --manifest-path "${MANIFEST_PATH}" --check
+    fi
+
+    log "checking Rust source file line limit (<= 1000 lines)"
+    local rs_file line_count over_limit=0
+    while IFS= read -r -d '' rs_file; do
+        line_count="$(wc -l < "${rs_file}" | tr -d '[:space:]')"
+        if (( line_count > 1000 )); then
+            printf "[pre_commit] error: %s has %s lines (max 1000)\n" \
+                "${rs_file#"${PROJECT_ROOT}/"}" "${line_count}" >&2
+            over_limit=1
+        fi
+    done < <(find "${PROJECT_ROOT}/crates" -type f -name '*.rs' -print0)
+    if (( over_limit != 0 )); then
+        die "one or more Rust source files exceed the 1000-line limit"
     fi
 
     log "running Clippy"
