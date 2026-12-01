@@ -17,6 +17,7 @@ use crate::ui::{CanvasProjection, CanvasViewport, UiRect, estimate_pill_width_96
 
 pub(super) const STROKE_LABELS: [&str; 6] = ["2px", "3px", "5px", "8px", "14px", "22px"];
 pub(super) const STROKE_PRESETS: [f32; 6] = [2.0, 3.0, 5.0, 8.0, 14.0, 22.0];
+pub(super) const LINE_STYLE_LABELS: [&str; 2] = ["Solid", "Dashed"];
 
 /// Interactive tab, toolbar, style, and bottom-bar hit targets inside the Editor window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +27,7 @@ pub(super) enum EditorHitTarget {
     Tool(WinEditorTool),
     ColorPicker,
     StrokeDropdown,
+    LineStyleDropdown,
     FontFamilyDropdown,
     FontSizeDropdown,
     Undo,
@@ -49,6 +51,7 @@ pub(super) struct ModernEditorGeometry {
     pub(super) tool_pills: Vec<(WinEditorTool, UiRect)>,
     pub(super) color_pill: UiRect,
     pub(super) stroke_pill: UiRect,
+    pub(super) line_style_pill: UiRect,
     pub(super) font_family_pill: UiRect,
     pub(super) font_size_pill: UiRect,
     pub(super) undo_pill: UiRect,
@@ -97,6 +100,7 @@ impl ModernEditorGeometry {
         let pills = [
             (self.color_pill, EditorHitTarget::ColorPicker),
             (self.stroke_pill, EditorHitTarget::StrokeDropdown),
+            (self.line_style_pill, EditorHitTarget::LineStyleDropdown),
             (self.font_family_pill, EditorHitTarget::FontFamilyDropdown),
             (self.font_size_pill, EditorHitTarget::FontSizeDropdown),
             (self.undo_pill, EditorHitTarget::Undo),
@@ -144,6 +148,7 @@ fn tool_segment_width_96(tool: WinEditorTool) -> i32 {
         | WinEditorTool::Text
         | WinEditorTool::BlurRect
         | WinEditorTool::Crop => 44,
+        WinEditorTool::Spotlight | WinEditorTool::Mask => 56,
     };
     estimate_pill_width_96(tool.localized_label(), 16, floor)
 }
@@ -275,9 +280,10 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
     let style_gap = scale_for_dpi(6, dpi);
     let color_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.color"), 38, 76), dpi);
     let stroke_w = scale_for_dpi(74, dpi);
+    let line_style_w = scale_for_dpi(86, dpi);
     let font_fam_w = scale_for_dpi(152, dpi);
     let font_sz_w = scale_for_dpi(76, dpi);
-    let total_style_w = color_w + stroke_w + font_fam_w + font_sz_w + style_gap * 3;
+    let total_style_w = color_w + stroke_w + line_style_w + font_fam_w + font_sz_w + style_gap * 4;
 
     let mut style_x = row_end_x + group_gap;
     let mut style_y = y;
@@ -287,8 +293,18 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
     }
     let color_pill = UiRect::new(style_x, style_y, color_w, chip_h);
     let stroke_pill = UiRect::new(color_pill.right() + style_gap, style_y, stroke_w, chip_h);
-    let font_family_pill =
-        UiRect::new(stroke_pill.right() + style_gap, style_y, font_fam_w, chip_h);
+    let line_style_pill = UiRect::new(
+        stroke_pill.right() + style_gap,
+        style_y,
+        line_style_w,
+        chip_h,
+    );
+    let font_family_pill = UiRect::new(
+        line_style_pill.right() + style_gap,
+        style_y,
+        font_fam_w,
+        chip_h,
+    );
     let font_size_pill = UiRect::new(
         font_family_pill.right() + style_gap,
         style_y,
@@ -364,6 +380,7 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
                 tool_pills,
                 color_pill,
                 stroke_pill,
+                line_style_pill,
                 font_family_pill,
                 font_size_pill,
                 undo_pill,

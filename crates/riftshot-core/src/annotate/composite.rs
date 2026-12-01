@@ -106,7 +106,12 @@ pub(super) fn patch_frame(
     items: &[AnnotationItem],
     dirty: (i32, i32, i32, i32),
 ) -> (i32, i32, i32, i32) {
-    let grown = expand_damage(items, dirty);
+    let grown = expand_damage(
+        items,
+        dirty,
+        frame.frame.width() as i32,
+        frame.frame.height() as i32,
+    );
     let clipped = clip_bounds(
         grown,
         frame.frame.width() as i32,
@@ -256,6 +261,20 @@ pub fn annotation_bounds(kind: &AnnotationKind) -> (i32, i32, i32, i32) {
             height,
             radius,
         } => pad_box(*x, *y, *width, *height, *radius as f32 + 2.0),
+        AnnotationKind::Spotlight {
+            x,
+            y,
+            width,
+            height,
+            ..
+        }
+        | AnnotationKind::Mask {
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => pad_box(*x, *y, *width, *height, 3.0),
         AnnotationKind::BlurBrush {
             points,
             brush_radius,
@@ -299,7 +318,17 @@ pub(super) fn union_bounds(
 fn expand_damage(
     items: &[AnnotationItem],
     mut dirty: (i32, i32, i32, i32),
+    canvas_w: i32,
+    canvas_h: i32,
 ) -> (i32, i32, i32, i32) {
+    // A spotlight veil covers the whole canvas outside its focus region, so any
+    // edit that touches a spotlight must repaint the entire frame.
+    if items
+        .iter()
+        .any(|item| matches!(item.kind, AnnotationKind::Spotlight { .. }))
+    {
+        return (0, 0, canvas_w, canvas_h);
+    }
     let bounds: Vec<(i32, i32, i32, i32)> = items
         .iter()
         .map(|item| annotation_bounds(&item.kind))

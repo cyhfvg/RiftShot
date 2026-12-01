@@ -19,7 +19,8 @@ mod win32_paint;
 mod workspace;
 pub use crate::stitcher::WinStitchController;
 use riftshot_core::annotate::{
-    AnnotationKind, AnnotationSession, DEFAULT_MAX_HISTORY, LayerOrderOp, Point2D, RasterTextBitmap,
+    AnnotationKind, AnnotationSession, DEFAULT_MAX_HISTORY, LayerOrderOp, LineStyle, Point2D,
+    RasterTextBitmap,
 };
 use riftshot_core::error::CoreResult;
 use riftshot_core::image_buf::{RgbaColor, RgbaImage};
@@ -33,6 +34,7 @@ pub struct WinEditorController {
     tool: WinEditorTool,
     color: RgbaColor,
     stroke_width: f32,
+    line_style: LineStyle,
     font_family: Option<String>,
     font_size: f32,
     selected_id: Option<u64>,
@@ -66,6 +68,7 @@ impl WinEditorController {
             tool: WinEditorTool::Arrow,
             color: RgbaColor::rgb(235, 55, 50),
             stroke_width: 3.0,
+            line_style: LineStyle::Solid,
             font_family: None,
             font_size: 20.0,
             selected_id: None,
@@ -245,6 +248,31 @@ impl WinEditorController {
     /// ```
     pub fn set_stroke_width(&mut self, stroke_width: f32) {
         self.stroke_width = stroke_width.clamp(1.0, 64.0);
+    }
+
+    /// Updates the active dash style.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable controller.
+    /// * `line_style` - New dash style.
+    ///
+    /// # Returns
+    /// * `()` - Updates active dash style.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::annotate::LineStyle;
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_win_shell::editor::WinEditorController;
+    ///
+    /// let mut ctrl = WinEditorController::new(RgbaImage::filled(10, 10, RgbaColor::white()).unwrap());
+    /// ctrl.set_line_style(LineStyle::Dashed);
+    /// ```
+    pub fn set_line_style(&mut self, line_style: LineStyle) {
+        self.line_style = line_style;
     }
 
     /// Returns the active text font family (`None` selects the platform default font).
@@ -755,6 +783,7 @@ impl WinEditorController {
                     stroke_color: self.color,
                     stroke_width: self.stroke_width,
                     fill_color: None,
+                    line_style: self.line_style,
                     corner_radius: 0.0,
                 }
             }
@@ -770,6 +799,7 @@ impl WinEditorController {
                     stroke_color: self.color,
                     stroke_width: self.stroke_width,
                     fill_color: None,
+                    line_style: self.line_style,
                     corner_radius: 10.0,
                 }
             }
@@ -785,6 +815,7 @@ impl WinEditorController {
                     stroke_color: self.color,
                     stroke_width: self.stroke_width,
                     fill_color: None,
+                    line_style: self.line_style,
                 }
             }
             WinEditorTool::Line => {
@@ -900,6 +931,30 @@ impl WinEditorController {
                 brush_radius: self.stroke_width.max(8.0),
                 blur_radius: (self.stroke_width.round() as u32).clamp(1, 32),
             },
+            WinEditorTool::Spotlight => {
+                if raw_w < 4.0 || raw_h < 4.0 {
+                    return Ok(None);
+                }
+                AnnotationKind::Spotlight {
+                    x,
+                    y,
+                    width: raw_w,
+                    height: raw_h,
+                    mask_color: RgbaColor::new(0, 0, 0, 90),
+                }
+            }
+            WinEditorTool::Mask => {
+                if raw_w < 4.0 || raw_h < 4.0 {
+                    return Ok(None);
+                }
+                AnnotationKind::Mask {
+                    x,
+                    y,
+                    width: raw_w,
+                    height: raw_h,
+                    mask_color: RgbaColor::new(0, 0, 0, 120),
+                }
+            }
             WinEditorTool::Crop => unreachable!("crop returns before the kind match"),
         };
 

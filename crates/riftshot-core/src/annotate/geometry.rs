@@ -256,6 +256,32 @@ pub(super) fn validate_annotation(kind: &AnnotationKind) -> CoreResult<()> {
                 ));
             }
         }
+        AnnotationKind::Spotlight {
+            x,
+            y,
+            width,
+            height,
+            mask_color,
+            ..
+        }
+        | AnnotationKind::Mask {
+            x,
+            y,
+            width,
+            height,
+            mask_color,
+            ..
+        } => {
+            let _ = mask_color;
+            if ![*x, *y, *width, *height].into_iter().all(f32::is_finite)
+                || *width < 0.0
+                || *height < 0.0
+            {
+                return Err(invalid(
+                    "spotlight/mask region must be finite non-negative and mask alpha 0..=255",
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -283,7 +309,9 @@ pub(super) fn translate_kind(kind: &mut AnnotationKind, dx: f32, dy: f32) {
         | AnnotationKind::Ellipse { x, y, .. }
         | AnnotationKind::Text { x, y, .. }
         | AnnotationKind::MosaicRect { x, y, .. }
-        | AnnotationKind::BlurRect { x, y, .. } => {
+        | AnnotationKind::BlurRect { x, y, .. }
+        | AnnotationKind::Spotlight { x, y, .. }
+        | AnnotationKind::Mask { x, y, .. } => {
             *x += dx;
             *y += dy;
         }
@@ -386,6 +414,20 @@ pub(super) fn resize_kind(kind: &mut AnnotationKind, handle: ResizeHandle, dx: f
             ..
         }
         | AnnotationKind::BlurRect {
+            x,
+            y,
+            width,
+            height,
+            ..
+        }
+        | AnnotationKind::Spotlight {
+            x,
+            y,
+            width,
+            height,
+            ..
+        }
+        | AnnotationKind::Mask {
             x,
             y,
             width,
@@ -581,6 +623,20 @@ pub(super) fn hit_test_kind(kind: &AnnotationKind, px: f32, py: f32, tol: f32) -
             ..
         }
         | AnnotationKind::BlurRect {
+            x,
+            y,
+            width,
+            height,
+            ..
+        }
+        | AnnotationKind::Spotlight {
+            x,
+            y,
+            width,
+            height,
+            ..
+        }
+        | AnnotationKind::Mask {
             x,
             y,
             width,

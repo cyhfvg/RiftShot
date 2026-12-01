@@ -1,5 +1,6 @@
 //! Single-window multi-tab workspace managing multiple open screenshots inside one Editor window.
 
+use riftshot_core::annotate::LineStyle;
 use riftshot_core::image_buf::{RgbaColor, RgbaImage};
 
 use super::{WinEditorController, WinEditorTool};
@@ -35,6 +36,7 @@ pub struct WinEditorWorkspace {
     tool: WinEditorTool,
     color: RgbaColor,
     stroke_width: f32,
+    dash_style: LineStyle,
     font_family: Option<String>,
     font_size: f32,
 }
@@ -93,6 +95,7 @@ impl WinEditorWorkspace {
             tool: WinEditorTool::Arrow,
             color: RgbaColor::rgb(235, 55, 50),
             stroke_width: 3.0,
+            dash_style: LineStyle::Solid,
             font_family: None,
             font_size: 20.0,
         }
@@ -564,6 +567,29 @@ impl WinEditorWorkspace {
     #[must_use]
     pub const fn color(&self) -> RgbaColor {
         self.color
+    }
+
+    /// Returns the workspace's active dash style.
+    ///
+    /// # Arguments
+    /// * `&self` - Workspace reference.
+    ///
+    /// # Returns
+    /// * [`LineStyle`] - Active dash style.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::annotate::LineStyle;
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// assert_eq!(WinEditorWorkspace::new().line_style(), LineStyle::Solid);
+    /// ```
+    #[must_use]
+    pub const fn line_style(&self) -> LineStyle {
+        self.dash_style
     }
 
     /// Updates the shared stroke thickness and applies it to the active tab.

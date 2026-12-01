@@ -30,7 +30,7 @@ fn win_editor_and_stitch_controllers_operate_end_to_end() {
 
 #[test]
 fn win_editor_supports_all_16_tools_and_brush_polylines() {
-    assert_eq!(WinEditorTool::all().len(), 16);
+    assert_eq!(WinEditorTool::all().len(), 18);
     let base = RgbaImage::filled(160, 120, RgbaColor::white()).expect("valid");
     let mut editor = WinEditorController::new(base);
     editor.set_stroke_width(5.0);

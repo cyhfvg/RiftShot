@@ -52,12 +52,16 @@ pub enum WinEditorTool {
     BlurRect,
     /// Freehand brush blur redaction.
     BlurBrush,
+    /// Spotlight: dims everything outside the drag rectangle.
+    Spotlight,
+    /// Mask: covers the drag rectangle with a translucent veil.
+    Mask,
     /// Drag a rectangle and crop the image to it.
     Crop,
 }
 
 impl WinEditorTool {
-    /// Returns all 14 annotation tools in macOS/Windows toolbar order.
+    /// Returns all annotation tools in macOS/Windows toolbar order.
     ///
     /// # Arguments
     /// * None.
@@ -72,7 +76,7 @@ impl WinEditorTool {
     /// ```
     /// use riftshot_win_shell::editor::WinEditorTool;
     ///
-    /// assert_eq!(WinEditorTool::all().len(), 16);
+    /// assert_eq!(WinEditorTool::all().len(), 18);
     /// ```
     #[must_use]
     pub const fn all() -> &'static [Self] {
@@ -92,6 +96,8 @@ impl WinEditorTool {
             Self::MosaicBrush,
             Self::BlurRect,
             Self::BlurBrush,
+            Self::Spotlight,
+            Self::Mask,
             Self::Crop,
         ]
     }
@@ -132,6 +138,8 @@ impl WinEditorTool {
             Self::MosaicBrush => "M-Brush",
             Self::BlurRect => "Blur",
             Self::BlurBrush => "B-Brush",
+            Self::Spotlight => "Spotlight",
+            Self::Mask => "Mask",
             Self::Crop => "Crop",
         }
     }
@@ -173,6 +181,8 @@ impl WinEditorTool {
             Self::MosaicBrush => "editor.tool.mosaic_brush",
             Self::BlurRect => "editor.tool.blur",
             Self::BlurBrush => "editor.tool.blur_brush",
+            Self::Spotlight => "editor.tool.spotlight",
+            Self::Mask => "editor.tool.mask",
             Self::Crop => "editor.tool.crop",
         };
         crate::state::wtr(key)

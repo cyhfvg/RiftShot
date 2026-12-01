@@ -146,6 +146,9 @@ pub enum AnnotationKind {
         /// Optional interior fill color.
         #[serde(default)]
         fill_color: Option<RgbaColor>,
+        /// Dash pattern for the border stroke (`solid` by default).
+        #[serde(default)]
+        line_style: LineStyle,
         /// Corner rounding radius in pixels (`0.0` for sharp corners).
         #[serde(default)]
         corner_radius: f32,
@@ -168,6 +171,9 @@ pub enum AnnotationKind {
         /// Optional interior fill color.
         #[serde(default)]
         fill_color: Option<RgbaColor>,
+        /// Dash pattern for the border stroke (`solid` by default).
+        #[serde(default)]
+        line_style: LineStyle,
     },
 
     /// Straight line segment with anti-aliased round end caps.
@@ -323,6 +329,92 @@ pub enum AnnotationKind {
         /// Box blur kernel radius in pixels (`1..=64`).
         blur_radius: u32,
     },
+    /// Spotlight: dims everything outside `(x, y, width, height)` with a translucent dark
+    /// veil so the focused region pops out. `mask_color` defaults to black alpha 90.
+    Spotlight {
+        /// Region left X in pixels.
+        x: f32,
+        /// Region top Y in pixels.
+        y: f32,
+        /// Region width in pixels.
+        width: f32,
+        /// Region height in pixels.
+        height: f32,
+        /// Translucent veil color (alpha `0..=255`, default 90).
+        #[serde(default = "default_mask_color")]
+        mask_color: RgbaColor,
+    },
+    /// Mask: fills a rectangular region with a translucent veil (alpha `0..=255`,
+    /// default 255 = opaque black) while leaving everything outside untouched.
+    ///
+    /// Unlike [`AnnotationKind::Spotlight`] this covers only the region itself.
+    Mask {
+        /// Region left X in pixels.
+        x: f32,
+        /// Region top Y in pixels.
+        y: f32,
+        /// Region width in pixels.
+        width: f32,
+        /// Region height in pixels.
+        height: f32,
+        /// Mask veil color (alpha `0..=255`).
+        #[serde(default = "default_mask_color")]
+        mask_color: RgbaColor,
+    },
+}
+
+/// Stroke line style for stroked shape annotations (`Rect`, `RoundedRect`, `Ellipse`, ...).
+///
+/// Serialized as `"solid"` (default) or `"dashed"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LineStyle {
+    /// Continuous solid stroke (default).
+    #[default]
+    Solid,
+    /// Dashed stroke with a `dash:gap` ratio of roughly `3:2` of the stroke width.
+    Dashed,
+}
+
+/// Default line style (`LineStyle::Solid`).
+///
+/// Used as the serde default for `line_style` fields.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * [`LineStyle`] - Default stroke style.
+///
+/// # Errors / Exceptions
+/// * None. Constant helper.
+///
+/// # Examples
+/// ```ignore
+/// assert_eq!(default_line_style(), LineStyle::Solid);
+/// ```
+#[allow(dead_code)] // serde `default = "default_line_style"` keeps it reachable
+const fn default_line_style() -> LineStyle {
+    LineStyle::Solid
+}
+
+/// Default veil color for Spotlight / Mask annotations (black, alpha `90`).
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * [`RgbaColor`] - Default translucent black veil.
+///
+/// # Errors / Exceptions
+/// * None. Constant helper.
+///
+/// # Examples
+/// ```ignore
+/// assert_eq!(default_mask_color(), RgbaColor::new(0, 0, 0, 90));
+/// ```
+const fn default_mask_color() -> RgbaColor {
+    RgbaColor::new(0, 0, 0, 90)
 }
 
 /// Default arrow head length (`18.0` pixels).
@@ -511,6 +603,7 @@ mod tests {
                 stroke_color: RgbaColor::black(),
                 stroke_width: 2.0,
                 fill_color: None,
+                line_style: LineStyle::Solid,
                 corner_radius: 0.0,
             })
             .expect("add");
@@ -721,6 +814,7 @@ mod tests {
                 stroke_color: RgbaColor::rgb(255, 0, 0),
                 stroke_width: 3.0,
                 fill_color: None,
+                line_style: LineStyle::Solid,
                 corner_radius: 6.0,
             })
             .expect("rect");
@@ -733,6 +827,7 @@ mod tests {
                 stroke_color: RgbaColor::rgb(0, 128, 0),
                 stroke_width: 3.0,
                 fill_color: None,
+                line_style: LineStyle::Solid,
             })
             .expect("ellipse");
         let arrow_id = session
@@ -808,6 +903,110 @@ mod tests {
 
         session.move_item(pen_id, 0.0, -100.0).expect("move pen");
         assert_eq!(session.hit_test(60.0, 30.0, 0.0), Some(pen_id));
+    }
+
+    #[test]
+    fn spotlight_mask_render_and_hit_test() {
+        let base = RgbaImage::filled(120, 80, RgbaColor::white()).expect("valid");
+        let mut session = AnnotationSession::new(base, 50);
+
+        // Spotlight dims everything outside its focus region; the focus itself stays clean.
+        let spotlight_id = session
+            .add_item(AnnotationKind::Spotlight {
+                x: 40.0,
+                y: 20.0,
+                width: 40.0,
+                height: 30.0,
+                mask_color: RgbaColor::new(0, 0, 0, 90),
+            })
+            .expect("spotlight");
+        // Mask fills only its own region with an opaque black veil.
+        let mask_id = session
+            .add_item(AnnotationKind::Mask {
+                x: 40.0,
+                y: 55.0,
+                width: 40.0,
+                height: 20.0,
+                mask_color: RgbaColor::new(0, 0, 0, 255),
+            })
+            .expect("mask");
+
+        assert_eq!(session.hit_test(60.0, 35.0, 4.0), Some(spotlight_id));
+        assert_eq!(session.hit_test(60.0, 65.0, 4.0), Some(mask_id));
+        assert!(
+            session.hit_test(5.0, 5.0, 4.0).is_none(),
+            "outside both veils"
+        );
+
+        let out = session.render_composited();
+        // Focused region keeps the white base untouched.
+        assert_eq!(out.pixel(60, 35), Some(RgbaColor::white()));
+        // Outside the focus the veil darkens white 255 -> 165 (90/255 source-over).
+        let veil_px = out.pixel(5, 5).expect("veil pixel");
+        assert!(
+            veil_px.r < 255,
+            "spotlight veil darkens pixel (5,5): {:?}",
+            veil_px
+        );
+        // Mask region is fully covered by the opaque veil.
+        assert_eq!(out.pixel(60, 65), Some(RgbaColor::black()));
+        // Inside the spotlight focus but outside the mask the base stays white.
+        assert_eq!(out.pixel(45, 45), Some(RgbaColor::white()));
+    }
+
+    #[test]
+    fn dashed_stroke_renders_gaps_and_still_hits() {
+        let base = RgbaImage::filled(100, 100, RgbaColor::white()).expect("valid");
+        let mut session = AnnotationSession::new(base, 50);
+        let dashed = session
+            .add_item(AnnotationKind::Rect {
+                x: 20.0,
+                y: 20.0,
+                width: 60.0,
+                height: 40.0,
+                stroke_color: RgbaColor::black(),
+                stroke_width: 4.0,
+                fill_color: None,
+                line_style: LineStyle::Dashed,
+                corner_radius: 0.0,
+            })
+            .expect("dashed rect");
+        let solid = session
+            .add_item(AnnotationKind::Rect {
+                x: 20.0,
+                y: 60.0,
+                width: 60.0,
+                height: 20.0,
+                stroke_color: RgbaColor::black(),
+                stroke_width: 4.0,
+                fill_color: None,
+                line_style: LineStyle::Solid,
+                corner_radius: 0.0,
+            })
+            .expect("solid rect");
+
+        assert_eq!(session.hit_test(50.0, 20.0, 4.0), Some(dashed));
+        assert_eq!(session.hit_test(50.0, 60.0, 4.0), Some(solid));
+
+        let out = session.render_composited();
+        // Dashed top edge: dash runs are black, gaps keep the white base.
+        let top_row = (20..80)
+            .map(|x| out.pixel(x, 20).map(|c| c.r).unwrap_or(0))
+            .collect::<Vec<_>>();
+        let gaps = top_row.iter().filter(|&&r| r > 200).count();
+        let runs = top_row.iter().filter(|&&r| r < 50).count();
+        assert!(
+            runs > 10,
+            "dashed run present: {} runs, {} gaps",
+            runs,
+            gaps
+        );
+        assert!(gaps > 0, "dash gap present: {:?}", top_row);
+        // Solid top edge is fully covered by black ink.
+        let solid_row = (20..80)
+            .map(|x| out.pixel(x, 60).map(|c| c.r).unwrap_or(0))
+            .collect::<Vec<_>>();
+        assert!(solid_row.iter().all(|&r| r < 50), "solid edge continuous");
     }
 
     #[test]
@@ -947,6 +1146,7 @@ mod tests {
                 stroke_color: RgbaColor::black(),
                 stroke_width: 1.0,
                 fill_color: None,
+                line_style: LineStyle::Solid,
                 corner_radius: 0.0,
             })
             .expect("rect");

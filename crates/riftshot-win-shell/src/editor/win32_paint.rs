@@ -56,6 +56,7 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
         Vec::with_capacity(g.tab_pills.len());
     let color_txt_rc;
     let stroke_txt_rc;
+    let line_style_txt_rc;
     let font_fam_txt_rc;
     let font_sz_txt_rc;
     let undo_fg;
@@ -165,6 +166,11 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
             ed.active_dropdown == Some(EditorDropdown::Stroke),
             chev_w,
         );
+        line_style_txt_rc = surf.draw_dropdown_chip(
+            g.line_style_pill,
+            ed.active_dropdown == Some(EditorDropdown::LineStyle),
+            chev_w,
+        );
         font_fam_txt_rc = surf.draw_dropdown_chip(
             g.font_family_pill,
             ed.active_dropdown == Some(EditorDropdown::FontFamily),
@@ -233,6 +239,11 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
 
     let dc = dib.hdc();
     let stroke_lbl = STROKE_LABELS[ed.stroke_idx.min(STROKE_LABELS.len() - 1)];
+    let line_style_lbl = if ed.line_style_idx == 0 {
+        "Solid"
+    } else {
+        "Dashed"
+    };
     let font_fam_lbl = if ed.font_family_idx == 0 {
         wtr("editor.font_default")
     } else {
@@ -287,6 +298,13 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
             dc,
             stroke_txt_rc,
             stroke_lbl,
+            ed.status_font,
+            DesignTokens::INK,
+        );
+        draw_left_label(
+            dc,
+            line_style_txt_rc,
+            line_style_lbl,
             ed.status_font,
             DesignTokens::INK,
         );

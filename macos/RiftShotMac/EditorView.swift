@@ -18,6 +18,8 @@ public enum EditorTool: String, CaseIterable, Sendable {
     case mosaicBrush
     case blurRect
     case blurBrush
+    case spotlight
+    case mask
     case crop
 
     /// Returns the `i18n` translation key for this tool's button label.
@@ -43,6 +45,8 @@ public enum EditorTool: String, CaseIterable, Sendable {
         case .mosaicBrush: return "editor.tool.mosaic_brush"
         case .blurRect: return "editor.tool.blur"
         case .blurBrush: return "editor.tool.blur_brush"
+        case .spotlight: return "editor.tool.spotlight"
+        case .mask: return "editor.tool.mask"
         case .crop: return "editor.tool.crop"
         }
     }
@@ -69,6 +73,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private var activeTool: EditorTool = .arrow
     private var activeColor: NSColor = NSColor(srgbRed: 0.92, green: 0.22, blue: 0.21, alpha: 1.0)
     private var strokeSize: Float = 3.0
+    private var activeLineStyle: String = "solid"
     private var activeFontFamily: String?
     private var fontSize: Float = 20.0
 
@@ -337,6 +342,19 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             self.window?.makeFirstResponder(self.canvasView)
         }
 
+        let lineStyleDropdown = AppleDropdownChip(size: .compact)
+        lineStyleDropdown.setOptions(
+            [AppleDropdownOption(title: "Solid", value: "solid"),
+             AppleDropdownOption(title: "Dashed", value: "dashed")],
+            selectedIndex: activeLineStyle == "dashed" ? 1 : 0
+        )
+        lineStyleDropdown.widthAnchor.constraint(equalToConstant: 86).isActive = true
+        lineStyleDropdown.onSelect = { [weak self] idx, _ in
+            guard let self else { return }
+            self.activeLineStyle = idx == 1 ? "dashed" : "solid"
+            self.window?.makeFirstResponder(self.canvasView)
+        }
+
         let styleSep = AppleHairlineView(color: DesignColors.hairline)
         styleSep.widthAnchor.constraint(equalToConstant: 1).isActive = true
         styleSep.heightAnchor.constraint(equalToConstant: 18).isActive = true
@@ -376,6 +394,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         styleBar.addArrangedSubview(colorWell)
         styleBar.addArrangedSubview(strokeLabel)
         styleBar.addArrangedSubview(strokeDropdown)
+        styleBar.addArrangedSubview(lineStyleDropdown)
         styleBar.addArrangedSubview(styleSep)
         styleBar.addArrangedSubview(fontLabel)
         styleBar.addArrangedSubview(fontFamilyDropdown)
@@ -871,6 +890,20 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             switch activeTool {
             case .select:
                 return
+            case .spotlight:
+                guard width >= 4, height >= 4 else { return }
+                jsonPayload = try encodeDict([
+                    "type": "spotlight",
+                    "x": minX, "y": minY, "width": width, "height": height,
+                    "mask_color": ["r": 0, "g": 0, "b": 0, "a": 90],
+                ])
+            case .mask:
+                guard width >= 4, height >= 4 else { return }
+                jsonPayload = try encodeDict([
+                    "type": "mask",
+                    "x": minX, "y": minY, "width": width, "height": height,
+                    "mask_color": ["r": 0, "g": 0, "b": 0, "a": 120],
+                ])
             case .crop:
                 guard width >= 2, height >= 2 else { return }
                 try tab.session.crop(x: Int32(minX), y: Int32(minY), width: UInt32(width), height: UInt32(height))
@@ -884,6 +917,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                     "x": minX, "y": minY, "width": max(2, width), "height": max(2, height),
                     "stroke_color": colorDict(color),
                     "stroke_width": strokeSize,
+                    "line_style": activeLineStyle,
                     "corner_radius": Float(0),
                 ])
             case .roundedRect:
@@ -893,6 +927,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                     "x": minX, "y": minY, "width": max(2, width), "height": max(2, height),
                     "stroke_color": colorDict(color),
                     "stroke_width": strokeSize,
+                    "line_style": activeLineStyle,
                     "corner_radius": Float(10),
                 ])
             case .ellipse:
@@ -902,6 +937,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                     "x": minX, "y": minY, "width": max(2, width), "height": max(2, height),
                     "stroke_color": colorDict(color),
                     "stroke_width": strokeSize,
+                    "line_style": activeLineStyle,
                 ])
             case .line:
                 jsonPayload = try encodeDict([

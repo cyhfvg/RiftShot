@@ -48,6 +48,7 @@ use crate::ui::scale_for_dpi;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum EditorDropdown {
     Stroke,
+    LineStyle,
     FontFamily,
     FontSize,
 }
@@ -62,6 +63,7 @@ pub(super) struct EditorWindowState {
     pub(super) status_font: HFONT,
     pub(super) dpi: u32,
     pub(super) stroke_idx: usize,
+    pub(super) line_style_idx: usize,
     pub(super) font_family_idx: usize,
     pub(super) font_size_idx: usize,
     pub(super) active_dropdown: Option<EditorDropdown>,

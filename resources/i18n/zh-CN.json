@@ -70,6 +70,8 @@
     "editor.tool.mosaic_brush": "马赛克刷",
     "editor.tool.blur": "模糊",
     "editor.tool.blur_brush": "模糊刷",
+    "editor.tool.spotlight": "聚光",
+    "editor.tool.mask": "遮罩",
     "editor.tool.crop": "裁剪",
     "editor.color": "颜色",
     "editor.stroke_size": "线宽",

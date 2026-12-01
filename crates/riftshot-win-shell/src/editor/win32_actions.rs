@@ -18,7 +18,9 @@ use super::tool::{FONT_SIZE_PRESETS, WINDOWS_FONT_FAMILIES};
 use super::win32::{
     EDITOR, EditorDropdown, format_ready_status, show_error_box, update_editor_window_title,
 };
-use super::win32_geom::{EditorHitTarget, STROKE_LABELS, STROKE_PRESETS, layout_editor_controls};
+use super::win32_geom::{
+    EditorHitTarget, LINE_STYLE_LABELS, STROKE_LABELS, STROKE_PRESETS, layout_editor_controls,
+};
 use crate::modern_ui::win32::show_modern_dropdown_menu;
 use crate::screen::{
     rgba_to_bgra,
@@ -29,6 +31,7 @@ use crate::state::{
     resolve_effective_quality, wtr, wtr_args,
 };
 use crate::ui::gdi::{choose_color_dialog, rasterize_text_gdi};
+use riftshot_core::annotate::LineStyle;
 
 /// Re-renders the composited image cache for the active tab, updates status text, and repaints.
 ///
@@ -413,6 +416,15 @@ fn open_style_dropdown(hwnd: HWND, dropdown: EditorDropdown) {
                 STROKE_LABELS.iter().map(|&s| s.to_string()).collect(),
                 ed.stroke_idx,
             ),
+            EditorDropdown::LineStyle => (
+                ed.geom.line_style_pill,
+                LINE_STYLE_LABELS.iter().map(|&s| s.to_string()).collect(),
+                if ed.workspace.line_style() == LineStyle::Dashed {
+                    1
+                } else {
+                    0
+                },
+            ),
             EditorDropdown::FontFamily => {
                 let mut list = Vec::with_capacity(WINDOWS_FONT_FAMILIES.len() + 1);
                 list.push(wtr("editor.font_default").to_string());
@@ -452,6 +464,15 @@ fn open_style_dropdown(hwnd: HWND, dropdown: EditorDropdown) {
                         let clamped = idx.min(STROKE_PRESETS.len() - 1);
                         ed.stroke_idx = clamped;
                         ed.workspace.set_stroke_width(STROKE_PRESETS[clamped]);
+                    }
+                    EditorDropdown::LineStyle => {
+                        let style = if idx == 0 {
+                            LineStyle::Solid
+                        } else {
+                            LineStyle::Dashed
+                        };
+                        ed.line_style_idx = idx.min(1);
+                        ed.workspace.set_line_style(style);
                     }
                     EditorDropdown::FontFamily => {
                         let max_idx = WINDOWS_FONT_FAMILIES.len();
@@ -565,6 +586,10 @@ fn execute_editor_target_inner(hwnd: HWND, target: EditorHitTarget, allow_alt_ov
         }
         EditorHitTarget::StrokeDropdown => {
             open_style_dropdown(hwnd, EditorDropdown::Stroke);
+            return;
+        }
+        EditorHitTarget::LineStyleDropdown => {
+            open_style_dropdown(hwnd, EditorDropdown::LineStyle);
             return;
         }
         EditorHitTarget::FontFamilyDropdown => {

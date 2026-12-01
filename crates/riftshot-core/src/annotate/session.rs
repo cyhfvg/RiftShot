@@ -337,7 +337,7 @@ impl AnnotationSession {
     ///
     /// # Examples
     /// ```
-    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession};
+    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession, LineStyle};
     /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
     ///
     /// let mut session = AnnotationSession::new(RgbaImage::filled(100, 100, RgbaColor::white()).unwrap(), 50);
@@ -382,13 +382,13 @@ impl AnnotationSession {
     ///
     /// # Examples
     /// ```
-    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession};
+    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession, LineStyle};
     /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
     ///
     /// let mut session = AnnotationSession::new(RgbaImage::filled(100, 100, RgbaColor::white()).unwrap(), 50);
     /// let id = session.add_item(AnnotationKind::Rect {
     ///     x: 10.0, y: 20.0, width: 30.0, height: 40.0,
-    ///     stroke_color: RgbaColor::black(), stroke_width: 2.0, fill_color: None, corner_radius: 0.0,
+    ///     stroke_color: RgbaColor::black(), stroke_width: 2.0, fill_color: None, line_style: LineStyle::Solid, corner_radius: 0.0,
     /// }).unwrap();
     /// session.begin_gesture();
     /// session.move_item(id, 5.0, -5.0).unwrap();
@@ -437,7 +437,7 @@ impl AnnotationSession {
     ///
     /// # Examples
     /// ```
-    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession};
+    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession, LineStyle};
     /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
     ///
     /// let mut session = AnnotationSession::new(RgbaImage::filled(40, 40, RgbaColor::white()).unwrap(), 50);
@@ -497,14 +497,14 @@ impl AnnotationSession {
     ///
     /// # Examples
     /// ```
-    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession};
+    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession, LineStyle};
     /// use riftshot_core::capture_math::ResizeHandle;
     /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
     ///
     /// let mut session = AnnotationSession::new(RgbaImage::filled(100, 100, RgbaColor::white()).unwrap(), 50);
     /// let id = session.add_item(AnnotationKind::Rect {
     ///     x: 10.0, y: 10.0, width: 20.0, height: 20.0,
-    ///     stroke_color: RgbaColor::black(), stroke_width: 2.0, fill_color: None, corner_radius: 0.0,
+    ///     stroke_color: RgbaColor::black(), stroke_width: 2.0, fill_color: None, line_style: LineStyle::Solid, corner_radius: 0.0,
     /// }).unwrap();
     /// session.resize_item(id, ResizeHandle::BottomRight, 15.0, 10.0).unwrap();
     /// ```
@@ -636,14 +636,14 @@ impl AnnotationSession {
     ///
     /// # Examples
     /// ```
-    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession};
+    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession, LineStyle};
     /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
     ///
     /// let mut session = AnnotationSession::new(RgbaImage::filled(60, 40, RgbaColor::white()).unwrap(), 50);
     /// let id = session.add_item(AnnotationKind::Rect {
     ///     x: 10.0, y: 10.0, width: 30.0, height: 20.0,
     ///     stroke_color: RgbaColor::black(), stroke_width: 3.0,
-    ///     fill_color: None, corner_radius: 0.0,
+    ///     fill_color: None, line_style: LineStyle::Solid, corner_radius: 0.0,
     /// }).unwrap();
     /// assert_eq!(session.annotation_bounds(id), Some((5, 5, 45, 35)));
     /// ```
@@ -668,7 +668,7 @@ impl AnnotationSession {
     ///
     /// # Examples
     /// ```
-    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession};
+    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession, LineStyle};
     /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
     ///
     /// let mut session = AnnotationSession::new(RgbaImage::filled(50, 50, RgbaColor::white()).unwrap(), 50);
@@ -707,7 +707,7 @@ impl AnnotationSession {
     ///
     /// # Examples
     /// ```
-    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession};
+    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession, LineStyle};
     /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
     ///
     /// let mut session = AnnotationSession::new(RgbaImage::filled(50, 50, RgbaColor::white()).unwrap(), 50);
@@ -750,14 +750,14 @@ impl AnnotationSession {
     ///
     /// # Examples
     /// ```
-    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession};
+    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession, LineStyle};
     /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
     ///
     /// let mut session = AnnotationSession::new(RgbaImage::filled(64, 64, RgbaColor::white()).unwrap(), 50);
     /// session.add_item(AnnotationKind::Rect {
     ///     x: 8.0, y: 8.0, width: 40.0, height: 40.0,
     ///     stroke_color: RgbaColor::rgb(255, 0, 0), stroke_width: 4.0,
-    ///     fill_color: None, corner_radius: 4.0,
+    ///     fill_color: None, line_style: LineStyle::Solid, corner_radius: 4.0,
     /// }).unwrap();
     /// let out = session.render_composited();
     /// assert_eq!(out.pixel(28, 8), Some(RgbaColor::rgb(255, 0, 0)));

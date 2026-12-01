@@ -70,6 +70,8 @@
     "editor.tool.mosaic_brush": "モザイク筆",
     "editor.tool.blur": "ぼかし",
     "editor.tool.blur_brush": "ぼかし筆",
+    "editor.tool.spotlight": "スポットライト",
+    "editor.tool.mask": "マスク",
     "editor.tool.crop": "切り抜き",
     "editor.color": "色",
     "editor.stroke_size": "太さ",

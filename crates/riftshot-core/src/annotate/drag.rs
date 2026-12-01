@@ -131,7 +131,7 @@ fn extract_patch(frame: &RgbaImage, rect: (i32, i32, i32, i32)) -> DragPatch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::annotate::{AnnotationKind, AnnotationSession, Point2D};
+    use crate::annotate::{AnnotationKind, AnnotationSession, LineStyle, Point2D};
     use crate::image_buf::RgbaColor;
 
     fn paint_patch(dst: &mut RgbaImage, patch: &DragPatch) {
@@ -172,6 +172,7 @@ mod tests {
                 stroke_color: RgbaColor::rgb(220, 40, 40),
                 stroke_width: 3.0,
                 fill_color: Some(RgbaColor::new(220, 40, 40, 90)),
+                line_style: LineStyle::Solid,
                 corner_radius: 2.0,
             })
             .unwrap();
@@ -184,6 +185,7 @@ mod tests {
                 stroke_color: RgbaColor::rgb(20, 90, 220),
                 stroke_width: 2.0,
                 fill_color: None,
+                line_style: LineStyle::Solid,
                 corner_radius: 0.0,
             })
             .unwrap();
@@ -219,6 +221,7 @@ mod tests {
             stroke_color: RgbaColor::rgb(20, 90, 220),
             stroke_width: 2.0,
             fill_color: None,
+            line_style: LineStyle::Solid,
             corner_radius: 0.0,
         };
         let mut dragged = AnnotationSession::new(

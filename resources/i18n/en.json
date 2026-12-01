@@ -70,6 +70,8 @@
     "editor.tool.mosaic_brush": "M-Brush",
     "editor.tool.blur": "Blur",
     "editor.tool.blur_brush": "B-Brush",
+    "editor.tool.spotlight": "Spotlight",
+    "editor.tool.mask": "Mask",
     "editor.tool.crop": "Crop",
     "editor.color": "Color",
     "editor.stroke_size": "Stroke",
