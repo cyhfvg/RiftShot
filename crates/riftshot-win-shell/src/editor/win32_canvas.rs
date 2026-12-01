@@ -5,12 +5,12 @@ use std::ptr;
 
 use riftshot_core::annotate::{DragPatch, Point2D};
 use riftshot_core::image_buf::RgbaColor;
-use windows_sys::Win32::Foundation::{HDC, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CreatePen, DIB_RGB_COLORS, DeleteObject,
-    EndPaint, GetStockObject, HALFTONE, InvalidateRect, LineTo, MoveToEx, NULL_BRUSH, PAINTSTRUCT,
-    PS_DASH, PS_SOLID, Polyline, Rectangle, SRCCOPY, ScreenToClient, SelectObject, SetBkMode,
-    SetStretchBltMode, StretchDIBits, TRANSPARENT,
+    EndPaint, GetStockObject, HALFTONE, HDC, InvalidateRect, LineTo, MoveToEx, NULL_BRUSH,
+    PAINTSTRUCT, PS_DASH, PS_SOLID, Polyline, Rectangle, SRCCOPY, ScreenToClient, SelectObject,
+    SetBkMode, SetStretchBltMode, StretchDIBits, TRANSPARENT,
 };
 use windows_sys::Win32::UI::Controls::SetScrollInfo;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -35,7 +35,7 @@ use crate::modern_ui::DesignTokens;
 use crate::modern_ui::win32::OffscreenDib;
 use crate::state::{wtr, wtr_args};
 use crate::ui::gdi::{prompt_text_dialog, rasterize_text_gdi};
-use crate::ui::{CanvasViewport, UiRect, rgb_to_colorref, scale_for_dpi};
+use crate::ui::{CanvasProjection, CanvasViewport, UiRect, rgb_to_colorref, scale_for_dpi};
 
 /// Computes the active [`CanvasViewport`] for `canvas_hwnd` belonging to the single Editor window.
 ///
@@ -306,6 +306,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         let shift = unsafe { GetKeyState(i32::from(VK_SHIFT)) } < 0;
                         let hit = super::selection::select_extending(&mut tab.ctrl, ix, iy, shift);
                         let sel_text_style = tab.ctrl.selected_text_style();
+                        let selected_count = tab.ctrl.selected_count();
                         ed.dragging_selection = hit.is_some();
                         ed.last_select_pt = pt;
                         if let Some(id) = hit {
@@ -322,7 +323,6 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                             toolbar_dirty = true;
                         }
                         if let Some(id) = hit {
-                            let selected_count = 1 + tab.ctrl.selected_count() as usize;
                             let status_key = if selected_count > 1 {
                                 "editor.status.selected_multi"
                             } else {
@@ -668,7 +668,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 {
                     let mut surf = dib.surface();
                     surf.clear(DesignTokens::CANVAS_STUDIO_LIGHT);
-                    if let Some((_, _, dpi, _, _, _, ref vp)) = paint_data {
+                    if let Some((_, _, dpi, _, _, _, ref vp, _)) = paint_data {
                         surf.draw_product_shadow(
                             UiRect::new(vp.origin_x, vp.origin_y, vp.draw_w, vp.draw_h),
                             0.0,
@@ -719,6 +719,8 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
 
                             match active_tool {
                                 WinEditorTool::Highlighter
+                                | WinEditorTool::Pen
+                                | WinEditorTool::Eraser
                                 | WinEditorTool::MosaicBrush
                                 | WinEditorTool::BlurBrush => {
                                     let win_pts: Vec<POINT> = preview_pts
@@ -755,18 +757,19 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                                 DeleteObject(pen);
                             }
                         }
-                        let mut tab_bounds_cache: Vec<(i32, i32, i32, i32)> = Vec::new();
-                        {
-                            let guard = EDITOR.with(|slot| slot.borrow());
-                            if let Some(ed) = guard.as_ref().filter(|e| e.hwnd == editor_hwnd)
-                                && let Some(tab) = ed.workspace.active_tab()
-                            {
-                                for id in &selected_ids {
-                                    tab_bounds_cache
-                                        .extend(tab.ctrl.session.annotation_bounds(*id));
-                                }
-                            }
-                        }
+                        let tab_bounds_cache: Vec<(i32, i32, i32, i32)> = EDITOR.with(|slot| {
+                            let guard = slot.borrow();
+                            let Some(ed) = guard.as_ref().filter(|e| e.hwnd == editor_hwnd) else {
+                                return Vec::new();
+                            };
+                            let Some(tab) = ed.workspace.active_tab() else {
+                                return Vec::new();
+                            };
+                            selected_ids
+                                .iter()
+                                .filter_map(|id| tab.ctrl.session.annotation_bounds(*id))
+                                .collect()
+                        });
                         draw_selection_highlight(mem_dc, &vp, &selected_ids, &tab_bounds_cache);
                     }
                     dib.present(hdc);
@@ -784,23 +787,6 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
     }
 }
 
-/// Copies one RGBA drag patch into a tightly packed top-down BGRA buffer.
-///
-/// # Arguments
-/// * `bgra` - Full-image BGRA8 pixels, `img_w * height * 4` bytes.
-/// * `img_w` - Image width in pixels.
-/// * `patch` - Dirty rectangle produced by [`DragPatch`].
-///
-/// # Returns
-/// * `bool` - `true` when every patched row fit in `bgra`.
-///
-/// # Errors / Exceptions
-/// * None. A short buffer returns `false` without writing past `bgra`.
-///
-/// # Examples
-/// ```ignore
-/// patch_rendered_bgra(&mut rendered, width, &patch);
-/// ```
 /// Draws a dashed `DESIGN.md` primary-blue highlight rectangle around each selected annotation.
 ///
 /// The primary selection gets a solid outline so it reads as the anchor; shift-click
@@ -861,9 +847,29 @@ fn draw_selection_highlight(
     }
 }
 
+/// Copies one RGBA drag patch into a tightly packed top-down BGRA buffer.
+///
+/// # Arguments
+/// * `bgra` - Full-image BGRA8 pixels, `img_w * height * 4` bytes.
+/// * `img_w` - Image width in pixels.
+/// * `patch` - Dirty rectangle produced by [`DragPatch`].
+///
+/// # Returns
+/// * `bool` - `true` when every patched row fit in `bgra`.
+///
+/// # Errors / Exceptions
+/// * None. A short buffer or negative origin returns `false` without writing past `bgra`.
+///
+/// # Examples
+/// ```ignore
+/// patch_rendered_bgra(&mut rendered, width, &patch);
+/// ```
 fn patch_rendered_bgra(bgra: &mut [u8], img_w: u32, patch: &DragPatch) -> bool {
     if patch.width == 0 || patch.height == 0 {
         return true;
+    }
+    if patch.x < 0 || patch.y < 0 {
+        return false;
     }
     let row_bytes = patch.width as usize * 4;
     let stride = img_w as usize * 4;

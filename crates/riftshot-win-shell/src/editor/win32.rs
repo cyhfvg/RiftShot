@@ -428,6 +428,7 @@ pub fn open_editor_window(image: RgbaImage, title: Option<String>) -> Result<()>
             status_font,
             dpi,
             stroke_idx: 1, // "3px" default matching macOS
+            line_style_idx: 0,
             font_family_idx: 0,
             font_size_idx: init_font_size_idx,
             active_dropdown: None,

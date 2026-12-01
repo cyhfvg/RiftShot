@@ -6,6 +6,10 @@ readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 readonly PROJECT_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd -P)"
 readonly MANIFEST_PATH="${PROJECT_ROOT}/Cargo.toml"
 
+if [[ -d "${HOME}/.cargo/bin" && ":${PATH}:" != *":${HOME}/.cargo/bin:"* ]]; then
+    export PATH="${HOME}/.cargo/bin:${PATH}"
+fi
+
 usage() {
     cat <<EOF
 Usage: ${SCRIPT_NAME} [OPTIONS]
@@ -17,8 +21,8 @@ Options:
   -h, --help Print this help message.
 
 Checks:
-  bash syntax, protocol labs stay out of workflows, rustfmt, clippy, a Windows MSVC cross-check,
-  tests, and a debug build.
+  bash syntax, protocol labs stay out of workflows, rustfmt, clippy, Windows MSVC clippy cross-check,
+  macOS Swift strict typecheck, tests, and a debug build.
 EOF
 }
 
@@ -92,13 +96,24 @@ main() {
     log "running Clippy"
     cargo clippy --manifest-path "${MANIFEST_PATH}" --locked --all-targets --all-features -- -D warnings
 
-    log "checking Windows MSVC target"
+    log "checking Windows MSVC target with Clippy"
     readonly WINDOWS_TARGET="x86_64-pc-windows-msvc"
-    if ! rustup target list --installed 2>/dev/null | grep -qx "${WINDOWS_TARGET}"; then
+    if ! command -v rustup >/dev/null 2>&1 || ! rustup target list --installed 2>/dev/null | grep -qx "${WINDOWS_TARGET}"; then
         log "warning: ${WINDOWS_TARGET} target not installed; skipping Windows cross-check"
-    elif ! cargo check --manifest-path "${MANIFEST_PATH}" --locked --target "${WINDOWS_TARGET}" \
-        --all-targets --all-features; then
-        die "Windows MSVC target check failed for ${WINDOWS_TARGET}"
+    elif ! cargo clippy --manifest-path "${MANIFEST_PATH}" --locked --target "${WINDOWS_TARGET}" \
+        --all-targets --all-features -- -D warnings; then
+        die "Windows MSVC target Clippy check failed for ${WINDOWS_TARGET}"
+    fi
+
+    if [[ "$(uname -s)" == "Darwin" ]] && command -v swiftc >/dev/null 2>&1; then
+        log "running strict Swift typecheck for macOS thin shell"
+        local swift_cache="${TMPDIR:-/tmp}/riftshot-swift-module-cache"
+        mkdir -p "${swift_cache}"
+        swiftc -module-cache-path "${swift_cache}" \
+            -parse-as-library -module-name RiftShotMac \
+            -typecheck -warnings-as-errors \
+            -import-objc-header "${PROJECT_ROOT}/crates/riftshot-core/include/riftshot_core.h" \
+            "${PROJECT_ROOT}/macos/RiftShotMac/"*.swift
     fi
 
     log "running tests"

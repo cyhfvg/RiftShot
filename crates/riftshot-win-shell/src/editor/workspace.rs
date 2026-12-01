@@ -130,6 +130,7 @@ impl WinEditorWorkspace {
         ctrl.set_tool(self.tool);
         ctrl.set_color(self.color);
         ctrl.set_stroke_width(self.stroke_width);
+        ctrl.set_line_style(self.dash_style);
         ctrl.set_font_family(self.font_family.clone());
         ctrl.set_font_size(self.font_size);
 
@@ -592,6 +593,32 @@ impl WinEditorWorkspace {
         self.dash_style
     }
 
+    /// Updates the shared stroke dash style and applies it to the active tab.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable workspace.
+    /// * `line_style` - New [`LineStyle`] (`Solid` or `Dashed`).
+    ///
+    /// # Returns
+    /// * `()` - Synchronizes dash style state.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::annotate::LineStyle;
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// let mut ws = WinEditorWorkspace::new();
+    /// ws.set_line_style(LineStyle::Dashed);
+    /// assert_eq!(ws.line_style(), LineStyle::Dashed);
+    /// ```
+    pub fn set_line_style(&mut self, line_style: LineStyle) {
+        self.dash_style = line_style;
+        self.sync_active_tab_styles();
+    }
+
     /// Updates the shared stroke thickness and applies it to the active tab.
     ///
     /// # Arguments
@@ -731,12 +758,14 @@ impl WinEditorWorkspace {
         let tool = self.tool;
         let color = self.color;
         let stroke = self.stroke_width;
+        let dash = self.dash_style;
         let fam = self.font_family.clone();
         let fsize = self.font_size;
         if let Some(tab) = self.tabs.get_mut(self.active_index) {
             tab.ctrl.set_tool(tool);
             tab.ctrl.set_color(color);
             tab.ctrl.set_stroke_width(stroke);
+            tab.ctrl.set_line_style(dash);
             tab.ctrl.set_font_family(fam);
             tab.ctrl.set_font_size(fsize);
         }

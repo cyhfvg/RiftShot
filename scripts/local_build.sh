@@ -7,6 +7,10 @@ readonly PROJECT_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd -P)"
 readonly MANIFEST_PATH="${PROJECT_ROOT}/Cargo.toml"
 readonly BIN_NAME="RiftShot"
 
+if [[ -d "${HOME}/.cargo/bin" && ":${PATH}:" != *":${HOME}/.cargo/bin:"* ]]; then
+    export PATH="${HOME}/.cargo/bin:${PATH}"
+fi
+
 BUILD_MODE="debug"
 TARGET=""
 

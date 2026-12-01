@@ -735,7 +735,6 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     /// - Throws: Never.
     /// - Example: Called from `draw(_:)` in Select mode.
     private func drawSelectionHighlight(in ctx: CGContext) {
-        let pad = Self.pedestalPadding
         for (idx, rect) in selectedBounds.enumerated() {
             let isAnchor = idx == 0
             ctx.saveGState()

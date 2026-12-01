@@ -11,6 +11,7 @@ use crate::state::wtr_args;
 use crate::ui::{CanvasProjection, CanvasViewport, scale_for_dpi};
 
 /// How the editor canvas zoom should change.
+#[derive(Debug, Clone, Copy)]
 pub(super) enum CanvasZoomCommand {
     /// Multiply the current zoom by `factor`.
     Factor(f64),

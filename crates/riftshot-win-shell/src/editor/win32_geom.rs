@@ -145,6 +145,8 @@ fn tool_segment_width_96(tool: WinEditorTool) -> i32 {
         WinEditorTool::Rect
         | WinEditorTool::Line
         | WinEditorTool::Highlighter
+        | WinEditorTool::Pen
+        | WinEditorTool::Eraser
         | WinEditorTool::Text
         | WinEditorTool::BlurRect
         | WinEditorTool::Crop => 44,
