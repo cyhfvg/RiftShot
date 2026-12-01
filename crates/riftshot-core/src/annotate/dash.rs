@@ -80,6 +80,37 @@ pub(super) fn rounded_rect_outline_gauge(
     (best_gauge, perimeter)
 }
 
+/// Computes the clockwise swept angle in `0.0..=FRAC_PI_2` for a quarter-arc starting at `start_angle`.
+///
+/// # Arguments
+/// * `dx` - Horizontal offset from corner arc center (`px - ccx`).
+/// * `dy` - Vertical offset from corner arc center (`py - ccy`).
+/// * `start_angle` - Clockwise start angle in screen-space radians (`+x` right, `+y` down).
+///
+/// # Returns
+/// * `f32` - Clamped clockwise swept angle in `[0.0, FRAC_PI_2]`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let swept = quarter_arc_swept(0.0, -4.0, -std::f32::consts::FRAC_PI_2);
+/// assert!(swept.abs() < 1e-5);
+/// ```
+#[inline]
+fn quarter_arc_swept(dx: f32, dy: f32, start_angle: f32) -> f32 {
+    let phi = dy.atan2(dx);
+    let delta = (phi - start_angle).rem_euclid(std::f32::consts::TAU);
+    if delta <= std::f32::consts::FRAC_PI_2 {
+        delta
+    } else if delta < 5.0 * std::f32::consts::FRAC_PI_4 {
+        std::f32::consts::FRAC_PI_2
+    } else {
+        0.0
+    }
+}
+
 /// Computes the distance along the winning outline piece from the piece's clockwise start point.
 ///
 /// Straight edges contribute the coordinate delta and corner arcs contribute the swept angle.
@@ -130,26 +161,16 @@ fn gauge_offset(
     } else if is(piece_left) {
         ((y + h - r) - ny).max(0.0)
     } else if r > 0.0 {
-        let (ccx, ccy) = if is(piece_tr_arc) {
-            (x + w - r, y + r)
+        let (ccx, ccy, start_angle) = if is(piece_tr_arc) {
+            (x + w - r, y + r, -std::f32::consts::FRAC_PI_2)
         } else if is(piece_br_arc) {
-            (x + w - r, y + h - r)
+            (x + w - r, y + h - r, 0.0)
         } else if is(piece_bl_arc) {
-            (x + r, y + h - r)
+            (x + r, y + h - r, std::f32::consts::FRAC_PI_2)
         } else {
-            (x + r, y + r)
+            (x + r, y + r, std::f32::consts::PI)
         };
-        let phi = (ny - ccy).atan2(nx - ccx);
-        let psi = if is(piece_tr_arc) {
-            phi.clamp(0.0, std::f32::consts::FRAC_PI_2)
-        } else if is(piece_br_arc) {
-            (phi - std::f32::consts::FRAC_PI_2).clamp(0.0, std::f32::consts::FRAC_PI_2)
-        } else if is(piece_bl_arc) {
-            (phi + std::f32::consts::PI).clamp(0.0, std::f32::consts::FRAC_PI_2)
-        } else {
-            (phi + std::f32::consts::FRAC_PI_2).clamp(0.0, std::f32::consts::FRAC_PI_2)
-        };
-        r * psi
+        r * quarter_arc_swept(nx - ccx, ny - ccy, start_angle)
     } else {
         0.0
     }
@@ -396,14 +417,14 @@ fn arc_point(px: f32, py: f32, ccx: f32, ccy: f32, r: f32, quadrant: u32) -> (f3
     if r <= 0.0 {
         return (ccx, ccy);
     }
-    let phi = (py - ccy).atan2(px - ccx);
-    let psi = match quadrant {
-        0 => (phi + std::f32::consts::FRAC_PI_2).clamp(0.0, std::f32::consts::FRAC_PI_2),
-        1 => phi.clamp(0.0, std::f32::consts::FRAC_PI_2),
-        2 => (phi - std::f32::consts::FRAC_PI_2).clamp(0.0, std::f32::consts::FRAC_PI_2),
-        _ => (phi + std::f32::consts::PI).clamp(0.0, std::f32::consts::FRAC_PI_2),
+    let start_angle = match quadrant {
+        0 => std::f32::consts::PI,
+        1 => -std::f32::consts::FRAC_PI_2,
+        2 => 0.0,
+        _ => std::f32::consts::FRAC_PI_2,
     };
-    (ccx + r * psi.cos(), ccy + r * psi.sin())
+    let theta = start_angle + quarter_arc_swept(px - ccx, py - ccy, start_angle);
+    (ccx + r * theta.cos(), ccy + r * theta.sin())
 }
 
 /// Returns `1.0` inside a dash run and `0.0` inside a gap for the given perimeter gauge.
@@ -431,7 +452,7 @@ pub(super) fn dash_pattern(gauge: f32, perimeter: f32, stroke_width: f32) -> f32
         return 1.0;
     }
     let period = (5.0 * stroke_width).max(6.0);
-    let pos = (gauge / period).fract();
+    let pos = (gauge / period).rem_euclid(1.0);
     let dash = (3.0 * stroke_width).max(2.0) / period;
     if pos < dash { 1.0 } else { 0.0 }
 }
@@ -477,7 +498,8 @@ pub(super) fn ellipse_outline_gauge(
     let cx = x + rx;
     let cy = y + ry;
     let phi = ((py - cy) / ry).atan2((px - cx) / rx);
-    // Gauge starts at the top (phi = -pi/2) and walks clockwise.
-    let gauge = (phi + std::f32::consts::FRAC_PI_2) * (perimeter / (2.0 * std::f32::consts::PI));
+    // Gauge starts at the top (phi = -pi/2) and wraps into [0, TAU) clockwise.
+    let swept = (phi + std::f32::consts::FRAC_PI_2).rem_euclid(std::f32::consts::TAU);
+    let gauge = swept * (perimeter / std::f32::consts::TAU);
     (gauge, perimeter)
 }

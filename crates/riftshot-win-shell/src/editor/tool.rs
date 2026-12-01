@@ -246,13 +246,7 @@ pub(super) fn apply_editor_crop(
     if raw_w < 2.0 || raw_h < 2.0 {
         return Ok(None);
     }
-    *session = riftshot_core::annotate::crop_session(
-        session,
-        x as i32,
-        y as i32,
-        raw_w as u32,
-        raw_h as u32,
-    )?;
+    session.crop(x as i32, y as i32, raw_w as u32, raw_h as u32)?;
     *selected_id = None;
     Ok(None)
 }
@@ -278,12 +272,11 @@ pub(super) fn apply_editor_transform(
     editor: &mut super::WinEditorController,
     flip: bool,
 ) -> riftshot_core::error::CoreResult<()> {
-    let next = if flip {
-        riftshot_core::annotate::flipped_session(&editor.session)?
+    if flip {
+        editor.session.flip_horizontal()?;
     } else {
-        riftshot_core::annotate::rotated_session(&editor.session)?
-    };
-    editor.session = next;
+        editor.session.rotate_cw()?;
+    }
     editor.selected_id = None;
     editor.extra_ids.clear();
     Ok(())

@@ -552,7 +552,7 @@ pub fn render_annotations(base: &RgbaImage, items: &[AnnotationItem]) -> CoreRes
     }
     let mut canvas = base.clone();
     for item in items {
-        rasterize_kind(&mut canvas, &item.kind);
+        rasterize_kind(&mut canvas, base, &item.kind);
     }
     Ok(canvas)
 }

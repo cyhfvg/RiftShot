@@ -78,7 +78,7 @@ impl CompositeFrame {
 pub(super) fn rebuild(frame: &mut CompositeFrame, base: &RgbaImage, items: &[AnnotationItem]) {
     frame.frame = base.clone();
     for item in items {
-        rasterize_kind(&mut frame.frame, &item.kind);
+        rasterize_kind(&mut frame.frame, base, &item.kind);
     }
 }
 
@@ -106,24 +106,49 @@ pub(super) fn patch_frame(
     items: &[AnnotationItem],
     dirty: (i32, i32, i32, i32),
 ) -> (i32, i32, i32, i32) {
-    let grown = expand_damage(
-        items,
-        dirty,
-        frame.frame.width() as i32,
-        frame.frame.height() as i32,
-    );
-    let clipped = clip_bounds(
-        grown,
-        frame.frame.width() as i32,
-        frame.frame.height() as i32,
-    );
+    let cw = frame.frame.width() as i32;
+    let ch = frame.frame.height() as i32;
+    let grown = expand_damage(items, dirty, cw, ch);
+    let clipped = clip_bounds(grown, cw, ch);
     copy_rect(&mut frame.frame, base, clipped);
     for item in items {
-        if intersects(annotation_bounds(&item.kind), clipped) {
-            rasterize_kind(&mut frame.frame, &item.kind);
+        if intersects(damage_bounds(&item.kind, cw, ch), clipped) {
+            rasterize_kind(&mut frame.frame, base, &item.kind);
         }
     }
     clipped
+}
+
+/// Returns the canvas repaint damage rectangle `(x0, y0, x1, y1)` of `kind`.
+///
+/// Unlike [`annotation_bounds`], a [`AnnotationKind::Spotlight`] damages the full canvas
+/// `(0, 0, canvas_w, canvas_h)` because its dark veil covers everything outside its focus box.
+///
+/// # Arguments
+/// * `kind` - Annotation primitive.
+/// * `canvas_w` - Canvas width in pixels.
+/// * `canvas_h` - Canvas height in pixels.
+///
+/// # Returns
+/// * `(i32, i32, i32, i32)` - Exclusive pixel damage bounds.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let dmg = damage_bounds(&item.kind, 800, 600);
+/// ```
+pub(super) fn damage_bounds(
+    kind: &AnnotationKind,
+    canvas_w: i32,
+    canvas_h: i32,
+) -> (i32, i32, i32, i32) {
+    if matches!(kind, AnnotationKind::Spotlight { .. }) {
+        (0, 0, canvas_w, canvas_h)
+    } else {
+        annotation_bounds(kind)
+    }
 }
 
 /// Pixel damage of one annotation, padded for stroke, blur sampling, and antialiasing.
@@ -349,7 +374,7 @@ fn expand_damage(
     }
     let bounds: Vec<(i32, i32, i32, i32)> = items
         .iter()
-        .map(|item| annotation_bounds(&item.kind))
+        .map(|item| damage_bounds(&item.kind, canvas_w, canvas_h))
         .collect();
     for _ in 0..=bounds.len() {
         let mut grew = false;
@@ -477,7 +502,7 @@ fn quantize(v: f32, floor: bool) -> i32 {
 /// ```ignore
 /// assert!(intersects((0, 0, 10, 10), (5, 5, 15, 15)));
 /// ```
-fn intersects(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
+pub(super) fn intersects(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
     a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3
 }
 

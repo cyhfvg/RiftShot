@@ -11,6 +11,13 @@ use super::drag::DragPreview;
 use super::geometry::{hit_test_kind, resize_kind, translate_kind, validate_annotation};
 use super::{AnnotationItem, AnnotationKind, DEFAULT_MAX_HISTORY, LayerOrderOp, SessionSnapshot};
 
+/// Reference-counted base bitmap + vector item list stored in Undo/Redo stacks.
+#[derive(Debug, Clone)]
+pub(super) struct HistorySnapshot {
+    pub(super) base_image: std::sync::Arc<RgbaImage>,
+    pub(super) items: std::sync::Arc<Vec<AnnotationItem>>,
+}
+
 /// Stateful annotation editing session. The base bitmap and undo snapshots are reference-counted, so cloning the session does not copy those buffers.
 #[derive(Debug, Clone)]
 pub struct AnnotationSession {
@@ -19,9 +26,9 @@ pub struct AnnotationSession {
     pub(super) items: Vec<AnnotationItem>,
     next_id: u64,
     next_step_number: u32,
-    undo_stack: VecDeque<std::sync::Arc<Vec<AnnotationItem>>>,
-    redo_stack: VecDeque<std::sync::Arc<Vec<AnnotationItem>>>,
-    /// When true, the next move or resize records one undo snapshot and later ones do not.
+    undo_stack: VecDeque<HistorySnapshot>,
+    redo_stack: VecDeque<HistorySnapshot>,
+    /// When true, the next mutation records one undo snapshot and later ones do not.
     gesture_open: bool,
     /// True after the open gesture has already recorded its undo snapshot.
     gesture_recorded: bool,
@@ -264,13 +271,16 @@ impl AnnotationSession {
         }
         validate_annotation(&kind)?;
         self.sync_drag_preview();
-        self.end_gesture();
-        self.push_undo_snapshot();
+        self.record_gesture_mutation();
         let id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);
         self.items.push(AnnotationItem { id, kind });
         self.recompute_next_step_number();
-        let bounds = composite::annotation_bounds(&self.items[self.items.len() - 1].kind);
+        let (cw, ch) = (
+            self.base_image.width() as i32,
+            self.base_image.height() as i32,
+        );
+        let bounds = composite::damage_bounds(&self.items[self.items.len() - 1].kind, cw, ch);
         self.repaint(bounds);
         Ok(id)
     }
@@ -315,10 +325,14 @@ impl AnnotationSession {
         let idx = self.find_index(id)?;
         self.end_gesture();
         self.push_undo_snapshot();
-        let old = composite::annotation_bounds(&self.items[idx].kind);
+        let (cw, ch) = (
+            self.base_image.width() as i32,
+            self.base_image.height() as i32,
+        );
+        let old = composite::damage_bounds(&self.items[idx].kind, cw, ch);
         self.items[idx].kind = kind;
         self.recompute_next_step_number();
-        let new_bounds = composite::annotation_bounds(&self.items[idx].kind);
+        let new_bounds = composite::damage_bounds(&self.items[idx].kind, cw, ch);
         self.repaint(composite::union_bounds(old, new_bounds));
         Ok(())
     }
@@ -351,10 +365,13 @@ impl AnnotationSession {
     pub fn delete_item(&mut self, id: u64) -> CoreResult<AnnotationItem> {
         let idx = self.find_index(id)?;
         self.sync_drag_preview();
-        self.end_gesture();
-        self.push_undo_snapshot();
+        self.record_gesture_mutation();
         let removed = self.items.remove(idx);
-        let bounds = composite::annotation_bounds(&removed.kind);
+        let (cw, ch) = (
+            self.base_image.width() as i32,
+            self.base_image.height() as i32,
+        );
+        let bounds = composite::damage_bounds(&removed.kind, cw, ch);
         self.recompute_next_step_number();
         self.repaint(bounds);
         Ok(removed)
@@ -406,7 +423,11 @@ impl AnnotationSession {
         if dx == 0.0 && dy == 0.0 {
             return Ok(());
         }
-        let old = composite::annotation_bounds(&self.items[idx].kind);
+        let (cw, ch) = (
+            self.base_image.width() as i32,
+            self.base_image.height() as i32,
+        );
+        let old = composite::damage_bounds(&self.items[idx].kind, cw, ch);
         self.record_gesture_mutation();
         translate_kind(&mut self.items[idx].kind, dx, dy);
         let preview_owns = self
@@ -414,7 +435,7 @@ impl AnnotationSession {
             .as_ref()
             .is_some_and(|preview| preview.id == id);
         if !preview_owns {
-            let new_bounds = composite::annotation_bounds(&self.items[idx].kind);
+            let new_bounds = composite::damage_bounds(&self.items[idx].kind, cw, ch);
             self.repaint(composite::union_bounds(old, new_bounds));
         }
         Ok(())
@@ -525,14 +546,18 @@ impl AnnotationSession {
         if dx == 0.0 && dy == 0.0 {
             return Ok(());
         }
-        let old = composite::annotation_bounds(&self.items[idx].kind);
+        let (cw, ch) = (
+            self.base_image.width() as i32,
+            self.base_image.height() as i32,
+        );
+        let old = composite::damage_bounds(&self.items[idx].kind, cw, ch);
         self.record_gesture_mutation();
         if handle == ResizeHandle::Move {
             translate_kind(&mut self.items[idx].kind, dx, dy);
         } else {
             resize_kind(&mut self.items[idx].kind, handle, dx, dy);
         }
-        let new_bounds = composite::annotation_bounds(&self.items[idx].kind);
+        let new_bounds = composite::damage_bounds(&self.items[idx].kind, cw, ch);
         self.repaint(composite::union_bounds(old, new_bounds));
         Ok(())
     }
@@ -576,7 +601,11 @@ impl AnnotationSession {
         }
         self.sync_drag_preview();
         self.end_gesture();
-        let bounds = composite::annotation_bounds(&self.items[idx].kind);
+        let (cw, ch) = (
+            self.base_image.width() as i32,
+            self.base_image.height() as i32,
+        );
+        let bounds = composite::damage_bounds(&self.items[idx].kind, cw, ch);
         self.push_undo_snapshot();
         let item = self.items.remove(idx);
         self.items.insert(target, item);
@@ -623,13 +652,13 @@ impl AnnotationSession {
         None
     }
 
-    /// Returns the exclusive pixel bounds `(x, y, w, h)` of one annotation by `id`.
+    /// Returns the padded pixel bounding box `(x, y, width, height)` of one annotation by `id`.
     ///
     /// # Arguments
     /// * `id` - Annotation identifier.
     ///
     /// # Returns
-    /// * `Option<(i32, i32, i32, i32)>` - Padded exclusive bounds, or `None` when `id` is absent.
+    /// * `Option<(i32, i32, i32, i32)>` - Padded `(x, y, width, height)` in image pixels, or `None` when `id` is absent.
     ///
     /// # Errors / Exceptions
     /// * None. Infallible lookup.
@@ -645,17 +674,17 @@ impl AnnotationSession {
     ///     stroke_color: RgbaColor::black(), stroke_width: 3.0,
     ///     fill_color: None, line_style: LineStyle::Solid, corner_radius: 0.0,
     /// }).unwrap();
-    /// assert_eq!(session.annotation_bounds(id), Some((5, 5, 45, 35)));
+    /// assert_eq!(session.annotation_bounds(id), Some((5, 5, 40, 30)));
     /// ```
     #[must_use]
     pub fn annotation_bounds(&self, id: u64) -> Option<(i32, i32, i32, i32)> {
-        self.items
-            .iter()
-            .find(|item| item.id == id)
-            .map(|item| composite::annotation_bounds(&item.kind))
+        self.items.iter().find(|item| item.id == id).map(|item| {
+            let (x0, y0, x1, y1) = composite::annotation_bounds(&item.kind);
+            (x0, y0, (x1 - x0).max(0), (y1 - y0).max(0))
+        })
     }
 
-    /// Reverts the most recent editing mutation if one exists.
+    /// Reverts the most recent editing mutation (including crop, rotation, or flip) if one exists.
     ///
     /// # Arguments
     /// * `&mut self` - Mutable editing session.
@@ -682,19 +711,27 @@ impl AnnotationSession {
             return false;
         };
         self.drag_preview = None;
-        let restored =
-            std::sync::Arc::try_unwrap(previous).unwrap_or_else(|shared| shared.as_ref().clone());
-        let current = std::mem::replace(&mut self.items, restored);
+        let base_changed = !std::sync::Arc::ptr_eq(&self.base_image, &previous.base_image);
+        let current_base = std::mem::replace(&mut self.base_image, previous.base_image);
+        let restored = std::sync::Arc::try_unwrap(previous.items)
+            .unwrap_or_else(|shared| shared.as_ref().clone());
+        let current_items = std::mem::replace(&mut self.items, restored);
         if self.redo_stack.len() >= self.max_history {
             let _ = self.redo_stack.pop_front();
         }
-        self.redo_stack.push_back(std::sync::Arc::new(current));
+        self.redo_stack.push_back(HistorySnapshot {
+            base_image: current_base,
+            items: std::sync::Arc::new(current_items),
+        });
         self.recompute_next_step_number();
+        if base_changed {
+            self.composite = CompositeFrame::new(self.base_image.as_ref());
+        }
         self.rebuild_composite();
         true
     }
 
-    /// Reapplies the most recently undone editing mutation if one exists.
+    /// Reapplies the most recently undone editing mutation (including crop, rotation, or flip) if one exists.
     ///
     /// # Arguments
     /// * `&mut self` - Mutable editing session.
@@ -722,14 +759,22 @@ impl AnnotationSession {
             return false;
         };
         self.drag_preview = None;
+        let base_changed = !std::sync::Arc::ptr_eq(&self.base_image, &next.base_image);
+        let current_base = std::mem::replace(&mut self.base_image, next.base_image);
         let restored =
-            std::sync::Arc::try_unwrap(next).unwrap_or_else(|shared| shared.as_ref().clone());
-        let current = std::mem::replace(&mut self.items, restored);
+            std::sync::Arc::try_unwrap(next.items).unwrap_or_else(|shared| shared.as_ref().clone());
+        let current_items = std::mem::replace(&mut self.items, restored);
         if self.undo_stack.len() >= self.max_history {
             let _ = self.undo_stack.pop_front();
         }
-        self.undo_stack.push_back(std::sync::Arc::new(current));
+        self.undo_stack.push_back(HistorySnapshot {
+            base_image: current_base,
+            items: std::sync::Arc::new(current_items),
+        });
         self.recompute_next_step_number();
+        if base_changed {
+            self.composite = CompositeFrame::new(self.base_image.as_ref());
+        }
         self.rebuild_composite();
         true
     }
@@ -808,12 +853,14 @@ impl AnnotationSession {
     /// ```ignore
     /// self.push_undo_snapshot();
     /// ```
-    fn push_undo_snapshot(&mut self) {
+    pub(super) fn push_undo_snapshot(&mut self) {
         if self.undo_stack.len() >= self.max_history {
             let _ = self.undo_stack.pop_front();
         }
-        self.undo_stack
-            .push_back(std::sync::Arc::new(self.items.clone()));
+        self.undo_stack.push_back(HistorySnapshot {
+            base_image: std::sync::Arc::clone(&self.base_image),
+            items: std::sync::Arc::new(self.items.clone()),
+        });
         self.redo_stack.clear();
     }
 
@@ -855,7 +902,7 @@ impl AnnotationSession {
     /// ```ignore
     /// self.recompute_next_step_number();
     /// ```
-    fn recompute_next_step_number(&mut self) {
+    pub(super) fn recompute_next_step_number(&mut self) {
         let max_num = self
             .items
             .iter()

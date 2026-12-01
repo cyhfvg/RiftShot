@@ -359,9 +359,9 @@ fn all_primitives_render_and_hit_test() {
     assert_eq!(session.hit_test(55.0, 130.0, 0.0), Some(eraser_id));
 
     let erased = session.render_composited();
-    // Pen stroke on the erased band vanishes; the surviving pen pixel stays black.
+    // Pen stroke on the erased band restores the opaque white base; surviving pen stays black.
     assert_eq!(erased.pixel(90, 130), Some(RgbaColor::black()));
-    assert_eq!(erased.pixel(60, 130).map(|c| c.a), Some(0));
+    assert_eq!(erased.pixel(60, 130), Some(RgbaColor::white()));
 
     session.move_item(pen_id, 0.0, -100.0).expect("move pen");
     assert_eq!(session.hit_test(60.0, 30.0, 0.0), Some(pen_id));
@@ -473,7 +473,9 @@ fn dashed_stroke_renders_gaps_and_still_hits() {
 
 #[test]
 fn eraser_reveals_underlying_redaction() {
-    let base = RgbaImage::filled(80, 80, RgbaColor::white()).expect("valid");
+    let bg = RgbaColor::rgb(42, 128, 210);
+    let mut base = RgbaImage::filled(80, 80, bg).expect("valid");
+    base.set_pixel(40, 30, RgbaColor::rgb(250, 200, 10));
     let mut session = AnnotationSession::new(base, 50);
     session
         .add_item(AnnotationKind::MosaicRect {
@@ -491,9 +493,9 @@ fn eraser_reveals_underlying_redaction() {
         })
         .expect("eraser");
     let out = session.render_composited();
-    // Erased band drops to alpha 0 so the base image shows through again.
-    assert_eq!(out.pixel(40, 30).map(|c| c.a), Some(0));
-    assert!(out.pixel(12, 12).map(|c| c.a).is_some_and(|a| a > 0));
+    // Erased band restores the exact opaque base pixel without punching alpha-0 holes.
+    assert_eq!(out.pixel(40, 30), Some(RgbaColor::rgb(250, 200, 10)));
+    assert_eq!(out.pixel(12, 12).map(|c| c.a), Some(255));
 }
 
 #[test]
@@ -638,4 +640,158 @@ fn blur_brush_samples_past_the_stroke_edge() {
     let rendered = session.render_composited();
     let edge = rendered.pixel(8, 4).expect("edge");
     assert!(edge.r < 255, "stroke edge stayed fully white: {edge:?}");
+}
+
+#[test]
+fn deleting_or_replacing_spotlight_clears_full_canvas_veil() {
+    let base = RgbaImage::filled(80, 60, RgbaColor::white()).expect("base");
+    let mut session = AnnotationSession::new(base, 16);
+    let spot = session
+        .add_item(AnnotationKind::Spotlight {
+            x: 30.0,
+            y: 20.0,
+            width: 20.0,
+            height: 20.0,
+            mask_color: RgbaColor::new(0, 0, 0, 120),
+        })
+        .expect("spotlight");
+    assert!(session.render_composited().pixel(5, 5).expect("px").r < 200);
+    // Selection highlight bounds cover only the focus cutout `(x, y, w, h)` padded by 3px.
+    assert_eq!(session.annotation_bounds(spot), Some((27, 17, 26, 26)));
+
+    session.delete_item(spot).expect("delete spotlight");
+    assert_eq!(
+        session.render_composited().pixel(5, 5),
+        Some(RgbaColor::white()),
+        "outer veil must be restored when spotlight is deleted"
+    );
+}
+
+#[test]
+fn dashed_ellipse_and_rounded_rect_render_gaps_in_all_quadrants() {
+    let base = RgbaImage::filled(120, 120, RgbaColor::white()).expect("base");
+    let mut session = AnnotationSession::new(base.clone(), 8);
+    session
+        .add_item(AnnotationKind::Ellipse {
+            x: 10.0,
+            y: 10.0,
+            width: 100.0,
+            height: 100.0,
+            stroke_color: RgbaColor::black(),
+            stroke_width: 2.0,
+            fill_color: None,
+            line_style: LineStyle::Dashed,
+        })
+        .expect("dashed ellipse");
+    let out = session.render_composited();
+    // Sample 64 points along the top-left quadrant arc `[-pi, -pi/2)` to verify dash gaps exist.
+    let mut tl_gaps = 0usize;
+    let mut tl_runs = 0usize;
+    for step in 2..62 {
+        let theta = -std::f32::consts::PI + (step as f32 / 64.0) * std::f32::consts::FRAC_PI_2;
+        let px = (60.0 + 50.0 * theta.cos()).round() as u32;
+        let py = (60.0 + 50.0 * theta.sin()).round() as u32;
+        let r = out.pixel(px, py).expect("ellipse px").r;
+        if r > 220 {
+            tl_gaps += 1;
+        } else if r < 80 {
+            tl_runs += 1;
+        }
+    }
+    assert!(
+        tl_gaps > 0 && tl_runs > 0,
+        "top-left ellipse quadrant must alternate dashes and gaps: runs={tl_runs}, gaps={tl_gaps}"
+    );
+
+    let mut rr_session = AnnotationSession::new(base, 8);
+    rr_session
+        .add_item(AnnotationKind::Rect {
+            x: 10.0,
+            y: 10.0,
+            width: 100.0,
+            height: 100.0,
+            stroke_color: RgbaColor::black(),
+            stroke_width: 2.0,
+            fill_color: None,
+            line_style: LineStyle::Dashed,
+            corner_radius: 28.0,
+        })
+        .expect("dashed rounded rect");
+    let rr_out = rr_session.render_composited();
+    for (ccx, ccy, start_angle) in [
+        (38.0_f32, 38.0_f32, std::f32::consts::PI),
+        (82.0, 38.0, -std::f32::consts::FRAC_PI_2),
+        (82.0, 82.0, 0.0),
+        (38.0, 82.0, std::f32::consts::FRAC_PI_2),
+    ] {
+        let mut gaps = 0usize;
+        let mut runs = 0usize;
+        for step in 1..48 {
+            let theta = start_angle + (step as f32 / 49.0) * std::f32::consts::FRAC_PI_2;
+            let px = (ccx + 28.0 * theta.cos()).round() as u32;
+            let py = (ccy + 28.0 * theta.sin()).round() as u32;
+            let r = rr_out.pixel(px, py).expect("arc px").r;
+            if r > 220 {
+                gaps += 1;
+            } else if r < 80 {
+                runs += 1;
+            }
+        }
+        assert!(
+            gaps > 0 && runs > 0,
+            "corner arc ({ccx},{ccy}) must contain both dashes and gaps: runs={runs}, gaps={gaps}"
+        );
+    }
+}
+
+#[test]
+fn crop_rotate_flip_and_duplicate_preserve_single_step_undo_and_no_double_burn() {
+    let base = RgbaImage::filled(80, 60, RgbaColor::white()).expect("base");
+    let mut session = AnnotationSession::new(base, 16);
+    let hi = session
+        .add_item(AnnotationKind::Highlighter {
+            points: vec![Point2D::new(15.0, 20.0), Point2D::new(55.0, 20.0)],
+            color: RgbaColor::new(0, 120, 255, 128),
+            stroke_width: 12.0,
+        })
+        .expect("highlighter");
+    let pre_crop_px = session
+        .render_composited()
+        .pixel(30, 20)
+        .expect("pre-crop px");
+
+    // Duplicate records exactly 1 undo step, not 2.
+    let copy_id = duplicate_item(&mut session, hi, 0.0, 20.0).expect("duplicate");
+    assert_eq!(session.snapshot().undo_count, 2);
+    let _ = copy_id;
+
+    // Crop does not double-darken the translucent highlighter AND is undoable.
+    session.crop(10, 10, 50, 40).expect("crop");
+    assert_eq!(
+        session.render_composited().pixel(20, 10),
+        Some(pre_crop_px),
+        "translucent highlighter must not be double-burned by crop"
+    );
+    assert!(session.undo());
+    assert_eq!(
+        (session.base_image().width(), session.base_image().height()),
+        (80, 60)
+    );
+
+    // Rotate & Flip are undoable and redoable.
+    session.rotate_cw().expect("rotate");
+    assert_eq!(
+        (session.base_image().width(), session.base_image().height()),
+        (60, 80)
+    );
+    assert!(session.undo());
+    assert_eq!(
+        (session.base_image().width(), session.base_image().height()),
+        (80, 60)
+    );
+    assert!(session.redo());
+    assert_eq!(
+        (session.base_image().width(), session.base_image().height()),
+        (60, 80)
+    );
 }

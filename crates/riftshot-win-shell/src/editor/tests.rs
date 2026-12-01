@@ -97,7 +97,7 @@ fn win_editor_supports_all_16_tools_and_brush_polylines() {
         .expect("eraser");
     assert_eq!(erased, Some(5));
     let after = editor.render();
-    assert_eq!(after.pixel(15, 15).map(|c| c.a), Some(0));
+    assert_eq!(after.pixel(15, 15), Some(RgbaColor::white()));
     assert_eq!(after.pixel(55, 30), Some(RgbaColor::rgb(235, 55, 50)));
 
     editor.set_tool(WinEditorTool::Crop);

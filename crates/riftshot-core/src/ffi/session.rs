@@ -484,9 +484,7 @@ pub unsafe extern "C" fn riftshot_session_annotation_bounds(
         // SAFETY: Caller guarantees valid shared session pointer.
         let session = unsafe { session_ref(handle) }?;
         let Some(bounds) = session.annotation_bounds(id) else {
-            return Err(crate::error::CoreError::InvalidAnnotation {
-                reason: format!("annotation {id} not found"),
-            });
+            return Err(crate::error::CoreError::AnnotationNotFound { id });
         };
         let resp = AnnotationBoundsResponse {
             x: bounds.0,
@@ -817,8 +815,7 @@ pub unsafe extern "C" fn riftshot_session_crop(
     ffi_guard_result(|| {
         // SAFETY: Caller guarantees a live session handle.
         let session = unsafe { session_mut(handle) }?;
-        let next = crate::annotate::crop_session(session, x, y, width, height)?;
-        *session = next;
+        session.crop(x, y, width, height)?;
         Ok(Vec::new())
     })
 }
@@ -884,7 +881,7 @@ pub unsafe extern "C" fn riftshot_session_rotate_cw(
     ffi_guard_result(|| {
         // SAFETY: Caller guarantees a live session handle.
         let session = unsafe { session_mut(handle) }?;
-        *session = crate::annotate::rotated_session(session)?;
+        session.rotate_cw()?;
         Ok(Vec::new())
     })
 }
@@ -914,7 +911,7 @@ pub unsafe extern "C" fn riftshot_session_flip_horizontal(
     ffi_guard_result(|| {
         // SAFETY: Caller guarantees a live session handle.
         let session = unsafe { session_mut(handle) }?;
-        *session = crate::annotate::flipped_session(session)?;
+        session.flip_horizontal()?;
         Ok(Vec::new())
     })
 }

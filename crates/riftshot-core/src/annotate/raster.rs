@@ -14,6 +14,7 @@ use super::{AnnotationKind, LineStyle, Point2D};
 ///
 /// # Arguments
 /// * `canvas` - Mutable target RGBA8 image.
+/// * `base` - Unmodified base screenshot used to restore pixels under [`AnnotationKind::Eraser`].
 /// * `kind` - Annotation primitive to burn into `canvas`.
 ///
 /// # Returns
@@ -24,9 +25,9 @@ use super::{AnnotationKind, LineStyle, Point2D};
 ///
 /// # Examples
 /// ```ignore
-/// rasterize_kind(&mut canvas, &item.kind);
+/// rasterize_kind(&mut canvas, base, &item.kind);
 /// ```
-pub(super) fn rasterize_kind(canvas: &mut RgbaImage, kind: &AnnotationKind) {
+pub(super) fn rasterize_kind(canvas: &mut RgbaImage, base: &RgbaImage, kind: &AnnotationKind) {
     match kind {
         AnnotationKind::Rect {
             x,
@@ -105,7 +106,7 @@ pub(super) fn rasterize_kind(canvas: &mut RgbaImage, kind: &AnnotationKind) {
         AnnotationKind::Eraser {
             points,
             stroke_width,
-        } => draw_eraser(canvas, points, *stroke_width),
+        } => draw_eraser(canvas, base, points, *stroke_width),
         AnnotationKind::StepNumber {
             center,
             number,
@@ -669,26 +670,27 @@ fn draw_pen(canvas: &mut RgbaImage, points: &[Point2D], color: RgbaColor, stroke
     }
 }
 
-/// Erases a freehand stroke by blending destination-out, revealing the base image pixels underneath.
+/// Erases a freehand stroke by restoring the original `base` screenshot pixels underneath.
 ///
 /// Coverage is accumulated per pixel so the erase strength stays uniform across segment joints.
 ///
 /// # Arguments
-/// * `canvas` - Target RGBA8 image.
+/// * `canvas` - Target RGBA8 composite image.
+/// * `base` - Unmodified base screenshot image.
 /// * `points` - Ordered polyline vertices.
 /// * `stroke_width` - Eraser nib width in pixels.
 ///
 /// # Returns
-/// * `()` - Reduces alpha of covered pixels toward `0`.
+/// * `()` - Restores covered pixels toward `base`.
 ///
 /// # Errors / Exceptions
 /// * None. Empty point lists are safely ignored.
 ///
 /// # Examples
 /// ```ignore
-/// draw_eraser(&mut img, &pts, 20.0);
+/// draw_eraser(&mut img, &base, &pts, 20.0);
 /// ```
-fn draw_eraser(canvas: &mut RgbaImage, points: &[Point2D], stroke_width: f32) {
+fn draw_eraser(canvas: &mut RgbaImage, base: &RgbaImage, points: &[Point2D], stroke_width: f32) {
     if points.is_empty() {
         return;
     }
@@ -726,8 +728,10 @@ fn draw_eraser(canvas: &mut RgbaImage, points: &[Point2D], stroke_width: f32) {
     }
     for ((px, py), d) in coverage {
         let cov = (0.5 - d).clamp(0.0, 1.0);
-        if cov > 0.0 {
-            canvas.erase_pixel_coverage(px, py, cov);
+        if cov > 0.0
+            && let Some(orig) = base.pixel(px as u32, py as u32)
+        {
+            canvas.restore_pixel_coverage(px, py, orig, cov);
         }
     }
 }

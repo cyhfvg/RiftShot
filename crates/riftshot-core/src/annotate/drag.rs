@@ -3,7 +3,7 @@
 //! Each move restores the damaged rectangle from the base image and redraws every
 //! annotation that touches that rectangle.
 
-use super::composite::{self, CompositeFrame, annotation_bounds};
+use super::composite::{self, CompositeFrame, damage_bounds};
 use super::{AnnotationItem, AnnotationSession};
 use crate::image_buf::RgbaImage;
 
@@ -36,6 +36,8 @@ pub(super) struct DragPreview {
 /// # Arguments
 /// * `items` - Annotations in bottom-to-top order.
 /// * `id` - Annotation that will be translated.
+/// * `canvas_w` - Canvas width in pixels.
+/// * `canvas_h` - Canvas height in pixels.
 ///
 /// # Returns
 /// * `Option<DragPreview>` - `None` when `id` is absent.
@@ -45,14 +47,19 @@ pub(super) struct DragPreview {
 ///
 /// # Examples
 /// ```ignore
-/// let preview = begin_preview(session.items(), id);
+/// let preview = begin_preview(session.items(), id, 800, 600);
 /// ```
-pub(super) fn begin_preview(items: &[AnnotationItem], id: u64) -> Option<DragPreview> {
+pub(super) fn begin_preview(
+    items: &[AnnotationItem],
+    id: u64,
+    canvas_w: i32,
+    canvas_h: i32,
+) -> Option<DragPreview> {
     let index = items.iter().position(|item| item.id == id)?;
     Some(DragPreview {
         index,
         id,
-        prev: annotation_bounds(&items[index].kind),
+        prev: damage_bounds(&items[index].kind, canvas_w, canvas_h),
     })
 }
 
@@ -86,7 +93,11 @@ pub(super) fn patch_preview(
     if preview.index >= items.len() || items[preview.index].id != preview.id {
         return None;
     }
-    let new_bounds = annotation_bounds(&items[preview.index].kind);
+    let new_bounds = damage_bounds(
+        &items[preview.index].kind,
+        base.width() as i32,
+        base.height() as i32,
+    );
     let clipped = composite::patch_frame(
         frame,
         base,
@@ -172,7 +183,11 @@ impl AnnotationSession {
             self.rebuild_composite();
             return;
         }
-        let now = composite::annotation_bounds(&item.kind);
+        let now = damage_bounds(
+            &item.kind,
+            self.base_image.width() as i32,
+            self.base_image.height() as i32,
+        );
         if now != preview.prev {
             self.repaint(composite::union_bounds(preview.prev, now));
         }
@@ -199,7 +214,12 @@ impl AnnotationSession {
     /// ```
     pub fn begin_drag_preview(&mut self, id: u64) -> bool {
         self.sync_drag_preview();
-        self.drag_preview = begin_preview(&self.items, id);
+        self.drag_preview = begin_preview(
+            &self.items,
+            id,
+            self.base_image.width() as i32,
+            self.base_image.height() as i32,
+        );
         self.drag_preview.is_some()
     }
 
