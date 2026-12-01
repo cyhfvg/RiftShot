@@ -13,9 +13,9 @@ use crate::error::CoreResult;
 use crate::image_buf::RgbaImage;
 
 use super::{
-    AddAnnotationResponse, HistoryActionResponse, HitTestResponse, RiftShotImageResult,
-    RiftShotResult, RiftShotSessionHandle, ffi_guard_image, ffi_guard_result, read_bytes,
-    read_c_str, session_mut, session_ref,
+    AddAnnotationResponse, AnnotationBoundsResponse, HistoryActionResponse, HitTestResponse,
+    RiftShotImageResult, RiftShotResult, RiftShotSessionHandle, ffi_guard_image, ffi_guard_result,
+    read_bytes, read_c_str, session_mut, session_ref,
 };
 
 /// Statelessly burns a JSON array of [`AnnotationItem`]s onto an RGBA8 image.
@@ -450,6 +450,49 @@ pub unsafe extern "C" fn riftshot_session_hit_test(
         let session = unsafe { session_ref(handle) }?;
         let resp = HitTestResponse {
             id: session.hit_test(x, y, tolerance),
+        };
+        Ok(serde_json::to_vec(&resp)?)
+    })
+}
+
+/// Returns the padded pixel bounds of one annotation by `id` as JSON.
+///
+/// # Arguments
+/// * `handle` - Session handle.
+/// * `id` - Annotation identifier.
+///
+/// # Returns
+/// * [`RiftShotResult`] - JSON `{"x": i32, "y": i32, "w": i32, "h": i32}` on success, or
+///   `{"error": ...}` when `id` is absent.
+///
+/// # Safety
+/// * `handle` must be a live handle from [`riftshot_session_create`].
+///
+/// # Errors / Exceptions
+/// * Returns [`FfiErrorCode::NullPointer`] if `handle` is null.
+///
+/// # Examples
+/// ```ignore
+/// let res = unsafe { riftshot_session_annotation_bounds(handle, 1) };
+/// ```
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn riftshot_session_annotation_bounds(
+    handle: *const RiftShotSessionHandle,
+    id: u64,
+) -> RiftShotResult {
+    ffi_guard_result(|| {
+        // SAFETY: Caller guarantees valid shared session pointer.
+        let session = unsafe { session_ref(handle) }?;
+        let Some(bounds) = session.annotation_bounds(id) else {
+            return Err(crate::error::CoreError::InvalidAnnotation {
+                reason: format!("annotation {id} not found"),
+            });
+        };
+        let resp = AnnotationBoundsResponse {
+            x: bounds.0,
+            y: bounds.1,
+            w: bounds.2,
+            h: bounds.3,
         };
         Ok(serde_json::to_vec(&resp)?)
     })

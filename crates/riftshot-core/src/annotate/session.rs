@@ -623,6 +623,38 @@ impl AnnotationSession {
         None
     }
 
+    /// Returns the exclusive pixel bounds `(x, y, w, h)` of one annotation by `id`.
+    ///
+    /// # Arguments
+    /// * `id` - Annotation identifier.
+    ///
+    /// # Returns
+    /// * `Option<(i32, i32, i32, i32)>` - Padded exclusive bounds, or `None` when `id` is absent.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Infallible lookup.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession};
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    ///
+    /// let mut session = AnnotationSession::new(RgbaImage::filled(60, 40, RgbaColor::white()).unwrap(), 50);
+    /// let id = session.add_item(AnnotationKind::Rect {
+    ///     x: 10.0, y: 10.0, width: 30.0, height: 20.0,
+    ///     stroke_color: RgbaColor::black(), stroke_width: 3.0,
+    ///     fill_color: None, corner_radius: 0.0,
+    /// }).unwrap();
+    /// assert_eq!(session.annotation_bounds(id), Some((5, 5, 45, 35)));
+    /// ```
+    #[must_use]
+    pub fn annotation_bounds(&self, id: u64) -> Option<(i32, i32, i32, i32)> {
+        self.items
+            .iter()
+            .find(|item| item.id == id)
+            .map(|item| composite::annotation_bounds(&item.kind))
+    }
+
     /// Reverts the most recent editing mutation if one exists.
     ///
     /// # Arguments

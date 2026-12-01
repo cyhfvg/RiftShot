@@ -213,6 +213,12 @@ RiftShotResult riftshot_session_hit_test(
     float tolerance
 );
 
+/** Returns padded pixel bounds {"x": i32, "y": i32, "w": i32, "h": i32} for one annotation. */
+RiftShotResult riftshot_session_annotation_bounds(
+    const RiftShotSessionHandle *handle,
+    uint64_t id
+);
+
 /** Returns serialized SessionSnapshot JSON (items, next_step_number, undo_count, redo_count). */
 RiftShotResult riftshot_session_snapshot_json(
     const RiftShotSessionHandle *handle

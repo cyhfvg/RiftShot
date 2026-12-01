@@ -93,6 +93,7 @@
     "editor.status.added": "Added #{id} · Next step: {next}",
     "editor.status.zoom": "Zoom {percent}%",
     "editor.status.selected": "Selected annotation #{id} (drag to move, Delete to remove)",
+    "editor.status.selected_multi": "Selected annotation #{id} ({count} selected)",
     "editor.status.none_selected": "No annotation selected",
     "editor.status.undo_done": "Undo",
     "editor.status.undo_left": "Undo ({count} left)",

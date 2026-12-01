@@ -520,6 +520,34 @@ impl WinEditorController {
         self.selected_id
     }
 
+    /// Returns how many annotations are currently selected (anchor + shift-click extras).
+    ///
+    /// # Arguments
+    /// * `&self` - Immutable controller.
+    ///
+    /// # Returns
+    /// * `usize` - Selected annotation count; `0` when nothing is selected.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Infallible getter.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_win_shell::editor::WinEditorController;
+    ///
+    /// let ctrl = WinEditorController::new(RgbaImage::filled(10, 10, RgbaColor::white()).unwrap());
+    /// assert_eq!(ctrl.selected_count(), 0);
+    /// ```
+    #[must_use]
+    pub fn selected_count(&self) -> usize {
+        if self.selected_id.is_some() {
+            1 + self.extra_ids.len()
+        } else {
+            0
+        }
+    }
+
     /// Hit-tests the top-most annotation under `(x, y)` and updates the active selection.
     ///
     /// # Arguments

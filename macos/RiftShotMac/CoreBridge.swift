@@ -284,6 +284,14 @@ public struct AddAnnotationResultDTO: Codable, Sendable {
     public let next_step_number: UInt32
 }
 
+/// JSON DTO matching `AnnotationBoundsResponse` returned by `riftshot_session_annotation_bounds`.
+struct AnnotationBoundsDTO: Codable, Sendable {
+    var x: Int32
+    var y: Int32
+    var w: Int32
+    var h: Int32
+}
+
 /// JSON DTO matching `HitTestResponse` returned by `riftshot_session_hit_test`.
 public struct HitTestResultDTO: Codable, Sendable {
     public let id: UInt64?
@@ -713,6 +721,28 @@ public final class AnnotationSessionBridge {
             throw CoreBridgeError(code: 4, message: "failed to create annotation session")
         }
         self.handle = validPtr
+    }
+
+    /// Returns padded pixel bounds for one annotation as `(x, y, w, h)`.
+    ///
+    /// - Parameters:
+    ///   - id: Annotation identifier.
+    /// - Returns: Padded bounds, or `nil` when the annotation is absent.
+    /// - Throws: `CoreBridgeError` when the session is closed or the id is missing.
+    /// - Example: `let b = try session.boundsJSON(id: 1)`
+    public func annotationBounds(id: UInt64) throws -> (x: Int32, y: Int32, w: Int32, h: Int32)? {
+        guard let handle else {
+            throw CoreBridgeError(code: 4, message: "annotation session is closed")
+        }
+        do {
+            let obj = try CoreBridge.decodeJSON(
+                AnnotationBoundsDTO.self,
+                from: try CoreBridge.consumeResult(riftshot_session_annotation_bounds(handle, id))
+            )
+            return (obj.x, obj.y, obj.w, obj.h)
+        } catch {
+            return nil
+        }
     }
 
     /// Crops the composited image and shifts annotations into the new bounds.

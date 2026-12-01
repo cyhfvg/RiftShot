@@ -845,6 +845,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             width: Int(tab.session.width),
             height: Int(tab.session.height)
         )
+        syncCanvasSelection(tab: tab)
         scrollView.magnification = tab.magnification
         scrollView.contentView.scroll(to: tab.scrollOrigin)
         scrollView.reflectScrolledClipView(scrollView.contentView)
@@ -1103,9 +1104,15 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 tab.extraSelectedIDs.removeAll()
                 tab.selectedAnnotationID = hit
             }
+            syncCanvasSelection(tab: tab)
+            let selectedCount = (tab.selectedAnnotationID == nil ? 0 : 1) + tab.extraSelectedIDs.count
             if let id = tab.selectedAnnotationID {
                 syncStyleControlsIfTextSelected(tab: tab, id: id)
-                setStatusText(L.tr("editor.status.selected", ["id": "\(id)"]))
+                setStatusText(
+                    selectedCount > 1
+                        ? L.tr("editor.status.selected_multi", ["id": "\(id)", "count": "\(selectedCount)"])
+                        : L.tr("editor.status.selected", ["id": "\(id)"])
+                )
                 return true
             }
             setStatusText(L.tr("editor.status.none_selected"))
@@ -1113,6 +1120,28 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         } catch {
             return false
         }
+    }
+
+    /// Pushes the active tab's selection into `canvasView` so the Select tool draws highlight outlines.
+    ///
+    /// Recomputes padded view-space bounds for every selected id (anchor first) via the
+    /// session FFI, then invalidates the canvas. Called after any selection mutation.
+    ///
+    /// - Parameters:
+    ///   - tab: Active editor tab whose selection state changed.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called from `handleSelectHit(at:)` and after delete/reorder operations.
+    private func syncCanvasSelection(tab: EditorTabItem) {
+        let ids = (tab.selectedAnnotationID.map { [$0] } ?? []) + tab.extraSelectedIDs
+        var rects: [NSRect] = []
+        for id in ids {
+            guard let (x, y, w, h) = try? tab.session.annotationBounds(id: id) else { continue }
+            let pad = EditorCanvasView.pedestalPadding
+            rects.append(NSRect(x: pad + CGFloat(x), y: pad + CGFloat(y), width: CGFloat(w), height: CGFloat(h)))
+        }
+        canvasView.selectedBounds = rects
+        canvasView.needsDisplay = true
     }
 
     /// Adds or removes `hit` from the shift-click selection.
@@ -1414,6 +1443,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                     : L.tr("editor.status.undo_empty")
             )
             clearSelectionIfAnnotationGone()
+            syncCanvasSelection(tab: tab)
             refreshRenderedImage()
         } catch {
             NSAlert(error: error).runModal()
@@ -1436,6 +1466,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                     : L.tr("editor.status.redo_empty")
             )
             clearSelectionIfAnnotationGone()
+            syncCanvasSelection(tab: tab)
             refreshRenderedImage()
         } catch {
             NSAlert(error: error).runModal()
@@ -1459,6 +1490,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             }
             tab.selectedAnnotationID = nil
             tab.extraSelectedIDs = []
+            syncCanvasSelection(tab: tab)
             refreshRenderedImage()
         } catch {
             NSAlert(error: error).runModal()
@@ -1477,6 +1509,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         do {
             try tab.session.delete(id: id)
             tab.selectedAnnotationID = nil
+            tab.extraSelectedIDs = []
+            syncCanvasSelection(tab: tab)
             setStatusText(L.tr("editor.status.deleted", ["id": "\(id)"]))
             refreshRenderedImage()
         } catch {

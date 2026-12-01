@@ -93,6 +93,7 @@
     "editor.status.added": "已添加 #{id} · 下一步序号：{next}",
     "editor.status.zoom": "缩放 {percent}%",
     "editor.status.selected": "已选中标注 #{id}（拖拽移动，Delete 删除）",
+    "editor.status.selected_multi": "已选择标注 #{id}（共 {count} 个）",
     "editor.status.none_selected": "未选中标注",
     "editor.status.undo_done": "已撤销",
     "editor.status.undo_left": "已撤销（剩余 {count} 步）",

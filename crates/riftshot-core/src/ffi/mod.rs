@@ -286,6 +286,19 @@ pub(super) struct HitTestResponse {
     id: Option<u64>,
 }
 
+/// Response JSON payload returned by [`riftshot_session_annotation_bounds`].
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct AnnotationBoundsResponse {
+    /// Padded left X in image pixels.
+    x: i32,
+    /// Padded top Y in image pixels.
+    y: i32,
+    /// Padded exclusive width in pixels.
+    w: i32,
+    /// Padded exclusive height in pixels.
+    h: i32,
+}
+
 /// Response JSON payload returned by [`riftshot_session_undo`] and [`riftshot_session_redo`].
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct HistoryActionResponse {

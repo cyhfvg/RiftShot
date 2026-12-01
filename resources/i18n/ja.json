@@ -93,6 +93,7 @@
     "editor.status.added": "#{id} を追加 · 次の番号: {next}",
     "editor.status.zoom": "ズーム {percent}%",
     "editor.status.selected": "注釈 #{id} を選択中（ドラッグで移動、Delete で削除）",
+    "editor.status.selected_multi": "#{id} を選択中（{count}件選択）",
     "editor.status.none_selected": "注釈が選択されていません",
     "editor.status.undo_done": "元に戻しました",
     "editor.status.undo_left": "元に戻しました（残り {count}）",

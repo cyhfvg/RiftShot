@@ -5,11 +5,11 @@ use std::ptr;
 
 use riftshot_core::annotate::{DragPatch, Point2D};
 use riftshot_core::image_buf::RgbaColor;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{HDC, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CreatePen, DIB_RGB_COLORS, DeleteObject,
     EndPaint, GetStockObject, HALFTONE, InvalidateRect, LineTo, MoveToEx, NULL_BRUSH, PAINTSTRUCT,
-    PS_DASH, Polyline, Rectangle, SRCCOPY, ScreenToClient, SelectObject, SetBkMode,
+    PS_DASH, PS_SOLID, Polyline, Rectangle, SRCCOPY, ScreenToClient, SelectObject, SetBkMode,
     SetStretchBltMode, StretchDIBits, TRANSPARENT,
 };
 use windows_sys::Win32::UI::Controls::SetScrollInfo;
@@ -322,10 +322,19 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                             toolbar_dirty = true;
                         }
                         if let Some(id) = hit {
+                            let selected_count = 1 + tab.ctrl.selected_count() as usize;
+                            let status_key = if selected_count > 1 {
+                                "editor.status.selected_multi"
+                            } else {
+                                "editor.status.selected"
+                            };
                             DownAction::SelectStatus {
                                 status: wtr_args(
-                                    "editor.status.selected",
-                                    &[("id", &id.to_string())],
+                                    status_key,
+                                    &[
+                                        ("id", &id.to_string()),
+                                        ("count", &selected_count.to_string()),
+                                    ],
                                 ),
                                 toolbar_dirty,
                             }
@@ -650,6 +659,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     ed.stroke_points.clone(),
                     ed.workspace.tool(),
                     vp,
+                    super::selection::selected_ids(&tab.ctrl),
                 ))
             });
 
@@ -670,7 +680,9 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 let mem_dc = dib.hdc();
                 // SAFETY: Drawing composited image & live rubber-band preview onto `mem_dc`.
                 unsafe {
-                    if let Some((iw, ih, _dpi, bgra, preview_pts, active_tool, vp)) = paint_data {
+                    if let Some((iw, ih, _dpi, bgra, preview_pts, active_tool, vp, selected_ids)) =
+                        paint_data
+                    {
                         let mut bmi: BITMAPINFO = std::mem::zeroed();
                         bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
                         bmi.bmiHeader.biWidth = iw;
@@ -743,6 +755,19 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                                 DeleteObject(pen);
                             }
                         }
+                        let mut tab_bounds_cache: Vec<(i32, i32, i32, i32)> = Vec::new();
+                        {
+                            let guard = EDITOR.with(|slot| slot.borrow());
+                            if let Some(ed) = guard.as_ref().filter(|e| e.hwnd == editor_hwnd)
+                                && let Some(tab) = ed.workspace.active_tab()
+                            {
+                                for id in &selected_ids {
+                                    tab_bounds_cache
+                                        .extend(tab.ctrl.session.annotation_bounds(*id));
+                                }
+                            }
+                        }
+                        draw_selection_highlight(mem_dc, &vp, &selected_ids, &tab_bounds_cache);
                     }
                     dib.present(hdc);
                 }
@@ -776,6 +801,66 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
 /// ```ignore
 /// patch_rendered_bgra(&mut rendered, width, &patch);
 /// ```
+/// Draws a dashed `DESIGN.md` primary-blue highlight rectangle around each selected annotation.
+///
+/// The primary selection gets a solid outline so it reads as the anchor; shift-click
+/// extras get a thinner dashed outline. Bounds are padded image-space rectangles
+/// mapped through the zoomed viewport.
+///
+/// # Arguments
+/// * `mem_dc` - Memory device context the composited image was drawn into.
+/// * `vp` - Active zoomed viewport mapping image pixels to client pixels.
+/// * `selected_ids` - Ordered selected annotation ids (`[0]` is the anchor).
+/// * `bounds` - Padded `(x, y, w, h)` bounds per selected id, aligned with `selected_ids`.
+///
+/// # Returns
+/// * `()` - Outlines painted onto `mem_dc`.
+///
+/// # Errors / Exceptions
+/// * None. GDI failures are ignored.
+///
+/// # Examples
+/// ```ignore
+/// draw_selection_highlight(mem_dc, &vp, &ids, &bounds);
+/// ```
+fn draw_selection_highlight(
+    mem_dc: HDC,
+    vp: &CanvasViewport,
+    selected_ids: &[u64],
+    bounds: &[(i32, i32, i32, i32)],
+) {
+    if selected_ids.is_empty() || bounds.len() < selected_ids.len() {
+        return;
+    }
+    // SAFETY: GDI pen/brush selection paired with `SelectObject` restore below.
+    unsafe {
+        for (idx, &(bx, by, bw, bh)) in bounds.iter().take(selected_ids.len()).enumerate() {
+            if bw <= 0 || bh <= 0 {
+                continue;
+            }
+            let (x0, y0) = vp.image_to_screen(bx as f32, by as f32);
+            let (x1, y1) = vp.image_to_screen((bx + bw) as f32, (by + bh) as f32);
+            let left = x0.min(x1);
+            let top = y0.min(y1);
+            let right = x0.max(x1);
+            let bottom = y0.max(y1);
+            let is_anchor = idx == 0;
+            let style = if is_anchor { PS_SOLID } else { PS_DASH };
+            let width = if is_anchor { 2 } else { 1 };
+            let pen = CreatePen(style, width, rgb_to_colorref(DesignTokens::PRIMARY));
+            let old_pen = SelectObject(mem_dc, pen);
+            let old_brush = SelectObject(mem_dc, GetStockObject(NULL_BRUSH));
+            SetBkMode(mem_dc, TRANSPARENT as i32);
+            Rectangle(mem_dc, left, top, right, bottom);
+            SelectObject(mem_dc, old_pen);
+            SelectObject(mem_dc, old_brush);
+            if !pen.is_null() {
+                DeleteObject(pen);
+            }
+        }
+    }
+}
+
 fn patch_rendered_bgra(bgra: &mut [u8], img_w: u32, patch: &DragPatch) -> bool {
     if patch.width == 0 || patch.height == 0 {
         return true;

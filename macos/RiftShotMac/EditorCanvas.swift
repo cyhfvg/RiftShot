@@ -423,10 +423,13 @@ enum EditorCanvasZoomCommand {
 @MainActor
 final class EditorCanvasView: NSView, NSDraggingSource {
     /// Generous gallery whitespace pedestal framing the screenshot so the product shadow breathes cleanly.
-    private static let pedestalPadding: CGFloat = 28.0
+    /// Gallery pedestal padding in points (shared with `EditorView` for selection highlight rects).
+    static let pedestalPadding: CGFloat = 28.0
 
     var displayImage: CGImage?
     var activeTool: EditorTool = .arrow
+    /// Padded view-space highlight rects for selected annotations, anchor first.
+    var selectedBounds: [NSRect] = []
 
     var onToolGestureFinished: (([CGPoint]) -> Void)?
     var onSelectHitTest: ((CGPoint) -> Bool)?
@@ -460,7 +463,6 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     private var liveHeight = 0
     /// True after a drag patch owns a pixel buffer. Tab switches must refresh the cached image first.
     var hasLivePixels: Bool { livePixels != nil }
-
 
     /// Creates a canvas view sized to the pixel dimensions of the screenshot plus gallery pedestal padding.
     ///
@@ -688,6 +690,10 @@ final class EditorCanvasView: NSView, NSDraggingSource {
             ctx.restoreGState()
         }
 
+        if activeTool == .select, !selectedBounds.isEmpty {
+            drawSelectionHighlight(in: ctx)
+        }
+
         if strokePoints.count >= 2, let first = strokePoints.first, let last = strokePoints.last {
             DesignColors.primary.setStroke()
             let path = NSBezierPath()
@@ -715,6 +721,31 @@ final class EditorCanvasView: NSView, NSDraggingSource {
                 path.appendRect(r)
             }
             path.stroke()
+        }
+    }
+
+    /// Draws a highlight outline around each selected annotation so the selection is unmistakable.
+    ///
+    /// The anchor (first id) gets a solid `primary` outline; shift-click extras get a thinner
+    /// dashed outline. Rects are padded view-space rects computed by the editor controller.
+    ///
+    /// - Parameters:
+    ///   - ctx: Active flipped graphics context.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called from `draw(_:)` in Select mode.
+    private func drawSelectionHighlight(in ctx: CGContext) {
+        let pad = Self.pedestalPadding
+        for (idx, rect) in selectedBounds.enumerated() {
+            let isAnchor = idx == 0
+            ctx.saveGState()
+            ctx.setLineWidth(isAnchor ? 2.5 : 1.5)
+            if !isAnchor {
+                ctx.setLineDash(phase: 0, lengths: [6, 4] as [CGFloat])
+            }
+            ctx.setStrokeColor(DesignColors.primary.cgColor)
+            ctx.stroke(rect)
+            ctx.restoreGState()
         }
     }
 

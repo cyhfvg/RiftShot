@@ -77,7 +77,7 @@ pub(super) fn duplicate_selected(editor: &mut WinEditorController) -> CoreResult
     Ok(ids.len())
 }
 
-fn selected_ids(editor: &WinEditorController) -> Vec<u64> {
+pub(super) fn selected_ids(editor: &WinEditorController) -> Vec<u64> {
     let mut ids = Vec::new();
     if let Some(id) = editor.selected_id {
         ids.push(id);

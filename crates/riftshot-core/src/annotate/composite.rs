@@ -136,7 +136,7 @@ pub(super) fn patch_frame(
 /// ```ignore
 /// let bounds = annotation_bounds(&item.kind);
 /// ```
-pub(super) fn annotation_bounds(kind: &AnnotationKind) -> (i32, i32, i32, i32) {
+pub fn annotation_bounds(kind: &AnnotationKind) -> (i32, i32, i32, i32) {
     match kind {
         AnnotationKind::Rect {
             x,

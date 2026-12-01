@@ -93,6 +93,7 @@
     "editor.status.added": "已新增 #{id} · 下一步序號：{next}",
     "editor.status.zoom": "縮放 {percent}%",
     "editor.status.selected": "已選取標註 #{id}（拖曳移動，Delete 刪除）",
+    "editor.status.selected_multi": "已選擇標註 #{id}（共 {count} 個）",
     "editor.status.none_selected": "未選取標註",
     "editor.status.undo_done": "已復原",
     "editor.status.undo_left": "已復原（剩餘 {count} 步）",
