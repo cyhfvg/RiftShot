@@ -70,7 +70,7 @@ pub(super) struct EditorWindowState {
     pub(super) hovered: Option<EditorHitTarget>,
     pub(super) pressed: Option<EditorHitTarget>,
     pub(super) status_text: String,
-    pub(super) rendered_bgra: Vec<u8>,
+    pub(super) rendered_bgra: std::sync::Arc<Vec<u8>>,
     pub(super) stroke_points: Vec<Point2D>,
     pub(super) dragging_selection: bool,
     /// Index of the panel tab currently being dragged, if a tab-body drag is active.
@@ -278,7 +278,7 @@ pub fn open_editor_window(image: RgbaImage, title: Option<String>) -> Result<()>
                     ed.dragging_selection = false;
                     ed.active_dropdown = None;
                     if let Some(tab) = ed.workspace.active_tab() {
-                        ed.rendered_bgra = rgba_to_bgra(&tab.ctrl.render());
+                        ed.rendered_bgra = std::sync::Arc::new(rgba_to_bgra(&tab.ctrl.render()));
                         ed.status_text = wtr_args(
                             "editor.status.tab_added",
                             &[
@@ -315,10 +315,12 @@ pub fn open_editor_window(image: RgbaImage, title: Option<String>) -> Result<()>
     let img_h = image.height();
     let mut workspace = WinEditorWorkspace::new();
     workspace.open_tab(image, title);
-    let rendered_bgra = workspace
-        .active_tab()
-        .map(|t| rgba_to_bgra(&t.ctrl.render()))
-        .unwrap_or_default();
+    let rendered_bgra = std::sync::Arc::new(
+        workspace
+            .active_tab()
+            .map(|t| rgba_to_bgra(&t.ctrl.render()))
+            .unwrap_or_default(),
+    );
 
     // SAFETY: Null returns current executable module handle.
     let hinstance = unsafe { GetModuleHandleW(ptr::null()) };

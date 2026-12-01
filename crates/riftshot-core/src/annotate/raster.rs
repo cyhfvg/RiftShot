@@ -1,7 +1,5 @@
 //! Anti-aliased SDF shape rendering, text callouts, step badges, and spotlight/mask veils.
 
-use std::collections::HashMap;
-
 use crate::image_buf::{RgbaColor, RgbaImage};
 use crate::text_render::{dist_point_to_segment, draw_centered_text, draw_text, measure_text};
 
@@ -309,9 +307,22 @@ fn draw_rounded_rect(
     let min_y = ((y - pad).floor() as i32).max(0);
     let max_y = ((y + h + pad).ceil() as i32).min(canvas.height() as i32 - 1);
 
+    let clamped_r = corner_radius.clamp(0.0, (w * 0.5).min(h * 0.5));
+    let hollow_margin = clamped_r + half_sw + 1.5;
+    let in_x0 = (x + hollow_margin).ceil() as i32;
+    let in_x1 = (x + w - hollow_margin).floor() as i32;
+    let in_y0 = (y + hollow_margin).ceil() as i32;
+    let in_y1 = (y + h - hollow_margin).floor() as i32;
+
     for py in min_y..=max_y {
         let fy = py as f32 + 0.5;
-        for px in min_x..=max_x {
+        let skip_hollow = fill_color.is_none() && py >= in_y0 && py <= in_y1 && in_x0 <= in_x1;
+        let mut px = min_x;
+        while px <= max_x {
+            if skip_hollow && px >= in_x0 && px <= in_x1 {
+                px = in_x1 + 1;
+                continue;
+            }
             let fx = px as f32 + 0.5;
             let sd = sdf_rounded_rect(fx, fy, x, y, w, h, corner_radius);
 
@@ -333,6 +344,7 @@ fn draw_rounded_rect(
                     canvas.blend_pixel_coverage(px, py, stroke_color, stroke_cov);
                 }
             }
+            px += 1;
         }
     }
 }
@@ -387,10 +399,28 @@ fn draw_ellipse(
     let min_y = ((y - pad).floor() as i32).max(0);
     let max_y = ((y + h + pad).ceil() as i32).min(canvas.height() as i32 - 1);
 
+    let irx = rx - half_sw - 2.0;
+    let iry = ry - half_sw - 2.0;
+    let can_skip_hollow = fill_color.is_none() && irx > 1.0 && iry > 1.0;
+
     for py in min_y..=max_y {
         let fy = py as f32 + 0.5;
         let dy = fy - cy;
-        for px in min_x..=max_x {
+        let (skip_x0, skip_x1) = if can_skip_hollow && dy.abs() < iry {
+            let span = irx * (1.0 - (dy / iry).powi(2)).max(0.0).sqrt();
+            (
+                (cx - span - 0.5).ceil() as i32,
+                (cx + span - 0.5).floor() as i32,
+            )
+        } else {
+            (1, 0)
+        };
+        let mut px = min_x;
+        while px <= max_x {
+            if skip_x0 <= skip_x1 && px >= skip_x0 && px <= skip_x1 {
+                px = skip_x1 + 1;
+                continue;
+            }
             let fx = px as f32 + 0.5;
             let dx = fx - cx;
             // Gradient-normalized implicit ellipse signed distance approximation
@@ -418,6 +448,7 @@ fn draw_ellipse(
                     canvas.blend_pixel_coverage(px, py, stroke_color, stroke_cov);
                 }
             }
+            px += 1;
         }
     }
 }
@@ -541,6 +572,106 @@ fn draw_arrow(
     }
 }
 
+/// Rasterizes round-cap polyline SDF coverage over a flat clipped bounding-box grid so segment
+/// joints never double-blend and zero per-pixel hash probing is performed.
+///
+/// # Arguments
+/// * `canvas_w` - Canvas width in pixels.
+/// * `canvas_h` - Canvas height in pixels.
+/// * `points` - Ordered polyline vertices.
+/// * `stroke_width` - Full stroke diameter in pixels.
+/// * `emit` - Callback invoked once per covered `(px, py, coverage)` pixel in row-major order.
+///
+/// # Returns
+/// * `()` - Streams positive coverages in `(0.0..=1.0]` to `emit`.
+///
+/// # Errors / Exceptions
+/// * None. Empty or off-canvas polylines return immediately.
+///
+/// # Examples
+/// ```ignore
+/// for_each_polyline_coverage(w, h, points, 6.0, |px, py, cov| { ... });
+/// ```
+fn for_each_polyline_coverage(
+    canvas_w: u32,
+    canvas_h: u32,
+    points: &[Point2D],
+    stroke_width: f32,
+    mut emit: impl FnMut(i32, i32, f32),
+) {
+    if points.is_empty() || canvas_w == 0 || canvas_h == 0 {
+        return;
+    }
+    let radius = stroke_width * 0.5;
+    let reach = radius + 2.0;
+    let max_x_lim = canvas_w as i32 - 1;
+    let max_y_lim = canvas_h as i32 - 1;
+
+    let (mut min_xf, mut max_xf) = (f32::INFINITY, f32::NEG_INFINITY);
+    let (mut min_yf, mut max_yf) = (f32::INFINITY, f32::NEG_INFINITY);
+    for p in points {
+        if p.x.is_finite() && p.y.is_finite() {
+            min_xf = min_xf.min(p.x);
+            max_xf = max_xf.max(p.x);
+            min_yf = min_yf.min(p.y);
+            max_yf = max_yf.max(p.y);
+        }
+    }
+    if !min_xf.is_finite() {
+        return;
+    }
+    let gx0 = ((min_xf - reach).floor() as i32).max(0);
+    let gx1 = ((max_xf + reach).ceil() as i32).min(max_x_lim);
+    let gy0 = ((min_yf - reach).floor() as i32).max(0);
+    let gy1 = ((max_yf + reach).ceil() as i32).min(max_y_lim);
+    if gx0 > gx1 || gy0 > gy1 {
+        return;
+    }
+
+    let gw = (gx1 - gx0 + 1) as usize;
+    let gh = (gy1 - gy0 + 1) as usize;
+    let mut dist_grid = vec![f32::INFINITY; gw * gh];
+    let seg_count = if points.len() == 1 {
+        1
+    } else {
+        points.len() - 1
+    };
+
+    for seg in 0..seg_count {
+        let (start, end) = if points.len() == 1 {
+            (points[0], points[0])
+        } else {
+            (points[seg], points[seg + 1])
+        };
+        let min_x = ((start.x.min(end.x) - reach).floor() as i32).max(gx0);
+        let max_x = ((start.x.max(end.x) + reach).ceil() as i32).min(gx1);
+        let min_y = ((start.y.min(end.y) - reach).floor() as i32).max(gy0);
+        let max_y = ((start.y.max(end.y) + reach).ceil() as i32).min(gy1);
+        for py in min_y..=max_y {
+            let fy = py as f32 + 0.5;
+            let row_off = (py - gy0) as usize * gw;
+            for px in min_x..=max_x {
+                let d = dist_point_to_segment(px as f32 + 0.5, fy, start.x, start.y, end.x, end.y)
+                    - radius;
+                let cell = &mut dist_grid[row_off + (px - gx0) as usize];
+                if d < *cell {
+                    *cell = d;
+                }
+            }
+        }
+    }
+
+    for py in gy0..=gy1 {
+        let row_off = (py - gy0) as usize * gw;
+        for px in gx0..=gx1 {
+            let cov = (0.5 - dist_grid[row_off + (px - gx0) as usize]).clamp(0.0, 1.0);
+            if cov > 0.0 {
+                emit(px, py, cov);
+            }
+        }
+    }
+}
+
 /// Draws a fluorescent highlighter stroke along `points` without double-darkening overlapping segments.
 ///
 /// # Arguments
@@ -565,47 +696,10 @@ fn draw_highlighter(
     color: RgbaColor,
     stroke_width: f32,
 ) {
-    if points.is_empty() {
-        return;
-    }
-    let radius = stroke_width * 0.5;
-    let reach = radius + 2.0;
-    let seg_count = if points.len() == 1 {
-        1
-    } else {
-        points.len() - 1
-    };
-    let max_x_lim = canvas.width() as i32 - 1;
-    let max_y_lim = canvas.height() as i32 - 1;
-    let mut coverage: HashMap<(i32, i32), f32> = HashMap::new();
-    for seg in 0..seg_count {
-        let (start, end) = if points.len() == 1 {
-            (points[0], points[0])
-        } else {
-            (points[seg], points[seg + 1])
-        };
-        let min_x = ((start.x.min(end.x) - reach).floor() as i32).max(0);
-        let max_x = ((start.x.max(end.x) + reach).ceil() as i32).min(max_x_lim);
-        let min_y = ((start.y.min(end.y) - reach).floor() as i32).max(0);
-        let max_y = ((start.y.max(end.y) + reach).ceil() as i32).min(max_y_lim);
-        for py in min_y..=max_y {
-            let fy = py as f32 + 0.5;
-            for px in min_x..=max_x {
-                let d = dist_point_to_segment(px as f32 + 0.5, fy, start.x, start.y, end.x, end.y)
-                    - radius;
-                coverage
-                    .entry((px, py))
-                    .and_modify(|best| *best = best.min(d))
-                    .or_insert(d);
-            }
-        }
-    }
-    for ((px, py), d) in coverage {
-        let cov = (0.5 - d).clamp(0.0, 1.0);
-        if cov > 0.0 {
-            canvas.blend_highlighter_pixel(px, py, color, cov);
-        }
-    }
+    let (w, h) = (canvas.width(), canvas.height());
+    for_each_polyline_coverage(w, h, points, stroke_width, |px, py, cov| {
+        canvas.blend_highlighter_pixel(px, py, color, cov);
+    });
 }
 
 /// Draws a freehand pen stroke with round caps so overlapping segments do not double-darken.
@@ -627,47 +721,10 @@ fn draw_highlighter(
 /// draw_pen(&mut img, &pts, RgbaColor::black(), 4.0);
 /// ```
 fn draw_pen(canvas: &mut RgbaImage, points: &[Point2D], color: RgbaColor, stroke_width: f32) {
-    if points.is_empty() {
-        return;
-    }
-    let radius = stroke_width * 0.5;
-    let reach = radius + 2.0;
-    let seg_count = if points.len() == 1 {
-        1
-    } else {
-        points.len() - 1
-    };
-    let max_x_lim = canvas.width() as i32 - 1;
-    let max_y_lim = canvas.height() as i32 - 1;
-    let mut coverage: HashMap<(i32, i32), f32> = HashMap::new();
-    for seg in 0..seg_count {
-        let (start, end) = if points.len() == 1 {
-            (points[0], points[0])
-        } else {
-            (points[seg], points[seg + 1])
-        };
-        let min_x = ((start.x.min(end.x) - reach).floor() as i32).max(0);
-        let max_x = ((start.x.max(end.x) + reach).ceil() as i32).min(max_x_lim);
-        let min_y = ((start.y.min(end.y) - reach).floor() as i32).max(0);
-        let max_y = ((start.y.max(end.y) + reach).ceil() as i32).min(max_y_lim);
-        for py in min_y..=max_y {
-            let fy = py as f32 + 0.5;
-            for px in min_x..=max_x {
-                let d = dist_point_to_segment(px as f32 + 0.5, fy, start.x, start.y, end.x, end.y)
-                    - radius;
-                coverage
-                    .entry((px, py))
-                    .and_modify(|best| *best = best.min(d))
-                    .or_insert(d);
-            }
-        }
-    }
-    for ((px, py), d) in coverage {
-        let cov = (0.5 - d).clamp(0.0, 1.0);
-        if cov > 0.0 {
-            canvas.blend_pixel_coverage(px, py, color, cov);
-        }
-    }
+    let (w, h) = (canvas.width(), canvas.height());
+    for_each_polyline_coverage(w, h, points, stroke_width, |px, py, cov| {
+        canvas.blend_pixel_coverage(px, py, color, cov);
+    });
 }
 
 /// Erases a freehand stroke by restoring the original `base` screenshot pixels underneath.
@@ -691,49 +748,12 @@ fn draw_pen(canvas: &mut RgbaImage, points: &[Point2D], color: RgbaColor, stroke
 /// draw_eraser(&mut img, &base, &pts, 20.0);
 /// ```
 fn draw_eraser(canvas: &mut RgbaImage, base: &RgbaImage, points: &[Point2D], stroke_width: f32) {
-    if points.is_empty() {
-        return;
-    }
-    let radius = stroke_width * 0.5;
-    let reach = radius + 2.0;
-    let seg_count = if points.len() == 1 {
-        1
-    } else {
-        points.len() - 1
-    };
-    let max_x_lim = canvas.width() as i32 - 1;
-    let max_y_lim = canvas.height() as i32 - 1;
-    let mut coverage: HashMap<(i32, i32), f32> = HashMap::new();
-    for seg in 0..seg_count {
-        let (start, end) = if points.len() == 1 {
-            (points[0], points[0])
-        } else {
-            (points[seg], points[seg + 1])
-        };
-        let min_x = ((start.x.min(end.x) - reach).floor() as i32).max(0);
-        let max_x = ((start.x.max(end.x) + reach).ceil() as i32).min(max_x_lim);
-        let min_y = ((start.y.min(end.y) - reach).floor() as i32).max(0);
-        let max_y = ((start.y.max(end.y) + reach).ceil() as i32).min(max_y_lim);
-        for py in min_y..=max_y {
-            let fy = py as f32 + 0.5;
-            for px in min_x..=max_x {
-                let d = dist_point_to_segment(px as f32 + 0.5, fy, start.x, start.y, end.x, end.y)
-                    - radius;
-                coverage
-                    .entry((px, py))
-                    .and_modify(|best| *best = best.min(d))
-                    .or_insert(d);
-            }
-        }
-    }
-    for ((px, py), d) in coverage {
-        let cov = (0.5 - d).clamp(0.0, 1.0);
-        if cov > 0.0
-            && let Some(orig) = base.pixel(px as u32, py as u32)
-        {
+    let (w, h) = (canvas.width(), canvas.height());
+    for_each_polyline_coverage(w, h, points, stroke_width, |px, py, cov| {
+        if let Some(orig) = base.pixel(px as u32, py as u32) {
             canvas.restore_pixel_coverage(px, py, orig, cov);
         }
-    }
+    });
 }
 
 /// Draws a spotlight veil that dims the entire canvas outside the focus box `(x, y, w, h)` with `mask_color`.
@@ -760,14 +780,28 @@ fn draw_spotlight(canvas: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, mask_c
     if mask_color.a == 0 {
         return;
     }
-    for py in 0..canvas.height() as i32 {
-        let fy = py as f32 + 0.5;
-        for px in 0..canvas.width() as i32 {
-            let fx = px as f32 + 0.5;
-            let inside = fx >= x && fx <= x + w && fy >= y && fy <= y + h;
-            if inside {
-                continue;
-            }
+    let cw = canvas.width() as i32;
+    let ch = canvas.height() as i32;
+    let hx0 = ((x - 0.5).ceil() as i32).clamp(0, cw);
+    let hx1 = ((x + w - 0.5).floor() as i32 + 1).clamp(hx0, cw);
+    let hy0 = ((y - 0.5).ceil() as i32).clamp(0, ch);
+    let hy1 = ((y + h - 0.5).floor() as i32 + 1).clamp(hy0, ch);
+
+    for py in 0..hy0 {
+        for px in 0..cw {
+            canvas.blend_pixel_coverage(px, py, mask_color, 1.0);
+        }
+    }
+    for py in hy0..hy1 {
+        for px in 0..hx0 {
+            canvas.blend_pixel_coverage(px, py, mask_color, 1.0);
+        }
+        for px in hx1..cw {
+            canvas.blend_pixel_coverage(px, py, mask_color, 1.0);
+        }
+    }
+    for py in hy1..ch {
+        for px in 0..cw {
             canvas.blend_pixel_coverage(px, py, mask_color, 1.0);
         }
     }
@@ -800,14 +834,17 @@ fn draw_mask(canvas: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, mask_color:
     if mask_color.a == 0 {
         return;
     }
-    for py in 0..canvas.height() as i32 {
-        let fy = py as f32 + 0.5;
-        for px in 0..canvas.width() as i32 {
-            let fx = px as f32 + 0.5;
-            let inside = fx >= x && fx <= x + w && fy >= y && fy <= y + h;
-            if !inside {
-                continue;
-            }
+    let cw = canvas.width() as i32;
+    let ch = canvas.height() as i32;
+    let min_x = ((x - 0.5).ceil() as i32).max(0);
+    let max_x = ((x + w - 0.5).floor() as i32).min(cw - 1);
+    let min_y = ((y - 0.5).ceil() as i32).max(0);
+    let max_y = ((y + h - 0.5).floor() as i32).min(ch - 1);
+    if min_x > max_x || min_y > max_y {
+        return;
+    }
+    for py in min_y..=max_y {
+        for px in min_x..=max_x {
             canvas.blend_pixel_coverage(px, py, mask_color, 1.0);
         }
     }

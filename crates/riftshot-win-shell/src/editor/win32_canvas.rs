@@ -485,7 +485,11 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         return DragPaint::None;
                     }
                     if ed.rendered_bgra.len() != need
-                        || !patch_rendered_bgra(&mut ed.rendered_bgra, iw, &patch)
+                        || !patch_rendered_bgra(
+                            std::sync::Arc::make_mut(&mut ed.rendered_bgra).as_mut_slice(),
+                            iw,
+                            &patch,
+                        )
                     {
                         return DragPaint::Full;
                     }
@@ -655,7 +659,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     iw as i32,
                     ih as i32,
                     ed.dpi,
-                    ed.rendered_bgra.clone(),
+                    std::sync::Arc::clone(&ed.rendered_bgra),
                     ed.stroke_points.clone(),
                     ed.workspace.tool(),
                     vp,

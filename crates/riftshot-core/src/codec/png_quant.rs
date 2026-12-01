@@ -417,9 +417,21 @@ pub(super) fn encode_png_compressed(image: &RgbaImage) -> CoreResult<Vec<u8>> {
     let src = image.as_bytes();
 
     let mut hist: HashMap<u32, u64> = HashMap::with_capacity(4096);
-    for px in src.chunks_exact(4) {
-        let key = pack_rgba(px[0], px[1], px[2], px[3]);
-        *hist.entry(key).or_insert(0) += 1;
+    let mut chunks = src.chunks_exact(4);
+    if let Some(first) = chunks.next() {
+        let mut run_key = pack_rgba(first[0], first[1], first[2], first[3]);
+        let mut run_count = 1u64;
+        for px in chunks {
+            let key = pack_rgba(px[0], px[1], px[2], px[3]);
+            if key == run_key {
+                run_count += 1;
+            } else {
+                *hist.entry(run_key).or_insert(0) += run_count;
+                run_key = key;
+                run_count = 1;
+            }
+        }
+        *hist.entry(run_key).or_insert(0) += run_count;
     }
 
     let exact_palette = hist.len() <= MAX_PALETTE_COLORS;
@@ -431,9 +443,18 @@ pub(super) fn encode_png_compressed(image: &RgbaImage) -> CoreResult<Vec<u8>> {
 
     let mut indices = vec![0u8; w.saturating_mul(h)];
     if exact_palette {
+        let mut cached: Option<(u32, u8)> = None;
         for (dst, px) in indices.iter_mut().zip(src.chunks_exact(4)) {
             let key = pack_rgba(px[0], px[1], px[2], px[3]);
-            *dst = exact_map.get(&key).copied().unwrap_or(0);
+            let idx = match cached {
+                Some((k, v)) if k == key => v,
+                _ => {
+                    let v = exact_map.get(&key).copied().unwrap_or(0);
+                    cached = Some((key, v));
+                    v
+                }
+            };
+            *dst = idx;
         }
     } else {
         let mut nearest_cache = exact_map.clone();

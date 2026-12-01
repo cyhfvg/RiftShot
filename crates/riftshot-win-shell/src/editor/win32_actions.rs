@@ -52,7 +52,7 @@ pub(super) fn refresh_editor_canvas(editor_hwnd: HWND, status: Option<String>) {
         let mut guard = slot.borrow_mut();
         let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
         if let Some(tab) = ed.workspace.active_tab() {
-            ed.rendered_bgra = rgba_to_bgra(&tab.ctrl.render());
+            ed.rendered_bgra = std::sync::Arc::new(rgba_to_bgra(&tab.ctrl.render()));
         }
         if let Some(s) = status {
             ed.status_text = s;
@@ -242,7 +242,7 @@ pub(super) fn close_editor_tab(hwnd: HWND, index: usize) {
         ed.drag_tab_target = None;
         ed.active_dropdown = None;
         if let Some(tab) = ed.workspace.active_tab() {
-            ed.rendered_bgra = rgba_to_bgra(&tab.ctrl.render());
+            ed.rendered_bgra = std::sync::Arc::new(rgba_to_bgra(&tab.ctrl.render()));
             ed.status_text = format_ready_status(ed.workspace.tool());
         }
         (Some(Some(ed.canvas_hwnd)), release_capture)
@@ -370,7 +370,7 @@ pub(super) fn switch_editor_tab(hwnd: HWND, index: usize) {
         ed.dragging_selection = false;
         ed.active_dropdown = None;
         if let Some(tab) = ed.workspace.active_tab() {
-            ed.rendered_bgra = rgba_to_bgra(&tab.ctrl.render());
+            ed.rendered_bgra = std::sync::Arc::new(rgba_to_bgra(&tab.ctrl.render()));
             ed.status_text = format_ready_status(ed.workspace.tool());
         }
         Some(ed.canvas_hwnd)
