@@ -10,6 +10,8 @@ public enum EditorTool: String, CaseIterable, Sendable {
     case line
     case arrow
     case highlighter
+    case pen
+    case eraser
     case stepNumber
     case text
     case mosaicRect
@@ -33,6 +35,8 @@ public enum EditorTool: String, CaseIterable, Sendable {
         case .line: return "editor.tool.line"
         case .arrow: return "editor.tool.arrow"
         case .highlighter: return "editor.tool.highlighter"
+        case .pen: return "editor.tool.pen"
+        case .eraser: return "editor.tool.eraser"
         case .stepNumber: return "editor.tool.step"
         case .text: return "editor.tool.text"
         case .mosaicRect: return "editor.tool.mosaic"
@@ -405,6 +409,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         scrollView.drawsBackground = true
         scrollView.backgroundColor = DesignColors.canvasStudioLight
         scrollView.documentView = canvasView
+        scrollView.allowsMagnification = true
+        scrollView.minMagnification = 0.1
+        scrollView.maxMagnification = 8
 
         // Bottom Bar (`floating-sticky-bar`: `#f5f5f7` + 1px `#e0e0e0` top hairline)
         let bottomTile = AppleTileView(
@@ -657,6 +664,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 self?.closeTab(id: id)
             }
         }
+        canvasView.onZoomCommand = { [weak self] command in
+            self?.applyCanvasZoom(command)
+        }
     }
 
     /// Writes the active tab composite to a temporary PNG for a file drag.
@@ -687,6 +697,44 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private func saveCurrentTabScrollOrigin() {
         guard let current = activeTab else { return }
         current.scrollOrigin = scrollView.contentView.bounds.origin
+        current.magnification = scrollView.magnification
+    }
+
+    /// Zooms the active canvas and stores the magnification on the active tab.
+    ///
+    /// - Parameters:
+    ///   - command: Fit, actual size, or a multiplicative zoom. Wheel and pinch anchors are window points.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `applyCanvasZoom(.fit)`
+    private func applyCanvasZoom(_ command: EditorCanvasZoomCommand) {
+        switch command {
+        case let .multiply(factor, windowPoint):
+            let next = min(8, max(0.1, scrollView.magnification * factor))
+            let anchor = windowPoint.map { scrollView.convert($0, from: nil) } ?? canvasZoomAnchor()
+            scrollView.setMagnification(next, centeredAt: anchor)
+        case .fit:
+            let doc = canvasView.frame.size
+            let viewport = scrollView.contentView.frame.size
+            guard doc.width > 1, doc.height > 1, viewport.width > 1, viewport.height > 1 else { return }
+            let fit = min(viewport.width / doc.width, viewport.height / doc.height, 1)
+            scrollView.setMagnification(max(0.1, fit), centeredAt: canvasZoomAnchor())
+        case .actual:
+            scrollView.setMagnification(1, centeredAt: canvasZoomAnchor())
+        }
+        activeTab?.magnification = scrollView.magnification
+        let percent = Int((scrollView.magnification * 100).rounded())
+        statusLabel.stringValue = L.tr("editor.status.zoom", ["percent": String(percent)])
+    }
+
+    /// Returns the canvas center in the scroll view's coordinate system.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Center point used when a zoom shortcut has no cursor anchor.
+    /// - Throws: Never.
+    /// - Example: `scrollView.setMagnification(1, centeredAt: canvasZoomAnchor())`
+    private func canvasZoomAnchor() -> NSPoint {
+        NSPoint(x: scrollView.bounds.midX, y: scrollView.bounds.midY)
     }
 
     /// Copies the session composite into the active tab cache while the canvas is showing drag pixels.
@@ -797,6 +845,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             width: Int(tab.session.width),
             height: Int(tab.session.height)
         )
+        scrollView.magnification = tab.magnification
         scrollView.contentView.scroll(to: tab.scrollOrigin)
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
@@ -870,6 +919,21 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                     "stroke_width": strokeSize,
                     "head_length": max(14, strokeSize * 5.0),
                     "head_width": max(10, strokeSize * 3.6),
+                ])
+            case .pen:
+                let pts = points.map { ["x": Float($0.x), "y": Float($0.y)] }
+                jsonPayload = try encodeDict([
+                    "type": "pen",
+                    "points": pts,
+                    "color": colorDict(color),
+                    "stroke_width": strokeSize,
+                ])
+            case .eraser:
+                let pts = points.map { ["x": Float($0.x), "y": Float($0.y)] }
+                jsonPayload = try encodeDict([
+                    "type": "eraser",
+                    "points": pts,
+                    "stroke_width": max(8, strokeSize),
                 ])
             case .highlighter:
                 let hiColor = RgbaColorDTO(r: color.r, g: color.g, b: color.b, a: 145)

@@ -17,6 +17,8 @@ pub struct WinEditorTab {
     pub scroll_x: i32,
     /// Saved vertical canvas scroll offset for this tab.
     pub scroll_y: i32,
+    /// Saved canvas zoom in thousandths (`1000` = 100%).
+    pub zoom_millis: i32,
 }
 
 /// Multi-panel tab manager backing the single shared Windows Editor window.
@@ -147,6 +149,7 @@ impl WinEditorWorkspace {
             ctrl,
             scroll_x: 0,
             scroll_y: 0,
+            zoom_millis: 1000,
         });
         self.active_index = self.tabs.len() - 1;
         self.active_index

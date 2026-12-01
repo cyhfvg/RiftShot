@@ -7,10 +7,10 @@ mod layouts;
 mod text_prompt;
 #[cfg(windows)]
 mod text_raster;
+mod viewport;
 
-pub use layouts::{
-    CanvasViewport, EditorLayout, StitchPreviewZoom, StitcherLayout, fit_aspect_rect,
-};
+pub use layouts::{EditorLayout, StitchPreviewZoom, StitcherLayout, fit_aspect_rect};
+pub use viewport::{CanvasProjection, CanvasViewport};
 
 use riftshot_core::image_buf::RgbaColor;
 

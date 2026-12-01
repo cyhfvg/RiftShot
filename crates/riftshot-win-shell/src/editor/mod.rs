@@ -1,5 +1,7 @@
 //! Windows macOS-aligned modern annotation editor controller, multi-tab workspace, and native Win32 Editor window.
 
+#[cfg(windows)]
+mod canvas_zoom;
 mod selection;
 #[cfg(test)]
 mod tests;
@@ -781,6 +783,23 @@ impl WinEditorController {
                     head_width: (self.stroke_width * 3.6).max(10.0),
                 }
             }
+            WinEditorTool::Pen => AnnotationKind::Pen {
+                points: if points.len() >= 2 {
+                    points.to_vec()
+                } else {
+                    vec![start, end]
+                },
+                color: self.color,
+                stroke_width: self.stroke_width,
+            },
+            WinEditorTool::Eraser => AnnotationKind::Eraser {
+                points: if points.len() >= 2 {
+                    points.to_vec()
+                } else {
+                    vec![start, end]
+                },
+                stroke_width: self.stroke_width.max(8.0),
+            },
             WinEditorTool::Highlighter => AnnotationKind::Highlighter {
                 points: if points.len() >= 2 {
                     points.to_vec()

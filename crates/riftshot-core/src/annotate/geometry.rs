@@ -124,6 +124,26 @@ pub(super) fn validate_annotation(kind: &AnnotationKind) -> CoreResult<()> {
                 ));
             }
         }
+        AnnotationKind::Pen {
+            points,
+            stroke_width,
+            ..
+        }
+        | AnnotationKind::Eraser {
+            points,
+            stroke_width,
+            ..
+        } => {
+            if points.is_empty()
+                || !stroke_width.is_finite()
+                || *stroke_width <= 0.0
+                || !points.iter().all(|p| p.x.is_finite() && p.y.is_finite())
+            {
+                return Err(invalid(
+                    "pen/eraser requires non-empty finite points and stroke_width > 0",
+                ));
+            }
+        }
         AnnotationKind::StepNumber {
             center,
             radius,
@@ -279,7 +299,9 @@ pub(super) fn translate_kind(kind: &mut AnnotationKind, dx: f32, dy: f32) {
         }
         AnnotationKind::Highlighter { points, .. }
         | AnnotationKind::MosaicBrush { points, .. }
-        | AnnotationKind::BlurBrush { points, .. } => {
+        | AnnotationKind::BlurBrush { points, .. }
+        | AnnotationKind::Pen { points, .. }
+        | AnnotationKind::Eraser { points, .. } => {
             for p in points {
                 p.x += dx;
                 p.y += dy;
@@ -409,7 +431,9 @@ pub(super) fn resize_kind(kind: &mut AnnotationKind, handle: ResizeHandle, dx: f
         }
         AnnotationKind::Highlighter { .. }
         | AnnotationKind::MosaicBrush { .. }
-        | AnnotationKind::BlurBrush { .. } => {
+        | AnnotationKind::BlurBrush { .. }
+        | AnnotationKind::Pen { .. }
+        | AnnotationKind::Eraser { .. } => {
             translate_kind(kind, dx, dy);
         }
     }
@@ -504,6 +528,11 @@ pub(super) fn hit_test_kind(kind: &AnnotationKind, px: f32, py: f32, tol: f32) -
             stroke_width,
             ..
         } => polyline_distance(points, px, py) <= *stroke_width * 0.5 + tol,
+        AnnotationKind::Pen {
+            points,
+            stroke_width,
+            ..
+        } => polyline_distance(points, px, py) <= *stroke_width * 0.5 + tol,
         AnnotationKind::StepNumber {
             center,
             number,
@@ -568,6 +597,11 @@ pub(super) fn hit_test_kind(kind: &AnnotationKind, px: f32, py: f32, tol: f32) -
             brush_radius,
             ..
         } => polyline_distance(points, px, py) <= *brush_radius + tol,
+        AnnotationKind::Eraser {
+            points,
+            stroke_width,
+            ..
+        } => polyline_distance(points, px, py) <= *stroke_width * 0.5 + tol,
     }
 }
 

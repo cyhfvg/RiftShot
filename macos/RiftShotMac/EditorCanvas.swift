@@ -11,6 +11,8 @@ final class EditorTabItem {
     var selectedAnnotationID: UInt64?
     var extraSelectedIDs: [UInt64] = []
     var scrollOrigin: NSPoint = .zero
+    /// Saved canvas magnification. `1` is 100%.
+    var magnification: CGFloat = 1
     var cachedCGImage: CGImage?
 
     /// Creates a new editor panel tab backed by an independent `AnnotationSessionBridge`.
@@ -405,6 +407,16 @@ private final class EditorTabPillView: NSView {
     }
 }
 
+/// Zoom command sent from the editor canvas to the window controller.
+enum EditorCanvasZoomCommand {
+    /// Multiply the current magnification. The point is in window coordinates, or `nil` to use the center.
+    case multiply(CGFloat, NSPoint?)
+    /// Fit the screenshot inside the viewport at or below 100%.
+    case fit
+    /// Reset magnification to 100%.
+    case actual
+}
+
 /// Interactive flipped `NSView` rendering the screenshot artifact on a soft `#e8e8ed` (`canvas-studio-light`)
 /// studio mat with the ONE signature `DESIGN.md` product drop-shadow (`rgba(0,0,0,0.22) 3px 5px 30px`) and
 /// `#0066cc` (`primary`) rubber-band gesture preview.
@@ -431,6 +443,11 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     var onCloseTabShortcut: (() -> Void)?
     var onRotateShortcut: (() -> Void)?
     var onFlipShortcut: (() -> Void)?
+    var onZoomCommand: ((EditorCanvasZoomCommand) -> Void)?
+
+    private var spacePan = false
+    private var handPanning = false
+    private var panAnchor = NSPoint.zero
 
     private var imageSize: NSSize
     private var strokePoints: [CGPoint] = []
@@ -680,7 +697,7 @@ final class EditorCanvasView: NSView, NSDraggingSource {
             let p0 = NSPoint(x: first.x + pad, y: first.y + pad)
             let p1 = NSPoint(x: last.x + pad, y: last.y + pad)
             switch activeTool {
-            case .highlighter, .mosaicBrush, .blurBrush:
+            case .highlighter, .mosaicBrush, .blurBrush, .pen, .eraser:
                 path.move(to: p0)
                 for p in strokePoints.dropFirst() {
                     path.line(to: NSPoint(x: p.x + pad, y: p.y + pad))
@@ -732,6 +749,9 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     /// - Example: Delivered automatically by AppKit.
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        if beginHandPan(with: event) {
+            return
+        }
         let rawPt = imagePoint(from: event, clampToImage: false)
         if activeTool == .select {
             draggingSelection = onSelectHitTest?(rawPt) ?? false
@@ -759,6 +779,10 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     /// - Throws: Never.
     /// - Example: Delivered automatically by AppKit.
     override func mouseDragged(with event: NSEvent) {
+        if handPanning {
+            dragHandPan(with: event)
+            return
+        }
         if activeTool == .select {
             let pt = imagePoint(from: event, clampToImage: false)
             if draggingSelection {
@@ -779,7 +803,7 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         guard !strokePoints.isEmpty else { return }
         let pt = imagePoint(from: event, clampToImage: true)
         switch activeTool {
-        case .highlighter, .mosaicBrush, .blurBrush:
+        case .highlighter, .mosaicBrush, .blurBrush, .pen, .eraser:
             strokePoints.append(pt)
         default:
             if strokePoints.count >= 2 {
@@ -814,6 +838,10 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     /// - Throws: Never.
     /// - Example: Delivered automatically by AppKit.
     override func mouseUp(with event: NSEvent) {
+        if handPanning {
+            endHandPan()
+            return
+        }
         if activeTool == .select {
             if draggingSelection {
                 onEndSelectionDrag?()
@@ -827,6 +855,144 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         if !committed.isEmpty {
             onToolGestureFinished?(committed)
         }
+    }
+
+    /// Starts a Space-drag or middle-button pan without drawing an annotation.
+    ///
+    /// - Parameters:
+    ///   - event: Mouse-down event.
+    /// - Returns: `true` when the event starts panning.
+    /// - Throws: Never.
+    /// - Example: `if beginHandPan(with: event) { return }`
+    private func beginHandPan(with event: NSEvent) -> Bool {
+        guard spacePan || event.buttonNumber == 2 else { return false }
+        handPanning = true
+        panAnchor = event.locationInWindow
+        window?.invalidateCursorRects(for: self)
+        return true
+    }
+
+    /// Scrolls the enclosing canvas while the hand pan is active.
+    ///
+    /// - Parameters:
+    ///   - event: Mouse-dragged event.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called from `mouseDragged`.
+    private func dragHandPan(with event: NSEvent) {
+        guard let scroll = enclosingScrollView else { return }
+        let current = event.locationInWindow
+        let mag = max(scroll.magnification, 0.01)
+        let dx = (current.x - panAnchor.x) / mag
+        let dy = (current.y - panAnchor.y) / mag
+        panAnchor = current
+        let clip = scroll.contentView
+        let visible = clip.bounds
+        let maxX = max(0, bounds.width - visible.width)
+        let maxY = max(0, bounds.height - visible.height)
+        let origin = NSPoint(
+            x: min(maxX, max(0, visible.origin.x - dx)),
+            y: min(maxY, max(0, visible.origin.y + dy))
+        )
+        clip.scroll(to: origin)
+        scroll.reflectScrolledClipView(clip)
+    }
+
+    /// Ends a hand pan and restores the canvas cursor.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called from `mouseUp`.
+    private func endHandPan() {
+        handPanning = false
+        window?.invalidateCursorRects(for: self)
+    }
+
+    /// Pans with the middle mouse button.
+    ///
+    /// - Parameters:
+    ///   - event: Middle-button mouse-down event.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered automatically by AppKit.
+    override func otherMouseDown(with event: NSEvent) {
+        if !beginHandPan(with: event) {
+            super.otherMouseDown(with: event)
+        }
+    }
+
+    /// Continues a middle-button pan.
+    ///
+    /// - Parameters:
+    ///   - event: Middle-button drag event.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered automatically by AppKit.
+    override func otherMouseDragged(with event: NSEvent) {
+        if handPanning {
+            dragHandPan(with: event)
+        } else {
+            super.otherMouseDragged(with: event)
+        }
+    }
+
+    /// Ends a middle-button pan.
+    ///
+    /// - Parameters:
+    ///   - event: Middle-button mouse-up event.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered automatically by AppKit.
+    override func otherMouseUp(with event: NSEvent) {
+        if handPanning {
+            endHandPan()
+        } else {
+            super.otherMouseUp(with: event)
+        }
+    }
+
+    /// Zooms with a trackpad pinch around the cursor.
+    ///
+    /// - Parameters:
+    ///   - event: AppKit magnification event.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered automatically by AppKit.
+    override func magnify(with event: NSEvent) {
+        let factor = max(0.5, min(2.0, 1.0 + event.magnification))
+        onZoomCommand?(.multiply(factor, event.locationInWindow))
+    }
+
+    /// Treats Command or Option plus the scroll wheel as zoom. Other wheels scroll.
+    ///
+    /// - Parameters:
+    ///   - event: AppKit scroll-wheel event.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered automatically by AppKit.
+    override func scrollWheel(with event: NSEvent) {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if mods.contains(.command) || mods.contains(.option) {
+            let delta = event.scrollingDeltaY
+            if abs(delta) > 0.01 {
+                let step: CGFloat = delta > 0 ? 1.12 : (1.0 / 1.12)
+                onZoomCommand?(.multiply(step, event.locationInWindow))
+            }
+            return
+        }
+        super.scrollWheel(with: event)
+    }
+
+    /// Shows an open or closed hand while Space-drag panning is armed.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called by AppKit after `invalidateCursorRects`.
+    override func resetCursorRects() {
+        let cursor: NSCursor = handPanning ? .closedHand : (spacePan ? .openHand : .arrow)
+        addCursorRect(bounds, cursor: cursor)
     }
 
     /// Intercepts configured editor shortcuts (`⌘C`, `⌘Z`, `⇧⌘Z`, `⌘S`, `⌘T`, etc.) before `NSApp.mainMenu`
@@ -852,9 +1018,32 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     /// - Throws: Never.
     /// - Example: Delivered automatically by AppKit.
     override func keyDown(with event: NSEvent) {
+        if event.keyCode == 49 && event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty {
+            spacePan = true
+            window?.invalidateCursorRects(for: self)
+            return
+        }
         if !dispatchEditorShortcut(event) {
             super.keyDown(with: event)
         }
+    }
+
+    /// Arms or releases Space-drag panning.
+    ///
+    /// - Parameters:
+    ///   - event: AppKit key-up event.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered automatically by AppKit.
+    override func keyUp(with event: NSEvent) {
+        if event.keyCode == 49 {
+            spacePan = false
+            if !handPanning {
+                window?.invalidateCursorRects(for: self)
+            }
+            return
+        }
+        super.keyUp(with: event)
     }
 
     /// Matches and executes a configured editor shortcut or `⌘W` tab close for `event`.
@@ -866,6 +1055,24 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     /// - Example: `if dispatchEditorShortcut(event) { return true }`
     private func dispatchEditorShortcut(_ event: NSEvent) -> Bool {
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if mods.contains(.command) && !mods.contains(.option) && !mods.contains(.control) {
+            switch event.keyCode {
+            case 24, 69:
+                onZoomCommand?(.multiply(1.25, nil))
+                return true
+            case 27, 78:
+                onZoomCommand?(.multiply(0.8, nil))
+                return true
+            case 29, 82:
+                onZoomCommand?(.fit)
+                return true
+            case 18, 83:
+                onZoomCommand?(.actual)
+                return true
+            default:
+                break
+            }
+        }
         if mods == .command && event.charactersIgnoringModifiers?.lowercased() == "w" {
             onCloseTabShortcut?()
             return true

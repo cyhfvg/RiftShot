@@ -200,6 +200,24 @@ pub enum AnnotationKind {
         head_width: f32,
     },
 
+    /// Freehand pen stroke drawn with a solid round cap and join.
+    Pen {
+        /// Ordered polyline vertices in pixels.
+        points: Vec<Point2D>,
+        /// Stroke color.
+        color: RgbaColor,
+        /// Pen nib width in pixels.
+        stroke_width: f32,
+    },
+
+    /// Eraser stroke that paints destination-out, revealing the base image underneath.
+    Eraser {
+        /// Ordered polyline vertices in pixels.
+        points: Vec<Point2D>,
+        /// Eraser nib width in pixels.
+        stroke_width: f32,
+    },
+
     /// Semi-transparent fluorescent highlighter polyline blended with multiply-style tinting.
     Highlighter {
         /// Ordered polyline vertices in pixels.
@@ -764,6 +782,57 @@ mod tests {
         assert_eq!(hi_px.r, 255);
         assert_eq!(hi_px.g, 255);
         assert!(hi_px.b < 150);
+
+        let pen_id = session
+            .add_item(AnnotationKind::Pen {
+                points: vec![Point2D::new(20.0, 130.0), Point2D::new(100.0, 130.0)],
+                color: RgbaColor::black(),
+                stroke_width: 6.0,
+            })
+            .expect("pen");
+        assert_eq!(session.hit_test(60.0, 130.0, 0.0), Some(pen_id));
+
+        let eraser_id = session
+            .add_item(AnnotationKind::Eraser {
+                points: vec![Point2D::new(50.0, 130.0), Point2D::new(70.0, 130.0)],
+                stroke_width: 20.0,
+            })
+            .expect("eraser");
+        assert_eq!(session.hit_test(60.0, 130.0, 0.0), Some(eraser_id));
+        assert_eq!(session.hit_test(55.0, 130.0, 0.0), Some(eraser_id));
+
+        let erased = session.render_composited();
+        // Pen stroke on the erased band vanishes; the surviving pen pixel stays black.
+        assert_eq!(erased.pixel(90, 130), Some(RgbaColor::black()));
+        assert_eq!(erased.pixel(60, 130).map(|c| c.a), Some(0));
+
+        session.move_item(pen_id, 0.0, -100.0).expect("move pen");
+        assert_eq!(session.hit_test(60.0, 30.0, 0.0), Some(pen_id));
+    }
+
+    #[test]
+    fn eraser_reveals_underlying_redaction() {
+        let base = RgbaImage::filled(80, 80, RgbaColor::white()).expect("valid");
+        let mut session = AnnotationSession::new(base, 50);
+        session
+            .add_item(AnnotationKind::MosaicRect {
+                x: 10.0,
+                y: 10.0,
+                width: 60.0,
+                height: 60.0,
+                block_size: 8,
+            })
+            .expect("mosaic");
+        session
+            .add_item(AnnotationKind::Eraser {
+                points: vec![Point2D::new(30.0, 30.0), Point2D::new(50.0, 30.0)],
+                stroke_width: 24.0,
+            })
+            .expect("eraser");
+        let out = session.render_composited();
+        // Erased band drops to alpha 0 so the base image shows through again.
+        assert_eq!(out.pixel(40, 30).map(|c| c.a), Some(0));
+        assert!(out.pixel(12, 12).map(|c| c.a).is_some_and(|a| a > 0));
     }
 
     #[test]

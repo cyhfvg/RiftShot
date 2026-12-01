@@ -36,6 +36,10 @@ pub enum WinEditorTool {
     Arrow,
     /// Semi-transparent fluorescent highlighter stroke.
     Highlighter,
+    /// Freehand pen stroke with a solid round nib.
+    Pen,
+    /// Freehand eraser stroke that reveals the base image.
+    Eraser,
     /// Auto-incrementing numbered step badge (`1, 2, 3...`).
     StepNumber,
     /// Text annotation box.
@@ -68,7 +72,7 @@ impl WinEditorTool {
     /// ```
     /// use riftshot_win_shell::editor::WinEditorTool;
     ///
-    /// assert_eq!(WinEditorTool::all().len(), 14);
+    /// assert_eq!(WinEditorTool::all().len(), 16);
     /// ```
     #[must_use]
     pub const fn all() -> &'static [Self] {
@@ -80,6 +84,8 @@ impl WinEditorTool {
             Self::Line,
             Self::Arrow,
             Self::Highlighter,
+            Self::Pen,
+            Self::Eraser,
             Self::StepNumber,
             Self::Text,
             Self::MosaicRect,
@@ -118,6 +124,8 @@ impl WinEditorTool {
             Self::Line => "Line",
             Self::Arrow => "Arrow",
             Self::Highlighter => "High",
+            Self::Pen => "Pen",
+            Self::Eraser => "Erase",
             Self::StepNumber => "1,2,3",
             Self::Text => "Text",
             Self::MosaicRect => "Mosaic",
@@ -157,6 +165,8 @@ impl WinEditorTool {
             Self::Line => "editor.tool.line",
             Self::Arrow => "editor.tool.arrow",
             Self::Highlighter => "editor.tool.highlighter",
+            Self::Pen => "editor.tool.pen",
+            Self::Eraser => "editor.tool.eraser",
             Self::StepNumber => "editor.tool.step",
             Self::Text => "editor.tool.text",
             Self::MosaicRect => "editor.tool.mosaic",
@@ -174,7 +184,7 @@ impl WinEditorTool {
     /// * `&self` - Tool variant.
     ///
     /// # Returns
-    /// * `bool` - `true` for `Highlighter`, `MosaicBrush`, and `BlurBrush`.
+    /// * `bool` - `true` for `Highlighter`, `Pen`, `Eraser`, `MosaicBrush`, and `BlurBrush`.
     ///
     /// # Errors / Exceptions
     /// * None. Constant predicate.
@@ -190,7 +200,7 @@ impl WinEditorTool {
     pub const fn is_freehand(self) -> bool {
         matches!(
             self,
-            Self::Highlighter | Self::MosaicBrush | Self::BlurBrush
+            Self::Highlighter | Self::Pen | Self::Eraser | Self::MosaicBrush | Self::BlurBrush
         )
     }
 }

@@ -29,8 +29,8 @@ fn win_editor_and_stitch_controllers_operate_end_to_end() {
 }
 
 #[test]
-fn win_editor_supports_all_14_tools_and_brush_polylines() {
-    assert_eq!(WinEditorTool::all().len(), 14);
+fn win_editor_supports_all_16_tools_and_brush_polylines() {
+    assert_eq!(WinEditorTool::all().len(), 16);
     let base = RgbaImage::filled(160, 120, RgbaColor::white()).expect("valid");
     let mut editor = WinEditorController::new(base);
     editor.set_stroke_width(5.0);
@@ -70,7 +70,38 @@ fn win_editor_supports_all_14_tools_and_brush_polylines() {
     assert_eq!(txt_id, Some(3));
     assert!(editor.select_at(25.0, 75.0).is_some());
     assert!(editor.move_selected(5.0, 5.0).expect("move"));
+    editor.set_tool(WinEditorTool::Pen);
+    let pen_id = editor
+        .commit_stroke(
+            &[
+                Point2D::new(15.0, 15.0),
+                Point2D::new(35.0, 20.0),
+                Point2D::new(55.0, 30.0),
+            ],
+            None,
+            None,
+        )
+        .expect("pen");
+    assert_eq!(pen_id, Some(4));
+    let rendered = editor.render();
+    assert_eq!(rendered.pixel(15, 15), Some(RgbaColor::rgb(235, 55, 50)));
+
+    editor.set_tool(WinEditorTool::Eraser);
+    editor.set_stroke_width(20.0);
+    let erased = editor
+        .commit_stroke(
+            &[Point2D::new(15.0, 15.0), Point2D::new(35.0, 20.0)],
+            None,
+            None,
+        )
+        .expect("eraser");
+    assert_eq!(erased, Some(5));
+    let after = editor.render();
+    assert_eq!(after.pixel(15, 15).map(|c| c.a), Some(0));
+    assert_eq!(after.pixel(55, 30), Some(RgbaColor::rgb(235, 55, 50)));
+
     editor.set_tool(WinEditorTool::Crop);
+    editor.set_stroke_width(3.0);
     let cropped = editor
         .commit_stroke(
             &[Point2D::new(4.0, 4.0), Point2D::new(40.0, 30.0)],

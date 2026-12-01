@@ -8,21 +8,26 @@ use riftshot_core::image_buf::RgbaColor;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CreatePen, DIB_RGB_COLORS, DeleteObject,
-    EndPaint, GetStockObject, InvalidateRect, LineTo, MoveToEx, NULL_BRUSH, PAINTSTRUCT, PS_DASH,
-    Polyline, Rectangle, SRCCOPY, SelectObject, SetBkMode, StretchDIBits, TRANSPARENT,
+    EndPaint, GetStockObject, HALFTONE, InvalidateRect, LineTo, MoveToEx, NULL_BRUSH, PAINTSTRUCT,
+    PS_DASH, Polyline, Rectangle, SRCCOPY, ScreenToClient, SelectObject, SetBkMode,
+    SetStretchBltMode, StretchDIBits, TRANSPARENT,
 };
 use windows_sys::Win32::UI::Controls::SetScrollInfo;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_SHIFT,
+    GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_CONTROL, VK_SHIFT, VK_SPACE,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, GetClientRect, GetScrollInfo, SB_HORZ, SB_LINEDOWN, SB_LINELEFT, SB_LINERIGHT,
     SB_LINEUP, SB_PAGEDOWN, SB_PAGELEFT, SB_PAGERIGHT, SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK,
     SB_VERT, SCROLLINFO, SIF_ALL, SIF_POS, WM_ERASEBKGND, WM_HSCROLL, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SYSKEYDOWN, WM_VSCROLL,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
+    WM_SYSKEYDOWN, WM_VSCROLL,
 };
 
 use super::WinEditorTool;
+use super::canvas_zoom::{
+    CanvasZoomCommand, apply_canvas_zoom, begin_canvas_pan, drag_canvas_pan, end_canvas_pan,
+};
 use super::win32::{EDITOR, font_family_index_for, font_size_index_for, show_error_box};
 use super::win32_actions::{handle_editor_keydown, refresh_editor_canvas, set_editor_status};
 use super::win32_geom::sync_canvas_scrollbars;
@@ -65,15 +70,16 @@ fn current_canvas_viewport(editor_hwnd: HWND, canvas_hwnd: HWND) -> Option<Canva
         let tab = ed.workspace.active_tab()?;
         let (iw, ih) = tab.ctrl.image_dimensions();
         let pad = scale_for_dpi(28, ed.dpi);
-        Some(CanvasViewport::compute(
-            cw,
-            ch,
-            iw as i32,
-            ih as i32,
-            tab.scroll_x,
-            tab.scroll_y,
+        Some(CanvasViewport::compute_zoomed(CanvasProjection {
+            client_w: cw,
+            client_h: ch,
+            img_w: iw as i32,
+            img_h: ih as i32,
+            scroll_x: tab.scroll_x,
+            scroll_y: tab.scroll_y,
             pad,
-        ))
+            zoom_millis: tab.zoom_millis,
+        }))
     })
 }
 
@@ -203,6 +209,20 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
         WM_MOUSEWHEEL => {
             let delta = ((wparam >> 16) & 0xFFFF) as i16;
             // SAFETY: `GetKeyState` has no preconditions.
+            let ctrl_down = unsafe { (GetKeyState(i32::from(VK_CONTROL)) as u16 & 0x8000) != 0 };
+            if ctrl_down && delta != 0 {
+                let mut pt = POINT { x: low_x, y: low_y };
+                // SAFETY: `lparam` for `WM_MOUSEWHEEL` is in screen coordinates.
+                unsafe { ScreenToClient(hwnd, &mut pt) };
+                let steps = (f64::from(delta) / 120.0).clamp(-4.0, 4.0);
+                apply_canvas_zoom(
+                    editor_hwnd,
+                    CanvasZoomCommand::Factor(1.12_f64.powf(steps)),
+                    Some((pt.x, pt.y)),
+                );
+                return 0;
+            }
+            // SAFETY: `GetKeyState` has no preconditions.
             let shift_down = unsafe { (GetKeyState(i32::from(VK_SHIFT)) as u16 & 0x8000) != 0 };
             let step = -(i32::from(delta) / 120) * 60;
             if let Some(vp) = current_canvas_viewport(editor_hwnd, hwnd) {
@@ -224,11 +244,25 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             }
             0
         }
+        WM_MBUTTONDOWN => {
+            // SAFETY: Focusing the canvas so later key shortcuts land here.
+            unsafe { SetFocus(hwnd) };
+            begin_canvas_pan(editor_hwnd, hwnd, low_x, low_y);
+            0
+        }
+        WM_MBUTTONUP => {
+            let _ = end_canvas_pan(editor_hwnd);
+            0
+        }
         WM_LBUTTONDOWN => {
-            // SAFETY: Focusing canvas for keyboard shortcut handling.
-            unsafe {
-                SetFocus(hwnd);
+            // SAFETY: `GetKeyState` has no preconditions.
+            let space_down = unsafe { (GetKeyState(i32::from(VK_SPACE)) as u16 & 0x8000) != 0 };
+            if space_down {
+                begin_canvas_pan(editor_hwnd, hwnd, low_x, low_y);
+                return 0;
             }
+            // SAFETY: Focusing canvas for keyboard shortcut handling.
+            unsafe { SetFocus(hwnd) };
             let Some(vp) = current_canvas_viewport(editor_hwnd, hwnd) else {
                 return 0;
             };
@@ -401,6 +435,9 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             0
         }
         WM_MOUSEMOVE => {
+            if drag_canvas_pan(editor_hwnd, low_x, low_y) {
+                return 0;
+            }
             let Some(vp) = current_canvas_viewport(editor_hwnd, hwnd) else {
                 return 0;
             };
@@ -501,6 +538,9 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             0
         }
         WM_LBUTTONUP => {
+            if end_canvas_pan(editor_hwnd) {
+                return 0;
+            }
             // SAFETY: Releasing pointer capture taken on `WM_LBUTTONDOWN`.
             unsafe { ReleaseCapture() };
 
@@ -592,15 +632,16 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 let tab = ed.workspace.active_tab()?;
                 let (iw, ih) = tab.ctrl.image_dimensions();
                 let pad = scale_for_dpi(28, ed.dpi);
-                let vp = CanvasViewport::compute(
-                    cw,
-                    ch,
-                    iw as i32,
-                    ih as i32,
-                    tab.scroll_x,
-                    tab.scroll_y,
+                let vp = CanvasViewport::compute_zoomed(CanvasProjection {
+                    client_w: cw,
+                    client_h: ch,
+                    img_w: iw as i32,
+                    img_h: ih as i32,
+                    scroll_x: tab.scroll_x,
+                    scroll_y: tab.scroll_y,
                     pad,
-                );
+                    zoom_millis: tab.zoom_millis,
+                });
                 Some((
                     iw as i32,
                     ih as i32,
@@ -617,9 +658,9 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 {
                     let mut surf = dib.surface();
                     surf.clear(DesignTokens::CANVAS_STUDIO_LIGHT);
-                    if let Some((iw, ih, dpi, _, _, _, ref vp)) = paint_data {
+                    if let Some((_, _, dpi, _, _, _, ref vp)) = paint_data {
                         surf.draw_product_shadow(
-                            UiRect::new(vp.origin_x, vp.origin_y, iw, ih),
+                            UiRect::new(vp.origin_x, vp.origin_y, vp.draw_w, vp.draw_h),
                             0.0,
                             dpi,
                         );
@@ -638,12 +679,13 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         bmi.bmiHeader.biBitCount = 32;
                         bmi.bmiHeader.biCompression = BI_RGB;
 
+                        SetStretchBltMode(mem_dc, HALFTONE);
                         StretchDIBits(
                             mem_dc,
                             vp.origin_x,
                             vp.origin_y,
-                            iw,
-                            ih,
+                            vp.draw_w,
+                            vp.draw_h,
                             0,
                             0,
                             iw,

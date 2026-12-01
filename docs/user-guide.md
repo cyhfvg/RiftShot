@@ -71,6 +71,10 @@ Open **Settings & Shortcuts...** from the macOS menu bar or Windows tray menu, c
 | Save Annotated Image | `⌘S` | `Ctrl+S` | Editor |
 | Send to Stitcher | `⌘T` | `Ctrl+T` | Editor |
 | Close Active Panel Tab | `⌘W` | `Ctrl+W` | Editor |
+| Zoom In | `⌘+` | `Ctrl++` | Editor |
+| Zoom Out | `⌘-` | `Ctrl+-` | Editor |
+| Zoom to Fit | `⌘0` | `Ctrl+0` | Editor |
+| Zoom to 100% | `⌘1` | `Ctrl+1` | Editor |
 | Delete Selected Annotation | `⌫` (`Backspace`) | `Delete` | Editor |
 | Copy Hovered Pixel `#RRGGBB` | `C` | `C` | Capture Overlay |
 
@@ -98,9 +102,10 @@ Every confirmed capture is also written to a local history folder next to `setti
 ## 6. Single-Window Multi-Tab Annotation Editor (macOS & Windows)
 
 - **Single Window with Panel Tabs**: Capturing multiple screenshots into Edit (or opening multiple image files) adds each image as a new **panel tab** inside one shared Editor window instead of spawning multiple Editor windows. Each tab keeps its own independent 50-step Undo/Redo stack and scroll position; click a tab to switch, drag a tab horizontally to change its order (Stitch Tabs follows that order), click its `×` button or press `⌘W` / `Ctrl+W` to close the active tab.
+- **Canvas Zoom & Pan**: Pinch or `⌘`+scroll on macOS, and `Ctrl`+wheel on Windows, zoom around the pointer. `⌘+` / `⌘-` / `⌘0` / `⌘1` (`Ctrl++` / `Ctrl+-` / `Ctrl+0` / `Ctrl+1`) zoom in, out, to fit, or to 100%. Hold Space and drag, or drag with the middle button, to pan. Scrollbars and a normal wheel still scroll. Each tab keeps its own zoom and scroll. Copy and Save stay at full resolution.
 - **Direct Multi-Tab Stitching (`Stitch Tabs`)**: Whenever **2 or more panel tabs** are open, the bottom bar's **Stitch Tabs (`N`)** button becomes enabled (disabled when fewer than 2 tabs are open). Clicking it burns in each tab's annotations and opens all tabs directly inside the Multi-Image Stitcher, which comes to the front of the Editor.
 - **Dedicated Text Font Family & Font Size**: Alongside Color and Stroke Width (`2px`–`22px`), the style bar provides independent **Font Family** and **Font Size** (`12px`–`72px`, plus custom numeric entry on macOS `8`–`200px` and live preview inside the macOS text prompt) controls. Selecting an existing Text annotation with **Select** syncs the toolbar to its style and lets you change Font Family, Font Size, or Color live with full Undo/Redo support.
-- **13 Tools & Export**: `Select`, `Rect`, `Round`, `Ellipse`, `Line`, `Arrow`, `Highlighter`, `Step Number (1,2,3)`, `Text` (native CoreText / Win32 GDI rasterization for ASCII & CJK), `Mosaic Rect`, `Mosaic Brush`, `Blur Rect`, and `Blur Brush`, plus Z-order (**Front** / **Back**), **Copy**, **Send to Stitcher**, **Stitch Tabs**, and **Save...** (`PNG` / `JPEG` / `WebP`, with automatic local `_YYYYMMDD_HHMMSS` timestamped default filenames such as `RiftShot-Annotated_20261129_201321.png`).
+- **15 Tools & Export**: `Select`, `Rect`, `Round`, `Ellipse`, `Line`, `Arrow`, `Highlighter`, `Pen`, `Eraser`, `Step Number (1,2,3)`, `Text` (native CoreText / Win32 GDI rasterization for ASCII & CJK), `Mosaic Rect`, `Mosaic Brush`, `Blur Rect`, and `Blur Brush`, plus Z-order (**Front** / **Back**), **Copy**, **Send to Stitcher**, **Stitch Tabs**, and **Save...** (`PNG` / `JPEG` / `WebP`, with automatic local `_YYYYMMDD_HHMMSS` timestamped default filenames such as `RiftShot-Annotated_20261129_201321.png`).
 
 ## 7. Modern Multi-Image Stitcher with Zoomable Thumbnail Preview (macOS & Windows)
 

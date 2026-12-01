@@ -92,6 +92,15 @@ pub(super) fn rasterize_kind(canvas: &mut RgbaImage, kind: &AnnotationKind) {
             color,
             stroke_width,
         } => draw_highlighter(canvas, points, *color, *stroke_width),
+        AnnotationKind::Pen {
+            points,
+            color,
+            stroke_width,
+        } => draw_pen(canvas, points, *color, *stroke_width),
+        AnnotationKind::Eraser {
+            points,
+            stroke_width,
+        } => draw_eraser(canvas, points, *stroke_width),
         AnnotationKind::StepNumber {
             center,
             number,
@@ -559,6 +568,131 @@ fn draw_highlighter(
         let cov = (0.5 - d).clamp(0.0, 1.0);
         if cov > 0.0 {
             canvas.blend_highlighter_pixel(px, py, color, cov);
+        }
+    }
+}
+
+/// Draws a freehand pen stroke with round caps so overlapping segments do not double-darken.
+///
+/// # Arguments
+/// * `canvas` - Target RGBA8 image.
+/// * `points` - Ordered polyline vertices.
+/// * `color` - Pen ink color.
+/// * `stroke_width` - Pen nib width in pixels.
+///
+/// # Returns
+/// * `()` - Blends the stroke onto `canvas`.
+///
+/// # Errors / Exceptions
+/// * None. Empty point lists are safely ignored.
+///
+/// # Examples
+/// ```ignore
+/// draw_pen(&mut img, &pts, RgbaColor::black(), 4.0);
+/// ```
+fn draw_pen(canvas: &mut RgbaImage, points: &[Point2D], color: RgbaColor, stroke_width: f32) {
+    if points.is_empty() {
+        return;
+    }
+    let radius = stroke_width * 0.5;
+    let reach = radius + 2.0;
+    let seg_count = if points.len() == 1 {
+        1
+    } else {
+        points.len() - 1
+    };
+    let max_x_lim = canvas.width() as i32 - 1;
+    let max_y_lim = canvas.height() as i32 - 1;
+    let mut coverage: HashMap<(i32, i32), f32> = HashMap::new();
+    for seg in 0..seg_count {
+        let (start, end) = if points.len() == 1 {
+            (points[0], points[0])
+        } else {
+            (points[seg], points[seg + 1])
+        };
+        let min_x = ((start.x.min(end.x) - reach).floor() as i32).max(0);
+        let max_x = ((start.x.max(end.x) + reach).ceil() as i32).min(max_x_lim);
+        let min_y = ((start.y.min(end.y) - reach).floor() as i32).max(0);
+        let max_y = ((start.y.max(end.y) + reach).ceil() as i32).min(max_y_lim);
+        for py in min_y..=max_y {
+            let fy = py as f32 + 0.5;
+            for px in min_x..=max_x {
+                let d = dist_point_to_segment(px as f32 + 0.5, fy, start.x, start.y, end.x, end.y)
+                    - radius;
+                coverage
+                    .entry((px, py))
+                    .and_modify(|best| *best = best.min(d))
+                    .or_insert(d);
+            }
+        }
+    }
+    for ((px, py), d) in coverage {
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov > 0.0 {
+            canvas.blend_pixel_coverage(px, py, color, cov);
+        }
+    }
+}
+
+/// Erases a freehand stroke by blending destination-out, revealing the base image pixels underneath.
+///
+/// Coverage is accumulated per pixel so the erase strength stays uniform across segment joints.
+///
+/// # Arguments
+/// * `canvas` - Target RGBA8 image.
+/// * `points` - Ordered polyline vertices.
+/// * `stroke_width` - Eraser nib width in pixels.
+///
+/// # Returns
+/// * `()` - Reduces alpha of covered pixels toward `0`.
+///
+/// # Errors / Exceptions
+/// * None. Empty point lists are safely ignored.
+///
+/// # Examples
+/// ```ignore
+/// draw_eraser(&mut img, &pts, 20.0);
+/// ```
+fn draw_eraser(canvas: &mut RgbaImage, points: &[Point2D], stroke_width: f32) {
+    if points.is_empty() {
+        return;
+    }
+    let radius = stroke_width * 0.5;
+    let reach = radius + 2.0;
+    let seg_count = if points.len() == 1 {
+        1
+    } else {
+        points.len() - 1
+    };
+    let max_x_lim = canvas.width() as i32 - 1;
+    let max_y_lim = canvas.height() as i32 - 1;
+    let mut coverage: HashMap<(i32, i32), f32> = HashMap::new();
+    for seg in 0..seg_count {
+        let (start, end) = if points.len() == 1 {
+            (points[0], points[0])
+        } else {
+            (points[seg], points[seg + 1])
+        };
+        let min_x = ((start.x.min(end.x) - reach).floor() as i32).max(0);
+        let max_x = ((start.x.max(end.x) + reach).ceil() as i32).min(max_x_lim);
+        let min_y = ((start.y.min(end.y) - reach).floor() as i32).max(0);
+        let max_y = ((start.y.max(end.y) + reach).ceil() as i32).min(max_y_lim);
+        for py in min_y..=max_y {
+            let fy = py as f32 + 0.5;
+            for px in min_x..=max_x {
+                let d = dist_point_to_segment(px as f32 + 0.5, fy, start.x, start.y, end.x, end.y)
+                    - radius;
+                coverage
+                    .entry((px, py))
+                    .and_modify(|best| *best = best.min(d))
+                    .or_insert(d);
+            }
+        }
+    }
+    for ((px, py), d) in coverage {
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov > 0.0 {
+            canvas.erase_pixel_coverage(px, py, cov);
         }
     }
 }

@@ -13,7 +13,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use super::WinEditorTool;
 use super::win32::EDITOR;
 use crate::state::{wtr, wtr_args};
-use crate::ui::{CanvasViewport, UiRect, estimate_pill_width_96, scale_for_dpi};
+use crate::ui::{CanvasProjection, CanvasViewport, UiRect, estimate_pill_width_96, scale_for_dpi};
 
 pub(super) const STROKE_LABELS: [&str; 6] = ["2px", "3px", "5px", "8px", "14px", "22px"];
 pub(super) const STROKE_PRESETS: [f32; 6] = [2.0, 3.0, 5.0, 8.0, 14.0, 22.0];
@@ -413,7 +413,7 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
 /// sync_canvas_scrollbars(hwnd);
 /// ```
 pub(super) fn sync_canvas_scrollbars(editor_hwnd: HWND) {
-    let Some((canvas_hwnd, img_w, img_h, cur_sx, cur_sy, dpi)) = EDITOR.with(|slot| {
+    let Some((canvas_hwnd, img_w, img_h, cur_sx, cur_sy, zoom, dpi)) = EDITOR.with(|slot| {
         let guard = slot.borrow();
         let ed = guard.as_ref().filter(|e| e.hwnd == editor_hwnd)?;
         let tab = ed.workspace.active_tab()?;
@@ -424,6 +424,7 @@ pub(super) fn sync_canvas_scrollbars(editor_hwnd: HWND) {
             ih as i32,
             tab.scroll_x,
             tab.scroll_y,
+            tab.zoom_millis,
             ed.dpi,
         ))
     }) else {
@@ -441,7 +442,16 @@ pub(super) fn sync_canvas_scrollbars(editor_hwnd: HWND) {
     let cw = (rc.right - rc.left).max(1);
     let ch = (rc.bottom - rc.top).max(1);
     let pad = scale_for_dpi(28, dpi);
-    let vp = CanvasViewport::compute(cw, ch, img_w, img_h, cur_sx, cur_sy, pad);
+    let vp = CanvasViewport::compute_zoomed(CanvasProjection {
+        client_w: cw,
+        client_h: ch,
+        img_w,
+        img_h,
+        scroll_x: cur_sx,
+        scroll_y: cur_sy,
+        pad,
+        zoom_millis: zoom,
+    });
 
     EDITOR.with(|slot| {
         if let Some(ed) = slot.borrow_mut().as_mut()

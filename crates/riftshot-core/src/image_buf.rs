@@ -629,6 +629,70 @@ impl RgbaImage {
         self.data[idx + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
     }
 
+    /// Reduces the alpha of the pixel at `(x, y)` toward `0` using destination-out compositing.
+    ///
+    /// Erasing reveals whatever pixels were drawn before this session burned in redactions,
+    /// so annotations painted underneath an eraser stroke become visible again.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable target image.
+    /// * `x` - Signed horizontal coordinate (negative or out-of-bounds coordinates are clipped).
+    /// * `y` - Signed vertical coordinate (negative or out-of-bounds coordinates are clipped).
+    /// * `coverage` - Erase strength in `0.0..=1.0` (`1.0` fully erases the pixel).
+    ///
+    /// # Returns
+    /// * `()` - Updates pixel in place when in bounds.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Coordinates outside image bounds are safely clipped.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    ///
+    /// let mut img = RgbaImage::filled(2, 2, RgbaColor::black()).unwrap();
+    /// img.erase_pixel_coverage(0, 0, 1.0);
+    /// assert_eq!(img.pixel(0, 0).unwrap().a, 0);
+    /// ```
+    #[inline]
+    pub fn erase_pixel_coverage(&mut self, x: i32, y: i32, coverage: f32) {
+        if x < 0 || y < 0 || coverage <= 0.0 {
+            return;
+        }
+        let ux = x as u32;
+        let uy = y as u32;
+        let Some(idx) = self.pixel_offset(ux, uy) else {
+            return;
+        };
+
+        let cov = coverage.clamp(0.0, 1.0);
+        if cov >= 1.0 {
+            self.data[idx + 3] = 0;
+            return;
+        }
+
+        let da = f32::from(self.data[idx + 3]) / 255.0;
+        if da <= 0.0 {
+            return;
+        }
+        let out_a = da * (1.0 - cov);
+        if out_a <= 0.0 {
+            self.data[idx + 3] = 0;
+            return;
+        }
+        let scale = out_a / da;
+        self.data[idx] = (f32::from(self.data[idx]) * scale)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        self.data[idx + 1] = (f32::from(self.data[idx + 1]) * scale)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        self.data[idx + 2] = (f32::from(self.data[idx + 2]) * scale)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        self.data[idx + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+    }
+
     /// Blends a fluorescent highlighter tint over `(x, y)` using multiply-style darkening so dark text remains crisp.
     ///
     /// # Arguments

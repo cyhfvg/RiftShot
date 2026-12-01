@@ -13,6 +13,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow;
 
 use super::WinEditorTool;
+use super::canvas_zoom::{CanvasZoomCommand, apply_canvas_zoom};
 use super::tool::{FONT_SIZE_PRESETS, WINDOWS_FONT_FAMILIES};
 use super::win32::{
     EDITOR, EditorDropdown, format_ready_status, show_error_box, update_editor_window_title,
@@ -831,6 +832,20 @@ pub(super) fn handle_editor_keydown(hwnd: HWND, wparam: WPARAM) -> bool {
         });
         if let Some(idx) = active_idx {
             close_editor_tab(hwnd, idx);
+            return true;
+        }
+    }
+
+    if ctrl_down && !alt_down && !win_down {
+        let command = match vk {
+            0xBB | 0x6B => Some(CanvasZoomCommand::Factor(1.25)),
+            0xBD | 0x6D => Some(CanvasZoomCommand::Factor(0.8)),
+            0x30 if !shift_down => Some(CanvasZoomCommand::Fit),
+            0x31 if !shift_down => Some(CanvasZoomCommand::Actual),
+            _ => None,
+        };
+        if let Some(command) = command {
+            apply_canvas_zoom(hwnd, command, None);
             return true;
         }
     }

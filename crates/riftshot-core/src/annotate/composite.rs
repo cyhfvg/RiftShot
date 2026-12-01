@@ -182,6 +182,16 @@ pub(super) fn annotation_bounds(kind: &AnnotationKind) -> (i32, i32, i32, i32) {
             stroke_width,
             ..
         } => bounds_of_points(points.iter().copied(), stroke_width * 0.5 + 3.0),
+        AnnotationKind::Pen {
+            points,
+            stroke_width,
+            ..
+        } => bounds_of_points(points.iter().copied(), stroke_width * 0.5 + 3.0),
+        AnnotationKind::Eraser {
+            points,
+            stroke_width,
+            ..
+        } => bounds_of_points(points.iter().copied(), stroke_width * 0.5 + 3.0),
         AnnotationKind::StepNumber {
             center,
             number,
