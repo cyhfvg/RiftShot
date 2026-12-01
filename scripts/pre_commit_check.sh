@@ -17,7 +17,8 @@ Options:
   -h, --help Print this help message.
 
 Checks:
-  bash syntax, protocol labs stay out of workflows, rustfmt, clippy, tests, and a debug build.
+  bash syntax, protocol labs stay out of workflows, rustfmt, clippy, a Windows MSVC cross-check,
+  tests, and a debug build.
 EOF
 }
 
@@ -90,6 +91,15 @@ main() {
 
     log "running Clippy"
     cargo clippy --manifest-path "${MANIFEST_PATH}" --locked --all-targets --all-features -- -D warnings
+
+    log "checking Windows MSVC target"
+    readonly WINDOWS_TARGET="x86_64-pc-windows-msvc"
+    if ! rustup target list --installed 2>/dev/null | grep -qx "${WINDOWS_TARGET}"; then
+        log "warning: ${WINDOWS_TARGET} target not installed; skipping Windows cross-check"
+    elif ! cargo check --manifest-path "${MANIFEST_PATH}" --locked --target "${WINDOWS_TARGET}" \
+        --all-targets --all-features; then
+        die "Windows MSVC target check failed for ${WINDOWS_TARGET}"
+    fi
 
     log "running tests"
     cargo test --manifest-path "${MANIFEST_PATH}" --locked
