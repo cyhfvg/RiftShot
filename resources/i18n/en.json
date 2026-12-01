@@ -47,6 +47,8 @@
     "overlay.cancel": "Cancel",
     "pin.window_title": "Pinned Screenshot",
     "pin.close": "Close",
+    "pin.click_through": "Click Through",
+    "pin.opacity": "Opacity",
     "overlay.copied_color": "Copied {hex}",
 
     "editor.window_title": "RiftShot Editor — {width} × {height} px",

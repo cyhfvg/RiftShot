@@ -49,6 +49,10 @@ private final class PinWindow: NSWindow {
     private let onClose: (PinWindow) -> Void
     private let pixelSize: NSSize
     private var scale: CGFloat
+    /// When true the window ignores mouse events so clicks reach windows underneath.
+    private var clickThrough = false
+    /// Window alpha in `0...1` (`1` is fully opaque).
+    private var opacity: CGFloat = 1
 
     init(
         image: CoreImageData,
@@ -81,11 +85,30 @@ private final class PinWindow: NSWindow {
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         isMovableByWindowBackground = true
+        alphaValue = 1
         title = L.tr("pin.window_title")
     }
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    /// When true the window passes mouse events through to windows underneath.
+    var clickThroughEnabled: Bool {
+        get { clickThrough }
+        set {
+            clickThrough = newValue
+            ignoresMouseEvents = newValue
+        }
+    }
+
+    /// Window alpha in `0...1` (`1` is fully opaque).
+    var pinOpacity: CGFloat {
+        get { opacity }
+        set {
+            opacity = min(max(newValue, 0.05), 1)
+            alphaValue = opacity
+        }
+    }
 
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 {
@@ -160,6 +183,8 @@ private final class PinContentView: NSView {
         menu.addItem(item("overlay.copy", #selector(copyPin)))
         menu.addItem(item("overlay.save", #selector(savePin)))
         menu.addItem(item("overlay.edit", #selector(editPin)))
+        menu.addItem(item("pin.click_through", #selector(toggleClickThrough)))
+        menu.addItem(item("pin.opacity", #selector(showOpacityMenu)))
         menu.addItem(item("pin.close", #selector(closePin)))
         NSMenu.popUpContextMenu(menu, with: event, for: self)
     }
@@ -168,6 +193,34 @@ private final class PinContentView: NSView {
         let entry = NSMenuItem(title: L.tr(key), action: action, keyEquivalent: "")
         entry.target = self
         return entry
+    }
+
+    @objc private func toggleClickThrough() {
+        guard let owner else { return }
+        owner.clickThroughEnabled.toggle()
+    }
+
+    @objc private func showOpacityMenu() {
+        guard let owner, let event = NSApp.currentEvent, event.type == .rightMouseUp else { return }
+        let menu = NSMenu()
+        for percent in [100, 80, 60, 40, 20] {
+            let entry = NSMenuItem(title: "\(percent)%", action: #selector(setOpacity(_:)), keyEquivalent: "")
+            entry.target = self
+            entry.tag = percent
+            if Int(owner.pinOpacity * 100) == percent {
+                entry.state = .on
+            }
+            menu.addItem(entry)
+        }
+        let top = NSMenuItem(title: L.tr("pin.opacity"), action: nil, keyEquivalent: "")
+        top.isEnabled = false
+        menu.insertItem(top, at: 0)
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+
+    @objc private func setOpacity(_ sender: NSMenuItem) {
+        guard let owner else { return }
+        owner.pinOpacity = CGFloat(sender.tag) / 100
     }
 
     @objc private func copyPin() { owner?.performCopy() }
@@ -180,4 +233,5 @@ extension PinWindow {
     fileprivate func performCopy() { onCopy(source) }
     fileprivate func performSave() { onSave(source) }
     fileprivate func performEdit() { onEdit(source) }
+
 }

@@ -17,12 +17,14 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, VK_ESCAPE, VK_LBUTTON,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    GetClientRect, GetCursorPos, GetWindowRect, HMENU, IDC_ARROW, LoadCursorW, MF_STRING,
-    RegisterClassW, SW_SHOW, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
-    ShowWindow, TrackPopupMenu, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WNDCLASSW,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    AppendMenuW, CheckMenuItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
+    DestroyWindow, GWLP_EXSTYLE, GetClientRect, GetCursorPos, GetWindowLongPtrW, GetWindowRect,
+    HMENU, IDC_ARROW, LWA_ALPHA, LoadCursorW, MF_BYPOSITION, MF_CHECKED, MF_STRING, RegisterClassW,
+    SW_SHOW, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, TrackPopupMenu, WM_CLOSE, WM_COMMAND, WM_DESTROY,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
+    WM_RBUTTONUP, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    WS_POPUP, WS_VISIBLE,
 };
 
 use crate::screen::rgba_to_bgra;
@@ -35,8 +37,14 @@ const PIN_COPY: usize = 1;
 const PIN_SAVE: usize = 2;
 const PIN_EDIT: usize = 3;
 const PIN_CLOSE: usize = 4;
+const PIN_CLICK_THROUGH: usize = 5;
+const PIN_OPACITY: usize = 6;
 const MIN_SCALE: f64 = 0.2;
 const MAX_SCALE: f64 = 4.0;
+/// Default window alpha (`255` = fully opaque).
+const DEFAULT_OPACITY: u8 = 255;
+/// Click-through preset in the opacity menu: `100..=255`.
+const OPACITY_PRESETS: [u8; 5] = [255, 200, 150, 100, 60];
 
 struct PinState {
     image: RgbaImage,
@@ -44,6 +52,8 @@ struct PinState {
     scale: f64,
     drag_origin: Option<POINT>,
     window_origin: Option<POINT>,
+    click_through: bool,
+    opacity: u8,
 }
 
 thread_local! {
@@ -124,6 +134,8 @@ pub fn show_pin_window(image: RgbaImage) {
                 scale,
                 drag_origin: None,
                 window_origin: None,
+                click_through: false,
+                opacity: DEFAULT_OPACITY,
             },
         );
     });
@@ -132,6 +144,7 @@ pub fn show_pin_window(image: RgbaImage) {
         ShowWindow(hwnd, SW_SHOW);
         SetForegroundWindow(hwnd);
     }
+    apply_pin_extended_style(hwnd, false, DEFAULT_OPACITY);
 }
 
 fn initial_scale(width: u32, height: u32) -> f64 {
@@ -208,6 +221,8 @@ unsafe extern "system" fn pin_wnd_proc(
                 PIN_COPY => copy_pin(hwnd),
                 PIN_SAVE => save_pin(hwnd),
                 PIN_EDIT => edit_pin(hwnd),
+                PIN_CLICK_THROUGH => toggle_click_through(hwnd),
+                PIN_OPACITY => show_opacity_menu(hwnd),
                 // SAFETY: Menu close destroys only this pin window.
                 PIN_CLOSE => unsafe {
                     DestroyWindow(hwnd);
@@ -324,6 +339,8 @@ fn show_pin_menu(hwnd: HWND) {
     append_pin_item(menu, PIN_COPY, wtr("overlay.copy"));
     append_pin_item(menu, PIN_SAVE, wtr("overlay.save"));
     append_pin_item(menu, PIN_EDIT, wtr("overlay.edit"));
+    append_pin_item(menu, PIN_CLICK_THROUGH, wtr("pin.click_through"));
+    append_pin_item(menu, PIN_OPACITY, wtr("pin.opacity"));
     append_pin_item(menu, PIN_CLOSE, wtr("pin.close"));
     let mut pt = POINT { x: 0, y: 0 };
     // SAFETY: Standard cursor popup on the pin window.
@@ -333,6 +350,151 @@ fn show_pin_menu(hwnd: HWND) {
         TrackPopupMenu(menu, 0, pt.x, pt.y, 0, hwnd, ptr::null());
         DestroyMenu(menu);
     }
+}
+
+/// Flips click-through mode: the pin stops swallowing mouse events and passes
+/// them to the window underneath while keeping the image visible.
+///
+/// # Arguments
+/// * `hwnd` - Pin window handle.
+///
+/// # Returns
+/// * `()` - Extended style and capture state updated.
+///
+/// # Errors / Exceptions
+/// * None. A failed style set is ignored.
+///
+/// # Examples
+/// ```ignore
+/// toggle_click_through(hwnd);
+/// ```
+fn toggle_click_through(hwnd: HWND) {
+    let enabled = PINS.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let Some(pin) = guard.get_mut(&(hwnd as isize)) else {
+            return false;
+        };
+        pin.click_through = !pin.click_through;
+        Some(pin.click_through)
+    });
+    let Some(enabled) = enabled else {
+        return;
+    };
+    // SAFETY: `hwnd` is the live pin window owned by this procedure.
+    unsafe { apply_pin_extended_style(hwnd, enabled, u8::MAX) };
+    if enabled {
+        // SAFETY: Releasing capture taken by a prior drag.
+        unsafe { ReleaseCapture() };
+    }
+}
+
+/// Shows the opacity submenu with preset alpha steps.
+///
+/// # Arguments
+/// * `hwnd` - Pin window handle.
+///
+/// # Returns
+/// * `()` - Popup menu shown.
+///
+/// # Errors / Exceptions
+/// * None. Menu creation failure returns quietly.
+///
+/// # Examples
+/// ```ignore
+/// show_opacity_menu(hwnd);
+/// ```
+fn show_opacity_menu(hwnd: HWND) {
+    // SAFETY: Popup menu destroyed after `TrackPopupMenu` returns.
+    let menu = unsafe { CreatePopupMenu() };
+    if menu.is_null() {
+        return;
+    }
+    for alpha in OPACITY_PRESETS {
+        let label = format!("{}%", (f64::from(alpha) / 2.55) as i32);
+        append_pin_item(menu, PIN_OPACITY, &label);
+        // SAFETY: `menu` is a live popup.
+        unsafe {
+            let checked = PINS.with(|slot| {
+                slot.borrow()
+                    .get(&(hwnd as isize))
+                    .is_some_and(|p| p.opacity == alpha)
+            });
+            if checked {
+                // SAFETY: Checking the active preset.
+                CheckMenuItem(menu, PIN_OPACITY, MF_BYPOSITION | MF_CHECKED);
+            }
+        }
+    }
+    let mut pt = POINT { x: 0, y: 0 };
+    // SAFETY: Standard cursor popup on the pin window.
+    unsafe {
+        GetCursorPos(&mut pt);
+        SetForegroundWindow(hwnd);
+        TrackPopupMenu(menu, 0, pt.x, pt.y, 0, hwnd, ptr::null());
+        DestroyMenu(menu);
+    }
+}
+
+/// Applies click-through (`WS_EX_TRANSPARENT`) and alpha (`WS_EX_LAYERED` + `LWA_ALPHA`)
+/// to a pin window in one pass.
+///
+/// Both styles live in the extended window style, so setting them requires
+/// `SetWindowLongPtrW` plus a `SWP_FRAMECHANGED` pass to make the shell re-read them.
+///
+/// # Arguments
+/// * `hwnd` - Pin window handle.
+/// * `click_through` - `true` passes mouse events through to windows underneath.
+/// * `opacity` - Window alpha in `0..=255` (`0` is invisible).
+///
+/// # Returns
+/// * `()` - Extended style and alpha updated.
+///
+/// # Errors / Exceptions
+/// * None. A failed style or alpha set is ignored.
+///
+/// # Examples
+/// ```ignore
+/// apply_pin_extended_style(hwnd, true, 128);
+/// ```
+fn apply_pin_extended_style(hwnd: HWND, click_through: bool, opacity: u8) {
+    // SAFETY: Reading the live extended style of this pin window.
+    let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWLP_EXSTYLE) } as u32;
+    let mut next = ex_style;
+    if click_through {
+        next |= WS_EX_TRANSPARENT;
+    } else {
+        next &= !WS_EX_TRANSPARENT;
+    }
+    if opacity < 255 {
+        next |= WS_EX_LAYERED;
+    } else {
+        next &= !WS_EX_LAYERED;
+    }
+    if next == ex_style && !click_through {
+        return;
+    }
+    // SAFETY: Writing the extended style back and forcing a frame change.
+    unsafe {
+        SetWindowLongPtrW(hwnd, GWLP_EXSTYLE, next as isize);
+        SetWindowPos(
+            hwnd,
+            ptr::null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+        );
+    }
+    if opacity < 255 {
+        // SAFETY: Setting per-window alpha for the layered pin.
+        unsafe { SetLayeredWindowAttributes(hwnd, 0, opacity, LWA_ALPHA) };
+    }
+    PINS.with(|slot| {
+        if let Some(pin) = slot.borrow_mut().get_mut(&(hwnd as isize)) {
+            pin.opacity = opacity;
+        }
+    });
 }
 
 fn append_pin_item(menu: HMENU, id: usize, label: &str) {
