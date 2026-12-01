@@ -428,7 +428,7 @@ public final class SettingsWindowController: NSWindowController {
         field.isBezeled = true
         field.isEditable = true
         field.isSelectable = true
-        field.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        field.font = DesignTextStyle.finePrint.font(monospaced: true)
         row.addSubview(label)
         row.addSubview(field)
         NSLayoutConstraint.activate([

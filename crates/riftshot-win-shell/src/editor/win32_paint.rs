@@ -93,7 +93,7 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
 
             if is_close_prs {
                 let close_prs_bg = if is_active {
-                    RgbaColor::new(0xFF, 0xFF, 0xFF, 56)
+                    DesignTokens::SURFACE_CHIP_TRANSLUCENT_ALPHA
                 } else {
                     DesignTokens::DIVIDER_SOFT
                 };

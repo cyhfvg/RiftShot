@@ -650,7 +650,7 @@ private final class OverlayView: NSView {
         let topLine = copiedHexFeedback ?? "\(hex) [\(copyBadge)]"
         let rgb = "RGB(\(centerColor.r),\(centerColor.g),\(centerColor.b))"
         let hexAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .semibold),
+            .font: DesignTextStyle.microLegal.font(monospaced: true),
             .foregroundColor: DesignColors.ink,
         ]
         let rgbAttrs: [NSAttributedString.Key: Any] = [

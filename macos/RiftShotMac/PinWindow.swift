@@ -81,7 +81,9 @@ private final class PinWindow: NSWindow {
         content.onClose = { [weak self] in self?.closePin() }
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = true
+        // `DESIGN.md`: the single system shadow is reserved for product imagery
+        // rendered inside a canvas (see `DesignShadow`); pinned window chrome stays flat.
+        hasShadow = false
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         isMovableByWindowBackground = true

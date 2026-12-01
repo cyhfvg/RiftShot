@@ -21,8 +21,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     private let queueTitleLabel = NSTextField(labelWithString: "")
     private let queueCountChip = AppleUtilityCard(
         backgroundColor: DesignColors.canvasParchment,
-        borderColor: nil,
-        cornerRadius: 10
+        borderColor: nil
     )
     private let queueCountLabel = NSTextField(labelWithString: "0")
     private let tableView = NSTableView()
@@ -35,8 +34,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     private let btnZoomOut = AppleActionButton(title: "−", style: .circularIcon, size: .circular(diameter: 28))
     private let zoomBadgeCard = AppleUtilityCard(
         backgroundColor: DesignColors.canvas,
-        borderColor: DesignColors.hairline,
-        cornerRadius: 14
+        borderColor: DesignColors.hairline
     )
     private let zoomReadoutLabel = NSTextField(labelWithString: "")
     private let btnZoomIn = AppleActionButton(title: "+", style: .circularIcon, size: .circular(diameter: 28))
