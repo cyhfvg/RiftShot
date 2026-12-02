@@ -161,5 +161,8 @@ mod tests {
         assert_eq!(c.right(), p.x);
         surf.draw_focus_ring(UiRect::new(20, 20, 88, 30), 15.0);
         surf.draw_product_shadow(UiRect::new(40, 30, 60, 40), 0.0, 96);
+        surf.draw_dashed_rect(UiRect::new(10, 96, 80, 28), 4.0, 3.0);
+        surf.draw_dashed_line(100.0, 98.0, 180.0, 124.0, 4.0, 3.0);
+        surf.draw_feathered_circle(215.0, 110.0, 10.0);
     }
 }

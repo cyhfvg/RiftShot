@@ -189,9 +189,20 @@ impl<'a> AaSurface<'a> {
         let hy = rect.height as f32 * 0.5;
         let r = radius.clamp(0.0, hx.min(hy));
 
+        let inner_skip_x0 = rect.x + 1;
+        let inner_skip_x1 = rect.right() - 1;
+        let inner_skip_y0 = rect.y + 1;
+        let inner_skip_y1 = rect.bottom() - 1;
+        let skip_interior =
+            r <= 0.5 && inner_skip_x0 < inner_skip_x1 && inner_skip_y0 < inner_skip_y1;
+
         for py in y0..y1 {
             let fy = py as f32 + 0.5;
+            let row_inside = skip_interior && py >= inner_skip_y0 && py < inner_skip_y1;
             for px in x0..x1 {
+                if row_inside && px >= inner_skip_x0 && px < inner_skip_x1 {
+                    continue;
+                }
                 let fx = px as f32 + 0.5;
                 let dist = rounded_box_sdf(fx - cx, fy - cy, hx, hy, r);
                 if dist < blur {
@@ -527,6 +538,203 @@ impl<'a> AaSurface<'a> {
                 if cov > 0.0 {
                     let a = (f32::from(color.a) * cov).round() as u8;
                     self.blend_pixel(px, py, RgbaColor::new(color.r, color.g, color.b, a));
+                }
+            }
+        }
+    }
+
+    /// Draws a `FastStone` Capture-style faded black dashed segment from `(x0, y0)` to `(x1, y1)`.
+    ///
+    /// Gaps stay fully transparent. Each dash is a soft black stroke with a faint outer halo so the
+    /// indicator stays visible on both light and dark screenshots.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Target surface.
+    /// * `x0` - Start X coordinate in surface pixels.
+    /// * `y0` - Start Y coordinate in surface pixels.
+    /// * `x1` - End X coordinate in surface pixels.
+    /// * `y1` - End Y coordinate in surface pixels.
+    /// * `dash_len` - Black dash length in pixels (`>= 1.0`).
+    /// * `gap_len` - Gap length in pixels (`>= 1.0`).
+    ///
+    /// # Returns
+    /// * `()` - Blends anti-aliased `1px` dashed segment onto `self`.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::image_buf::RgbaColor;
+    /// use riftshot_win_shell::modern_ui::AaSurface;
+    ///
+    /// let mut buf = vec![255u8; 40 * 20 * 4];
+    /// let mut s = AaSurface::new(40, 20, &mut buf).unwrap();
+    /// s.draw_dashed_line(2.0, 10.0, 36.0, 10.0, 4.0, 3.0);
+    /// ```
+    pub fn draw_dashed_line(
+        &mut self,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        dash_len: f32,
+        gap_len: f32,
+    ) {
+        let vx = x1 - x0;
+        let vy = y1 - y0;
+        let len_sq = vx * vx + vy * vy;
+        let total_len = len_sq.sqrt();
+        if total_len < 0.5 {
+            return;
+        }
+        let dash = dash_len.max(1.0);
+        let period = dash + gap_len.max(1.0);
+        let min_x = (x0.min(x1).floor() as i32 - 3).max(0);
+        let max_x = (x0.max(x1).ceil() as i32 + 3).min(self.width);
+        let min_y = (y0.min(y1).floor() as i32 - 3).max(0);
+        let max_y = (y0.max(y1).ceil() as i32 + 3).min(self.height);
+
+        for py in min_y..max_y {
+            let fy = py as f32 + 0.5;
+            for px in min_x..max_x {
+                let fx = px as f32 + 0.5;
+                let t = (((fx - x0) * vx + (fy - y0) * vy) / len_sq).clamp(0.0, 1.0);
+                let proj_x = x0 + t * vx;
+                let proj_y = y0 + t * vy;
+                let dist = ((fx - proj_x).powi(2) + (fy - proj_y).powi(2)).sqrt();
+                if dist > 1.8 {
+                    continue;
+                }
+                let along = (t * total_len).rem_euclid(period);
+                if along >= dash {
+                    continue;
+                }
+                let halo = (1.8 - dist).clamp(0.0, 1.0);
+                if halo > 0.0 {
+                    let alpha = (42.0 * halo).round() as u8;
+                    self.blend_pixel(px, py, RgbaColor::new(0, 0, 0, alpha));
+                }
+                let core = (1.05 - dist).clamp(0.0, 1.0);
+                if core > 0.0 {
+                    let alpha = (160.0 * core).round() as u8;
+                    self.blend_pixel(px, py, RgbaColor::new(0, 0, 0, alpha));
+                }
+            }
+        }
+    }
+
+    /// Draws a `FastStone` Capture-style `1px` plain black dashed rectangle around `rect`.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Target surface.
+    /// * `rect` - Bounding rectangle in surface pixels.
+    /// * `dash_len` - Black dash length in pixels (`>= 1.0`).
+    /// * `gap_len` - Gap length in pixels (`>= 1.0`).
+    ///
+    /// # Returns
+    /// * `()` - Draws all four edges of `rect` with [`Self::draw_dashed_line`].
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::modern_ui::AaSurface;
+    /// use riftshot_win_shell::ui::UiRect;
+    ///
+    /// let mut buf = vec![255u8; 40 * 30 * 4];
+    /// let mut s = AaSurface::new(40, 30, &mut buf).unwrap();
+    /// s.draw_dashed_rect(UiRect::new(4, 4, 30, 20), 4.0, 3.0);
+    /// ```
+    pub fn draw_dashed_rect(&mut self, rect: UiRect, dash_len: f32, gap_len: f32) {
+        if rect.width <= 0 || rect.height <= 0 {
+            return;
+        }
+        let x0 = rect.x as f32;
+        let y0 = rect.y as f32;
+        let x1 = (rect.right() - 1).max(rect.x) as f32;
+        let y1 = (rect.bottom() - 1).max(rect.y) as f32;
+        self.draw_dashed_line(x0, y0, x1, y0, dash_len, gap_len);
+        self.draw_dashed_line(x1, y0, x1, y1, dash_len, gap_len);
+        self.draw_dashed_line(x1, y1, x0, y1, dash_len, gap_len);
+        self.draw_dashed_line(x0, y1, x0, y0, dash_len, gap_len);
+    }
+
+    /// Renders a soft feathered circular brush indicator (`虚化圆形`) showing the exact Eraser nib `radius`.
+    ///
+    /// Combines a translucent radial gradient interior with a feathered outer halo and dual-contrast rim
+    /// so the circle remains legible over both pure-white and pure-black screenshot regions.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Target surface.
+    /// * `cx` - Circle center X in surface pixels.
+    /// * `cy` - Circle center Y in surface pixels.
+    /// * `radius` - Eraser nib radius in surface pixels (`>= 2.0`).
+    ///
+    /// # Returns
+    /// * `()` - Alpha-blends the feathered circular indicator onto `self`.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Clips cleanly to surface bounds.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::modern_ui::AaSurface;
+    ///
+    /// let mut buf = vec![255u8; 48 * 48 * 4];
+    /// let mut s = AaSurface::new(48, 48, &mut buf).unwrap();
+    /// s.draw_feathered_circle(24.0, 24.0, 10.0);
+    /// ```
+    pub fn draw_feathered_circle(&mut self, cx: f32, cy: f32, radius: f32) {
+        let r = radius.max(2.0);
+        let feather = (r * 0.35).clamp(2.5, 6.5);
+        let outer = r + feather;
+        let x0 = ((cx - outer).floor() as i32 - 1).max(0);
+        let x1 = ((cx + outer).ceil() as i32 + 1).min(self.width);
+        let y0 = ((cy - outer).floor() as i32 - 1).max(0);
+        let y1 = ((cy + outer).ceil() as i32 + 1).min(self.height);
+
+        for py in y0..y1 {
+            let dy = py as f32 + 0.5 - cy;
+            for px in x0..x1 {
+                let dx = px as f32 + 0.5 - cx;
+                let d = (dx * dx + dy * dy).sqrt();
+                if d > outer {
+                    continue;
+                }
+                if d <= r {
+                    let u = (d / r).clamp(0.0, 1.0);
+                    let fill = if u < 0.7 {
+                        lerp_rgba(
+                            RgbaColor::new(255, 255, 255, 108),
+                            RgbaColor::new(120, 120, 128, 46),
+                            u / 0.7,
+                        )
+                    } else {
+                        lerp_rgba(
+                            RgbaColor::new(120, 120, 128, 46),
+                            RgbaColor::new(29, 29, 31, 86),
+                            (u - 0.7) / 0.3,
+                        )
+                    };
+                    self.blend_pixel(px, py, fill);
+                } else {
+                    let falloff = (1.0 - (d - r) / feather).clamp(0.0, 1.0);
+                    let halo_a = (falloff * falloff * 86.0).round() as u8;
+                    self.blend_pixel(px, py, RgbaColor::new(29, 29, 31, halo_a));
+                }
+
+                // Crisp dual-contrast soft rim around `r`
+                let inner_rim_cov = (1.0 - (d - (r - 1.0)).abs()).clamp(0.0, 1.0);
+                if inner_rim_cov > 0.0 && r > 2.5 {
+                    let a = (135.0 * inner_rim_cov).round() as u8;
+                    self.blend_pixel(px, py, RgbaColor::new(255, 255, 255, a));
+                }
+                let outer_rim_cov = (1.0 - (d - r).abs()).clamp(0.0, 1.0);
+                if outer_rim_cov > 0.0 {
+                    let a = (108.0 * outer_rim_cov).round() as u8;
+                    self.blend_pixel(px, py, RgbaColor::new(29, 29, 31, a));
                 }
             }
         }

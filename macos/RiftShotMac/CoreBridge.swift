@@ -284,12 +284,29 @@ public struct AddAnnotationResultDTO: Codable, Sendable {
     public let next_step_number: UInt32
 }
 
-/// JSON DTO matching `AnnotationBoundsResponse` returned by `riftshot_session_annotation_bounds`.
-struct AnnotationBoundsDTO: Codable, Sendable {
-    var x: Int32
-    var y: Int32
-    var w: Int32
-    var h: Int32
+/// 2D point DTO matching `Point2D` in `riftshot-core`.
+public struct Point2DDTO: Codable, Sendable, Equatable {
+    public let x: Float
+    public let y: Float
+}
+
+/// FastStone-style geometric selection indicator decoded from `riftshot_session_selection_outline`.
+public enum SelectionOutlineDTO: Sendable, Equatable {
+    /// Padded axis-aligned bounding rectangle `(x, y, w, h)` in image pixels.
+    case rect(x: Int32, y: Int32, w: Int32, h: Int32)
+    /// Two-point segment `(start -> end)` in image pixels (used for `Line` and `Arrow`).
+    case line(start: Point2DDTO, end: Point2DDTO)
+}
+
+/// Raw tagged JSON wire envelope decoded from `riftshot_session_selection_outline`.
+private struct RawSelectionOutlineDTO: Decodable {
+    let shape: String
+    let x: Int32?
+    let y: Int32?
+    let w: Int32?
+    let h: Int32?
+    let start: Point2DDTO?
+    let end: Point2DDTO?
 }
 
 /// JSON DTO matching `HitTestResponse` returned by `riftshot_session_hit_test`.
@@ -436,6 +453,18 @@ public enum CoreBridge {
                 return try consumeResult(raw)
             }
         }
+    }
+
+    /// Returns the circular eraser nib diameter in image pixels matching `riftshot-core::annotate::eraser_nib_diameter`.
+    ///
+    /// - Parameters:
+    ///   - strokeSize: Selected toolbar stroke width in pixels.
+    /// - Returns: Effective eraser nib diameter (`>= 4.0`).
+    /// - Throws: Never.
+    /// - Example: `let d = CoreBridge.eraserNibDiameter(for: 5.0)`
+    public static func eraserNibDiameter(for strokeSize: Float) -> CGFloat {
+        guard strokeSize.isFinite else { return 8.0 }
+        return CGFloat(max(4.0, strokeSize * 1.8))
     }
 
     /// Formats an encoded byte count as a concise human-readable string (`B`, `KB`, or `MB`).
@@ -723,23 +752,34 @@ public final class AnnotationSessionBridge {
         self.handle = validPtr
     }
 
-    /// Returns padded pixel bounds for one annotation as `(x, y, w, h)`.
+    /// Returns the FastStone-style `SelectionOutlineDTO` for one annotation by `id`.
     ///
     /// - Parameters:
     ///   - id: Annotation identifier.
-    /// - Returns: Padded bounds, or `nil` when the annotation is absent.
-    /// - Throws: `CoreBridgeError` when the session is closed or the id is missing.
-    /// - Example: `let b = try session.boundsJSON(id: 1)`
-    public func annotationBounds(id: UInt64) throws -> (x: Int32, y: Int32, w: Int32, h: Int32)? {
+    /// - Returns: `.rect` or `.line` selection outline, or `nil` when the annotation is absent.
+    /// - Throws: `CoreBridgeError` when the session is closed.
+    /// - Example: `let outline = try session.selectionOutline(id: 1)`
+    public func selectionOutline(id: UInt64) throws -> SelectionOutlineDTO? {
         guard let handle else {
             throw CoreBridgeError(code: 4, message: "annotation session is closed")
         }
         do {
-            let obj = try CoreBridge.decodeJSON(
-                AnnotationBoundsDTO.self,
-                from: try CoreBridge.consumeResult(riftshot_session_annotation_bounds(handle, id))
+            let raw = try CoreBridge.decodeJSON(
+                RawSelectionOutlineDTO.self,
+                from: try CoreBridge.consumeResult(riftshot_session_selection_outline(handle, id))
             )
-            return (obj.x, obj.y, obj.w, obj.h)
+            if raw.shape == "line", let start = raw.start, let end = raw.end {
+                return .line(start: start, end: end)
+            }
+            if raw.shape == "rect",
+               let x = raw.x,
+               let y = raw.y,
+               let w = raw.w,
+               let h = raw.h
+            {
+                return .rect(x: x, y: y, w: w, h: h)
+            }
+            return nil
         } catch {
             return nil
         }

@@ -173,6 +173,16 @@ fn ffi_i18n_about_icon_and_settings_round_trip() {
         Some(9)
     );
 
+    // Verify macOS default global shortcuts are `⌃⌘A` (`0x1100`, key `0x00`) and `⌃⌘S` (`0x1100`, key `0x01`)
+    assert_eq!(
+        snap["resolved"]["capture_area"]["display"].as_str(),
+        Some("⌃⌘A")
+    );
+    assert_eq!(
+        snap["resolved"]["capture_to_stitch"]["display"].as_str(),
+        Some("⌃⌘S")
+    );
+
     let cfg_json = serde_json::to_string(&AppSettings::default_for_platform(PlatformKind::MacOs))
         .expect("settings JSON");
     let cfg_cstr = CString::new(cfg_json).expect("cstr");
@@ -194,14 +204,14 @@ fn ffi_i18n_about_icon_and_settings_round_trip() {
         Some("⇧⌘X")
     );
 
-    // Reject duplicate global shortcut (collision with default `capture_to_stitch` = Option+Cmd+S, keyCode 0x01, mods 0x0900)
+    // Reject duplicate global shortcut (collision with default `capture_to_stitch` = Ctrl+Cmd+S, keyCode 0x01, mods 0x1100)
     // SAFETY: Valid NUL-terminated C strings.
     let dup_res = unsafe {
         riftshot_settings_set_shortcut_macos_json(
             cfg_cstr.as_ptr(),
             act_cstr.as_ptr(),
             0x01,
-            0x0900,
+            0x1100,
         )
     };
     assert_eq!(dup_res.code, FfiErrorCode::InvalidArgument.as_i32());

@@ -213,8 +213,8 @@ RiftShotResult riftshot_session_hit_test(
     float tolerance
 );
 
-/** Returns padded pixel bounds {"x": i32, "y": i32, "w": i32, "h": i32} for one annotation. */
-RiftShotResult riftshot_session_annotation_bounds(
+/** Returns FastStone-style selection outline JSON ({"shape":"rect",...} or {"shape":"line",...}) for one annotation. */
+RiftShotResult riftshot_session_selection_outline(
     const RiftShotSessionHandle *handle,
     uint64_t id
 );

@@ -84,6 +84,10 @@ pub(super) struct EditorWindowState {
     pub(super) pan_last_x: i32,
     /// Last client Y used to compute a pan delta.
     pub(super) pan_last_y: i32,
+    /// Hovered image-space coordinate on the canvas (used for the feathered Eraser brush circle).
+    pub(super) hover_image_pt: Option<Point2D>,
+    /// True after `TrackMouseEvent(TME_LEAVE)` has been armed for `canvas_hwnd`.
+    pub(super) tracking_canvas_leave: bool,
 }
 
 thread_local! {
@@ -446,6 +450,8 @@ pub fn open_editor_window(image: RgbaImage, title: Option<String>) -> Result<()>
             canvas_panning: false,
             pan_last_x: 0,
             pan_last_y: 0,
+            hover_image_pt: None,
+            tracking_canvas_leave: false,
         });
     });
 

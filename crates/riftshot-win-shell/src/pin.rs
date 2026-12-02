@@ -2,38 +2,38 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::mem::{size_of, zeroed};
+
 use std::ptr;
 
 use riftshot_core::codec::OutputQuality;
 use riftshot_core::image_buf::RgbaImage;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, DIB_RGB_COLORS, EndPaint, FillRect,
-    GetStockObject, HALFTONE, PAINTSTRUCT, SRCCOPY, SetStretchBltMode, StretchDIBits, WHITE_BRUSH,
-};
+
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, VK_ESCAPE, VK_LBUTTON,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    GWL_EXSTYLE, GetClientRect, GetCursorPos, GetWindowLongPtrW, GetWindowRect, HMENU, IDC_ARROW,
-    LWA_ALPHA, LoadCursorW, MF_CHECKED, MF_POPUP, MF_STRING, RegisterClassW, SW_SHOW,
-    SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
-    SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, TrackPopupMenu,
-    WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
+    GWL_EXSTYLE, GetCursorPos, GetWindowLongPtrW, GetWindowRect, HMENU, IDC_ARROW, LWA_ALPHA,
+    LoadCursorW, MF_CHECKED, MF_POPUP, MF_STRING, RegisterClassW, SW_SHOW, SWP_FRAMECHANGED,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetLayeredWindowAttributes,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, TPM_RETURNCMD, TrackPopupMenu, WM_CLOSE,
+    WM_COMMAND, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
 
-use crate::modern_ui::DesignTokens;
 use crate::screen::rgba_to_bgra;
 use crate::screen::to_wide_null;
 use crate::screen::win32::{copy_image_to_clipboard, is_alt_key_down, save_image_dialog};
 use crate::state::{current_copy_quality, current_save_quality, resolve_effective_quality, wtr};
-use crate::ui::UiRect;
-use crate::ui::gdi::{draw_stroked_rect, show_error_box};
+use crate::ui::gdi::show_error_box;
+
+#[path = "pin_paint.rs"]
+mod pin_paint;
+#[path = "pin_titlebar.rs"]
+mod pin_titlebar;
 
 const PIN_COPY: usize = 1;
 const PIN_SAVE: usize = 2;
@@ -64,8 +64,9 @@ thread_local! {
 
 /// Opens an always-on-top window showing `image`.
 ///
-/// Drag moves the window. The mouse wheel zooms it. Right-click copies, saves, edits, toggles
-/// click-through, selects opacity (`100/80/60/40/20%`), or closes it. Escape destroys only this pin.
+/// Drag the image or its hover titlebar to move the window. The mouse wheel zooms it. Right-click
+/// copies, saves, edits, toggles click-through, selects opacity (`100/80/60/40/20%`), or closes it.
+/// Escape destroys only this pin.
 ///
 /// # Arguments
 /// * `image` - Cropped RGBA8 screenshot to keep on screen.
@@ -147,6 +148,7 @@ pub fn show_pin_window(image: RgbaImage) {
         SetForegroundWindow(hwnd);
     }
     apply_pin_extended_style(hwnd, false, DEFAULT_OPACITY);
+    pin_titlebar::attach(hwnd);
 }
 
 /// Returns `(total_pins, click_through_pins)` across all currently open desktop pin windows.
@@ -343,14 +345,7 @@ unsafe extern "system" fn pin_wnd_proc(
             0
         }
         WM_LBUTTONUP => {
-            PINS.with(|slot| {
-                if let Some(pin) = slot.borrow_mut().get_mut(&(hwnd as isize)) {
-                    pin.drag_origin = None;
-                    pin.window_origin = None;
-                }
-            });
-            // SAFETY: Releasing capture taken on mouse down.
-            unsafe { ReleaseCapture() };
+            end_drag(hwnd);
             0
         }
         WM_MOUSEWHEEL => {
@@ -378,28 +373,11 @@ unsafe extern "system" fn pin_wnd_proc(
             0
         }
         WM_COMMAND => {
-            let cmd = wparam & 0xFFFF;
-            match cmd {
-                PIN_COPY => copy_pin(hwnd),
-                PIN_SAVE => save_pin(hwnd),
-                PIN_EDIT => edit_pin(hwnd),
-                PIN_CLICK_THROUGH => toggle_click_through(hwnd),
-                // SAFETY: Menu close destroys only this pin window.
-                PIN_CLOSE => unsafe {
-                    DestroyWindow(hwnd);
-                },
-                id if (PIN_OPACITY_BASE..PIN_OPACITY_BASE + OPACITY_PRESETS.len())
-                    .contains(&id) =>
-                {
-                    let alpha = OPACITY_PRESETS[id - PIN_OPACITY_BASE].0;
-                    set_pin_opacity(hwnd, alpha);
-                }
-                _ => {}
-            }
+            dispatch_pin_command(hwnd, wparam & 0xFFFF);
             0
         }
         WM_PAINT => {
-            paint_pin(hwnd);
+            pin_paint::paint_pin(hwnd);
             0
         }
         WM_DESTROY => {
@@ -413,22 +391,22 @@ unsafe extern "system" fn pin_wnd_proc(
     }
 }
 
-/// Captures the cursor and records initial window and cursor origins for a left-button drag.
+/// Records the cursor and window origin for a drag without capturing the mouse.
 ///
 /// # Arguments
 /// * `hwnd` - Pin window handle.
 ///
 /// # Returns
-/// * `()` - Arms window move state.
+/// * `()` - Stores drag origins. The caller captures either the pin or its titlebar.
 ///
 /// # Errors / Exceptions
 /// * None.
 ///
 /// # Examples
 /// ```ignore
-/// begin_drag(hwnd);
+/// arm_drag(hwnd);
 /// ```
-fn begin_drag(hwnd: HWND) {
+fn arm_drag(hwnd: HWND) {
     let mut cursor = POINT { x: 0, y: 0 };
     let mut frame = RECT {
         left: 0,
@@ -440,7 +418,6 @@ fn begin_drag(hwnd: HWND) {
     unsafe {
         GetCursorPos(&mut cursor);
         GetWindowRect(hwnd, &mut frame);
-        SetCapture(hwnd);
     }
     PINS.with(|slot| {
         if let Some(pin) = slot.borrow_mut().get_mut(&(hwnd as isize)) {
@@ -451,6 +428,55 @@ fn begin_drag(hwnd: HWND) {
             });
         }
     });
+}
+
+/// Captures the cursor and records initial window and cursor origins for a left-button drag.
+///
+/// # Arguments
+/// * `hwnd` - Pin window handle.
+///
+/// # Returns
+/// * `()` - Arms window move state and keeps the hover titlebar visible.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// begin_drag(hwnd);
+/// ```
+fn begin_drag(hwnd: HWND) {
+    arm_drag(hwnd);
+    // SAFETY: Capture stays on the pin body for this gesture.
+    unsafe { SetCapture(hwnd) };
+    pin_titlebar::set_dragging(hwnd, true);
+}
+
+/// Ends a pin drag started on the image or the hover titlebar.
+///
+/// # Arguments
+/// * `hwnd` - Pin window handle.
+///
+/// # Returns
+/// * `()` - Clears drag origins and releases mouse capture. Does not close the window.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// end_drag(hwnd);
+/// ```
+fn end_drag(hwnd: HWND) {
+    PINS.with(|slot| {
+        if let Some(pin) = slot.borrow_mut().get_mut(&(hwnd as isize)) {
+            pin.drag_origin = None;
+            pin.window_origin = None;
+        }
+    });
+    // SAFETY: Releasing capture taken by the pin body or its titlebar.
+    unsafe { ReleaseCapture() };
+    pin_titlebar::set_dragging(hwnd, false);
 }
 
 /// Moves `hwnd` by the cursor delta relative to [`begin_drag`].
@@ -489,6 +515,7 @@ fn drag_pin(hwnd: HWND) {
                 0,
                 SWP_NOSIZE | SWP_NOZORDER,
             );
+            pin_titlebar::sync(hwnd);
         }
     }
 }
@@ -540,6 +567,7 @@ fn resize_about_center(hwnd: HWND, factor: f64) {
             win_h,
             SWP_NOZORDER,
         );
+        pin_titlebar::sync(hwnd);
     }
 }
 
@@ -600,13 +628,54 @@ fn show_pin_menu(hwnd: HWND) {
     }
 
     append_pin_item(menu, PIN_CLOSE, wtr("pin.close"), false);
+    pin_titlebar::set_menu_open(hwnd, true);
     let mut pt = POINT { x: 0, y: 0 };
-    // SAFETY: Standard cursor popup on the pin window.
-    unsafe {
+    // SAFETY: `TPM_RETURNCMD` returns the command id. Close therefore runs only after the menu
+    // unwinds, so destroying the pin cannot post a thread quit.
+    let selected = unsafe {
         GetCursorPos(&mut pt);
         SetForegroundWindow(hwnd);
-        TrackPopupMenu(menu, 0, pt.x, pt.y, 0, hwnd, ptr::null());
+        let cmd = TrackPopupMenu(menu, TPM_RETURNCMD, pt.x, pt.y, 0, hwnd, ptr::null());
         DestroyMenu(menu);
+        cmd
+    };
+    pin_titlebar::set_menu_open(hwnd, false);
+    if selected != 0 {
+        dispatch_pin_command(hwnd, selected as usize);
+    }
+}
+
+/// Runs one pin context-menu command. Close destroys only `hwnd`.
+///
+/// # Arguments
+/// * `hwnd` - Pin window handle.
+/// * `cmd` - Menu command id (`PIN_COPY` … opacity presets).
+///
+/// # Returns
+/// * `()` - Performs the command, or does nothing for an unknown id.
+///
+/// # Errors / Exceptions
+/// * None. Copy, save, and edit failures are reported by those commands.
+///
+/// # Examples
+/// ```ignore
+/// dispatch_pin_command(hwnd, PIN_CLOSE);
+/// ```
+fn dispatch_pin_command(hwnd: HWND, cmd: usize) {
+    match cmd {
+        PIN_COPY => copy_pin(hwnd),
+        PIN_SAVE => save_pin(hwnd),
+        PIN_EDIT => edit_pin(hwnd),
+        PIN_CLICK_THROUGH => toggle_click_through(hwnd),
+        // SAFETY: Menu close destroys only this pin window, never the process.
+        PIN_CLOSE => unsafe {
+            DestroyWindow(hwnd);
+        },
+        id if (PIN_OPACITY_BASE..PIN_OPACITY_BASE + OPACITY_PRESETS.len()).contains(&id) => {
+            let alpha = OPACITY_PRESETS[id - PIN_OPACITY_BASE].0;
+            set_pin_opacity(hwnd, alpha);
+        }
+        _ => {}
     }
 }
 
@@ -726,6 +795,30 @@ fn apply_pin_extended_style(hwnd: HWND, click_through: bool, opacity: u8) {
             pin.opacity = opacity;
         }
     });
+    pin_titlebar::invalidate(hwnd);
+}
+
+/// Reports whether `hwnd` is currently passing clicks through to windows underneath.
+///
+/// # Arguments
+/// * `hwnd` - Pin window handle.
+///
+/// # Returns
+/// * `bool` - `true` when click-through is enabled. Missing windows return `false`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let locked = pin_is_click_through(hwnd);
+/// ```
+fn pin_is_click_through(hwnd: HWND) -> bool {
+    PINS.with(|slot| {
+        slot.borrow()
+            .get(&(hwnd as isize))
+            .is_some_and(|pin| pin.click_through)
+    })
 }
 
 /// Appends a localized menu item to `menu` with an optional checkmark.
@@ -853,89 +946,4 @@ fn edit_pin(hwnd: HWND) {
         // SAFETY: `hwnd` is live.
         unsafe { show_error_box(hwnd, &err.to_string()) };
     }
-}
-
-/// Paints the pinned BGRA bitmap scaled smoothly across the pin window's client rect.
-///
-/// # Arguments
-/// * `hwnd` - Pin window handle.
-///
-/// # Returns
-/// * `()` - Completes `BeginPaint` / `EndPaint` cycle.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// paint_pin(hwnd);
-/// ```
-fn paint_pin(hwnd: HWND) {
-    let mut ps = PAINTSTRUCT {
-        hdc: ptr::null_mut(),
-        fErase: 0,
-        rcPaint: RECT {
-            left: 0,
-            top: 0,
-            right: 0,
-            bottom: 0,
-        },
-        fRestore: 0,
-        fIncUpdate: 0,
-        rgbReserved: [0; 32],
-    };
-    // SAFETY: Standard paint pair.
-    let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
-    if hdc.is_null() {
-        return;
-    }
-    PINS.with(|slot| {
-        let guard = slot.borrow();
-        let Some(pin) = guard.get(&(hwnd as isize)) else {
-            return;
-        };
-        let mut client = RECT {
-            left: 0,
-            top: 0,
-            right: 0,
-            bottom: 0,
-        };
-        // SAFETY: Painting this pin's pixels into its client area. `pin.bgra` stays borrowed.
-        unsafe {
-            GetClientRect(hwnd, &mut client);
-            let brush = GetStockObject(WHITE_BRUSH);
-            FillRect(hdc, &client, brush);
-            SetStretchBltMode(hdc, HALFTONE);
-            let mut bmi: BITMAPINFO = zeroed();
-            bmi.bmiHeader.biSize = u32::try_from(size_of::<BITMAPINFOHEADER>()).unwrap_or(40);
-            bmi.bmiHeader.biWidth = i32::try_from(pin.image.width()).unwrap_or(1);
-            bmi.bmiHeader.biHeight = -i32::try_from(pin.image.height()).unwrap_or(1);
-            bmi.bmiHeader.biPlanes = 1;
-            bmi.bmiHeader.biBitCount = 32;
-            bmi.bmiHeader.biCompression = BI_RGB;
-            StretchDIBits(
-                hdc,
-                0,
-                0,
-                client.right,
-                client.bottom,
-                0,
-                0,
-                bmi.bmiHeader.biWidth,
-                i32::try_from(pin.image.height()).unwrap_or(1),
-                pin.bgra.as_ptr().cast(),
-                &bmi,
-                DIB_RGB_COLORS,
-                SRCCOPY,
-            );
-            draw_stroked_rect(
-                hdc,
-                UiRect::new(0, 0, client.right.max(1), client.bottom.max(1)),
-                1,
-                DesignTokens::HAIRLINE,
-            );
-        }
-    });
-    // SAFETY: Matches `BeginPaint`.
-    unsafe { EndPaint(hwnd, &ps) };
 }

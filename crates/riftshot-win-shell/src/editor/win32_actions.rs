@@ -139,9 +139,10 @@ pub(super) fn select_editor_tool(editor_hwnd: HWND, tool: WinEditorTool) {
         Some(ed.canvas_hwnd)
     });
     if let Some(canvas_hwnd) = handles {
-        // SAFETY: Repainting modern segmented bar & status text, returning focus to canvas.
+        // SAFETY: Repainting modern segmented bar, canvas selection/eraser overlays, and returning focus.
         unsafe {
             InvalidateRect(editor_hwnd, ptr::null(), 0);
+            InvalidateRect(canvas_hwnd, ptr::null(), 0);
             SetFocus(canvas_hwnd);
         }
     }
@@ -502,9 +503,10 @@ fn open_style_dropdown(hwnd: HWND, dropdown: EditorDropdown) {
     if should_restyle_text {
         let _ = restyle_selected_text_if_any(hwnd);
     }
-    // SAFETY: Repainting closed dropdown pill and returning focus to canvas.
+    // SAFETY: Repainting closed dropdown pill, canvas (e.g. Eraser nib circle), and returning focus.
     unsafe {
         InvalidateRect(hwnd, ptr::null(), 0);
+        InvalidateRect(canvas_hwnd, ptr::null(), 0);
         SetFocus(canvas_hwnd);
     }
 }

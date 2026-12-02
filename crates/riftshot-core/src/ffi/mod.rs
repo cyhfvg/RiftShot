@@ -286,19 +286,6 @@ pub(super) struct HitTestResponse {
     id: Option<u64>,
 }
 
-/// Response JSON payload returned by [`riftshot_session_annotation_bounds`].
-#[derive(Debug, Serialize, Deserialize)]
-pub(super) struct AnnotationBoundsResponse {
-    /// Padded left X in image pixels.
-    x: i32,
-    /// Padded top Y in image pixels.
-    y: i32,
-    /// Padded exclusive width in pixels.
-    w: i32,
-    /// Padded exclusive height in pixels.
-    h: i32,
-}
-
 /// Response JSON payload returned by [`riftshot_session_undo`] and [`riftshot_session_redo`].
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct HistoryActionResponse {
@@ -686,7 +673,7 @@ pub fn ensure_ffi_symbols_linked() {
         riftshot_session_resize as *const () as usize,
         riftshot_session_reorder as *const () as usize,
         riftshot_session_hit_test as *const () as usize,
-        riftshot_session_annotation_bounds as *const () as usize,
+        riftshot_session_selection_outline as *const () as usize,
         riftshot_session_snapshot_json as *const () as usize,
         riftshot_session_undo as *const () as usize,
         riftshot_session_redo as *const () as usize,

@@ -24,7 +24,7 @@ xattr -dr com.apple.quarantine /Applications/RiftShot.app
 open /Applications/RiftShot.app
 ```
 
-- On first capture (`⌥⌘A` or menu bar icon), enable **RiftShot** in **System Settings → Privacy & Security → Screen Recording**, then relaunch `RiftShot.app`.
+- On first capture (`⌃⌘A` or menu bar icon), enable **RiftShot** in **System Settings → Privacy & Security → Screen Recording**, then relaunch `RiftShot.app`.
 - Optional CLI symlink:
   ```bash
   sudo ln -sf /Applications/RiftShot.app/Contents/MacOS/RiftShot /usr/local/bin/RiftShot

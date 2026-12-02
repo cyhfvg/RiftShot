@@ -9,7 +9,10 @@ use crate::image_buf::RgbaImage;
 use super::composite::{self, CompositeFrame};
 use super::drag::DragPreview;
 use super::geometry::{hit_test_kind, resize_kind, translate_kind, validate_annotation};
-use super::{AnnotationItem, AnnotationKind, DEFAULT_MAX_HISTORY, LayerOrderOp, SessionSnapshot};
+use super::{
+    AnnotationItem, AnnotationKind, DEFAULT_MAX_HISTORY, LayerOrderOp, SelectionOutline,
+    SessionSnapshot,
+};
 
 /// Reference-counted base bitmap + vector item list stored in Undo/Redo stacks.
 #[derive(Debug, Clone)]
@@ -652,36 +655,66 @@ impl AnnotationSession {
         None
     }
 
-    /// Returns the padded pixel bounding box `(x, y, width, height)` of one annotation by `id`.
+    /// Returns the FastStone-style [`SelectionOutline`] for one annotation by `id`.
+    ///
+    /// Straight lines and arrows yield [`SelectionOutline::Line`] along `start -> end` so native
+    /// shells render a black dashed segment rather than an axis-aligned rectangle; all other
+    /// primitives yield a padded [`SelectionOutline::Rect`].
     ///
     /// # Arguments
+    /// * `&self` - Session reference.
     /// * `id` - Annotation identifier.
     ///
     /// # Returns
-    /// * `Option<(i32, i32, i32, i32)>` - Padded `(x, y, width, height)` in image pixels, or `None` when `id` is absent.
+    /// * `Option<SelectionOutline>` - Geometric selection indicator, or `None` when `id` is absent.
     ///
     /// # Errors / Exceptions
     /// * None. Infallible lookup.
     ///
     /// # Examples
     /// ```
-    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession, LineStyle};
+    /// use riftshot_core::annotate::{
+    ///     AnnotationKind, AnnotationSession, LineStyle, Point2D, SelectionOutline,
+    /// };
     /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
     ///
     /// let mut session = AnnotationSession::new(RgbaImage::filled(60, 40, RgbaColor::white()).unwrap(), 50);
-    /// let id = session.add_item(AnnotationKind::Rect {
+    /// let rect_id = session.add_item(AnnotationKind::Rect {
     ///     x: 10.0, y: 10.0, width: 30.0, height: 20.0,
     ///     stroke_color: RgbaColor::black(), stroke_width: 3.0,
     ///     fill_color: None, line_style: LineStyle::Solid, corner_radius: 0.0,
     /// }).unwrap();
-    /// assert_eq!(session.annotation_bounds(id), Some((5, 5, 40, 30)));
+    /// assert_eq!(
+    ///     session.selection_outline(rect_id),
+    ///     Some(SelectionOutline::Rect { x: 5, y: 5, w: 40, h: 30 })
+    /// );
+    /// let line_id = session.add_item(AnnotationKind::Line {
+    ///     start: Point2D::new(4.0, 6.0), end: Point2D::new(40.0, 30.0),
+    ///     color: RgbaColor::black(), stroke_width: 2.0,
+    /// }).unwrap();
+    /// assert_eq!(
+    ///     session.selection_outline(line_id),
+    ///     Some(SelectionOutline::Line { start: Point2D::new(4.0, 6.0), end: Point2D::new(40.0, 30.0) })
+    /// );
     /// ```
     #[must_use]
-    pub fn annotation_bounds(&self, id: u64) -> Option<(i32, i32, i32, i32)> {
-        self.items.iter().find(|item| item.id == id).map(|item| {
-            let (x0, y0, x1, y1) = composite::annotation_bounds(&item.kind);
-            (x0, y0, (x1 - x0).max(0), (y1 - y0).max(0))
-        })
+    pub fn selection_outline(&self, id: u64) -> Option<SelectionOutline> {
+        self.items
+            .iter()
+            .find(|item| item.id == id)
+            .map(|item| match item.kind {
+                AnnotationKind::Line { start, end, .. }
+                | AnnotationKind::Arrow { start, end, .. } => SelectionOutline::Line { start, end },
+                _ => {
+                    let (x0, y0, x1, y1) = composite::annotation_bounds(&item.kind);
+                    SelectionOutline::Rect {
+                        x: x0,
+                        y: y0,
+                        w: (x1 - x0).max(0),
+                        h: (y1 - y0).max(0),
+                    }
+                }
+            })
     }
 
     /// Reverts the most recent editing mutation (including crop, rotation, or flip) if one exists.

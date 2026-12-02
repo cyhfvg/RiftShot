@@ -164,7 +164,7 @@ impl WinEditorController {
                 } else {
                     vec![start, end]
                 },
-                stroke_width: self.stroke_width.max(8.0),
+                stroke_width: riftshot_core::annotate::eraser_nib_diameter(self.stroke_width),
             },
             WinEditorTool::Highlighter => AnnotationKind::Highlighter {
                 points: if points.len() >= 2 {

@@ -149,8 +149,8 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
   "save_directory": "",
   "filename_template": "RiftShot-{yyyy}{MM}{dd}-{HH}{mm}{ss}",
   "shortcuts": {
-    "capture_area": { "modifiers": { "ctrl": false, "alt": true, "shift": false, "meta": true }, "key": "A" },
-    "capture_to_stitch": { "modifiers": { "ctrl": false, "alt": true, "shift": false, "meta": true }, "key": "S" },
+    "capture_area": { "modifiers": { "ctrl": true, "alt": false, "shift": false, "meta": true }, "key": "A" },
+    "capture_to_stitch": { "modifiers": { "ctrl": true, "alt": false, "shift": false, "meta": true }, "key": "S" },
     "editor_undo": { "modifiers": { "ctrl": false, "alt": false, "shift": false, "meta": true }, "key": "Z" },
     "editor_redo": { "modifiers": { "ctrl": false, "alt": false, "shift": true, "meta": true }, "key": "Z" },
     "editor_copy": { "modifiers": { "ctrl": false, "alt": false, "shift": false, "meta": true }, "key": "C" },
@@ -166,7 +166,7 @@ The `riftshot_settings_*_json` exports wrap `AppSettings` in an `FfiSettingsSnap
 {
   "settings": { "...": "AppSettings" },
   "resolved": {
-    "capture_area": { "display": "⌥⌘A", "carbon_modifiers": 2304, "carbon_keycode": 0 }
+    "capture_area": { "display": "⌃⌘A", "carbon_modifiers": 4352, "carbon_keycode": 0 }
   }
 }
 ```

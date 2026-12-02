@@ -14,6 +14,8 @@ mod win32_actions;
 #[cfg(windows)]
 mod win32_canvas;
 #[cfg(windows)]
+mod win32_canvas_paint;
+#[cfg(windows)]
 mod win32_geom;
 #[cfg(windows)]
 mod win32_keys;

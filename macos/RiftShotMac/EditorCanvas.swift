@@ -515,19 +515,49 @@ enum EditorCanvasZoomCommand {
     case actual
 }
 
+/// View-space FastStone-style selection outline for a selected annotation.
+enum CanvasSelectionOutline {
+    /// Padded axis-aligned bounding rectangle in `EditorCanvasView` coordinates.
+    case rect(NSRect)
+    /// Two-point segment in `EditorCanvasView` coordinates (used for `Line` and `Arrow`).
+    case line(NSPoint, NSPoint)
+}
+
 /// Interactive flipped `NSView` rendering the screenshot artifact on a `#f5f5f7` (`canvas-parchment`)
-/// studio mat with the ONE signature `DESIGN.md` product drop-shadow (`rgba(0,0,0,0.22) 3px 5px 30px`) and
-/// `#0066cc` (`primary`) rubber-band gesture preview.
+/// studio mat with the ONE signature `DESIGN.md` product drop-shadow (`rgba(0,0,0,0.22) 3px 5px 30px`),
+/// FastStone-style black dashed selection indicators, and a feathered circular brush indicator for Eraser.
 @MainActor
 final class EditorCanvasView: NSView, NSDraggingSource {
     /// Generous gallery whitespace pedestal framing the screenshot so the product shadow breathes cleanly.
-    /// Gallery pedestal padding in points (shared with `EditorView` for selection highlight rects).
+    /// Gallery pedestal padding in points (shared with `EditorView` for selection highlight outlines).
     static let pedestalPadding: CGFloat = 28.0
 
     var displayImage: CGImage?
-    var activeTool: EditorTool = .arrow
-    /// Padded view-space highlight rects for selected annotations, anchor first.
-    var selectedBounds: [NSRect] = []
+    var activeTool: EditorTool = .arrow {
+        didSet {
+            guard oldValue != activeTool else { return }
+            if activeTool == .eraser, let win = window {
+                let local = convert(win.mouseLocationOutsideOfEventStream, from: nil)
+                let pad = Self.pedestalPadding
+                updateHoverEraserPoint(CGPoint(x: local.x - pad, y: local.y - pad))
+            } else {
+                updateHoverEraserPoint(nil)
+            }
+            needsDisplay = true
+        }
+    }
+    /// Eraser circular nib diameter in image pixels, synced with toolbar stroke size.
+    var eraserNibDiameter: CGFloat = CoreBridge.eraserNibDiameter(for: 3.0) {
+        didSet {
+            guard abs(oldValue - eraserNibDiameter) > 0.01 else { return }
+            if let pt = hoverImagePoint {
+                let maxDiam = max(oldValue, eraserNibDiameter)
+                invalidateEraserCircle(at: pt, diameter: maxDiam)
+            }
+        }
+    }
+    /// View-space FastStone-style selection outlines for selected annotations.
+    var selectedOutlines: [CanvasSelectionOutline] = []
 
     var onToolGestureFinished: (([CGPoint]) -> Void)?
     var onSelectHitTest: ((CGPoint) -> Bool)?
@@ -556,6 +586,8 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     private var lastSelectDragPt: CGPoint = .zero
     private var fileDragArmed = false
     private var fileDragOrigin: CGPoint = .zero
+    private var hoverTrackingArea: NSTrackingArea?
+    private var hoverImagePoint: CGPoint?
     private var livePixels: UnsafeMutablePointer<UInt8>?
     private var liveWidth = 0
     private var liveHeight = 0
@@ -814,61 +846,233 @@ final class EditorCanvasView: NSView, NSDraggingSource {
             ctx.restoreGState()
         }
 
-        if activeTool == .select, !selectedBounds.isEmpty {
-            drawSelectionHighlight(in: ctx)
+        let invMag = 1.0 / max(enclosingScrollView?.magnification ?? 1.0, 0.1)
+
+        if activeTool == .select, !selectedOutlines.isEmpty {
+            drawSelectionHighlight(in: ctx, invMag: invMag)
         }
 
         if strokePoints.count >= 2, let first = strokePoints.first, let last = strokePoints.last {
-            DesignColors.primary.setStroke()
-            let path = NSBezierPath()
-            path.lineWidth = 1.5
-            let dash: [CGFloat] = [5, 3]
-            path.setLineDash(dash, count: 2, phase: 0)
             let p0 = NSPoint(x: first.x + pad, y: first.y + pad)
             let p1 = NSPoint(x: last.x + pad, y: last.y + pad)
-            switch activeTool {
-            case .highlighter, .mosaicBrush, .blurBrush, .pen, .eraser:
-                path.move(to: p0)
-                for p in strokePoints.dropFirst() {
-                    path.line(to: NSPoint(x: p.x + pad, y: p.y + pad))
+            if activeTool == .eraser {
+                drawEraserStrokePreview(in: ctx, pad: pad)
+            } else {
+                DesignColors.primary.setStroke()
+                let path = NSBezierPath()
+                path.lineWidth = 1.5 * invMag
+                let dash: [CGFloat] = [5 * invMag, 3 * invMag]
+                path.setLineDash(dash, count: 2, phase: 0)
+                switch activeTool {
+                case .highlighter, .mosaicBrush, .blurBrush, .pen, .eraser:
+                    path.move(to: p0)
+                    for p in strokePoints.dropFirst() {
+                        path.line(to: NSPoint(x: p.x + pad, y: p.y + pad))
+                    }
+                case .line, .arrow:
+                    path.move(to: p0)
+                    path.line(to: p1)
+                default:
+                    let r = NSRect(
+                        x: min(p0.x, p1.x),
+                        y: min(p0.y, p1.y),
+                        width: abs(p1.x - p0.x),
+                        height: abs(p1.y - p0.y)
+                    )
+                    path.appendRect(r)
                 }
-            case .line, .arrow:
-                path.move(to: p0)
-                path.line(to: p1)
-            default:
-                let r = NSRect(
-                    x: min(p0.x, p1.x),
-                    y: min(p0.y, p1.y),
-                    width: abs(p1.x - p0.x),
-                    height: abs(p1.y - p0.y)
-                )
-                path.appendRect(r)
+                path.stroke()
             }
-            path.stroke()
+        }
+
+        if activeTool == .eraser, let pt = hoverImagePoint, isNearImage(pt) {
+            drawEraserFeatheredCircle(
+                in: ctx,
+                center: NSPoint(x: pt.x + pad, y: pt.y + pad),
+                radius: max(2.0, eraserNibDiameter * 0.5),
+                invMag: invMag
+            )
         }
     }
 
-    /// Draws a highlight outline around each selected annotation so the selection is unmistakable.
+    /// Draws a faded black dashed selection indicator at `1pt` screen thickness.
     ///
-    /// The anchor (first id) gets a solid `primary` outline; shift-click extras get a thinner
-    /// dashed outline. Rects are padded view-space rects computed by the editor controller.
+    /// Gaps stay transparent. Rectangular annotations get a dashed box. `Line` and `Arrow` get a
+    /// dashed segment along `start -> end`, not a bounding rectangle.
     ///
     /// - Parameters:
     ///   - ctx: Active flipped graphics context.
+    ///   - invMag: Inverse scroll-view magnification (`1 / magnification`) keeping strokes `1pt` thick.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Called from `draw(_:)` in Select mode.
-    private func drawSelectionHighlight(in ctx: CGContext) {
-        for (idx, rect) in selectedBounds.enumerated() {
-            let isAnchor = idx == 0
+    /// - Example: `drawSelectionHighlight(in: ctx, invMag: 1.0)`
+    private func drawSelectionHighlight(in ctx: CGContext, invMag: CGFloat) {
+        let halo = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.18).cgColor
+        let dashInk = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.62).cgColor
+        let dashPattern: [CGFloat] = [4.0 * invMag, 3.0 * invMag]
+
+        for outline in selectedOutlines {
             ctx.saveGState()
-            ctx.setLineWidth(isAnchor ? 2.5 : 1.5)
-            if !isAnchor {
-                ctx.setLineDash(phase: 0, lengths: [6, 4] as [CGFloat])
+            ctx.setLineCap(.butt)
+            ctx.setLineJoin(.miter)
+            ctx.setLineDash(phase: 0, lengths: dashPattern)
+            switch outline {
+            case let .rect(rect):
+                ctx.setLineWidth(2.6 * invMag)
+                ctx.setStrokeColor(halo)
+                ctx.stroke(rect)
+                ctx.setLineWidth(invMag)
+                ctx.setStrokeColor(dashInk)
+                ctx.stroke(rect)
+            case let .line(start, end):
+                ctx.setLineWidth(2.6 * invMag)
+                ctx.setStrokeColor(halo)
+                ctx.strokeLineSegments(between: [start, end])
+                ctx.setLineWidth(invMag)
+                ctx.setStrokeColor(dashInk)
+                ctx.strokeLineSegments(between: [start, end])
             }
-            ctx.setStrokeColor(DesignColors.primary.cgColor)
-            ctx.stroke(rect)
             ctx.restoreGState()
+        }
+    }
+
+    /// Draws a soft translucent capsule trail matching `eraserNibDiameter` while dragging with the Eraser tool.
+    ///
+    /// - Parameters:
+    ///   - ctx: Active flipped graphics context.
+    ///   - pad: Gallery pedestal padding in points.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `drawEraserStrokePreview(in: ctx, pad: Self.pedestalPadding)`
+    private func drawEraserStrokePreview(in ctx: CGContext, pad: CGFloat) {
+        guard let first = strokePoints.first else { return }
+        ctx.saveGState()
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.setLineWidth(max(4.0, eraserNibDiameter))
+        ctx.setStrokeColor(NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.48).cgColor)
+        ctx.beginPath()
+        ctx.move(to: CGPoint(x: first.x + pad, y: first.y + pad))
+        for p in strokePoints.dropFirst() {
+            ctx.addLine(to: CGPoint(x: p.x + pad, y: p.y + pad))
+        }
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+
+    /// Renders a soft feathered circular brush indicator (`虚化圆形`) showing the exact Eraser nib radius.
+    ///
+    /// Combines a radial gradient halo with a subtle dual-contrast feathered rim so the brush boundary
+    /// remains legible over both pure-white and pure-black screenshot regions.
+    ///
+    /// - Parameters:
+    ///   - ctx: Active flipped graphics context.
+    ///   - center: Circle center in view coordinates.
+    ///   - radius: Eraser nib radius in image pixels.
+    ///   - invMag: Inverse scroll-view magnification keeping outer feather crisp across zoom levels.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `drawEraserFeatheredCircle(in: ctx, center: pt, radius: 9.0, invMag: 1.0)`
+    private func drawEraserFeatheredCircle(
+        in ctx: CGContext,
+        center: NSPoint,
+        radius: CGFloat,
+        invMag: CGFloat
+    ) {
+        let feather = max(2.2 * invMag, min(6.0 * invMag, radius * 0.35))
+        let outerR = radius + feather
+        let rimStop = max(0.15, min(0.92, radius / max(outerR, 0.1)))
+        let midStop = rimStop * 0.68
+
+        ctx.saveGState()
+        let space = CGColorSpaceCreateDeviceRGB()
+        let colors = [
+            NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.42).cgColor,
+            NSColor(srgbRed: 0.47, green: 0.47, blue: 0.50, alpha: 0.18).cgColor,
+            NSColor(srgbRed: 0.11, green: 0.11, blue: 0.12, alpha: 0.34).cgColor,
+            NSColor(srgbRed: 0.11, green: 0.11, blue: 0.12, alpha: 0.0).cgColor,
+        ] as CFArray
+        let locations: [CGFloat] = [0.0, midStop, rimStop, 1.0]
+        if let gradient = CGGradient(colorsSpace: space, colors: colors, locations: locations) {
+            ctx.drawRadialGradient(
+                gradient,
+                startCenter: center,
+                startRadius: 0,
+                endCenter: center,
+                endRadius: outerR,
+                options: []
+            )
+        }
+
+        let ringRect = CGRect(
+            x: center.x - radius,
+            y: center.y - radius,
+            width: radius * 2.0,
+            height: radius * 2.0
+        )
+        let innerInset = 0.75 * invMag
+        if radius > innerInset * 2.0 {
+            ctx.setLineWidth(invMag)
+            ctx.setStrokeColor(NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.55).cgColor)
+            ctx.strokeEllipse(in: ringRect.insetBy(dx: innerInset, dy: innerInset))
+        }
+        ctx.setLineWidth(invMag)
+        ctx.setStrokeColor(NSColor(srgbRed: 0.11, green: 0.11, blue: 0.12, alpha: 0.42).cgColor)
+        ctx.strokeEllipse(in: ringRect)
+        ctx.restoreGState()
+    }
+
+    /// Returns whether `pt` in image space lies inside or within `12px` of the screenshot bounds.
+    ///
+    /// - Parameters:
+    ///   - pt: Candidate image-space point.
+    /// - Returns: `true` if `pt` is over or immediately adjacent to the screenshot.
+    /// - Throws: Never.
+    /// - Example: `if isNearImage(pt) { ... }`
+    private func isNearImage(_ pt: CGPoint) -> Bool {
+        pt.x >= -12 && pt.x <= imageSize.width + 12 && pt.y >= -12 && pt.y <= imageSize.height + 12
+    }
+
+    /// Marks the view region enclosing an eraser circle at `imagePt` as needing display.
+    ///
+    /// - Parameters:
+    ///   - imagePt: Circle center in image pixels.
+    ///   - diameter: Nib diameter in image pixels.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `invalidateEraserCircle(at: pt, diameter: eraserNibDiameter)`
+    private func invalidateEraserCircle(at imagePt: CGPoint, diameter: CGFloat) {
+        let pad = Self.pedestalPadding
+        let invMag = 1.0 / max(enclosingScrollView?.magnification ?? 1.0, 0.1)
+        let r = max(2.0, diameter * 0.5) + 8.0 * invMag
+        setNeedsDisplay(
+            NSRect(
+                x: imagePt.x + pad - r,
+                y: imagePt.y + pad - r,
+                width: r * 2.0,
+                height: r * 2.0
+            )
+        )
+    }
+
+    /// Updates the hovered eraser circle position and dirty-invalidates only the previous and new circle bounds.
+    ///
+    /// - Parameters:
+    ///   - nextPoint: New image-space pointer location, or `nil` when leaving the canvas.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `updateHoverEraserPoint(pt)`
+    private func updateHoverEraserPoint(_ nextPoint: CGPoint?) {
+        let filtered = nextPoint.flatMap { isNearImage($0) ? $0 : nil }
+        if hoverImagePoint == filtered {
+            return
+        }
+        if let prev = hoverImagePoint {
+            invalidateEraserCircle(at: prev, diameter: eraserNibDiameter)
+        }
+        hoverImagePoint = filtered
+        if let cur = filtered {
+            invalidateEraserCircle(at: cur, diameter: eraserNibDiameter)
         }
     }
 
@@ -921,8 +1125,61 @@ final class EditorCanvasView: NSView, NSDraggingSource {
               rawPt.y >= -12, rawPt.y <= imageSize.height + 12
         else { return }
         let pt = imagePoint(from: event, clampToImage: true)
+        if activeTool == .eraser {
+            updateHoverEraserPoint(pt)
+        }
         strokePoints = [pt]
         needsDisplay = true
+    }
+
+    /// Tracks pointer hover movement across the canvas so the Eraser tool displays its feathered circle.
+    ///
+    /// - Parameters:
+    ///   - event: AppKit mouse-moved event.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered automatically by AppKit via `NSTrackingArea`.
+    override func mouseMoved(with event: NSEvent) {
+        if activeTool == .eraser {
+            let rawPt = imagePoint(from: event, clampToImage: false)
+            updateHoverEraserPoint(rawPt)
+        }
+        super.mouseMoved(with: event)
+    }
+
+    /// Clears the hovered Eraser brush circle when the cursor exits the canvas view.
+    ///
+    /// - Parameters:
+    ///   - event: AppKit mouse-exited event.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered automatically by AppKit via `NSTrackingArea`.
+    override func mouseExited(with event: NSEvent) {
+        if hoverImagePoint != nil {
+            updateHoverEraserPoint(nil)
+        }
+        super.mouseExited(with: event)
+    }
+
+    /// Maintains a visible-rect tracking area so hover movement updates the Eraser brush circle cleanly.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit when bounds or visible rect change.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = hoverTrackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
     }
 
     /// Extends the active rubber-band preview or drags a selected annotation.
@@ -956,6 +1213,9 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         }
         guard !strokePoints.isEmpty else { return }
         let pt = imagePoint(from: event, clampToImage: true)
+        if activeTool == .eraser {
+            updateHoverEraserPoint(pt)
+        }
         switch activeTool {
         case .highlighter, .mosaicBrush, .blurBrush, .pen, .eraser:
             strokePoints.append(pt)

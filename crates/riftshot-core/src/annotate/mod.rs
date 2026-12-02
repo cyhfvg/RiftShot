@@ -501,6 +501,59 @@ pub enum LayerOrderOp {
     SendToBack,
 }
 
+/// Geometric outline used by native editor shells to render FastStone-style black dashed selection indicators.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "shape", rename_all = "snake_case")]
+pub enum SelectionOutline {
+    /// Padded axis-aligned bounding rectangle `(x, y, width, height)` in image pixels.
+    Rect {
+        /// Left X in image pixels.
+        x: i32,
+        /// Top Y in image pixels.
+        y: i32,
+        /// Width in image pixels (`>= 0`).
+        w: i32,
+        /// Height in image pixels (`>= 0`).
+        h: i32,
+    },
+    /// Directed two-point segment `(start -> end)` in image pixels (used for `Line` and `Arrow`).
+    Line {
+        /// Segment start point in image pixels.
+        start: Point2D,
+        /// Segment end point in image pixels.
+        end: Point2D,
+    },
+}
+
+/// Computes the circular eraser nib diameter in image pixels from a toolbar stroke preset (`stroke_size`).
+///
+/// Maps toolbar stroke presets (`2..=22`) proportionally (`4.0..=39.6` px diameter) so every
+/// stroke preset produces a distinct eraser thickness matching its feathered cursor indicator.
+///
+/// # Arguments
+/// * `stroke_size` - Selected toolbar stroke width in pixels.
+///
+/// # Returns
+/// * `f32` - Effective eraser nib diameter in image pixels (`>= 4.0`).
+///
+/// # Errors / Exceptions
+/// * None. Non-finite inputs fall back to `8.0`.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::annotate::eraser_nib_diameter;
+///
+/// assert_eq!(eraser_nib_diameter(2.0), 4.0);
+/// assert!((eraser_nib_diameter(10.0) - 18.0).abs() < 1e-4);
+/// ```
+#[must_use]
+pub fn eraser_nib_diameter(stroke_size: f32) -> f32 {
+    if !stroke_size.is_finite() {
+        return 8.0;
+    }
+    (stroke_size * 1.8).max(4.0)
+}
+
 /// Serializable summary snapshot of an [`AnnotationSession`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionSnapshot {

@@ -86,7 +86,7 @@ RiftShot adopts a **"Thin Native Shell + Shared Pure-Rust Core Library"** archit
   - Windows: `%APPDATA%\RiftShot\settings.json`
   - Linux / fallback: `$XDG_CONFIG_HOME/riftshot/settings.json` or `~/.config/riftshot/settings.json`
 - **9 Customizable Actions**:
-  - **Global**: `CaptureArea` (`⌥⌘A` / `Ctrl+Alt+A`), `CaptureToStitch` (`⌥⌘S` / `Ctrl+Alt+S`) — require at least one modifier (`Ctrl`/`Alt`/`Shift`/`Cmd`/`Win`) unless bound to `F1`–`F12`.
+  - **Global**: `CaptureArea` (`⌃⌘A` / `Ctrl+Alt+A`), `CaptureToStitch` (`⌃⌘S` / `Ctrl+Alt+S`) — require at least one modifier (`Ctrl`/`Alt`/`Shift`/`Cmd`/`Win`) unless bound to `F1`–`F12`.
   - **Editor & Overlay**: `EditorUndo`, `EditorRedo`, `EditorCopy`, `EditorSave`, `EditorSendToStitch`, `EditorDelete`, `OverlayCopyColor` — validated for platform-reserved keys (`Esc`, `Return`, `Space`, arrow keys) and intra-scope conflicts, and hot-rebound live when saved in Settings.
 
 ## 6. Unified `DESIGN.md` Apple Museum-Gallery UI System (macOS & Windows)

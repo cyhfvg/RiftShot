@@ -3,14 +3,11 @@
 use std::mem::size_of;
 use std::ptr;
 
-use riftshot_core::annotate::{DragPatch, Point2D};
+use riftshot_core::annotate::Point2D;
 use riftshot_core::image_buf::RgbaColor;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CreatePen, DIB_RGB_COLORS, DeleteObject,
-    EndPaint, GetStockObject, HALFTONE, HDC, InvalidateRect, LineTo, MoveToEx, NULL_BRUSH,
-    PAINTSTRUCT, PS_DASH, PS_SOLID, Polyline, Rectangle, SRCCOPY, ScreenToClient, SelectObject,
-    SetBkMode, SetStretchBltMode, StretchDIBits, TRANSPARENT,
+    BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT, ScreenToClient,
 };
 use windows_sys::Win32::UI::Controls::SetScrollInfo;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -30,12 +27,15 @@ use super::canvas_zoom::{
 };
 use super::win32::{EDITOR, font_family_index_for, font_size_index_for, show_error_box};
 use super::win32_actions::{handle_editor_keydown, refresh_editor_canvas, set_editor_status};
+use super::win32_canvas_paint::{
+    CanvasPaintSnapshot, eraser_circle_dirty_rect, paint_editor_canvas, patch_rendered_bgra,
+    union_win_rects,
+};
 use super::win32_geom::sync_canvas_scrollbars;
-use crate::modern_ui::DesignTokens;
-use crate::modern_ui::win32::OffscreenDib;
+use crate::modern_ui::win32::{WM_MOUSELEAVE_MSG, track_mouse_leave};
 use crate::state::{wtr, wtr_args};
 use crate::ui::gdi::{prompt_text_dialog, rasterize_text_gdi};
-use crate::ui::{CanvasProjection, CanvasViewport, UiRect, rgb_to_colorref, scale_for_dpi};
+use crate::ui::{CanvasProjection, CanvasViewport, scale_for_dpi};
 
 /// Computes the active [`CanvasViewport`] for `canvas_hwnd` belonging to the single Editor window.
 ///
@@ -360,6 +360,9 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         if !near_image {
                             return DownAction::None;
                         }
+                        if tool == WinEditorTool::Eraser {
+                            ed.hover_image_pt = Some(clamped_pt);
+                        }
                         ed.stroke_points.clear();
                         ed.stroke_points.push(clamped_pt);
                         DownAction::CaptureDrag
@@ -389,9 +392,12 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         // SAFETY: Capturing pointer while dragging selected annotation.
                         unsafe { SetCapture(hwnd) };
                     }
-                    if toolbar_dirty {
-                        // SAFETY: Repainting synced font family/size/color controls on toolbar.
-                        unsafe { InvalidateRect(editor_hwnd, ptr::null(), 0) };
+                    // SAFETY: Repainting selection indicator on canvas and optional synced toolbar controls.
+                    unsafe {
+                        InvalidateRect(hwnd, ptr::null(), 0);
+                        if toolbar_dirty {
+                            InvalidateRect(editor_hwnd, ptr::null(), 0);
+                        }
                     }
                     set_editor_status(editor_hwnd, status);
                 }
@@ -457,15 +463,22 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 None,
                 Rubber,
                 Full,
+                DirtyRect(RECT),
                 Dirty { x: i32, y: i32, w: u32, h: u32 },
             }
 
+            let mut need_track_leave = false;
             let paint = EDITOR.with(|slot| {
                 let mut guard = slot.borrow_mut();
                 let Some(ed) = guard.as_mut().filter(|e| e.hwnd == editor_hwnd) else {
                     return DragPaint::None;
                 };
+                if !ed.tracking_canvas_leave {
+                    ed.tracking_canvas_leave = true;
+                    need_track_leave = true;
+                }
                 let active_tool = ed.workspace.tool();
+                let stroke_width = ed.workspace.stroke_width();
                 if ed.dragging_selection {
                     let dx = pt.x - ed.last_select_pt.x;
                     let dy = pt.y - ed.last_select_pt.y;
@@ -503,17 +516,42 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         h: patch.height,
                     };
                 }
-                if ed.stroke_points.is_empty() {
-                    return DragPaint::None;
-                }
                 let Some((iw, ih)) = ed.workspace.active_tab().map(|t| t.ctrl.image_dimensions())
                 else {
                     return DragPaint::None;
                 };
+                let near_image =
+                    ix >= -12.0 && ix <= iw as f32 + 12.0 && iy >= -12.0 && iy <= ih as f32 + 12.0;
+                let hover_next = if active_tool == WinEditorTool::Eraser && near_image {
+                    Some(pt)
+                } else {
+                    None
+                };
+                let prev_hover = ed.hover_image_pt;
+                ed.hover_image_pt = hover_next;
+
+                if ed.stroke_points.is_empty() {
+                    return match (prev_hover, hover_next) {
+                        (Some(a), Some(b)) => DragPaint::DirtyRect(union_win_rects(
+                            eraser_circle_dirty_rect(&vp, a, stroke_width),
+                            eraser_circle_dirty_rect(&vp, b, stroke_width),
+                        )),
+                        (Some(a), None) => {
+                            DragPaint::DirtyRect(eraser_circle_dirty_rect(&vp, a, stroke_width))
+                        }
+                        (None, Some(b)) => {
+                            DragPaint::DirtyRect(eraser_circle_dirty_rect(&vp, b, stroke_width))
+                        }
+                        (None, None) => DragPaint::None,
+                    };
+                }
                 let clamped_pt = Point2D::new(
                     ix.clamp(0.0, (iw as f32 - 1.0).max(0.0)),
                     iy.clamp(0.0, (ih as f32 - 1.0).max(0.0)),
                 );
+                if active_tool == WinEditorTool::Eraser {
+                    ed.hover_image_pt = Some(clamped_pt);
+                }
                 if active_tool.is_freehand() {
                     let should_push = ed.stroke_points.last().is_none_or(|prev| {
                         let dx = clamped_pt.x - prev.x;
@@ -531,11 +569,20 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 DragPaint::Rubber
             });
 
+            if need_track_leave {
+                // SAFETY: Arming `WM_MOUSELEAVE` notification on the live canvas child window.
+                unsafe { track_mouse_leave(hwnd) };
+            }
+
             match paint {
                 DragPaint::Full => refresh_editor_canvas(editor_hwnd, None),
                 DragPaint::Rubber => {
-                    // SAFETY: Repaint live dashed rubber-band preview.
+                    // SAFETY: Repaint live dashed rubber-band or Eraser brush preview.
                     unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+                }
+                DragPaint::DirtyRect(rect) => {
+                    // SAFETY: Repaint only the union of previous and new feathered Eraser circle bounds.
+                    unsafe { InvalidateRect(hwnd, &rect, 0) };
                 }
                 DragPaint::Dirty { x, y, w, h } => {
                     let (x0, y0) = vp.image_to_screen(x as f32, y as f32);
@@ -550,6 +597,26 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     unsafe { InvalidateRect(hwnd, &rect, 0) };
                 }
                 DragPaint::None => {}
+            }
+            0
+        }
+        WM_MOUSELEAVE_MSG => {
+            let vp_opt = current_canvas_viewport(editor_hwnd, hwnd);
+            let clear_rc = EDITOR.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
+                ed.tracking_canvas_leave = false;
+                let prev = ed.hover_image_pt.take()?;
+                let vp = vp_opt?;
+                Some(eraser_circle_dirty_rect(
+                    &vp,
+                    prev,
+                    ed.workspace.stroke_width(),
+                ))
+            });
+            if let Some(rc) = clear_rc {
+                // SAFETY: Clearing hovered Eraser circle when cursor exits canvas.
+                unsafe { InvalidateRect(hwnd, &rc, 0) };
             }
             0
         }
@@ -663,133 +730,30 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     pad,
                     zoom_millis: tab.zoom_millis,
                 });
-                Some((
-                    iw as i32,
-                    ih as i32,
-                    ed.dpi,
-                    std::sync::Arc::clone(&ed.rendered_bgra),
-                    ed.stroke_points.clone(),
-                    ed.workspace.tool(),
+                let selected_ids = super::selection::selected_ids(&tab.ctrl);
+                let selected_outlines = selected_ids
+                    .iter()
+                    .filter_map(|id| tab.ctrl.session.selection_outline(*id))
+                    .collect();
+                Some(CanvasPaintSnapshot {
+                    img_w: iw as i32,
+                    img_h: ih as i32,
+                    dpi: ed.dpi,
+                    rendered_bgra: std::sync::Arc::clone(&ed.rendered_bgra),
+                    preview_pts: ed.stroke_points.clone(),
+                    active_tool: ed.workspace.tool(),
+                    stroke_width: ed.workspace.stroke_width(),
                     vp,
-                    super::selection::selected_ids(&tab.ctrl),
-                ))
+                    selected_outlines,
+                    hover_image_pt: ed.hover_image_pt,
+                })
             });
 
-            // SAFETY: Double-buffered `#f5f5f7` Parchment canvas with THE single signature `DESIGN.md` product drop-shadow.
-            if let Some(mut dib) = unsafe { OffscreenDib::create(hdc, cw, ch) } {
-                {
-                    let mut surf = dib.surface();
-                    surf.clear(DesignTokens::CANVAS_PARCHMENT);
-                    if let Some((_, _, dpi, _, _, _, ref vp, _)) = paint_data {
-                        surf.draw_product_shadow(
-                            UiRect::new(vp.origin_x, vp.origin_y, vp.draw_w, vp.draw_h),
-                            0.0,
-                            dpi,
-                        );
-                    }
-                }
-
-                let mem_dc = dib.hdc();
-                // SAFETY: Drawing composited image & live rubber-band preview onto `mem_dc`.
-                unsafe {
-                    if let Some((iw, ih, _dpi, bgra, preview_pts, active_tool, vp, selected_ids)) =
-                        paint_data
-                    {
-                        let mut bmi: BITMAPINFO = std::mem::zeroed();
-                        bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
-                        bmi.bmiHeader.biWidth = iw;
-                        bmi.bmiHeader.biHeight = -ih;
-                        bmi.bmiHeader.biPlanes = 1;
-                        bmi.bmiHeader.biBitCount = 32;
-                        bmi.bmiHeader.biCompression = BI_RGB;
-
-                        SetStretchBltMode(mem_dc, HALFTONE);
-                        StretchDIBits(
-                            mem_dc,
-                            vp.origin_x,
-                            vp.origin_y,
-                            vp.draw_w,
-                            vp.draw_h,
-                            0,
-                            0,
-                            iw,
-                            ih,
-                            bgra.as_ptr().cast(),
-                            &bmi,
-                            DIB_RGB_COLORS,
-                            SRCCOPY,
-                        );
-
-                        if preview_pts.len() >= 2
-                            && let (Some(&first), Some(&last)) =
-                                (preview_pts.first(), preview_pts.last())
-                        {
-                            let pen = CreatePen(PS_DASH, 1, rgb_to_colorref(DesignTokens::PRIMARY));
-                            let old_pen = SelectObject(mem_dc, pen);
-                            let old_brush = SelectObject(mem_dc, GetStockObject(NULL_BRUSH));
-                            SetBkMode(mem_dc, TRANSPARENT as i32);
-
-                            match active_tool {
-                                WinEditorTool::Highlighter
-                                | WinEditorTool::Pen
-                                | WinEditorTool::Eraser
-                                | WinEditorTool::MosaicBrush
-                                | WinEditorTool::BlurBrush => {
-                                    let win_pts: Vec<POINT> = preview_pts
-                                        .iter()
-                                        .map(|p| {
-                                            let (sx, sy) = vp.image_to_screen(p.x, p.y);
-                                            POINT { x: sx, y: sy }
-                                        })
-                                        .collect();
-                                    Polyline(mem_dc, win_pts.as_ptr(), win_pts.len() as i32);
-                                }
-                                WinEditorTool::Line | WinEditorTool::Arrow => {
-                                    let (x0, y0) = vp.image_to_screen(first.x, first.y);
-                                    let (x1, y1) = vp.image_to_screen(last.x, last.y);
-                                    MoveToEx(mem_dc, x0, y0, ptr::null_mut());
-                                    LineTo(mem_dc, x1, y1);
-                                }
-                                _ => {
-                                    let (x0, y0) = vp.image_to_screen(first.x, first.y);
-                                    let (x1, y1) = vp.image_to_screen(last.x, last.y);
-                                    Rectangle(
-                                        mem_dc,
-                                        x0.min(x1),
-                                        y0.min(y1),
-                                        x0.max(x1),
-                                        y0.max(y1),
-                                    );
-                                }
-                            }
-
-                            SelectObject(mem_dc, old_pen);
-                            SelectObject(mem_dc, old_brush);
-                            if !pen.is_null() {
-                                DeleteObject(pen);
-                            }
-                        }
-                        let tab_bounds_cache: Vec<(i32, i32, i32, i32)> = EDITOR.with(|slot| {
-                            let guard = slot.borrow();
-                            let Some(ed) = guard.as_ref().filter(|e| e.hwnd == editor_hwnd) else {
-                                return Vec::new();
-                            };
-                            let Some(tab) = ed.workspace.active_tab() else {
-                                return Vec::new();
-                            };
-                            selected_ids
-                                .iter()
-                                .filter_map(|id| tab.ctrl.session.annotation_bounds(*id))
-                                .collect()
-                        });
-                        draw_selection_highlight(mem_dc, &vp, &selected_ids, &tab_bounds_cache);
-                    }
-                    dib.present(hdc);
-                }
+            // SAFETY: Double-buffered `#f5f5f7` Parchment canvas, product shadow, black dashed selection, and Eraser circle.
+            unsafe {
+                paint_editor_canvas(hdc, cw, ch, paint_data);
+                EndPaint(hwnd, &ps);
             }
-
-            // SAFETY: Completing paint cycle.
-            unsafe { EndPaint(hwnd, &ps) };
             0
         }
         _ => {
@@ -797,112 +761,4 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
     }
-}
-
-/// Draws a dashed `DESIGN.md` primary-blue highlight rectangle around each selected annotation.
-///
-/// The primary selection gets a solid outline so it reads as the anchor; shift-click
-/// extras get a thinner dashed outline. Bounds are padded image-space rectangles
-/// mapped through the zoomed viewport.
-///
-/// # Arguments
-/// * `mem_dc` - Memory device context the composited image was drawn into.
-/// * `vp` - Active zoomed viewport mapping image pixels to client pixels.
-/// * `selected_ids` - Ordered selected annotation ids (`[0]` is the anchor).
-/// * `bounds` - Padded `(x, y, w, h)` bounds per selected id, aligned with `selected_ids`.
-///
-/// # Returns
-/// * `()` - Outlines painted onto `mem_dc`.
-///
-/// # Errors / Exceptions
-/// * None. GDI failures are ignored.
-///
-/// # Examples
-/// ```ignore
-/// draw_selection_highlight(mem_dc, &vp, &ids, &bounds);
-/// ```
-fn draw_selection_highlight(
-    mem_dc: HDC,
-    vp: &CanvasViewport,
-    selected_ids: &[u64],
-    bounds: &[(i32, i32, i32, i32)],
-) {
-    if selected_ids.is_empty() || bounds.len() < selected_ids.len() {
-        return;
-    }
-    // SAFETY: GDI pen/brush selection paired with `SelectObject` restore below.
-    unsafe {
-        for (idx, &(bx, by, bw, bh)) in bounds.iter().take(selected_ids.len()).enumerate() {
-            if bw <= 0 || bh <= 0 {
-                continue;
-            }
-            let (x0, y0) = vp.image_to_screen(bx as f32, by as f32);
-            let (x1, y1) = vp.image_to_screen((bx + bw) as f32, (by + bh) as f32);
-            let left = x0.min(x1);
-            let top = y0.min(y1);
-            let right = x0.max(x1);
-            let bottom = y0.max(y1);
-            let is_anchor = idx == 0;
-            let style = if is_anchor { PS_SOLID } else { PS_DASH };
-            let width = if is_anchor { 2 } else { 1 };
-            let pen = CreatePen(style, width, rgb_to_colorref(DesignTokens::PRIMARY));
-            let old_pen = SelectObject(mem_dc, pen);
-            let old_brush = SelectObject(mem_dc, GetStockObject(NULL_BRUSH));
-            SetBkMode(mem_dc, TRANSPARENT as i32);
-            Rectangle(mem_dc, left, top, right, bottom);
-            SelectObject(mem_dc, old_pen);
-            SelectObject(mem_dc, old_brush);
-            if !pen.is_null() {
-                DeleteObject(pen);
-            }
-        }
-    }
-}
-
-/// Copies one RGBA drag patch into a tightly packed top-down BGRA buffer.
-///
-/// # Arguments
-/// * `bgra` - Full-image BGRA8 pixels, `img_w * height * 4` bytes.
-/// * `img_w` - Image width in pixels.
-/// * `patch` - Dirty rectangle produced by [`DragPatch`].
-///
-/// # Returns
-/// * `bool` - `true` when every patched row fit in `bgra`.
-///
-/// # Errors / Exceptions
-/// * None. A short buffer or negative origin returns `false` without writing past `bgra`.
-///
-/// # Examples
-/// ```ignore
-/// patch_rendered_bgra(&mut rendered, width, &patch);
-/// ```
-fn patch_rendered_bgra(bgra: &mut [u8], img_w: u32, patch: &DragPatch) -> bool {
-    if patch.width == 0 || patch.height == 0 {
-        return true;
-    }
-    if patch.x < 0 || patch.y < 0 {
-        return false;
-    }
-    let row_bytes = patch.width as usize * 4;
-    let stride = img_w as usize * 4;
-    if patch.rgba.len() < row_bytes * patch.height as usize {
-        return false;
-    }
-    for row in 0..patch.height as usize {
-        let dst = (patch.y as usize + row) * stride + patch.x as usize * 4;
-        let end = dst + row_bytes;
-        if end > bgra.len() {
-            return false;
-        }
-        let src = row * row_bytes;
-        for col in 0..patch.width as usize {
-            let s = src + col * 4;
-            let d = dst + col * 4;
-            bgra[d] = patch.rgba[s + 2];
-            bgra[d + 1] = patch.rgba[s + 1];
-            bgra[d + 2] = patch.rgba[s];
-            bgra[d + 3] = patch.rgba[s + 3];
-        }
-    }
-    true
 }

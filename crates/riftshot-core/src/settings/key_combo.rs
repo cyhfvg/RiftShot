@@ -43,7 +43,7 @@ impl KeyCombo {
         Self { modifiers, key }
     }
 
-    /// Formats this [`KeyCombo`] using native platform symbols (`⌥⌘A` on macOS, `Ctrl+Alt+A` on Windows).
+    /// Formats this [`KeyCombo`] using native platform symbols (`⌃⌘A` on macOS, `Ctrl+Alt+A` on Windows).
     ///
     /// # Arguments
     /// * `self` - Key combination.
@@ -59,8 +59,8 @@ impl KeyCombo {
     /// ```
     /// use riftshot_core::settings::{KeyCombo, PlatformKind, ShortcutKey, ShortcutModifiers};
     ///
-    /// let mac = KeyCombo::new(ShortcutModifiers::new(false, true, false, true), ShortcutKey::A);
-    /// assert_eq!(mac.display_for_platform(PlatformKind::MacOs), "⌥⌘A");
+    /// let mac = KeyCombo::new(ShortcutModifiers::new(true, false, false, true), ShortcutKey::A);
+    /// assert_eq!(mac.display_for_platform(PlatformKind::MacOs), "⌃⌘A");
     /// ```
     #[must_use]
     pub fn display_for_platform(self, platform: PlatformKind) -> String {
@@ -468,7 +468,7 @@ impl Default for ShortcutBindings {
 }
 
 impl ShortcutBindings {
-    /// Returns standard platform-idiomatic default shortcuts (`⌥⌘A`/`⌘Z` on macOS, `Ctrl+Alt+A`/`Ctrl+Z` on Windows).
+    /// Returns standard platform-idiomatic default shortcuts (`⌃⌘A`/`⌃⌘S`/`⌘Z` on macOS, `Ctrl+Alt+A`/`Ctrl+Z` on Windows).
     ///
     /// # Arguments
     /// * `platform` - Target platform convention.
@@ -484,7 +484,8 @@ impl ShortcutBindings {
     /// use riftshot_core::settings::{PlatformKind, ShortcutBindings};
     ///
     /// let mac = ShortcutBindings::default_for_platform(PlatformKind::MacOs);
-    /// assert_eq!(mac.capture_area.display_for_platform(PlatformKind::MacOs), "⌥⌘A");
+    /// assert_eq!(mac.capture_area.display_for_platform(PlatformKind::MacOs), "⌃⌘A");
+    /// assert_eq!(mac.capture_to_stitch.display_for_platform(PlatformKind::MacOs), "⌃⌘S");
     /// let win = ShortcutBindings::default_for_platform(PlatformKind::Windows);
     /// assert_eq!(win.capture_area.display_for_platform(PlatformKind::Windows), "Ctrl+Alt+A");
     /// ```
@@ -492,13 +493,13 @@ impl ShortcutBindings {
     pub const fn default_for_platform(platform: PlatformKind) -> Self {
         match platform {
             PlatformKind::MacOs => {
-                let opt_cmd = ShortcutModifiers::new(false, true, false, true);
+                let ctrl_cmd = ShortcutModifiers::new(true, false, false, true);
                 let cmd = ShortcutModifiers::new(false, false, false, true);
                 let shift_cmd = ShortcutModifiers::new(false, false, true, true);
                 let none = ShortcutModifiers::new(false, false, false, false);
                 Self {
-                    capture_area: KeyCombo::new(opt_cmd, ShortcutKey::A),
-                    capture_to_stitch: KeyCombo::new(opt_cmd, ShortcutKey::S),
+                    capture_area: KeyCombo::new(ctrl_cmd, ShortcutKey::A),
+                    capture_to_stitch: KeyCombo::new(ctrl_cmd, ShortcutKey::S),
                     editor_undo: KeyCombo::new(cmd, ShortcutKey::Z),
                     editor_redo: KeyCombo::new(shift_cmd, ShortcutKey::Z),
                     editor_copy: KeyCombo::new(cmd, ShortcutKey::C),

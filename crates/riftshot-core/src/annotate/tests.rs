@@ -656,8 +656,33 @@ fn deleting_or_replacing_spotlight_clears_full_canvas_veil() {
         })
         .expect("spotlight");
     assert!(session.render_composited().pixel(5, 5).expect("px").r < 200);
-    // Selection highlight bounds cover only the focus cutout `(x, y, w, h)` padded by 3px.
-    assert_eq!(session.annotation_bounds(spot), Some((27, 17, 26, 26)));
+    // Selection highlight outline covers only the focus cutout `(x, y, w, h)` padded by 3px.
+    assert_eq!(
+        session.selection_outline(spot),
+        Some(SelectionOutline::Rect {
+            x: 27,
+            y: 17,
+            w: 26,
+            h: 26,
+        })
+    );
+
+    let line_id = session
+        .add_item(AnnotationKind::Line {
+            start: Point2D::new(8.0, 12.0),
+            end: Point2D::new(64.0, 48.0),
+            color: RgbaColor::black(),
+            stroke_width: 3.0,
+        })
+        .expect("line");
+    assert_eq!(
+        session.selection_outline(line_id),
+        Some(SelectionOutline::Line {
+            start: Point2D::new(8.0, 12.0),
+            end: Point2D::new(64.0, 48.0),
+        })
+    );
+    session.delete_item(line_id).expect("delete line");
 
     session.delete_item(spot).expect("delete spotlight");
     assert_eq!(

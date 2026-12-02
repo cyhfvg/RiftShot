@@ -264,7 +264,7 @@ public final class AppStateManager {
         return result
     }
 
-    /// Returns the human-readable shortcut badge (e.g. `"⌥⌘A"`) for `actionKey`.
+    /// Returns the human-readable shortcut badge (e.g. `"⌃⌘A"`) for `actionKey`.
     ///
     /// - Parameters:
     ///   - actionKey: Snake-case shortcut action name (e.g. `"capture_area"`).
@@ -466,7 +466,7 @@ public enum L {
     ///   - args: Placeholder replacement dictionary.
     /// - Returns: Formatted localized string.
     /// - Throws: Never.
-    /// - Example: `L.tr("menu.capture_area", ["shortcut": "⌥⌘A"])`
+    /// - Example: `L.tr("menu.capture_area", ["shortcut": "⌃⌘A"])`
     public static func tr(_ key: String, _ args: [String: String]) -> String {
         AppStateManager.shared.tr(key, args)
     }

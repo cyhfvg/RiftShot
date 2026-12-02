@@ -347,6 +347,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             guard let self else { return }
             let clamped = max(0, min(Self.strokePresets.count - 1, idx))
             self.strokeSize = Self.strokePresets[clamped]
+            self.canvasView.eraserNibDiameter = CoreBridge.eraserNibDiameter(for: self.strokeSize)
             self.window?.makeFirstResponder(self.canvasView)
         }
 
@@ -993,7 +994,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 jsonPayload = try encodeDict([
                     "type": "eraser",
                     "points": pts,
-                    "stroke_width": max(8, strokeSize),
+                    "stroke_width": Float(CoreBridge.eraserNibDiameter(for: strokeSize)),
                 ])
             case .highlighter:
                 let hiColor = RgbaColorDTO(r: color.r, g: color.g, b: color.b, a: 145)
@@ -1182,10 +1183,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         }
     }
 
-    /// Pushes the active tab's selection into `canvasView` so the Select tool draws highlight outlines.
+    /// Pushes the active tab's selection into `canvasView` so the Select tool draws FastStone-style black dashed outlines.
     ///
-    /// Recomputes padded view-space bounds for every selected id (anchor first) via the
-    /// session FFI, then invalidates the canvas. Called after any selection mutation.
+    /// Recomputes view-space selection outlines (`.rect` or `.line`) for every selected id via
+    /// `riftshot_session_selection_outline`, then invalidates the canvas.
     ///
     /// - Parameters:
     ///   - tab: Active editor tab whose selection state changed.
@@ -1194,13 +1195,25 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// - Example: Called from `handleSelectHit(at:)` and after delete/reorder operations.
     private func syncCanvasSelection(tab: EditorTabItem) {
         let ids = (tab.selectedAnnotationID.map { [$0] } ?? []) + tab.extraSelectedIDs
-        var rects: [NSRect] = []
+        let pad = EditorCanvasView.pedestalPadding
+        var outlines: [CanvasSelectionOutline] = []
         for id in ids {
-            guard let (x, y, w, h) = try? tab.session.annotationBounds(id: id) else { continue }
-            let pad = EditorCanvasView.pedestalPadding
-            rects.append(NSRect(x: pad + CGFloat(x), y: pad + CGFloat(y), width: CGFloat(w), height: CGFloat(h)))
+            guard let outline = try? tab.session.selectionOutline(id: id) else { continue }
+            switch outline {
+            case let .rect(x, y, w, h):
+                outlines.append(
+                    .rect(NSRect(x: pad + CGFloat(x), y: pad + CGFloat(y), width: CGFloat(w), height: CGFloat(h)))
+                )
+            case let .line(start, end):
+                outlines.append(
+                    .line(
+                        NSPoint(x: pad + CGFloat(start.x), y: pad + CGFloat(start.y)),
+                        NSPoint(x: pad + CGFloat(end.x), y: pad + CGFloat(end.y))
+                    )
+                )
+            }
         }
-        canvasView.selectedBounds = rects
+        canvasView.selectedOutlines = outlines
         canvasView.needsDisplay = true
     }
 
@@ -1471,6 +1484,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// - Example: `selectTool(.arrow)`
     private func selectTool(_ tool: EditorTool) {
         activeTool = tool
+        canvasView.eraserNibDiameter = CoreBridge.eraserNibDiameter(for: strokeSize)
         canvasView.activeTool = tool
         for (t, btn) in toolButtons {
             btn.buttonStyle = .optionChip(selected: t == tool)

@@ -619,6 +619,25 @@ impl WinEditorWorkspace {
         self.sync_active_tab_styles();
     }
 
+    /// Reads the current pen / eraser stroke width.
+    ///
+    /// # Arguments
+    /// * `&self` - Workspace.
+    ///
+    /// # Returns
+    /// * `f32` - Current stroke width in image pixels.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let width = workspace.stroke_width();
+    /// ```
+    pub fn stroke_width(&self) -> f32 {
+        self.stroke_width
+    }
+
     /// Updates the shared stroke thickness and applies it to the active tab.
     ///
     /// # Arguments

@@ -27,10 +27,10 @@
   - Arbitrary drag directions, 8 corner/edge resize handles, arrow-key `1px` (`Shift+Arrow` `10px`) fine-tuning, `Space` panning, post-selection right-aligned floating action toolbar (`Edit`, `Copy`, `Stitch+`, `Save`, `Pin`, `Cancel` — hidden during drag for zero visual distraction), physical dimension badge, `9×9` magnifier loupe, and `#RRGGBB` color picker.
   - **Delayed Capture** waits the Settings freeze delay (`0` / `3` / `5` / `10` seconds, default `3`), hides the countdown, then freezes the desktop and opens the same box-selection overlay. `Esc` cancels the countdown.
   - **Capture Window** and **Capture Control** freeze the desktop, highlight the front-most window or the control under the pointer, and confirm with a click or Enter.
-  - **Pin** keeps the confirmed crop in a `1px`-bordered always-on-top window. Drag moves it, the scroll wheel zooms it, right-click toggles click-through and picks transparency (`100`/`80`/`60`/`40`/`20%`), and the macOS menu bar / Dock & Windows tray expose **Unlock Click-Through Pins** and **Close All Pins** whenever pins are active.
+  - **Pin** keeps the confirmed crop in a `1px`-bordered always-on-top window. Hover reveals a titlebar for dragging and right-click (including while click-through); the scroll wheel zooms; right-click toggles click-through and picks transparency (`100`/`80`/`60`/`40`/`20%`). Close and **Close All Pins** dismiss pin windows only and do not quit RiftShot. The macOS menu bar / Dock and Windows tray expose **Unlock Click-Through Pins** and **Close All Pins** whenever pins are active.
   - **History** keeps the newest 20 confirmed screenshots and opens one from the menu bar or tray.
   - **Quick Save** writes the confirmed crop straight into the Settings save folder using local wall-clock time (`Pictures/RiftShot` when empty, template `RiftShot-{yyyy}{MM}{dd}-{HH}{mm}{ss}` with `{index}` collision avoidance).
-  - **Paste**, **Undoable Crop & Transforms**, and **Multi-Selection**: paste a clipboard image (`PNG`, 24/32-bit `CF_DIB`, or image file) into the editor or stitcher; undoably crop with the Crop tool, press `R` to rotate 90 degrees clockwise, or `F` to flip horizontally. Shift-click selects multiple annotations (solid blue for the active annotation, dashed blue for extras); Delete removes all selected items in one undo step, and `⌘C` / `Ctrl+C` duplicates a multi-selection and copies while the bottom-bar **Copy** button copies without mutating the canvas. Mosaic and blur size chips set strength from `1` to `32`.
+  - **Paste**, **Undoable Crop & Transforms**, and **Multi-Selection**: paste a clipboard image (`PNG`, 24/32-bit `CF_DIB`, or image file) into the editor or stitcher; undoably crop with the Crop tool, press `R` to rotate 90 degrees clockwise, or `F` to flip horizontally. Shift-click selects multiple annotations (faded black dashed outline; lines and arrows are dashed along the stroke); Delete removes all selected items in one undo step, and `⌘C` / `Ctrl+C` duplicates a multi-selection and copies while the bottom-bar **Copy** button copies without mutating the canvas. Mosaic and blur size chips set strength from `1` to `32`.
 - **Single-Window Multi-Tab Annotation Editor & Zoomable Multi-Image Stitcher**:
   - **Single Shared Editor with Panel Tabs**: Capturing multiple screenshots opens each capture as a new tab inside one Editor window (with independent 50-step Undo/Redo per tab, drag-to-reorder, and `×` / `⌘W` / `Ctrl+W` tab close), plus a **Stitch Tabs** button (enabled at 2+ tabs) that sends all open tabs directly into the Stitcher.
   - **Editor Canvas Zoom & Pan**: Pinch or `⌘`+scroll on macOS, and `Ctrl`+wheel on Windows, zoom around the pointer. `⌘+` / `⌘-` / `⌘0` / `⌘1` (`Ctrl++` / `Ctrl+-` / `Ctrl+0` / `Ctrl+1`) zoom in, out, fit, or 100%. Space-drag or the middle button pans. Each tab remembers its own zoom. Copy and Save stay at full resolution.
@@ -104,8 +104,8 @@ rustup target add x86_64-pc-windows-msvc && cargo clippy --locked --all-targets 
 
 | Action | Default macOS | Default Windows |
 | :--- | :--- | :--- |
-| Capture Area → Editor | `⌥⌘A` | `Ctrl+Alt+A` |
-| Capture Area → Stitcher Queue | `⌥⌘S` | `Ctrl+Alt+S` |
+| Capture Area → Editor | `⌃⌘A` | `Ctrl+Alt+A` |
+| Capture Area → Stitcher Queue | `⌃⌘S` | `Ctrl+Alt+S` |
 | Editor: Undo / Redo | `⌘Z` / `⇧⌘Z` | `Ctrl+Z` / `Ctrl+Y` |
 | Editor: Copy / Save / Send to Stitcher | `⌘C` / `⌘S` / `⌘T` | `Ctrl+C` / `Ctrl+S` / `Ctrl+T` |
 | Overlay: Copy Hovered `#RRGGBB` | `C` | `C` |
