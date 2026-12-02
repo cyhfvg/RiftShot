@@ -3,7 +3,7 @@
 #
 # macOS cannot link x86_64-pc-windows-msvc. This script copies the project
 # (honoring .gitignore), force-pushes ci/snapshot, waits for that commit's
-# workflow run, saves job logs, and downloads artifacts into dist-win/.
+# workflow run, and saves job logs. Success means the Windows build compiled.
 #
 # Required environment: GITEA_URL, GITEA_USER, GITEA_TOKEN
 # Example: scripts/win_ci_loop.sh
@@ -26,18 +26,16 @@ HEAD_SHA=""
 REPO_API=""
 BRANCH_NAME=""
 LOG_FILE=""
-ARTIFACT_DIR=""
-LOGS_ONLY=0
 
 usage() {
     cat <<EOF
-Usage: ${SCRIPT_NAME} [--logs-only]
+Usage: ${SCRIPT_NAME}
 
 Push the current project tree to a LAN Gitea repository and wait for the
-Windows workflow run of that exact commit.
+Windows workflow run of that exact commit. Exits 0 when that run's build
+succeeds. Job logs are always saved.
 
 Options:
-  --logs-only   Do not download artifacts after a successful run.
   -h, --help    Print this help message.
 
 Required environment:
@@ -51,15 +49,13 @@ Optional environment:
   WIN_CI_CACHE_DIR     Throwaway git cache outside the project tree
                        (default: ~/.cache/riftshot-win-ci).
   WIN_CI_LOG_FILE      Job log path (default: /tmp/win-ci.log).
-  WIN_CI_ARTIFACT_DIR  Artifact directory (default: <repo>/dist-win).
   POLL_INTERVAL        Seconds between polls (default: 5).
   MAX_WAIT_SECONDS     Give up after this many seconds (default: 1800).
 
 Exit codes:
-  0  The run succeeded and artifacts were saved (or --logs-only).
+  0  The run's Windows build succeeded.
   1  The run failed.
   2  Timed out, or no run matched this push.
-  3  The run succeeded but artifacts were not downloaded.
 
 Example:
   export GITEA_URL="http://127.0.0.1:3000"
@@ -591,68 +587,6 @@ tail_log() {
     tail -n 80 "${LOG_FILE}" >&2 || true
 }
 
-download_artifacts() {
-    local run_id="$1"
-    local body parsed tmpdir art_id art_name expired safe zip code count
-    body="$(make_temp)"
-    parsed="$(make_temp)"
-    api_request GET "${REPO_API}/actions/runs/${run_id}/artifacts" "${body}" 60
-    if [[ "${API_HTTP_CODE}" != "200" ]]; then
-        log "artifact list returned http ${API_HTTP_CODE}: $(http_excerpt "${body}")"
-        return 1
-    fi
-    python3 -c '
-import json, sys
-with open(sys.argv[1], encoding="utf-8") as handle:
-    data = json.load(handle)
-arts = data if isinstance(data, list) else []
-if isinstance(data, dict):
-    arts = data.get("artifacts") or data.get("data") or []
-for art in arts:
-    if not isinstance(art, dict) or art.get("id") is None:
-        continue
-    name = str(art.get("name") or "artifact").replace("\t", "_").replace("\n", "_").replace("\r", "_")
-    flag = "1" if art.get("expired") else "0"
-    sys.stdout.write("{0}\t{1}\t{2}\n".format(art.get("id"), name, flag))
-' "${body}" > "${parsed}" || return 1
-    tmpdir="$(mktemp -d)"
-    TMP_FILES+=("${tmpdir}")
-    count=0
-    while IFS=$'\t' read -r art_id art_name expired; do
-        [[ -n "${art_id}" ]] || continue
-        if [[ "${expired}" == "1" ]]; then
-            log "skipping expired artifact ${art_name}"
-            continue
-        fi
-        safe="$(printf '%s' "${art_name}" | tr -c 'A-Za-z0-9._-' '_')"
-        case "${safe}" in
-            ""|_|.)
-                safe="artifact"
-                ;;
-        esac
-        zip="${tmpdir}/${art_id}-${safe}.zip"
-        code="$(
-            curl -sS -L --connect-timeout 10 --max-time 300 \
-                -o "${zip}" -w '%{http_code}' \
-                -H "Authorization: token ${GITEA_TOKEN}" \
-                "${REPO_API}/actions/artifacts/${art_id}/zip"
-        )" || code="000"
-        if [[ "${code}" != "200" ]] || ! is_zip_file "${zip}"; then
-            log "artifact ${art_id} download failed (http ${code})"
-            return 1
-        fi
-        count=$((count + 1))
-    done < "${parsed}"
-    if (( count < 1 )); then
-        log "run succeeded but published no artifacts"
-        return 1
-    fi
-    mkdir -p "${ARTIFACT_DIR}"
-    find "${ARTIFACT_DIR}" -maxdepth 1 -type f -name '*.zip' -exec rm -f {} + || return 1
-    mv "${tmpdir}/"*.zip "${ARTIFACT_DIR}/" || return 1
-    log "saved ${count} artifact(s) to ${ARTIFACT_DIR}"
-}
-
 check_repo_access() {
     local body
     body="$(make_temp)"
@@ -682,10 +616,6 @@ main() {
     umask 077
     while [[ "$#" -gt 0 ]]; do
         case "$1" in
-            --logs-only)
-                LOGS_ONLY=1
-                shift
-                ;;
             -h|--help)
                 usage
                 exit 0
@@ -702,7 +632,6 @@ main() {
     GITEA_REPO="${GITEA_REPO:-riftshot-ci}"
     BRANCH_NAME="${WIN_CI_BRANCH:-ci/snapshot}"
     LOG_FILE="${WIN_CI_LOG_FILE:-/tmp/win-ci.log}"
-    ARTIFACT_DIR="${WIN_CI_ARTIFACT_DIR:-${PROJECT_ROOT}/dist-win}"
     WIN_CI_CACHE_DIR="${WIN_CI_CACHE_DIR:-${HOME}/.cache/riftshot-win-ci}"
     POLL_INTERVAL="${POLL_INTERVAL:-5}"
     MAX_WAIT_SECONDS="${MAX_WAIT_SECONDS:-1800}"
@@ -759,12 +688,6 @@ main() {
     fi
     case "${poll_rc}" in
         0)
-            if (( LOGS_ONLY == 1 )); then
-                log "Windows CI succeeded (logs only). Logs: ${LOG_FILE}"
-                exit 0
-            fi
-            download_artifacts "${TARGET_ID}" \
-                || fail 3 "Windows CI succeeded but artifact download failed. See ${LOG_FILE}"
             log "Windows CI succeeded. Logs: ${LOG_FILE}"
             exit 0
             ;;
