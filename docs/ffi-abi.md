@@ -131,7 +131,7 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 ```json
 {
   "name": "RiftShot",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "slogan": "Capture, annotate, and stitch screenshots with native speed.",
   "author": "cSan",
   "repository": "https://github.com/cyhfvg/RiftShot"
@@ -223,7 +223,7 @@ Supported `"type"` variants:
 `riftshot_update_config_json()` returns:
 ```json
 {
-  "current_version": "0.1.12",
+  "current_version": "0.1.13",
   "api_url": "https://api.github.com/repos/cyhfvg/RiftShot/releases/latest",
   "releases_url": "https://github.com/cyhfvg/RiftShot/releases",
   "target_triple": "aarch64-apple-darwin"
@@ -232,9 +232,9 @@ Supported `"type"` variants:
 `riftshot_update_evaluate_release_json(...)` returns:
 ```json
 {
-  "current_version": "0.1.12",
-  "latest_version": "0.1.13",
-  "tag_name": "v0.1.13",
+  "current_version": "0.1.13",
+  "latest_version": "0.1.14",
+  "tag_name": "v0.1.14",
   "has_update": true,
   "release_notes": "### Highlights\n...",
   "html_url": "https://github.com/cyhfvg/RiftShot/releases/tag/v0.1.13",
