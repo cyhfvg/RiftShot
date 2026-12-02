@@ -2,6 +2,9 @@ name: Windows Build
 
 on:
   push:
+    branches:
+      # Snapshot branch from scripts/win_ci_loop.sh. Tag pushes stay release builds.
+      - ci/snapshot
     tags:
       - "v*.*.*"
   workflow_dispatch:
@@ -53,7 +56,9 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $TagName = if ($env:INPUT_TAG) { $env:INPUT_TAG } elseif ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "v0.0.0-local" }
+          $RawRef = if ($env:INPUT_TAG) { $env:INPUT_TAG } elseif ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "v0.0.0-local" }
+          $TagName = [regex]::Replace($RawRef, "[^0-9A-Za-z._-]", "-")
+          if ([string]::IsNullOrWhiteSpace($TagName)) { $TagName = "v0.0.0-local" }
           $AssetBase = "$env:BINARY_NAME-$TagName-$env:TARGET"
 
           if (Test-Path "dist") { Remove-Item -Recurse -Force "dist" }
@@ -82,5 +87,5 @@ jobs:
         uses: actions/upload-artifact@v3
         with:
           name: release-x86_64-pc-windows-msvc
-          path: "*.zip"
+          path: ${{ env.BINARY_NAME }}-*.zip
           if-no-files-found: error
