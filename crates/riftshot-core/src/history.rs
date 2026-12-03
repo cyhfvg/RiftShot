@@ -75,8 +75,7 @@ pub fn record_history(image: &RgbaImage) -> CoreResult<HistoryEntry> {
 /// Saves `image` into `dir` and keeps only the newest [`HISTORY_LIMIT`] PNG files.
 ///
 /// The file name is `riftshot-YYYYMMDD_HHMMSS.png` in local time. A second capture in the same
-/// second appends a two-digit suffix (`riftshot-YYYYMMDD_HHMMSS01.png`). Legacy
-/// `riftshot-<unix-millis>.png` files in `dir` are renamed to that stamp before the new file is written.
+/// second appends a two-digit suffix (`riftshot-YYYYMMDD_HHMMSS01.png`).
 ///
 /// # Arguments
 /// * `dir` - Directory that receives history PNG files.
@@ -94,7 +93,6 @@ pub fn record_history(image: &RgbaImage) -> CoreResult<HistoryEntry> {
 /// ```
 pub fn record_history_in(dir: &Path, image: &RgbaImage) -> CoreResult<HistoryEntry> {
     fs::create_dir_all(dir).map_err(|err| io_detail(&err))?;
-    migrate_legacy_history_names(dir);
     let bytes = encode_image(image, EncodeOptions::default())?;
     let stamp = current_history_stamp();
     let (name, path) = unused_history_path(dir, &stamp)?;
@@ -130,7 +128,6 @@ pub fn list_history() -> Vec<HistoryEntry> {
 
 /// Lists PNG files in `dir`, newest first, capped at [`HISTORY_LIMIT`].
 ///
-/// Rewrites legacy `riftshot-<unix-millis>.png` names to `riftshot-YYYYMMDD_HHMMSS.png` first.
 /// Order is modification time, then file name, so same-second captures stay newest-first.
 ///
 /// # Arguments
@@ -140,7 +137,7 @@ pub fn list_history() -> Vec<HistoryEntry> {
 /// * `Vec<HistoryEntry>` - Newest files. A missing directory returns an empty list.
 ///
 /// # Errors / Exceptions
-/// * None. A failed legacy rename leaves that file in place.
+/// * None.
 ///
 /// # Examples
 /// ```ignore
@@ -148,7 +145,6 @@ pub fn list_history() -> Vec<HistoryEntry> {
 /// ```
 #[must_use]
 pub fn list_history_in(dir: &Path) -> Vec<HistoryEntry> {
-    migrate_legacy_history_names(dir);
     history_files_newest_first(dir)
         .into_iter()
         .take(HISTORY_LIMIT)
@@ -299,91 +295,6 @@ fn unused_history_path(dir: &Path, stamp: &str) -> CoreResult<(String, PathBuf)>
     })
 }
 
-/// Renames legacy `riftshot-<unix-millis>.png` files to the local save stamp.
-///
-/// # Arguments
-/// * `dir` - History directory. Missing directories are ignored.
-///
-/// # Returns
-/// * `()` - Legacy names are rewritten in place. Files that already use the save stamp are left alone.
-///
-/// # Errors / Exceptions
-/// * None. A failed rename leaves the original file in place.
-///
-/// # Examples
-/// ```ignore
-/// migrate_legacy_history_names(Path::new("/tmp/riftshot-history"));
-/// ```
-fn migrate_legacy_history_names(dir: &Path) {
-    for path in png_files(dir) {
-        let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
-        let Some(millis) = legacy_unix_millis(file_name) else {
-            continue;
-        };
-        let secs = u64::try_from(millis / 1000).unwrap_or(u64::MAX);
-        let stamp = format_local_save_stamp(secs);
-        let Some(dest) = history_dest_for_stamp(dir, &stamp, &path) else {
-            continue;
-        };
-        if dest == path {
-            continue;
-        }
-        let _ = fs::rename(&path, dest);
-    }
-}
-
-/// Parses a legacy `riftshot-<unix-millis>.png` name.
-///
-/// # Arguments
-/// * `file_name` - File name only, not a path.
-///
-/// # Returns
-/// * `Option<u128>` - Unix milliseconds, or `None` when `file_name` is not a legacy history name.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// assert_eq!(legacy_unix_millis("riftshot-1700000000123.png"), Some(1_700_000_000_123));
-/// assert_eq!(legacy_unix_millis("riftshot-20261203_175830.png"), None);
-/// ```
-fn legacy_unix_millis(file_name: &str) -> Option<u128> {
-    let stem = file_name.strip_prefix("riftshot-")?.strip_suffix(".png")?;
-    if stem.len() < 12 || !stem.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    stem.parse().ok()
-}
-
-/// Picks a free `riftshot-<stamp>.png` path, treating `except` as already free.
-///
-/// # Arguments
-/// * `dir` - History directory.
-/// * `stamp` - Local `YYYYMMDD_HHMMSS` stamp.
-/// * `except` - Legacy path being renamed. It does not count as a collision.
-///
-/// # Returns
-/// * `Option<PathBuf>` - Destination path, or `None` when every same-second name is taken.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// let dest = history_dest_for_stamp(dir, "20261203_175830", Path::new("old.png"));
-/// ```
-fn history_dest_for_stamp(dir: &Path, stamp: &str, except: &Path) -> Option<PathBuf> {
-    for seq in 0..100u32 {
-        let path = dir.join(history_file_name(stamp, seq));
-        if path == except || !path.exists() {
-            return Some(path);
-        }
-    }
-    None
-}
 
 /// Lists PNG files in `dir`, newest modification time first.
 ///
@@ -516,41 +427,4 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn legacy_millis_names_are_rewritten_on_list() {
-        let dir = std::env::temp_dir().join(format!("riftshot_hist_{}_legacy", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("dir");
-        let millis = 1_700_000_000_123_u128;
-        fs::write(dir.join(format!("riftshot-{millis:013}.png")), b"one").expect("write");
-        fs::write(
-            dir.join(format!("riftshot-{:013}.png", millis + 50)),
-            b"two",
-        )
-        .expect("write");
-        fs::write(dir.join("notes.png"), b"keep").expect("write");
-        let listed = list_history_in(&dir);
-        let stamp = format_local_save_stamp(1_700_000_000);
-        let plain = format!("riftshot-{stamp}.png");
-        let suffixed = format!("riftshot-{stamp}01.png");
-        let names: Vec<&str> = listed.iter().map(|entry| entry.name.as_str()).collect();
-        assert!(
-            listed
-                .iter()
-                .all(|entry| entry.name == "notes.png" || readable_history_name(&entry.name)),
-            "{names:?}"
-        );
-        assert!(names.contains(&plain.as_str()), "{names:?}");
-        assert!(names.contains(&suffixed.as_str()), "{names:?}");
-        assert!(names.contains(&"notes.png"));
-        let bodies: Vec<Vec<u8>> = listed
-            .iter()
-            .map(|entry| fs::read(&entry.path).expect("read"))
-            .collect();
-        assert!(bodies.iter().any(|body| body == b"one"));
-        assert!(bodies.iter().any(|body| body == b"two"));
-        assert_eq!(fs::read(dir.join("notes.png")).expect("notes"), b"keep");
-        assert!(!dir.join(format!("riftshot-{millis:013}.png")).exists());
-        let _ = fs::remove_dir_all(&dir);
-    }
 }

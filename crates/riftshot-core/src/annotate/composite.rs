@@ -106,6 +106,9 @@ pub(super) fn patch_frame(
     items: &[AnnotationItem],
     dirty: (i32, i32, i32, i32),
 ) -> (i32, i32, i32, i32) {
+    if dirty.2 <= dirty.0 || dirty.3 <= dirty.1 {
+        return (0, 0, 0, 0);
+    }
     let cw = frame.frame.width() as i32;
     let ch = frame.frame.height() as i32;
     let grown = expand_damage(items, dirty, cw, ch);
