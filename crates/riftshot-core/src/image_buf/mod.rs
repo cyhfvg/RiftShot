@@ -73,11 +73,10 @@ impl RgbaImage {
     /// ```
     pub fn filled(width: u32, height: u32, color: RgbaColor) -> CoreResult<Self> {
         let expected = checked_rgba_len(width, height)?;
-        let pixel_count = expected / 4;
-        let mut data = Vec::with_capacity(expected);
+        let mut data = vec![0u8; expected];
         let px = color.to_array();
-        for _ in 0..pixel_count {
-            data.extend_from_slice(&px);
+        for chunk in data.chunks_exact_mut(4) {
+            chunk.copy_from_slice(&px);
         }
         Ok(Self {
             width,
@@ -634,36 +633,41 @@ impl RgbaImage {
         let scale_y = f64::from(self.height) / f64::from(new_height);
         let max_sx = self.width - 1;
         let max_sy = self.height - 1;
+        let src_stride = (self.width as usize) * 4;
+        let dst_stride = (new_width as usize) * 4;
+
+        let mut x_lut = Vec::with_capacity(new_width as usize);
+        for dx in 0..new_width {
+            let src_x = ((f64::from(dx) + 0.5) * scale_x - 0.5).clamp(0.0, f64::from(max_sx));
+            let x0 = src_x.floor() as u32;
+            let x1 = (x0 + 1).min(max_sx);
+            let fx = (src_x - f64::from(x0)) as f32;
+            x_lut.push(((x0 as usize) * 4, (x1 as usize) * 4, fx, 1.0 - fx));
+        }
 
         for dy in 0..new_height {
             let src_y = ((f64::from(dy) + 0.5) * scale_y - 0.5).clamp(0.0, f64::from(max_sy));
             let y0 = src_y.floor() as u32;
             let y1 = (y0 + 1).min(max_sy);
-            let fy = src_y - f64::from(y0);
+            let fy = (src_y - f64::from(y0)) as f32;
+            let inv_fy = 1.0 - fy;
 
-            for dx in 0..new_width {
-                let src_x = ((f64::from(dx) + 0.5) * scale_x - 0.5).clamp(0.0, f64::from(max_sx));
-                let x0 = src_x.floor() as u32;
-                let x1 = (x0 + 1).min(max_sx);
-                let fx = src_x - f64::from(x0);
+            let row0 = &self.data[(y0 as usize) * src_stride..(y0 as usize + 1) * src_stride];
+            let row1 = &self.data[(y1 as usize) * src_stride..(y1 as usize + 1) * src_stride];
+            let dst_row = &mut out[(dy as usize) * dst_stride..(dy as usize + 1) * dst_stride];
 
-                let c00 = self.pixel_unchecked_clamped(x0, y0);
-                let c10 = self.pixel_unchecked_clamped(x1, y0);
-                let c01 = self.pixel_unchecked_clamped(x0, y1);
-                let c11 = self.pixel_unchecked_clamped(x1, y1);
-
-                let w00 = (1.0 - fx) * (1.0 - fy);
-                let w10 = fx * (1.0 - fy);
-                let w01 = (1.0 - fx) * fy;
+            for (dx, &(x0_off, x1_off, fx, inv_fx)) in x_lut.iter().enumerate() {
+                let w00 = inv_fx * inv_fy;
+                let w10 = fx * inv_fy;
+                let w01 = inv_fx * fy;
                 let w11 = fx * fy;
-
-                let dst_idx = ((dy as usize) * (new_width as usize) + (dx as usize)) * 4;
+                let dst_off = dx * 4;
                 for ch in 0..4 {
-                    let val = f64::from(c00[ch]) * w00
-                        + f64::from(c10[ch]) * w10
-                        + f64::from(c01[ch]) * w01
-                        + f64::from(c11[ch]) * w11;
-                    out[dst_idx + ch] = val.round().clamp(0.0, 255.0) as u8;
+                    let val = f32::from(row0[x0_off + ch]) * w00
+                        + f32::from(row0[x1_off + ch]) * w10
+                        + f32::from(row1[x0_off + ch]) * w01
+                        + f32::from(row1[x1_off + ch]) * w11;
+                    dst_row[dst_off + ch] = val.round().clamp(0.0, 255.0) as u8;
                 }
             }
         }
@@ -701,36 +705,6 @@ impl RgbaImage {
         let row = (y as usize).checked_mul(self.width as usize)?;
         let pixel_idx = row.checked_add(x as usize)?;
         pixel_idx.checked_mul(4)
-    }
-
-    /// Reads an RGBA array at `(x, y)` clamped to valid image bounds.
-    ///
-    /// # Arguments
-    /// * `&self` - Image reference.
-    /// * `x` - Horizontal coordinate (clamped to `width - 1`).
-    /// * `y` - Vertical coordinate (clamped to `height - 1`).
-    ///
-    /// # Returns
-    /// * `[u8; 4]` - Pixel bytes at the clamped coordinate.
-    ///
-    /// # Errors / Exceptions
-    /// * None. Safe because [`RgbaImage`] guarantees `width >= 1` and `height >= 1`.
-    ///
-    /// # Examples
-    /// ```ignore
-    /// let rgba = img.pixel_unchecked_clamped(0, 0);
-    /// ```
-    #[inline]
-    fn pixel_unchecked_clamped(&self, x: u32, y: u32) -> [u8; 4] {
-        let cx = x.min(self.width - 1);
-        let cy = y.min(self.height - 1);
-        let idx = ((cy as usize) * (self.width as usize) + (cx as usize)) * 4;
-        [
-            self.data[idx],
-            self.data[idx + 1],
-            self.data[idx + 2],
-            self.data[idx + 3],
-        ]
     }
 }
 
