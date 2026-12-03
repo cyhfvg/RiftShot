@@ -2,7 +2,6 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-#[cfg(any(not(windows), test))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::codec::{EncodeOptions, ImageFormat, OutputQuality, encode_image};
@@ -236,14 +235,14 @@ struct Stamp {
 
 /// Captures zero-padded local wall-clock date and time strings for filename token substitution.
 ///
-/// Uses `localtime_r` on Unix (`libSystem` / `libc`) and `GetLocalTime` on Windows (`kernel32`),
-/// falling back to UTC epoch arithmetic only if the OS local-time query is unavailable.
+/// Uses `localtime_r` on Unix (`libSystem` / `libc`) and `SystemTimeToTzSpecificLocalTime` on
+/// Windows (`kernel32`), falling back to UTC epoch arithmetic only if the OS local-time query fails.
 ///
 /// # Arguments
 /// * None.
 ///
 /// # Returns
-/// * `Stamp` - Formatted local `yyyy`, `MM`, `dd`, `HH`, `mm`, and `ss` strings.
+/// * `Stamp` - Formatted local `yyyy`, `MM`, `dd`, `HH`, `mm`, and `ss` strings for the current time.
 ///
 /// # Errors / Exceptions
 /// * None.
@@ -254,113 +253,263 @@ struct Stamp {
 /// assert_eq!(s.year.len(), 4);
 /// ```
 fn local_stamp() -> Stamp {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    local_stamp_at(i64::try_from(secs).unwrap_or(i64::MAX))
+}
+
+/// Formats `unix_secs` as a local `YYYYMMDD_HHMMSS` stamp, the same shape as Save filenames.
+///
+/// # Arguments
+/// * `unix_secs` - Seconds since `1970-01-01T00:00:00Z`.
+///
+/// # Returns
+/// * `String` - Zero-padded local `YYYYMMDD_HHMMSS` (15 characters).
+///
+/// # Errors / Exceptions
+/// * None. Falls back to UTC if the OS local-time conversion fails.
+///
+/// # Examples
+/// ```ignore
+/// let stamp = format_local_save_stamp(0);
+/// assert_eq!(stamp.len(), 15);
+/// ```
+pub(crate) fn format_local_save_stamp(unix_secs: u64) -> String {
+    let stamp = local_stamp_at(i64::try_from(unix_secs).unwrap_or(i64::MAX));
+    format!(
+        "{}{}{}_{}{}{}",
+        stamp.year, stamp.month, stamp.day, stamp.hour, stamp.minute, stamp.second
+    )
+}
+
+/// Returns local date and time fields for `unix_secs`.
+///
+/// # Arguments
+/// * `unix_secs` - Seconds since `1970-01-01T00:00:00Z`. Negative values are before the epoch.
+///
+/// # Returns
+/// * `Stamp` - Zero-padded local calendar fields.
+///
+/// # Errors / Exceptions
+/// * None. Falls back to UTC fields when the platform conversion fails.
+///
+/// # Examples
+/// ```ignore
+/// let stamp = local_stamp_at(0);
+/// assert_eq!(stamp.month.len(), 2);
+/// ```
+fn local_stamp_at(unix_secs: i64) -> Stamp {
     #[cfg(windows)]
-    {
-        #[repr(C)]
-        struct Win32SystemTime {
-            year: u16,
-            month: u16,
-            day_of_week: u16,
-            day: u16,
-            hour: u16,
-            minute: u16,
-            second: u16,
-            milliseconds: u16,
-        }
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn GetLocalTime(lp_system_time: *mut Win32SystemTime);
-        }
-        let mut st = Win32SystemTime {
-            year: 1970,
-            month: 1,
-            day_of_week: 0,
-            day: 1,
-            hour: 0,
-            minute: 0,
-            second: 0,
-            milliseconds: 0,
-        };
-        // SAFETY: `st` is a valid initialized `SYSTEMTIME` stack struct populated by `GetLocalTime`.
-        unsafe { GetLocalTime(&mut st) };
-        Stamp {
-            year: format!("{:04}", st.year),
-            month: format!("{:02}", st.month),
-            day: format!("{:02}", st.day),
-            hour: format!("{:02}", st.hour),
-            minute: format!("{:02}", st.minute),
-            second: format!("{:02}", st.second),
-        }
+    if let Some(stamp) = windows_local_stamp(unix_secs) {
+        return stamp;
     }
-
     #[cfg(unix)]
-    {
-        #[repr(C)]
-        struct PosixTm {
-            tm_sec: core::ffi::c_int,
-            tm_min: core::ffi::c_int,
-            tm_hour: core::ffi::c_int,
-            tm_mday: core::ffi::c_int,
-            tm_mon: core::ffi::c_int,
-            tm_year: core::ffi::c_int,
-            tm_wday: core::ffi::c_int,
-            tm_yday: core::ffi::c_int,
-            tm_isdst: core::ffi::c_int,
-            tm_gmtoff: core::ffi::c_long,
-            tm_zone: *const core::ffi::c_char,
-            _pad: [u64; 4],
-        }
-        unsafe extern "C" {
-            fn localtime_r(timep: *const core::ffi::c_long, result: *mut PosixTm) -> *mut PosixTm;
-        }
-        let secs = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs() as core::ffi::c_long)
-            .unwrap_or(0);
-        let mut tm = PosixTm {
-            tm_sec: 0,
-            tm_min: 0,
-            tm_hour: 0,
-            tm_mday: 1,
-            tm_mon: 0,
-            tm_year: 70,
-            tm_wday: 0,
-            tm_yday: 0,
-            tm_isdst: 0,
-            tm_gmtoff: 0,
-            tm_zone: core::ptr::null(),
-            _pad: [0; 4],
-        };
-        // SAFETY: Passing valid pointers to stack `secs` and `tm` into thread-safe POSIX `localtime_r`.
-        let res = unsafe { localtime_r(&secs, &mut tm) };
-        if !res.is_null() {
-            let year = 1900 + tm.tm_year;
-            let month = (tm.tm_mon + 1).clamp(1, 12) as u32;
-            let day = tm.tm_mday.clamp(1, 31) as u32;
-            let hour = tm.tm_hour.clamp(0, 23) as u32;
-            let minute = tm.tm_min.clamp(0, 59) as u32;
-            let second = tm.tm_sec.clamp(0, 60) as u32;
-            return Stamp {
-                year: format!("{year:04}"),
-                month: format!("{month:02}"),
-                day: format!("{day:02}"),
-                hour: format!("{hour:02}"),
-                minute: format!("{minute:02}"),
-                second: format!("{second:02}"),
-            };
-        }
+    if let Some(stamp) = unix_local_stamp(unix_secs) {
+        return stamp;
     }
+    utc_stamp_from_secs(unix_secs)
+}
 
-    #[cfg(not(windows))]
-    {
-        utc_stamp_fallback()
+/// Converts `unix_secs` to local time with Win32 `SystemTimeToTzSpecificLocalTime`.
+///
+/// # Arguments
+/// * `unix_secs` - Seconds since `1970-01-01T00:00:00Z`.
+///
+/// # Returns
+/// * `Option<Stamp>` - Local fields, or `None` when the year does not fit `SYSTEMTIME` or the API fails.
+///
+/// # Errors / Exceptions
+/// * None. Failure is `None`.
+///
+/// # Examples
+/// ```ignore
+/// let _ = windows_local_stamp(0);
+/// ```
+#[cfg(windows)]
+fn windows_local_stamp(unix_secs: i64) -> Option<Stamp> {
+    #[repr(C)]
+    struct Win32SystemTime {
+        year: u16,
+        month: u16,
+        day_of_week: u16,
+        day: u16,
+        hour: u16,
+        minute: u16,
+        second: u16,
+        milliseconds: u16,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SystemTimeToTzSpecificLocalTime(
+            time_zone: *const core::ffi::c_void,
+            universal_time: *const Win32SystemTime,
+            local_time: *mut Win32SystemTime,
+        ) -> i32;
+    }
+    let (year, month, day, hour, minute, second) = utc_clock(unix_secs);
+    let universal = Win32SystemTime {
+        year: u16::try_from(year).ok()?,
+        month: u16::try_from(month).ok()?,
+        day_of_week: 0,
+        day: u16::try_from(day).ok()?,
+        hour: u16::try_from(hour).ok()?,
+        minute: u16::try_from(minute).ok()?,
+        second: u16::try_from(second).ok()?,
+        milliseconds: 0,
+    };
+    let mut local = Win32SystemTime {
+        year: 0,
+        month: 0,
+        day_of_week: 0,
+        day: 0,
+        hour: 0,
+        minute: 0,
+        second: 0,
+        milliseconds: 0,
+    };
+    // SAFETY: Both SYSTEMTIME pointers are live stack values. A null time zone selects the current local zone.
+    let ok = unsafe {
+        SystemTimeToTzSpecificLocalTime(core::ptr::null(), &raw const universal, &mut local)
+    };
+    if ok == 0 {
+        return None;
+    }
+    Some(stamp_from_clock(
+        i32::from(local.year),
+        u32::from(local.month),
+        u32::from(local.day),
+        u32::from(local.hour),
+        u32::from(local.minute),
+        u32::from(local.second),
+    ))
+}
+
+/// Converts `unix_secs` to local time with POSIX `localtime_r`.
+///
+/// # Arguments
+/// * `unix_secs` - Seconds since `1970-01-01T00:00:00Z`.
+///
+/// # Returns
+/// * `Option<Stamp>` - Local fields, or `None` when `localtime_r` fails.
+///
+/// # Errors / Exceptions
+/// * None. Failure is `None`.
+///
+/// # Examples
+/// ```ignore
+/// let _ = unix_local_stamp(0);
+/// ```
+#[cfg(unix)]
+fn unix_local_stamp(unix_secs: i64) -> Option<Stamp> {
+    #[repr(C)]
+    struct PosixTm {
+        tm_sec: core::ffi::c_int,
+        tm_min: core::ffi::c_int,
+        tm_hour: core::ffi::c_int,
+        tm_mday: core::ffi::c_int,
+        tm_mon: core::ffi::c_int,
+        tm_year: core::ffi::c_int,
+        tm_wday: core::ffi::c_int,
+        tm_yday: core::ffi::c_int,
+        tm_isdst: core::ffi::c_int,
+        tm_gmtoff: core::ffi::c_long,
+        tm_zone: *const core::ffi::c_char,
+        _pad: [u64; 4],
+    }
+    unsafe extern "C" {
+        fn localtime_r(timep: *const core::ffi::c_long, result: *mut PosixTm) -> *mut PosixTm;
+    }
+    let secs = unix_secs as core::ffi::c_long;
+    let mut tm = PosixTm {
+        tm_sec: 0,
+        tm_min: 0,
+        tm_hour: 0,
+        tm_mday: 1,
+        tm_mon: 0,
+        tm_year: 70,
+        tm_wday: 0,
+        tm_yday: 0,
+        tm_isdst: 0,
+        tm_gmtoff: 0,
+        tm_zone: core::ptr::null(),
+        _pad: [0; 4],
+    };
+    // SAFETY: `secs` and `tm` are live stack values passed to thread-safe POSIX `localtime_r`.
+    let res = unsafe { localtime_r(&raw const secs, &mut tm) };
+    if res.is_null() {
+        return None;
+    }
+    let year = 1900 + tm.tm_year;
+    let month = (tm.tm_mon + 1).clamp(1, 12) as u32;
+    let day = tm.tm_mday.clamp(1, 31) as u32;
+    let hour = tm.tm_hour.clamp(0, 23) as u32;
+    let minute = tm.tm_min.clamp(0, 59) as u32;
+    let second = tm.tm_sec.clamp(0, 60) as u32;
+    Some(stamp_from_clock(year, month, day, hour, minute, second))
+}
+
+/// Splits `unix_secs` into UTC `(year, month, day, hour, minute, second)`.
+///
+/// # Arguments
+/// * `unix_secs` - Seconds since `1970-01-01T00:00:00Z`.
+///
+/// # Returns
+/// * `(i32, u32, u32, u32, u32, u32)` - UTC calendar and clock fields.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// assert_eq!(utc_clock(0), (1970, 1, 1, 0, 0, 0));
+/// ```
+fn utc_clock(unix_secs: i64) -> (i32, u32, u32, u32, u32, u32) {
+    let days = unix_secs.div_euclid(86_400);
+    let tod = u32::try_from(unix_secs.rem_euclid(86_400)).unwrap_or(0);
+    let (year, month, day) = civil_from_days(days);
+    let hour = tod / 3600;
+    let minute = (tod % 3600) / 60;
+    let second = tod % 60;
+    (year, month, day, hour, minute, second)
+}
+
+/// Builds a zero-padded [`Stamp`] from calendar and clock fields.
+///
+/// # Arguments
+/// * `year` - Gregorian year.
+/// * `month` - Month (`1..=12`).
+/// * `day` - Day of month (`1..=31`).
+/// * `hour` - Hour (`0..=23`).
+/// * `minute` - Minute (`0..=59`).
+/// * `second` - Second (`0..=60`).
+///
+/// # Returns
+/// * `Stamp` - Zero-padded fields.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let stamp = stamp_from_clock(2026, 12, 3, 17, 58, 0);
+/// assert_eq!(stamp.year, "2026");
+/// ```
+fn stamp_from_clock(year: i32, month: u32, day: u32, hour: u32, minute: u32, second: u32) -> Stamp {
+    Stamp {
+        year: format!("{year:04}"),
+        month: format!("{month:02}"),
+        day: format!("{day:02}"),
+        hour: format!("{hour:02}"),
+        minute: format!("{minute:02}"),
+        second: format!("{second:02}"),
     }
 }
 
-/// Computes a UTC date/time [`Stamp`] from [`SystemTime::now`] as a portable fallback.
+/// Computes a UTC date/time [`Stamp`] from `unix_secs`.
 ///
 /// # Arguments
-/// * None.
+/// * `unix_secs` - Seconds since `1970-01-01T00:00:00Z`.
 ///
 /// # Returns
 /// * `Stamp` - Zero-padded UTC date/time fields.
@@ -370,25 +519,12 @@ fn local_stamp() -> Stamp {
 ///
 /// # Examples
 /// ```ignore
-/// let s = utc_stamp_fallback();
+/// let stamp = utc_stamp_from_secs(0);
+/// assert_eq!(stamp.year, "1970");
 /// ```
-#[cfg(not(windows))]
-fn utc_stamp_fallback() -> Stamp {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let days = secs / 86_400;
-    let tod = secs % 86_400;
-    let (year, month, day) = civil_from_days(days as i64);
-    Stamp {
-        year: format!("{year:04}"),
-        month: format!("{month:02}"),
-        day: format!("{day:02}"),
-        hour: format!("{:02}", tod / 3600),
-        minute: format!("{:02}", (tod % 3600) / 60),
-        second: format!("{:02}", tod % 60),
-    }
+fn utc_stamp_from_secs(unix_secs: i64) -> Stamp {
+    let (year, month, day, hour, minute, second) = utc_clock(unix_secs);
+    stamp_from_clock(year, month, day, hour, minute, second)
 }
 
 /// Converts days since the Unix epoch (`1970-01-01`) into Gregorian `(year, month, day)` using Howard Hinnant's algorithm.
@@ -406,7 +542,6 @@ fn utc_stamp_fallback() -> Stamp {
 /// ```ignore
 /// assert_eq!(civil_from_days(0), (1970, 1, 1));
 /// ```
-#[cfg(not(windows))]
 fn civil_from_days(z: i64) -> (i32, u32, u32) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -491,5 +626,28 @@ mod tests {
         assert_eq!(p2.file_name().and_then(|s| s.to_str()), Some("Shot-2.png"));
         assert_eq!(p3.file_name().and_then(|s| s.to_str()), Some("Shot-3.png"));
         let _ = fs::remove_dir_all(&unique_dir);
+    }
+
+    #[test]
+    fn local_save_stamp_matches_filename_tokens() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        let secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        let stamp = format_local_save_stamp(secs);
+        assert_eq!(stamp.len(), 15);
+        assert_eq!(&stamp[8..9], "_");
+        assert!(
+            stamp
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || byte == b'_')
+        );
+        let rendered = render_filename("{yyyy}{MM}{dd}_{HH}{mm}{ss}", 0);
+        let neighbors = [
+            format_local_save_stamp(secs.saturating_sub(1)),
+            stamp,
+            format_local_save_stamp(secs.saturating_add(1)),
+        ];
+        assert!(neighbors.iter().any(|item| item == &rendered));
     }
 }

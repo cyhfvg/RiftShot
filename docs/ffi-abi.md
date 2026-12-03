@@ -102,8 +102,8 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 - `RiftShotResult riftshot_update_verify_sha256(const uint8_t *data_ptr, size_t data_len, const char *manifest_text, const char *asset_name)` — Computes a pure-Rust FIPS 180-4 SHA-256 digest over `(data_ptr, data_len)` and constant-time verifies it against the entry for `asset_name` in `SHA256SUMS.txt` (`manifest_text`), returning `{"sha256":"<hex>"}` on match or `FfiErrorCode::InvalidArgument` on mismatch/missing entry.
 
 ### Screenshot History & Local-Time Quick Save
-- `RiftShotResult riftshot_history_record_rgba(const uint8_t *data, size_t len, uint32_t width, uint32_t height)` — Encodes and saves a confirmed RGBA8 screenshot into the local history folder, pruning to the newest 20 entries and returning one `HistoryEntry` JSON object.
-- `RiftShotResult riftshot_history_list_json(void)` — Returns the newest local history entries (up to 20) as a JSON array.
+- `RiftShotResult riftshot_history_record_rgba(const uint8_t *data, size_t len, uint32_t width, uint32_t height)` — Encodes and saves a confirmed RGBA8 screenshot into the local history folder as `riftshot-YYYYMMDD_HHMMSS.png` (local wall-clock, the same stamp as Save; a second capture in that second appends `01`), pruning to the newest 20 entries and returning one `HistoryEntry` JSON object.
+- `RiftShotResult riftshot_history_list_json(void)` — Returns the newest local history entries (up to 20) as a JSON array of `{ "name", "path" }`. `name` is `riftshot-YYYYMMDD_HHMMSS.png`. Listing also renames legacy `riftshot-<unix-millis>.png` files to that stamp.
 - `RiftShotResult riftshot_quick_save_rgba(const uint8_t *data, size_t len, uint32_t width, uint32_t height, const char *directory_utf8, const char *template_utf8, int32_t quality_original)` — Expands local wall-clock tokens (`{yyyy}`, `{MM}`, `{dd}`, `{HH}`, `{mm}`, `{ss}`, `{index}`) with collision avoidance, writes a PNG to `directory_utf8` (defaulting to `Pictures/RiftShot` when empty), and returns the saved UTF-8 path.
 
 ## 4. JSON Payload Schemas
