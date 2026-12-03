@@ -75,7 +75,7 @@ scripts/local_build.sh --release
 scripts/build_macos_app.sh && open dist/RiftShot.app
 ```
 
-> macOS では `x86_64-pc-windows-msvc` をリンクできません（`link.exe` は Windows 専用です）。ローカルのクロスチェックでは `RiftShot.exe` は生成されません。LAN の Gitea に Windows runner がある場合は `scripts/win_ci_loop.sh` で実バイナリをビルドします。手順は [`docs/development.md`](docs/development.md) を参照してください。
+> macOS では `x86_64-pc-windows-msvc` をリンクできません（`link.exe` は Windows 専用です）。ローカルのクロスチェックでは `RiftShot.exe` は生成されません。LAN の Gitea に Windows runner がある場合は `scripts/win_ci_loop.sh` が、先にローカルの format、Clippy、テスト、debug ビルドを実行し、その後 Windows で format、Clippy、テスト、release リンクを実行して実バイナリをビルドします。手順は [`docs/development.md`](docs/development.md) を参照してください。
 
 ### デフォルトショートカット（「設定とショートカット」で変更可能）
 

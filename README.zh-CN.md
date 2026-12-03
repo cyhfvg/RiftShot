@@ -96,7 +96,7 @@ scripts/build_macos_app.sh && open dist/RiftShot.app
 rustup target add x86_64-pc-windows-msvc && cargo clippy --locked --all-targets --all-features --target x86_64-pc-windows-msvc -- -D warnings
 ```
 
-> macOS 无法链接 `x86_64-pc-windows-msvc`（缺少 Windows 的 `link.exe`）。上面的 Clippy 目标检查不会生成 `RiftShot.exe`。局域网 Gitea 上已有 Windows runner 时，用 `scripts/win_ci_loop.sh` 编译并取回真实产物，说明见 [`docs/development.md`](docs/development.md)。
+> macOS 无法链接 `x86_64-pc-windows-msvc`（缺少 Windows 的 `link.exe`）。上面的 Clippy 目标检查不会生成 `RiftShot.exe`。局域网 Gitea 上已有 Windows runner 时，用 `scripts/win_ci_loop.sh` 先跑本地 format、Clippy、测试和 debug 构建，再在 Windows 上跑 format、Clippy、测试和 release 链接并取回真实产物，说明见 [`docs/development.md`](docs/development.md)。
 
 > **macOS 屏幕录制权限说明**：在终端直接运行裸二进制 `./target/release/RiftShot` 时，macOS TCC 会将屏幕录制权限归属到**父级终端应用**。请勾选对应终端应用并重启终端，或使用 `scripts/build_macos_app.sh && open dist/RiftShot.app` 以独立 App 身份获取专属权限条目（`dev.csan.riftshot`）。
 

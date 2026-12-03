@@ -35,6 +35,21 @@ jobs:
           $ErrorActionPreference = "Stop"
           rustc --version
           cargo --version
+          rustup component add rustfmt clippy
+          cargo fmt --version
+          cargo clippy --version
+
+      - name: Check formatting
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cargo fmt --all --check
+
+      - name: Lint with Clippy
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cargo clippy --locked --all-targets --all-features --target $env:TARGET -- -D warnings
 
       - name: Run test suite
         shell: pwsh

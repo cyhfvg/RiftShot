@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Publish the working tree to a LAN Gitea snapshot branch and wait for Windows CI.
 #
-# macOS cannot link x86_64-pc-windows-msvc. This script copies the project
-# (honoring .gitignore), force-pushes ci/snapshot, waits for that commit's
-# workflow run, and saves job logs. Success means the Windows build compiled.
+# macOS cannot link x86_64-pc-windows-msvc. This script first runs the local
+# CI gate (scripts/pre_commit_check.sh: rustfmt, Clippy, tests, debug build),
+# then copies the project (honoring .gitignore), force-pushes ci/snapshot,
+# waits for that commit's workflow run, and saves job logs. Success means the
+# local gate passed and the Windows format, Clippy, test, and release build
+# steps succeeded.
 #
 # Required environment: GITEA_URL, GITEA_USER, GITEA_TOKEN
 # Example: scripts/win_ci_loop.sh
@@ -32,8 +35,9 @@ usage() {
 Usage: ${SCRIPT_NAME}
 
 Push the current project tree to a LAN Gitea repository and wait for the
-Windows workflow run of that exact commit. Exits 0 when that run's build
-succeeds. Job logs are always saved.
+Windows workflow run of that exact commit. Host checks (format, Clippy, tests,
+and a debug build) run first and a failure does not push. Exits 0 when those
+checks and the Windows run both succeed. Job logs are always saved.
 
 Options:
   -h, --help    Print this help message.
@@ -53,8 +57,8 @@ Optional environment:
   MAX_WAIT_SECONDS     Give up after this many seconds (default: 1800).
 
 Exit codes:
-  0  The run's Windows build succeeded.
-  1  The run failed.
+  0  Local CI checks passed and the Windows run succeeded.
+  1  Local CI checks failed, or the Windows run failed.
   2  Timed out, or no run matched this push.
 
 Example:
@@ -611,6 +615,22 @@ prepare_cache() {
     printf '%s\n' "${cache_real}"
 }
 
+# Purpose: run host CI checks before a snapshot is published.
+# Args: none. Uses SCRIPT_DIR.
+# Stdout: progress lines from scripts/pre_commit_check.sh.
+# Exits: 1 when the local gate is missing or any check fails.
+# Example: run_local_checks
+run_local_checks() {
+    local checker="${SCRIPT_DIR}/pre_commit_check.sh"
+    if [[ ! -f "${checker}" ]]; then
+        die "missing local CI script: ${checker}"
+    fi
+    log "running local CI checks (format, clippy, tests, build)"
+    if ! bash "${checker}"; then
+        die "local CI checks failed; Windows snapshot was not pushed"
+    fi
+}
+
 main() {
     local cache manifest poll_rc
     umask 077
@@ -670,6 +690,7 @@ main() {
         || die "invalid GITEA_URL"
     log "checking ${REPO_API}"
     check_repo_access
+    run_local_checks
 
     cache="$(prepare_cache)"
     manifest="$(make_temp)"

@@ -5,7 +5,7 @@
 - **Rust**: 1.85+ (Edition 2024) with `rustfmt` and `clippy`.
 - **macOS** (for native AppKit/ScreenCaptureKit thin shell): macOS 14+ with Apple Command Line Tools (`swiftc`, `xcrun`, `ar`; full Xcode is **not** required).
 - **Windows** (for native Win32 thin shell): MSVC toolchain (`x86_64-pc-windows-msvc`).
-- **CI Matrix**: GitHub Actions CI (`.github/workflows/ci.yml`) runs formatting, strict Clippy, tests, and builds on `macos-latest` and `windows-latest` matching the supported desktop targets.
+- **CI Matrix**: GitHub Actions CI (`.github/workflows/ci.yml`) runs formatting, strict Clippy, tests, and builds on `macos-latest` and `windows-latest` matching the supported desktop targets. The LAN Windows workflow (`.gitea/workflows/windows-build.yml`) runs the same format and Clippy gates, then `cargo test` and a release build for `x86_64-pc-windows-msvc`.
 
 ## 2. Everyday Development Workflow
 
@@ -95,7 +95,9 @@ codesign --verify --deep --strict dist/RiftShot.app
 
 ## 7. LAN Windows Build (`scripts/win_ci_loop.sh`)
 
-macOS cannot link `x86_64-pc-windows-msvc` (`link.exe` is part of MSVC on Windows). `cargo clippy --target x86_64-pc-windows-msvc` only typechecks. `scripts/win_ci_loop.sh` copies the working tree to a dedicated LAN Gitea repository, force-pushes `ci/snapshot`, and waits for the workflow run of that commit.
+macOS cannot link `x86_64-pc-windows-msvc` (`link.exe` is part of MSVC on Windows). `cargo clippy --target x86_64-pc-windows-msvc` only typechecks. `scripts/win_ci_loop.sh` runs `scripts/pre_commit_check.sh` first (shell syntax, `cargo fmt --all --check`, the `<= 1000`-line limit, host and Windows-target Clippy, strict macOS `swiftc`, `cargo test --locked`, and `cargo build --locked`). A failing local check does not push. It then copies the working tree to a dedicated LAN Gitea repository, force-pushes `ci/snapshot`, and waits for the workflow run of that commit.
+
+The Windows run checks `cargo fmt --all --check`, runs `cargo clippy --locked --all-targets --all-features --target x86_64-pc-windows-msvc -- -D warnings`, runs `cargo test --locked --target x86_64-pc-windows-msvc`, and builds the release binary.
 
 Keep the snapshot repository separate from the product remote. The script rewrites only `ci/snapshot` inside its private cache (`~/.cache/riftshot-win-ci` by default). It does not change the clone you develop in.
 
@@ -123,5 +125,5 @@ Exit codes: `0` run succeeded and artifacts were saved (or `--logs-only`), `1` r
 
 Use a private CA by setting `GIT_SSL_CAINFO` and `CURL_CA_BUNDLE` to the same PEM. The script does not disable TLS verification.
 
-This does not replace `scripts/pre_commit_check.sh` or the tag release. Use it when a Windows link or Win32 test result is the question. It is one shot per invocation; run it again when you want another build.
+The loop is the host gate plus one Windows run. It does not replace the tag release. It is one shot per invocation; run it again when you want another build.
 
