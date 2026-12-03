@@ -295,7 +295,6 @@ fn unused_history_path(dir: &Path, stamp: &str) -> CoreResult<(String, PathBuf)>
     })
 }
 
-
 /// Lists PNG files in `dir`, newest modification time first.
 ///
 /// # Arguments
@@ -426,5 +425,4 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&dir);
     }
-
 }

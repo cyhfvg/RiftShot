@@ -132,7 +132,7 @@ RiftShot **never checks for or installs updates automatically**. Network request
 
 Choosing **About RiftShot** from the menu bar / system tray (or running `RiftShot about`) displays the application icon and strictly the 5 core project fields:
 - **Software Name**: `RiftShot`
-- **Version**: `0.1.13`
+- **Version**: `0.1.14`
 - **Slogan**: Localized one-sentence slogan
 - **Author**: `cSan`
 - **Repository**: Clickable link to `https://github.com/cyhfvg/RiftShot`
