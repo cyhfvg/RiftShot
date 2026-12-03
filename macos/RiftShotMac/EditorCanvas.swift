@@ -907,8 +907,8 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     /// - Throws: Never.
     /// - Example: `drawSelectionHighlight(in: ctx, invMag: 1.0)`
     private func drawSelectionHighlight(in ctx: CGContext, invMag: CGFloat) {
-        let halo = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.18).cgColor
-        let dashInk = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.62).cgColor
+        let halo = DesignColors.surfaceBlack.withAlphaComponent(0.18).cgColor
+        let dashInk = DesignColors.surfaceBlack.withAlphaComponent(0.62).cgColor
         let dashPattern: [CGFloat] = [4.0 * invMag, 3.0 * invMag]
 
         for outline in selectedOutlines {
@@ -950,7 +950,7 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
         ctx.setLineWidth(max(4.0, eraserNibDiameter))
-        ctx.setStrokeColor(NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.48).cgColor)
+        ctx.setStrokeColor(DesignColors.canvas.withAlphaComponent(0.48).cgColor)
         ctx.beginPath()
         ctx.move(to: CGPoint(x: first.x + pad, y: first.y + pad))
         for p in strokePoints.dropFirst() {
@@ -987,10 +987,10 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         ctx.saveGState()
         let space = CGColorSpaceCreateDeviceRGB()
         let colors = [
-            NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.42).cgColor,
-            NSColor(srgbRed: 0.47, green: 0.47, blue: 0.50, alpha: 0.18).cgColor,
-            NSColor(srgbRed: 0.11, green: 0.11, blue: 0.12, alpha: 0.34).cgColor,
-            NSColor(srgbRed: 0.11, green: 0.11, blue: 0.12, alpha: 0.0).cgColor,
+            DesignColors.canvas.withAlphaComponent(0.42).cgColor,
+            DesignColors.inkMuted48.withAlphaComponent(0.18).cgColor,
+            DesignColors.ink.withAlphaComponent(0.34).cgColor,
+            DesignColors.ink.withAlphaComponent(0.0).cgColor,
         ] as CFArray
         let locations: [CGFloat] = [0.0, midStop, rimStop, 1.0]
         if let gradient = CGGradient(colorsSpace: space, colors: colors, locations: locations) {
@@ -1013,11 +1013,11 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         let innerInset = 0.75 * invMag
         if radius > innerInset * 2.0 {
             ctx.setLineWidth(invMag)
-            ctx.setStrokeColor(NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.55).cgColor)
+            ctx.setStrokeColor(DesignColors.canvas.withAlphaComponent(0.55).cgColor)
             ctx.strokeEllipse(in: ringRect.insetBy(dx: innerInset, dy: innerInset))
         }
         ctx.setLineWidth(invMag)
-        ctx.setStrokeColor(NSColor(srgbRed: 0.11, green: 0.11, blue: 0.12, alpha: 0.42).cgColor)
+        ctx.setStrokeColor(DesignColors.ink.withAlphaComponent(0.42).cgColor)
         ctx.strokeEllipse(in: ringRect)
         ctx.restoreGState()
     }

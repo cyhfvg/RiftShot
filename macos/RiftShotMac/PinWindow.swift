@@ -13,6 +13,7 @@ final class PinWindowController {
 
     private var windows: [PinWindow] = []
     private var hoverTimer: Timer?
+    private var lastCursorLocation: NSPoint?
 
     /// Creates the singleton `PinWindowController` and subscribes to live localization updates.
     ///
@@ -84,6 +85,7 @@ final class PinWindowController {
         window.center()
         window.makeKeyAndOrderFront(nil)
         window.syncTitlebarFrame()
+        lastCursorLocation = nil
         window.updateHoverState(cursorScreenPoint: NSEvent.mouseLocation)
         syncHoverTimerState()
         NotificationCenter.default.post(name: .riftShotPinsChanged, object: nil)
@@ -140,6 +142,7 @@ final class PinWindowController {
         if windows.isEmpty {
             hoverTimer?.invalidate()
             hoverTimer = nil
+            lastCursorLocation = nil
             return
         }
         guard hoverTimer == nil else { return }
@@ -147,6 +150,10 @@ final class PinWindowController {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let cursor = NSEvent.mouseLocation
+                if self.lastCursorLocation == cursor {
+                    return
+                }
+                self.lastCursorLocation = cursor
                 for win in self.windows {
                     win.updateHoverState(cursorScreenPoint: cursor)
                 }
@@ -397,7 +404,7 @@ private final class PinWindow: NSWindow {
         updateHoverState(cursorScreenPoint: NSEvent.mouseLocation)
     }
 
-    /// Closes the pinned window when Escape (`keyCode == 53`) is pressed.
+    /// Handles `Esc` (close), `⌘C` (copy), `⌘S` (save), and `⌘0` (reset zoom to 100%).
     ///
     /// - Parameters:
     ///   - event: AppKit key-down event.
@@ -407,9 +414,47 @@ private final class PinWindow: NSWindow {
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 {
             close()
-        } else {
-            super.keyDown(with: event)
+            return
         }
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if mods == .command, let key = event.charactersIgnoringModifiers?.lowercased() {
+            switch key {
+            case "c":
+                onCopy(source)
+                return
+            case "s":
+                onSave(source)
+                return
+            case "0":
+                resetScaleToActualSize()
+                return
+            default:
+                break
+            }
+        }
+        super.keyDown(with: event)
+    }
+
+    /// Resets the pinned window zoom scale to `100%` (`1.0`) centered on its current screen position.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `owner?.resetScaleToActualSize()`
+    fileprivate func resetScaleToActualSize() {
+        let next: CGFloat = 1.0
+        guard abs(next - scale) > 0.001 else { return }
+        let newSize = NSSize(
+            width: max(1, pixelSize.width.rounded()),
+            height: max(1, pixelSize.height.rounded())
+        )
+        var nextFrame = frame
+        nextFrame.origin.x = (nextFrame.origin.x + (nextFrame.width - newSize.width) * 0.5).rounded()
+        nextFrame.origin.y = (nextFrame.origin.y + (nextFrame.height - newSize.height) * 0.5).rounded()
+        nextFrame.size = newSize
+        setFrame(nextFrame, display: true)
+        scale = next
+        syncTitlebarFrame()
     }
 
     /// Supports `⌘W` (`performClose`) cleanly on this borderless pin window without system beep.
@@ -667,7 +712,7 @@ private final class PinContentView: NSView {
         ctx.restoreGState()
     }
 
-    /// Starts dragging the owning `PinWindow` on left mouse down.
+    /// Resets zoom to `100%` on double-click or starts dragging the owning `PinWindow` on left mouse down.
     ///
     /// - Parameters:
     ///   - event: AppKit mouse-down event.
@@ -676,6 +721,10 @@ private final class PinContentView: NSView {
     /// - Example: Delivered automatically by AppKit.
     override func mouseDown(with event: NSEvent) {
         owner?.makeKey()
+        if event.clickCount == 2 {
+            owner?.resetScaleToActualSize()
+            return
+        }
         owner?.beginInteractiveMove()
     }
 
@@ -869,7 +918,7 @@ private final class PinTitlebarView: NSView {
             transform: nil
         )
         ctx.addPath(path)
-        ctx.setFillColor(DesignColors.srgb(0xF5, 0xF5, 0xF7, alpha: 0.94).cgColor)
+        ctx.setFillColor(DesignColors.canvasParchment.withAlphaComponent(0.94).cgColor)
         ctx.fillPath()
 
         ctx.addPath(path)
@@ -915,7 +964,7 @@ private final class PinTitlebarView: NSView {
         // Title label between grip and close button
         let textLeft: CGFloat = 23.0
         let textRight = max(textLeft + 10.0, closeRect.minX - 6.0)
-        let titleColor = clickThroughActive ? DesignColors.primary : DesignColors.inkMuted80
+        let titleColor = clickThroughActive ? DesignColors.ink : DesignColors.inkMuted80
         let attr = DesignTextStyle.navLink.attributed(
             caption,
             color: titleColor,

@@ -552,6 +552,23 @@ private final class OverlayView: NSView {
         attrStr.draw(at: NSPoint(x: px + (pillW - size.width) * 0.5, y: py + (pillH - size.height) * 0.5))
     }
 
+    /// Computes the bounding card rectangle of the 9×9 magnifier loupe anchored near `point`.
+    ///
+    /// - Parameters:
+    ///   - point: Cursor location in local view coordinates.
+    /// - Returns: Clamped loupe card `NSRect`.
+    /// - Throws: Never.
+    /// - Example: `let rc = magnifierLoupeRect(for: cursorPoint)`
+    private func magnifierLoupeRect(for point: NSPoint) -> NSRect {
+        let loupeW: CGFloat = 132
+        let totalH: CGFloat = 154
+        var lx = point.x + 22
+        var ly = point.y + 22
+        if lx + loupeW > bounds.width - 8 { lx = point.x - loupeW - 22 }
+        if ly + totalH > bounds.height - 8 { ly = point.y - totalH - 22 }
+        return NSRect(x: max(8, lx), y: max(8, ly), width: loupeW, height: totalH)
+    }
+
     /// Draws a 9×9 zoomed magnifier loupe and RGB/HEX color readout near the cursor using `DESIGN.md`
     /// Pure White card (`#ffffff`, `1px #e0e0e0` hairline, `rounded.md` `11px`, zero shadow).
     ///
@@ -561,23 +578,16 @@ private final class OverlayView: NSView {
     /// - Throws: Never.
     /// - Example: Called from `draw(_:)`.
     private func drawMagnifierLoupe(in ctx: CGContext) {
-        let loupeW: CGFloat = 132
+        let cardRect = magnifierLoupeRect(for: cursorPoint)
+        let loupeW = cardRect.width
         let gridH: CGFloat = 108
-        let infoH: CGFloat = 46
-        let totalH = gridH + infoH
-
-        var lx = cursorPoint.x + 22
-        var ly = cursorPoint.y + 22
-        if lx + loupeW > bounds.width - 8 { lx = cursorPoint.x - loupeW - 22 }
-        if ly + totalH > bounds.height - 8 { ly = cursorPoint.y - totalH - 22 }
-        lx = max(8, lx)
-        ly = max(8, ly)
+        let lx = cardRect.minX
+        let ly = cardRect.minY
 
         let scale = display.geometry.scale_factor
         let pxX = max(0, min(Int(display.image.width) - 1, Int((Double(cursorPoint.x) * scale).rounded())))
         let pxY = max(0, min(Int(display.image.height) - 1, Int((Double(cursorPoint.y) * scale).rounded())))
 
-        let cardRect = NSRect(x: lx, y: ly, width: loupeW, height: totalH)
         let cardPath = NSBezierPath(roundedRect: cardRect, xRadius: DesignRadius.md, yRadius: DesignRadius.md)
         DesignColors.canvas.setFill()
         cardPath.fill()
@@ -595,12 +605,10 @@ private final class OverlayView: NSView {
                 let sy = max(0, min(Int(display.image.height) - 1, pxY + dy))
                 let c = pixelAt(x: sx, y: sy)
                 ctx.setFillColor(
-                    NSColor(
-                        srgbRed: CGFloat(c.r) / 255.0,
-                        green: CGFloat(c.g) / 255.0,
-                        blue: CGFloat(c.b) / 255.0,
-                        alpha: 1.0
-                    ).cgColor
+                    red: CGFloat(c.r) / 255.0,
+                    green: CGFloat(c.g) / 255.0,
+                    blue: CGFloat(c.b) / 255.0,
+                    alpha: 1.0
                 )
                 let cellRect = CGRect(
                     x: lx + CGFloat(dx + half) * cellSize,
@@ -788,6 +796,7 @@ private final class OverlayView: NSView {
     override func mouseMoved(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
         if pickMode != .region && !spacePressed {
+            copiedHexFeedback = nil
             cursorPoint = pt
             lastPanPoint = pt
             if let window {
@@ -796,6 +805,11 @@ private final class OverlayView: NSView {
             }
             return
         }
+        let oldLoupe = magnifierLoupeRect(for: cursorPoint).insetBy(dx: -4, dy: -4)
+        if copiedHexFeedback != nil && (abs(pt.x - cursorPoint.x) >= 1.0 || abs(pt.y - cursorPoint.y) >= 1.0) {
+            copiedHexFeedback = nil
+        }
+        let panned = spacePressed && hasSelection && lastPanPoint != nil
         if spacePressed, hasSelection, let prev = lastPanPoint {
             let dx = pt.x - prev.x
             let dy = pt.y - prev.y
@@ -805,7 +819,12 @@ private final class OverlayView: NSView {
         }
         lastPanPoint = pt
         cursorPoint = pt
-        needsDisplay = true
+        if panned {
+            needsDisplay = true
+        } else {
+            let newLoupe = magnifierLoupeRect(for: pt).insetBy(dx: -4, dy: -4)
+            setNeedsDisplay(oldLoupe.union(newLoupe))
+        }
     }
 
     /// Starts creating, resizing, or moving a selection rectangle while hiding the action bar until drag ends;
