@@ -11,11 +11,11 @@ use std::ptr;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, CreatePen, CreateSolidBrush, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE,
-    DT_VCENTER, DeleteObject, DrawTextW, Ellipse, EndPaint, GetMonitorInfoW, GetStockObject, HDC,
-    InvalidateRect, LineTo, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, MoveToEx,
-    NULL_BRUSH, PAINTSTRUCT, PS_SOLID, RoundRect, SelectObject, SetBkMode, SetTextColor,
-    TRANSPARENT,
+    BeginPaint, CreatePen, CreateRoundRectRgn, CreateSolidBrush, DT_END_ELLIPSIS, DT_LEFT,
+    DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW, Ellipse, EndPaint,
+    GetMonitorInfoW, GetStockObject, HDC, InvalidateRect, LineTo, MONITOR_DEFAULTTONEAREST,
+    MONITORINFO, MonitorFromWindow, MoveToEx, NULL_PEN, PAINTSTRUCT, PS_SOLID, RoundRect,
+    SelectObject, SetBkMode, SetTextColor, SetWindowRgn, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
@@ -23,9 +23,10 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetCursorPos, GetWindowRect,
     HWND_TOPMOST, IDC_ARROW, IsWindow, KillTimer, LoadCursorW, MA_NOACTIVATE, RegisterClassW,
-    SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SetTimer, SetWindowPos, ShowWindow, WM_DESTROY,
-    WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_PAINT,
-    WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SetTimer, SetWindowPos, ShowWindow, WM_CAPTURECHANGED,
+    WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+    WM_PAINT, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::modern_ui::DesignTokens;
@@ -44,6 +45,8 @@ struct BarState {
     dragging: bool,
     menu_open: bool,
     close_armed: bool,
+    rgn_size: (i32, i32),
+    last_cursor: Option<(i32, i32)>,
 }
 
 thread_local! {
@@ -119,6 +122,8 @@ pub(super) fn attach(pin: HWND) {
                 dragging: false,
                 menu_open: false,
                 close_armed: false,
+                rgn_size: (0, 0),
+                last_cursor: None,
             },
         );
     });
@@ -155,6 +160,7 @@ pub(super) fn set_menu_open(pin: HWND, open: bool) {
     BARS.with(|slot| {
         if let Some(state) = slot.borrow_mut().get_mut(&(bar as isize)) {
             state.menu_open = open;
+            state.last_cursor = None;
         }
     });
     if open {
@@ -187,6 +193,7 @@ pub(super) fn set_dragging(pin: HWND, dragging: bool) {
     BARS.with(|slot| {
         if let Some(state) = slot.borrow_mut().get_mut(&(bar as isize)) {
             state.dragging = dragging;
+            state.last_cursor = None;
         }
     });
     if dragging {
@@ -253,8 +260,26 @@ fn bar_for(pin: HWND) -> Option<HWND> {
     Some(hwnd)
 }
 
+/// Positions `bar` relative to `pin` and updates its rounded window clip region when size changes.
+///
+/// # Arguments
+/// * `pin` - Owning pin window handle.
+/// * `bar` - Hover titlebar window handle.
+///
+/// # Returns
+/// * `()` - Updates window position, size, and rounded region.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// place(pin, bar);
+/// ```
 fn place(pin: HWND, bar: HWND) {
     let frame = chrome_frame(pin);
+    let width = (frame.right - frame.left).max(1);
+    let height = (frame.bottom - frame.top).max(1);
     // SAFETY: Both handles belong to this pin's chrome.
     unsafe {
         SetWindowPos(
@@ -262,10 +287,31 @@ fn place(pin: HWND, bar: HWND) {
             HWND_TOPMOST,
             frame.left,
             frame.top,
-            frame.right - frame.left,
-            frame.bottom - frame.top,
+            width,
+            height,
             SWP_NOACTIVATE,
         );
+    }
+    let size_changed = BARS.with(|slot| {
+        let mut map = slot.borrow_mut();
+        if let Some(state) = map.get_mut(&(bar as isize)) {
+            state.last_cursor = None;
+            if state.rgn_size != (width, height) {
+                state.rgn_size = (width, height);
+                return true;
+            }
+        }
+        false
+    });
+    if size_changed {
+        let radius = scale_for_dpi(8, dpi_of(bar)).max(4);
+        // SAFETY: `CreateRoundRectRgn` returns a region owned by Windows once `SetWindowRgn` succeeds.
+        unsafe {
+            let rgn = CreateRoundRectRgn(0, 0, width + 1, height + 1, radius, radius);
+            if !rgn.is_null() && SetWindowRgn(bar, rgn, 1) == 0 {
+                DeleteObject(rgn);
+            }
+        }
     }
 }
 
@@ -304,25 +350,77 @@ fn conceal(bar: HWND) {
     }
 }
 
+/// Evaluates hover/drag/menu state for `bar` and shows or hides it accordingly.
+///
+/// # Arguments
+/// * `pin` - Owning pin window handle.
+/// * `bar` - Hover titlebar window handle.
+///
+/// # Returns
+/// * `()` - Updates titlebar visibility when needed.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// refresh(pin, bar);
+/// ```
 fn refresh(pin: HWND, bar: HWND) {
     let locked = BARS.with(|slot| {
         slot.borrow()
             .get(&(bar as isize))
             .is_some_and(|state| state.dragging || state.menu_open)
     });
-    if locked || cursor_hits(pin, bar) {
+    if locked {
+        reveal(pin, bar);
+        return;
+    }
+    let mut cursor = POINT { x: 0, y: 0 };
+    // SAFETY: Global cursor query.
+    if unsafe { GetCursorPos(&mut cursor) } == 0 {
+        conceal(bar);
+        return;
+    }
+    let cursor_pair = (cursor.x, cursor.y);
+    let unchanged = BARS.with(|slot| {
+        let mut map = slot.borrow_mut();
+        if let Some(state) = map.get_mut(&(bar as isize)) {
+            if state.last_cursor == Some(cursor_pair) {
+                return true;
+            }
+            state.last_cursor = Some(cursor_pair);
+        }
+        false
+    });
+    if unchanged {
+        return;
+    }
+    if cursor_hits(pin, bar, cursor) {
         reveal(pin, bar);
     } else {
         conceal(bar);
     }
 }
 
-fn cursor_hits(pin: HWND, bar: HWND) -> bool {
-    let mut cursor = POINT { x: 0, y: 0 };
-    // SAFETY: Global cursor query.
-    if unsafe { GetCursorPos(&mut cursor) } == 0 {
-        return false;
-    }
+/// Returns whether global `cursor` hovers `pin`, its expected titlebar frame, or `bar`.
+///
+/// # Arguments
+/// * `pin` - Owning pin window handle.
+/// * `bar` - Hover titlebar window handle.
+/// * `cursor` - Current screen-space cursor position.
+///
+/// # Returns
+/// * `bool` - `true` when the cursor is inside any hover zone.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// if cursor_hits(pin, bar, pt) { reveal(pin, bar); }
+/// ```
+fn cursor_hits(pin: HWND, bar: HWND, cursor: POINT) -> bool {
     let mut pin_rc = RECT {
         left: 0,
         top: 0,
@@ -468,6 +566,10 @@ unsafe extern "system" fn titlebar_wnd_proc(
             on_mouse_up(hwnd, client_point(lparam));
             0
         }
+        WM_CAPTURECHANGED => {
+            on_capture_lost(hwnd);
+            0
+        }
         WM_RBUTTONUP => {
             if let Some(pin) = pin_of(hwnd) {
                 super::show_pin_menu(pin);
@@ -568,6 +670,34 @@ fn on_mouse_up(bar: HWND, pt: POINT) {
     super::end_drag(pin);
 }
 
+/// Resets titlebar drag and close-button press state when mouse capture is lost externally.
+///
+/// # Arguments
+/// * `bar` - Hover titlebar window handle.
+///
+/// # Returns
+/// * `()` - Clears armed flags and notifies the owning pin.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// on_capture_lost(hwnd);
+/// ```
+fn on_capture_lost(bar: HWND) {
+    BARS.with(|slot| {
+        if let Some(state) = slot.borrow_mut().get_mut(&(bar as isize)) {
+            state.close_armed = false;
+            state.dragging = false;
+            state.last_cursor = None;
+        }
+    });
+    if let Some(pin) = pin_of(bar) {
+        super::clear_drag_state(pin);
+    }
+}
+
 fn forget(bar: HWND) {
     let pin = BARS.with(|slot| {
         slot.borrow_mut()
@@ -630,16 +760,36 @@ fn paint_titlebar(hwnd: HWND) {
     unsafe { EndPaint(hwnd, &ps) };
 }
 
+/// Paints the subtle 6-dot drag grip on the leading edge of the hover titlebar.
+///
+/// # Arguments
+/// * `hdc` - Active paint DC.
+/// * `height` - Titlebar client height in pixels.
+/// * `dpi` - Effective monitor DPI.
+///
+/// # Returns
+/// * `()` - Draws six filled circular dots without outlines.
+///
+/// # Safety
+/// * `hdc` must be a valid live GDI device context.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// unsafe { paint_grip(hdc, height, dpi) };
+/// ```
 unsafe fn paint_grip(hdc: HDC, height: i32, dpi: u32) {
     let dot = scale_for_dpi(3, dpi).max(2);
     let step = scale_for_dpi(5, dpi).max(4);
     let origin_x = scale_for_dpi(10, dpi);
     let mid_y = height / 2;
-    // SAFETY: Caller holds a live `hdc`.
+    // SAFETY: Caller holds a live `hdc`; `NULL_PEN` disables ellipse borders without replacing `brush`.
     unsafe {
         let brush = CreateSolidBrush(rgb_to_colorref(DesignTokens::INK_MUTED_48));
-        let old = SelectObject(hdc, brush);
-        let null_pen = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+        let old_brush = SelectObject(hdc, brush);
+        let old_pen = SelectObject(hdc, GetStockObject(NULL_PEN));
         for col in 0..2i32 {
             for row in -1i32..=1 {
                 let x = origin_x + col * step;
@@ -647,23 +797,42 @@ unsafe fn paint_grip(hdc: HDC, height: i32, dpi: u32) {
                 Ellipse(hdc, x, y, x + dot, y + dot);
             }
         }
-        SelectObject(hdc, old);
-        SelectObject(hdc, null_pen);
+        SelectObject(hdc, old_pen);
+        SelectObject(hdc, old_brush);
         if !brush.is_null() {
             DeleteObject(brush);
         }
     }
 }
 
+/// Paints the circular `×` close button on the trailing edge of the hover titlebar.
+///
+/// # Arguments
+/// * `hdc` - Active paint DC.
+/// * `rc` - Bounding rectangle of the close button.
+///
+/// # Returns
+/// * `()` - Draws a filled `DIVIDER_SOFT` circle with an `INK_MUTED_80` cross.
+///
+/// # Safety
+/// * `hdc` must be a valid live GDI device context.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// unsafe { paint_close_button(hdc, &close_rc) };
+/// ```
 unsafe fn paint_close_button(hdc: HDC, rc: &RECT) {
-    // SAFETY: Caller holds a live `hdc`.
+    // SAFETY: Caller holds a live `hdc`; `NULL_PEN` keeps the circular fill borderless.
     unsafe {
         let brush = CreateSolidBrush(rgb_to_colorref(DesignTokens::DIVIDER_SOFT));
         let old_brush = SelectObject(hdc, brush);
-        let old_pen = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+        let old_pen = SelectObject(hdc, GetStockObject(NULL_PEN));
         Ellipse(hdc, rc.left, rc.top, rc.right, rc.bottom);
-        SelectObject(hdc, old_brush);
         SelectObject(hdc, old_pen);
+        SelectObject(hdc, old_brush);
         if !brush.is_null() {
             DeleteObject(brush);
         }

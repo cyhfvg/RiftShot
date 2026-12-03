@@ -11,17 +11,18 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM}
 
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, VK_ESCAPE, VK_LBUTTON,
+    GetKeyState, ReleaseCapture, SetCapture, VK_CONTROL, VK_ESCAPE, VK_LBUTTON,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    GWL_EXSTYLE, GetCursorPos, GetWindowLongPtrW, GetWindowRect, HMENU, IDC_ARROW, LWA_ALPHA,
-    LoadCursorW, MF_CHECKED, MF_POPUP, MF_STRING, RegisterClassW, SW_SHOW, SWP_FRAMECHANGED,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetLayeredWindowAttributes,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, TPM_RETURNCMD, TrackPopupMenu, WM_CLOSE,
-    WM_COMMAND, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
+    AppendMenuW, CS_DBLCLKS, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
+    DestroyWindow, GWL_EXSTYLE, GetCursorPos, GetWindowLongPtrW, GetWindowRect, HMENU, IDC_ARROW,
+    LWA_ALPHA, LoadCursorW, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, RegisterClassW, SW_SHOW,
+    SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
+    SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, TPM_RETURNCMD,
+    TrackPopupMenu, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
+    WM_RBUTTONUP, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    WS_POPUP, WS_VISIBLE,
 };
 
 use crate::screen::rgba_to_bgra;
@@ -91,7 +92,7 @@ pub fn show_pin_window(image: RgbaImage) {
     // SAFETY: Process module handle for class registration.
     let hinstance = unsafe { GetModuleHandleW(ptr::null()) };
     let wc = WNDCLASSW {
-        style: 0,
+        style: CS_DBLCLKS,
         lpfnWndProc: Some(pin_wnd_proc),
         cbClsExtra: 0,
         cbWndExtra: 0,
@@ -107,6 +108,8 @@ pub fn show_pin_window(image: RgbaImage) {
     unsafe { RegisterClassW(&wc) };
 
     let (win_w, win_h) = scaled_size(image.width(), image.height(), scale);
+    let existing = PINS.with(|slot| slot.borrow().len());
+    let (spawn_x, spawn_y) = pin_paint::initial_pin_origin(win_w, win_h, existing);
     let title = to_wide_null(wtr("pin.window_title"));
     // SAFETY: Creating a topmost popup on the UI thread.
     let hwnd = unsafe {
@@ -115,8 +118,8 @@ pub fn show_pin_window(image: RgbaImage) {
             class_name.as_ptr(),
             title.as_ptr(),
             WS_POPUP | WS_VISIBLE,
-            80,
-            80,
+            spawn_x,
+            spawn_y,
             win_w,
             win_h,
             ptr::null_mut(),
@@ -338,6 +341,10 @@ unsafe extern "system" fn pin_wnd_proc(
             begin_drag(hwnd);
             0
         }
+        WM_LBUTTONDBLCLK => {
+            resize_about_center(hwnd, None);
+            0
+        }
         WM_MOUSEMOVE => {
             if (wparam & usize::from(VK_LBUTTON)) != 0 {
                 drag_pin(hwnd);
@@ -348,11 +355,15 @@ unsafe extern "system" fn pin_wnd_proc(
             end_drag(hwnd);
             0
         }
+        WM_CAPTURECHANGED => {
+            clear_drag_state(hwnd);
+            0
+        }
         WM_MOUSEWHEEL => {
             let delta = ((wparam >> 16) as i16) as i32;
             if delta != 0 {
                 let factor = if delta > 0 { 1.1 } else { 1.0 / 1.1 };
-                resize_about_center(hwnd, factor);
+                resize_about_center(hwnd, Some(factor));
             }
             0
         }
@@ -361,9 +372,18 @@ unsafe extern "system" fn pin_wnd_proc(
             0
         }
         WM_KEYDOWN => {
-            if wparam as u16 == VK_ESCAPE {
+            let vk = wparam as u16;
+            // SAFETY: Reading synchronous modifier key state on the UI thread.
+            let ctrl = unsafe { (GetKeyState(i32::from(VK_CONTROL)) as u16 & 0x8000) != 0 };
+            if vk == VK_ESCAPE {
                 // SAFETY: Closing this pin only.
                 unsafe { DestroyWindow(hwnd) };
+            } else if ctrl && vk == u16::from(b'C') {
+                copy_pin(hwnd);
+            } else if ctrl && vk == u16::from(b'S') {
+                save_pin(hwnd);
+            } else if ctrl && vk == u16::from(b'0') {
+                resize_about_center(hwnd, None);
             }
             0
         }
@@ -468,14 +488,33 @@ fn begin_drag(hwnd: HWND) {
 /// end_drag(hwnd);
 /// ```
 fn end_drag(hwnd: HWND) {
+    clear_drag_state(hwnd);
+    // SAFETY: Releasing capture taken by the pin body or its titlebar.
+    unsafe { ReleaseCapture() };
+}
+
+/// Clears active drag origins and notifies the hover titlebar without releasing capture.
+///
+/// # Arguments
+/// * `hwnd` - Pin window handle.
+///
+/// # Returns
+/// * `()` - Resets drag state safely during `WM_CAPTURECHANGED` or `end_drag`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// clear_drag_state(hwnd);
+/// ```
+fn clear_drag_state(hwnd: HWND) {
     PINS.with(|slot| {
         if let Some(pin) = slot.borrow_mut().get_mut(&(hwnd as isize)) {
             pin.drag_origin = None;
             pin.window_origin = None;
         }
     });
-    // SAFETY: Releasing capture taken by the pin body or its titlebar.
-    unsafe { ReleaseCapture() };
     pin_titlebar::set_dragging(hwnd, false);
 }
 
@@ -536,11 +575,14 @@ fn drag_pin(hwnd: HWND) {
 /// ```ignore
 /// resize_about_center(hwnd, 1.1);
 /// ```
-fn resize_about_center(hwnd: HWND, factor: f64) {
+fn resize_about_center(hwnd: HWND, factor: Option<f64>) {
     let next = PINS.with(|slot| {
         let mut guard = slot.borrow_mut();
         let pin = guard.get_mut(&(hwnd as isize))?;
-        pin.scale = (pin.scale * factor).clamp(MIN_SCALE, MAX_SCALE);
+        pin.scale = match factor {
+            Some(f) => (pin.scale * f).clamp(MIN_SCALE, MAX_SCALE),
+            None => 1.0,
+        };
         Some((pin.image.width(), pin.image.height(), pin.scale))
     });
     let Some((width, height, scale)) = next else {
@@ -627,6 +669,8 @@ fn show_pin_menu(hwnd: HWND) {
         }
     }
 
+    // SAFETY: `menu` is a live popup menu handle.
+    unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
     append_pin_item(menu, PIN_CLOSE, wtr("pin.close"), false);
     pin_titlebar::set_menu_open(hwnd, true);
     let mut pt = POINT { x: 0, y: 0 };
