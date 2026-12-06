@@ -31,7 +31,7 @@ pub use crate::stitcher::WinStitchController;
 pub use beautify::{WinAspectPreset, WinBackdropPreset, WinBeautifyPanel, framed_size};
 use riftshot_core::annotate::{
     AnnotationKind, AnnotationSession, DEFAULT_MAX_HISTORY, LayerOrderOp, LineStyle, Point2D,
-    RasterTextBitmap,
+    RasterTextBitmap, TextBoxStyle,
 };
 use riftshot_core::error::CoreResult;
 use riftshot_core::image_buf::{RgbaColor, RgbaImage};
@@ -48,6 +48,7 @@ pub struct WinEditorController {
     line_style: LineStyle,
     font_family: Option<String>,
     font_size: f32,
+    callout_style: TextBoxStyle,
     selected_id: Option<u64>,
     extra_ids: Vec<u64>,
 }
@@ -82,6 +83,7 @@ impl WinEditorController {
             line_style: LineStyle::Solid,
             font_family: None,
             font_size: 20.0,
+            callout_style: TextBoxStyle::LightCard,
             selected_id: None,
             extra_ids: Vec::new(),
         }
@@ -269,6 +271,70 @@ impl WinEditorController {
     ///
     /// # Returns
     /// * `()` - Updates active dash style.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::annotate::LineStyle;
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_win_shell::editor::WinEditorController;
+    ///
+    /// let mut ctrl = WinEditorController::new(RgbaImage::filled(10, 10, RgbaColor::white()).unwrap());
+    /// ctrl.set_line_style(LineStyle::Dashed);
+    /// ```
+    /// Updates the text-box preset applied to new Callout annotations.
+    ///
+    /// # Arguments
+    /// * `style` - Bubble preset (`TransparentHalo`, `SolidPill`, or `LightCard`).
+    ///
+    /// # Returns
+    /// * `()` - Stores the preset for the next committed Callout.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::annotate::TextBoxStyle;
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_win_shell::editor::WinEditorController;
+    ///
+    /// let mut ctrl = WinEditorController::new(RgbaImage::filled(10, 10, RgbaColor::white()).unwrap());
+    /// ctrl.set_callout_style(TextBoxStyle::SolidPill);
+    /// assert_eq!(ctrl.callout_style(), TextBoxStyle::SolidPill);
+    /// ```
+    pub const fn set_callout_style(&mut self, style: TextBoxStyle) {
+        self.callout_style = style;
+    }
+
+    /// Reads the text-box preset applied to new Callout annotations.
+    ///
+    /// # Arguments
+    /// * None.
+    ///
+    /// # Returns
+    /// * [`TextBoxStyle`] - Active bubble preset.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::annotate::TextBoxStyle;
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_win_shell::editor::WinEditorController;
+    ///
+    /// let ctrl = WinEditorController::new(RgbaImage::filled(10, 10, RgbaColor::white()).unwrap());
+    /// assert_eq!(ctrl.callout_style(), TextBoxStyle::LightCard);
+    /// ```
+    #[must_use]
+    pub const fn callout_style(&self) -> TextBoxStyle {
+        self.callout_style
+    }
+
+    /// Updates the active dash style.
+    ///
+    /// # Arguments
+    /// * `line_style` - New dash style (`Solid` or `Dashed`).
+    ///
+    /// # Returns
+    /// * `()` - Stores the dash style used by the next committed stroke.
     ///
     /// # Errors / Exceptions
     /// * None.

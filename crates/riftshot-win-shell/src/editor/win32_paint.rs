@@ -60,6 +60,7 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
     let line_style_txt_rc;
     let font_fam_txt_rc;
     let font_sz_txt_rc;
+    let callout_style_txt_rc;
     let undo_fg;
     let redo_fg;
     let delete_fg;
@@ -193,6 +194,12 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
             g.font_size_pill,
             ed.active_dropdown == Some(EditorDropdown::FontSize),
             ed.pressed == Some(EditorHitTarget::FontSizeDropdown),
+            chev_w,
+        );
+        callout_style_txt_rc = surf.draw_dropdown_chip(
+            g.callout_style_pill,
+            false,
+            ed.pressed == Some(EditorHitTarget::CalloutStyle),
             chev_w,
         );
 
@@ -347,6 +354,11 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
         "{}px",
         FONT_SIZE_PRESETS[ed.font_size_idx.min(FONT_SIZE_PRESETS.len() - 1)].round() as u32
     );
+    let callout_style_lbl = wtr(match ed.workspace.callout_style() {
+        riftshot_core::annotate::TextBoxStyle::TransparentHalo => "editor.callout_style.halo",
+        riftshot_core::annotate::TextBoxStyle::SolidPill => "editor.callout_style.pill",
+        riftshot_core::annotate::TextBoxStyle::LightCard => "editor.callout_style.card",
+    });
     let stitch_tabs_lbl = stitch_tabs_button_label(ed.workspace.tabs().len());
 
     // SAFETY: Rendering ClearType labels onto `dc` and blitting completed frame to `hdc`.
@@ -413,6 +425,14 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
             dc,
             font_sz_txt_rc,
             &font_sz_lbl,
+            ed.status_font,
+            DesignTokens::INK,
+        );
+
+        draw_left_label(
+            dc,
+            callout_style_txt_rc,
+            callout_style_lbl,
             ed.status_font,
             DesignTokens::INK,
         );

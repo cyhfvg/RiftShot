@@ -57,6 +57,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     private let gapLabel = NSTextField(labelWithString: "")
     private let padLabel = NSTextField(labelWithString: "")
     private let bgLabel = NSTextField(labelWithString: "")
+    private let overlapLabel = NSTextField(labelWithString: "")
 
     private let directionDropdown = AppleDropdownChip(size: .compact)
     private let alignmentDropdown = AppleDropdownChip(size: .compact)
@@ -64,6 +65,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     private let gapField = ApplePillInputView(initialText: "8", placeholder: "0", height: 26, textStyle: .navLink, tabularDigits: true)
     private let paddingField = ApplePillInputView(initialText: "12", placeholder: "0", height: 26, textStyle: .navLink, tabularDigits: true)
     private let bgDropdown = AppleDropdownChip(size: .compact)
+    private let overlapDropdown = AppleDropdownChip(size: .compact)
     private let customBgWell = NSColorWell()
 
     private let btnRefresh = AppleActionButton(style: .pearlCapsule, size: .regular)
@@ -284,6 +286,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         alignmentDropdown.onSelect = { [weak self] _, _ in self?.configChanged() }
         resizeDropdown.onSelect = { [weak self] _, _ in self?.configChanged() }
         bgDropdown.onSelect = { [weak self] _, _ in self?.configChanged() }
+        overlapDropdown.onSelect = { [weak self] _, _ in self?.configChanged() }
         gapField.onCommit = { [weak self] _ in self?.configChanged() }
         paddingField.onCommit = { [weak self] _ in self?.configChanged() }
 
@@ -307,6 +310,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
             makeParamRow(gapLabel, gapField),
             makeParamRow(padLabel, paddingField),
             makeParamRow(bgLabel, bgControlRow),
+            makeParamRow(overlapLabel, overlapDropdown),
         ])
         paramRowsStack.orientation = .vertical
         paramRowsStack.alignment = .leading
@@ -489,6 +493,12 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         gapLabel.attributedStringValue = DesignTextStyle.navLink.attributed(L.tr("stitch.param.gap"), color: DesignColors.inkMuted48)
         padLabel.attributedStringValue = DesignTextStyle.navLink.attributed(L.tr("stitch.param.padding"), color: DesignColors.inkMuted48)
         bgLabel.attributedStringValue = DesignTextStyle.navLink.attributed(L.tr("stitch.param.background"), color: DesignColors.inkMuted48)
+        overlapLabel.attributedStringValue = DesignTextStyle.navLink.attributed(L.tr("stitch.param.overlap"), color: DesignColors.inkMuted48)
+
+        repopulateDropdown(overlapDropdown, options: [
+            AppleDropdownOption(title: L.tr("stitch.param.overlap_off"), value: "off"),
+            AppleDropdownOption(title: L.tr("stitch.param.overlap_auto"), value: "auto"),
+        ], defaultIndex: 0)
 
         repopulateDropdown(directionDropdown, options: [
             AppleDropdownOption(title: L.tr("stitch.dir.vertical"), value: "vertical"),
@@ -664,7 +674,8 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
             padding: padding,
             background: bg,
             resize_strategy: resize,
-            limits: limits
+            limits: limits,
+            overlap_mode: overlapDropdown.selectedIndex == 1 ? "auto" : "off"
         )
     }
 

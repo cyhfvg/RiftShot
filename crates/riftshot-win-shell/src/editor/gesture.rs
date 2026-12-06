@@ -196,7 +196,7 @@ impl WinEditorController {
                 background_color: None,
                 padding: 6.0,
                 corner_radius: 8.0,
-                style: riftshot_core::annotate::TextBoxStyle::LightCard,
+                style: self.callout_style,
                 tail_tip: start,
                 raster_bitmap,
             },

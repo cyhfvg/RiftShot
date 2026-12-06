@@ -269,6 +269,42 @@ public struct StitchConfigDTO: Codable, Sendable {
     public let background: RgbaColorDTO
     public let resize_strategy: ResizeStrategyDTO
     public let limits: StitchLimitsDTO
+    /// Overlap policy: `off` keeps every pixel, `auto` trims shared rows.
+    public let overlap_mode: String
+
+    /// Creates a stitch configuration DTO.
+    ///
+    /// - Parameters:
+    ///   - direction: `vertical` or `horizontal` layout axis.
+    ///   - alignment: `start`, `center`, or `end` cross-axis alignment.
+    ///   - gap: Spacing between consecutive images in pixels.
+    ///   - padding: Outer margin around the stitched canvas in pixels.
+    ///   - background: Backdrop fill for empty canvas areas.
+    ///   - resize_strategy: Optional cross-axis resize strategy.
+    ///   - limits: Memory guardrails for pre-allocation.
+    ///   - overlap_mode: `off` or `auto`.
+    /// - Returns: A configuration ready for `riftshot_stitch_rgba`.
+    /// - Throws: Never.
+    /// - Example: `StitchConfigDTO(direction: "vertical", ..., overlap_mode: "off")`
+    public init(
+        direction: String,
+        alignment: String,
+        gap: UInt32,
+        padding: UInt32,
+        background: RgbaColorDTO,
+        resize_strategy: ResizeStrategyDTO,
+        limits: StitchLimitsDTO,
+        overlap_mode: String = "off"
+    ) {
+        self.direction = direction
+        self.alignment = alignment
+        self.gap = gap
+        self.padding = padding
+        self.background = background
+        self.resize_strategy = resize_strategy
+        self.limits = limits
+        self.overlap_mode = overlap_mode
+    }
 }
 
 /// JSON DTO matching `StitchPlan` in `riftshot-core`.

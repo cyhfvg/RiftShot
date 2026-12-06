@@ -76,6 +76,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private var activeColor: NSColor = NSColor(srgbRed: 0.92, green: 0.22, blue: 0.21, alpha: 1.0)
     private var strokeSize: Float = 3.0
     private var activeLineStyle: String = "solid"
+    /// Bubble preset applied to new Callout annotations (`transparent_halo`, `solid_pill`, `light_card`).
+    private var activeCalloutStyle: String = "light_card"
     private var activeFontFamily: String?
     private var fontSize: Float = 20.0
     private var styleDebounceWorkItem: DispatchWorkItem?
@@ -94,6 +96,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private let fontFamilyDropdown = AppleDropdownChip(size: .compact)
     private let fontSizeLabel = NSTextField(labelWithString: "")
     private let fontSizeDropdown = AppleDropdownChip(size: .compact)
+    private let calloutStyleDropdown = AppleDropdownChip(size: .compact)
     private let fontSizeInput = ApplePillInputView(
         initialText: "20",
         placeholder: "20",
@@ -418,6 +421,21 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             self.window?.makeFirstResponder(self.canvasView)
         }
 
+        calloutStyleDropdown.setOptions(
+            [
+                AppleDropdownOption(title: L.tr("editor.callout_style.halo"), value: "transparent_halo"),
+                AppleDropdownOption(title: L.tr("editor.callout_style.pill"), value: "solid_pill"),
+                AppleDropdownOption(title: L.tr("editor.callout_style.card"), value: "light_card"),
+            ],
+            selectedIndex: 2
+        )
+        calloutStyleDropdown.widthAnchor.constraint(equalToConstant: 96).isActive = true
+        calloutStyleDropdown.onSelect = { [weak self] _, opt in
+            guard let self else { return }
+            self.activeCalloutStyle = opt.value
+            self.window?.makeFirstResponder(self.canvasView)
+        }
+
         let styleSpacer = NSView()
         styleSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
@@ -431,6 +449,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         styleBar.addArrangedSubview(fontSizeLabel)
         styleBar.addArrangedSubview(fontSizeDropdown)
         styleBar.addArrangedSubview(fontSizeInput)
+        styleBar.addArrangedSubview(calloutStyleDropdown)
         styleBar.addArrangedSubview(styleSpacer)
 
         subNavTile.addSubview(toolScroll)
@@ -1173,7 +1192,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                             fontFamily: family,
                             fontSize: size,
                             color: activeColor,
-                            tailTip: first
+                            tailTip: first,
+                            style: activeCalloutStyle
                         )
                     }
                 )
@@ -1353,7 +1373,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         fontFamily: String?,
         fontSize: Float,
         color: NSColor,
-        tailTip: CGPoint
+        tailTip: CGPoint,
+        style: String
     ) throws -> String {
         let dtoColor = RgbaColorDTO.from(nsColor: color)
         var dict: [String: Any] = [
@@ -1365,7 +1386,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             "text_color": colorDict(dtoColor),
             "padding": Float(6),
             "corner_radius": Float(8),
-            "style": "light_card",
+            "style": style,
             "tail_tip": ["x": Float(tailTip.x), "y": Float(tailTip.y)],
         ]
         if let fam = fontFamily, !fam.isEmpty {

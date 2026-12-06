@@ -31,6 +31,8 @@ pub(super) enum EditorHitTarget {
     LineStyleDropdown,
     FontFamilyDropdown,
     FontSizeDropdown,
+    /// Cycles the Callout text-box preset (`TransparentHalo` → `SolidPill` → `LightCard`).
+    CalloutStyle,
     Undo,
     Redo,
     Delete,
@@ -64,6 +66,7 @@ pub(super) struct ModernEditorGeometry {
     pub(super) line_style_pill: UiRect,
     pub(super) font_family_pill: UiRect,
     pub(super) font_size_pill: UiRect,
+    pub(super) callout_style_pill: UiRect,
     pub(super) undo_pill: UiRect,
     pub(super) redo_pill: UiRect,
     pub(super) delete_pill: UiRect,
@@ -123,6 +126,7 @@ impl ModernEditorGeometry {
             (self.line_style_pill, EditorHitTarget::LineStyleDropdown),
             (self.font_family_pill, EditorHitTarget::FontFamilyDropdown),
             (self.font_size_pill, EditorHitTarget::FontSizeDropdown),
+            (self.callout_style_pill, EditorHitTarget::CalloutStyle),
             (self.undo_pill, EditorHitTarget::Undo),
             (self.redo_pill, EditorHitTarget::Redo),
             (self.delete_pill, EditorHitTarget::Delete),
@@ -334,7 +338,14 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
     let line_style_w = scale_for_dpi(86, dpi);
     let font_fam_w = scale_for_dpi(152, dpi);
     let font_sz_w = scale_for_dpi(76, dpi);
-    let total_style_w = color_w + stroke_w + line_style_w + font_fam_w + font_sz_w + style_gap * 4;
+    let callout_style_w = scale_for_dpi(132, dpi);
+    let total_style_w = color_w
+        + stroke_w
+        + line_style_w
+        + font_fam_w
+        + font_sz_w
+        + callout_style_w
+        + style_gap * 5;
 
     let mut style_x = row_end_x + group_gap;
     let mut style_y = y;
@@ -363,7 +374,14 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
         chip_h,
     );
 
-    let needed_top_h = font_size_pill.bottom() + scale_for_dpi(10, dpi);
+    let callout_style_pill = UiRect::new(
+        font_size_pill.right() + style_gap,
+        style_y,
+        callout_style_w,
+        chip_h,
+    );
+
+    let needed_top_h = callout_style_pill.bottom() + scale_for_dpi(10, dpi);
     let bottom_h = scale_for_dpi(54, dpi);
     let canvas_h = (ch - needed_top_h - bottom_h).max(1);
     let top_bar = UiRect::new(0, 0, cw, needed_top_h);
@@ -503,6 +521,7 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
                 line_style_pill,
                 font_family_pill,
                 font_size_pill,
+                callout_style_pill,
                 undo_pill,
                 redo_pill,
                 delete_pill,

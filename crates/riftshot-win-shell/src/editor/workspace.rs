@@ -1,6 +1,6 @@
 //! Single-window multi-tab workspace managing multiple open screenshots inside one Editor window.
 
-use riftshot_core::annotate::LineStyle;
+use riftshot_core::annotate::{LineStyle, TextBoxStyle};
 use riftshot_core::image_buf::{RgbaColor, RgbaImage};
 
 use super::{WinBeautifyPanel, WinEditorController, WinEditorTool};
@@ -39,6 +39,7 @@ pub struct WinEditorWorkspace {
     color: RgbaColor,
     stroke_width: f32,
     dash_style: LineStyle,
+    callout_style: TextBoxStyle,
     font_family: Option<String>,
     font_size: f32,
 }
@@ -98,6 +99,7 @@ impl WinEditorWorkspace {
             color: RgbaColor::rgb(235, 55, 50),
             stroke_width: 3.0,
             dash_style: LineStyle::Solid,
+            callout_style: TextBoxStyle::LightCard,
             font_family: None,
             font_size: 20.0,
         }
@@ -133,6 +135,7 @@ impl WinEditorWorkspace {
         ctrl.set_color(self.color);
         ctrl.set_stroke_width(self.stroke_width);
         ctrl.set_line_style(self.dash_style);
+        ctrl.set_callout_style(self.callout_style);
         ctrl.set_font_family(self.font_family.clone());
         ctrl.set_font_size(self.font_size);
 
@@ -663,6 +666,58 @@ impl WinEditorWorkspace {
     pub fn set_line_style(&mut self, line_style: LineStyle) {
         self.dash_style = line_style;
         self.sync_active_tab_styles();
+    }
+
+    /// Reads the text-box style applied to new Callout annotations.
+    ///
+    /// # Arguments
+    /// * None.
+    ///
+    /// # Returns
+    /// * [`TextBoxStyle`] - Active bubble preset (`TransparentHalo`, `SolidPill`, or `LightCard`).
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::annotate::TextBoxStyle;
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// assert_eq!(WinEditorWorkspace::new().callout_style(), TextBoxStyle::LightCard);
+    /// ```
+    #[must_use]
+    pub const fn callout_style(&self) -> TextBoxStyle {
+        self.callout_style
+    }
+
+    /// Cycles the Callout bubble preset and returns the next style.
+    ///
+    /// # Arguments
+    /// * None.
+    ///
+    /// # Returns
+    /// * [`TextBoxStyle`] - The newly selected preset.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::annotate::TextBoxStyle;
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// let mut ws = WinEditorWorkspace::new();
+    /// assert_eq!(ws.cycle_callout_style(), TextBoxStyle::TransparentHalo);
+    /// ```
+    pub fn cycle_callout_style(&mut self) -> TextBoxStyle {
+        self.callout_style = match self.callout_style {
+            TextBoxStyle::TransparentHalo => TextBoxStyle::SolidPill,
+            TextBoxStyle::SolidPill => TextBoxStyle::LightCard,
+            TextBoxStyle::LightCard => TextBoxStyle::TransparentHalo,
+        };
+        self.sync_active_tab_styles();
+        self.callout_style
     }
 
     /// Reads the current pen / eraser stroke width.

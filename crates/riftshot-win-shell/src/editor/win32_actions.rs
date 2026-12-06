@@ -672,6 +672,15 @@ pub(super) fn execute_editor_target_inner(
             );
         }
 
+        EditorHitTarget::CalloutStyle => {
+            EDITOR.with(|slot| {
+                if let Some(ed) = slot.borrow_mut().as_mut().filter(|e| e.hwnd == hwnd) {
+                    ed.workspace.cycle_callout_style();
+                }
+            });
+            // SAFETY: Repainting the style bar chip after cycling the Callout preset.
+            unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+        }
         EditorHitTarget::ColorPicker => {
             let initial = EDITOR.with(|slot| {
                 slot.borrow()
