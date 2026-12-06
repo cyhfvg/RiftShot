@@ -418,6 +418,35 @@ fn spotlight_mask_render_and_hit_test() {
 }
 
 #[test]
+fn two_spotlights_keep_both_holes_clear() {
+    let base = RgbaImage::filled(120, 80, RgbaColor::white()).expect("valid");
+    let mut session = AnnotationSession::new(base, 50);
+    session
+        .add_item(AnnotationKind::Spotlight {
+            x: 10.0,
+            y: 10.0,
+            width: 20.0,
+            height: 20.0,
+            mask_color: RgbaColor::new(0, 0, 0, 90),
+        })
+        .expect("first");
+    session
+        .add_item(AnnotationKind::Spotlight {
+            x: 50.0,
+            y: 10.0,
+            width: 20.0,
+            height: 20.0,
+            mask_color: RgbaColor::new(0, 0, 0, 90),
+        })
+        .expect("second");
+    let out = session.render_composited();
+    assert_eq!(out.pixel(20, 20), Some(RgbaColor::white()));
+    assert_eq!(out.pixel(60, 20), Some(RgbaColor::white()));
+    assert!(out.pixel(5, 5).expect("veil").r < 255);
+    assert!(out.pixel(100, 70).expect("veil").r < 255);
+}
+
+#[test]
 fn dashed_stroke_renders_gaps_and_still_hits() {
     let base = RgbaImage::filled(100, 100, RgbaColor::white()).expect("valid");
     let mut session = AnnotationSession::new(base, 50);

@@ -777,9 +777,31 @@ fn draw_eraser(canvas: &mut RgbaImage, base: &RgbaImage, points: &[Point2D], str
 /// draw_spotlight(&mut img, 10.0, 10.0, 40.0, 30.0, RgbaColor::new(0, 0, 0, 90));
 /// ```
 fn draw_spotlight(canvas: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, mask_color: RgbaColor) {
-    if mask_color.a == 0 {
-        return;
-    }
+    draw_spotlights_union(canvas, &[(x, y, w, h, mask_color)]);
+}
+
+/// Draws one veil across the union of every spotlight focus hole.
+///
+/// Pixels outside every hole receive the topmost spotlight veil color exactly once.
+///
+/// # Arguments
+/// * `canvas` - Mutable target RGBA8 image.
+/// * `regions` - Spotlight focus boxes as `(x, y, w, h, mask_color)`.
+///
+/// # Returns
+/// * `()` - Blends the veil in place.
+///
+/// # Errors / Exceptions
+/// * None. Out-of-bounds pixels are clipped.
+///
+/// # Examples
+/// ```ignore
+/// draw_spotlights_union(&mut img, &[(10.0, 10.0, 40.0, 30.0, veil)]);
+/// ```
+pub(super) fn draw_spotlights_union(
+    canvas: &mut RgbaImage,
+    regions: &[(f32, f32, f32, f32, RgbaColor)],
+) {
     let cw = canvas.width() as i32;
     let ch = canvas.height() as i32;
     let Some((_, _, _, _, veil_color)) = regions.last() else {
@@ -809,9 +831,43 @@ fn draw_spotlight(canvas: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, mask_c
             }
         }
     }
-    for py in hy0..hy1 {
-        for px in 0..hx0 {
-            canvas.blend_pixel_coverage(px, py, mask_color, 1.0);
+}
+
+/// Rasterizes every item, drawing all spotlights as one union veil after the other annotations.
+///
+/// # Arguments
+/// * `canvas` - Mutable target RGBA8 image.
+/// * `base` - Unmodified base screenshot.
+/// * `items` - Annotations in bottom-to-top order.
+///
+/// # Returns
+/// * `()` - Updates `canvas` pixels in place.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// rasterize_items(&mut canvas, base, items);
+/// ```
+pub(super) fn rasterize_items(
+    canvas: &mut RgbaImage,
+    base: &RgbaImage,
+    items: &[super::AnnotationItem],
+) {
+    let mut spotlights: Vec<(f32, f32, f32, f32, RgbaColor)> = Vec::new();
+    for item in items {
+        if let AnnotationKind::Spotlight {
+            x,
+            y,
+            width,
+            height,
+            mask_color,
+        } = item.kind
+        {
+            spotlights.push((x, y, width, height, mask_color));
+        } else {
+            rasterize_kind(canvas, base, &item.kind);
         }
     }
     draw_spotlights_union(canvas, &spotlights);
