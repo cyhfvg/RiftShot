@@ -19,6 +19,7 @@ const MACOS_SWIFT_SOURCES: &[&str] = &[
     "EditorTextPrompt.swift",
     "EditorCanvas.swift",
     "EditorView.swift",
+    "InlineTextEditorOverlay.swift",
     "StitchPreviewView.swift",
     "StitchPanel.swift",
     "AboutWindow.swift",

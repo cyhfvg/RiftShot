@@ -4,6 +4,7 @@
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
+pub mod autostart;
 #[cfg(windows)]
 pub mod capture_delay;
 mod clipboard_file;
@@ -49,6 +50,10 @@ pub fn run_windows_shell() -> Result<()> {
     {
         if !acquire_single_instance() {
             return Ok(());
+        }
+        match autostart::set_enabled(state::current_settings().launch_at_login) {
+            Ok(()) => {}
+            Err(err) => tracing::warn!(%err, "unable to sync autostart registration"),
         }
         tray::win32::run_tray_event_loop()
     }

@@ -26,6 +26,7 @@ pub mod stitch;
 pub mod stitch_overlap;
 pub mod text_render;
 pub mod update;
+pub mod virtual_desktop;
 
 pub use annotate::{
     AnnotationItem, AnnotationKind, AnnotationSession, DEFAULT_MAX_HISTORY, LayerOrderOp, Point2D,

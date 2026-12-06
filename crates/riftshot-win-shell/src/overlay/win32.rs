@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::ptr;
 
 use anyhow::{Result, anyhow};
-use riftshot_core::capture_math::DisplayGeometry;
+use riftshot_core::capture_math::{DisplayGeometry, LogicalRect};
 use riftshot_core::image_buf::RgbaImage;
 use riftshot_core::settings::ShortcutAction;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -87,6 +87,7 @@ pub fn start_selection_overlay(
     default_action: WinOverlayAction,
     restore_stitcher_on_cancel: bool,
     pick: OverlayPickMode,
+    initial_selection: Option<LogicalRect>,
 ) -> Result<()> {
     dismiss_active_overlay();
     create_overlay_window(
@@ -95,6 +96,7 @@ pub fn start_selection_overlay(
             restore_stitcher_on_cancel,
         },
         pick,
+        initial_selection,
     )?;
     Ok(())
 }
@@ -107,18 +109,19 @@ pub fn start_selection_overlay(
 /// * `default_action` - Action executed on `Enter` or double-click.
 ///
 /// # Returns
-/// * `Result<Option<(RgbaImage, WinOverlayAction)>>` - Cropped screenshot and action, or `None` if cancelled (`Esc`).
+/// * `Result<Option<(RgbaImage, WinOverlayAction, LogicalRect)>>` - Cropped screenshot, action, and
+///   the selection rectangle in virtual-desktop logical points, or `None` if cancelled (`Esc`).
 ///
 /// # Errors / Exceptions
 /// * Returns an error if monitor enumeration, desktop capture, or Win32 window creation fails.
 ///
 /// # Examples
 /// ```ignore
-/// if let Some((img, action)) = run_selection_overlay(WinOverlayAction::Edit)? { ... }
+/// if let Some((img, action, rect)) = run_selection_overlay(WinOverlayAction::Edit)? { ... }
 /// ```
 pub fn run_selection_overlay(
     default_action: WinOverlayAction,
-) -> Result<Option<(RgbaImage, WinOverlayAction)>> {
+) -> Result<Option<(RgbaImage, WinOverlayAction, LogicalRect)>> {
     dismiss_active_overlay();
     create_overlay_window(
         default_action,
@@ -127,6 +130,7 @@ pub fn run_selection_overlay(
             result: None,
         },
         OverlayPickMode::Region,
+        None,
     )?;
 
     // SAFETY: `MSG` is a plain C struct valid when zero-initialized.
@@ -183,6 +187,7 @@ fn create_overlay_window(
     default_action: WinOverlayAction,
     mode: OverlayCompletionMode,
     pick: OverlayPickMode,
+    initial_selection: Option<LogicalRect>,
 ) -> Result<HWND> {
     let monitors = enumerate_monitors()?;
     let vbounds = compute_virtual_desktop_bounds(&monitors)
@@ -202,6 +207,7 @@ fn create_overlay_window(
         1.0,
     );
     let mut state = OverlayState::new(geom);
+    state.set_selection(initial_selection);
     let mut pt = POINT { x: 0, y: 0 };
     // SAFETY: Querying initial desktop cursor position so loupe starts under mouse immediately.
     if unsafe { GetCursorPos(&mut pt) } != 0 {
@@ -311,13 +317,13 @@ fn create_overlay_window(
 /// ```ignore
 /// finalize_overlay(hwnd, Some((cropped, WinOverlayAction::Edit)));
 /// ```
-fn finalize_overlay(hwnd: HWND, confirmed: Option<(RgbaImage, WinOverlayAction)>) {
+fn finalize_overlay(hwnd: HWND, confirmed: Option<(RgbaImage, WinOverlayAction, LogicalRect)>) {
     // Release any active mouse capture before destroying the overlay window.
     // SAFETY: Safe to call even if capture is not held.
     unsafe { ReleaseCapture() };
 
     enum NextStep {
-        CoordinatorConfirm(RgbaImage, WinOverlayAction),
+        CoordinatorConfirm(RgbaImage, WinOverlayAction, LogicalRect),
         CoordinatorCancel(bool),
         SynchronousWake,
         None,
@@ -335,7 +341,7 @@ fn finalize_overlay(hwnd: HWND, confirmed: Option<(RgbaImage, WinOverlayAction)>
                 let restore = *restore_stitcher_on_cancel;
                 *guard = None;
                 match confirmed {
-                    Some((img, action)) => NextStep::CoordinatorConfirm(img, action),
+                    Some((img, action, rect)) => NextStep::CoordinatorConfirm(img, action, rect),
                     None => NextStep::CoordinatorCancel(restore),
                 }
             }
@@ -355,8 +361,8 @@ fn finalize_overlay(hwnd: HWND, confirmed: Option<(RgbaImage, WinOverlayAction)>
     }
 
     match next {
-        NextStep::CoordinatorConfirm(img, action) => {
-            crate::tray::win32::handle_overlay_completed(img, action);
+        NextStep::CoordinatorConfirm(img, action, rect) => {
+            crate::tray::win32::handle_overlay_completed(img, action, rect);
         }
         NextStep::CoordinatorCancel(restore_stitcher) => {
             crate::tray::win32::handle_overlay_cancelled(restore_stitcher);
@@ -388,12 +394,13 @@ fn finalize_overlay(hwnd: HWND, confirmed: Option<(RgbaImage, WinOverlayAction)>
 fn confirm_overlay_action(hwnd: HWND, action: WinOverlayAction) {
     let cropped = CURRENT_OVERLAY.with(|slot| {
         slot.borrow().as_ref().and_then(|ov| {
+            let selection = ov.state.selection()?;
             let rect = ov.state.selection_physical().ok()?;
-            ov.buffers.crop_rgba(rect).ok()
+            ov.buffers.crop_rgba(rect).ok().map(|img| (img, selection))
         })
     });
-    if let Some(img) = cropped {
-        finalize_overlay(hwnd, Some((img, action)));
+    if let Some((img, selection)) = cropped {
+        finalize_overlay(hwnd, Some((img, action, selection)));
     }
 }
 

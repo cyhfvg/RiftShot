@@ -5,7 +5,7 @@ use std::mem::size_of;
 use std::ptr;
 
 use anyhow::{Result, anyhow};
-use riftshot_core::capture_math::{PhysicalRect, clamp_physical_rect};
+use riftshot_core::capture_math::{LogicalRect, PhysicalRect, clamp_physical_rect};
 use riftshot_core::error::CoreResult;
 use riftshot_core::image_buf::{RgbaColor, RgbaImage};
 use windows_sys::Win32::Foundation::HWND;
@@ -354,7 +354,7 @@ pub(super) enum OverlayCompletionMode {
     /// Local synchronous loop (`run_selection_overlay`) without calling `PostQuitMessage`.
     Synchronous {
         done: bool,
-        result: Option<(RgbaImage, WinOverlayAction)>,
+        result: Option<(RgbaImage, WinOverlayAction, LogicalRect)>,
     },
 }
 

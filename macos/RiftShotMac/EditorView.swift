@@ -1077,51 +1077,42 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                     "font_size": fontSize,
                 ])
             case .text:
-                guard let prompt = EditorTextPromptPanel.runModal(
-                    installedFontFamilies: installedFontFamilies,
-                    initialFontFamily: activeFontFamily,
-                    initialFontSize: fontSize,
-                    textColor: activeColor
-                ) else { return }
-                syncToolbarAfterTextPrompt(fontFamily: prompt.fontFamily, fontSize: prompt.fontSize)
-                jsonPayload = try buildTextAnnotationJSON(
-                    x: Float(first.x),
-                    y: Float(first.y),
-                    text: prompt.text,
-                    fontFamily: activeFontFamily,
-                    fontSize: fontSize,
-                    color: activeColor
+                presentInlineTextEditor(
+                    anchor: first,
+                    width: max(160, CGFloat(width)),
+                    height: max(24, CGFloat(height)),
+                    style: .transparentHalo,
+                    commit: { [self] text, family, size in
+                        jsonPayload = try buildTextAnnotationJSON(
+                            x: Float(first.x),
+                            y: Float(first.y),
+                            text: text,
+                            fontFamily: family,
+                            fontSize: size,
+                            color: activeColor
+                        )
+                    }
                 )
             case .callout:
                 guard width >= 24 && height >= 12 else { return }
                 // Drag starts at the target control (tail tip) and ends where the
                 // bubble body should appear; the bubble anchors at the drag end.
-                guard let prompt = EditorTextPromptPanel.runModal(
-                    installedFontFamilies: installedFontFamilies,
-                    initialFontFamily: activeFontFamily,
-                    initialFontSize: fontSize,
-                    textColor: activeColor
-                ) else { return }
-                syncToolbarAfterTextPrompt(fontFamily: prompt.fontFamily, fontSize: prompt.fontSize)
-                if activeTool == .callout {
-                    jsonPayload = try buildCalloutAnnotationJSON(
-                        x: minX, y: minY,
-                        text: prompt.text,
-                        fontFamily: activeFontFamily,
-                        fontSize: fontSize,
-                        color: activeColor,
-                        tailTip: first
-                    )
-                } else {
-                    jsonPayload = try buildTextAnnotationJSON(
-                        x: Float(first.x),
-                        y: Float(first.y),
-                        text: prompt.text,
-                        fontFamily: activeFontFamily,
-                        fontSize: fontSize,
-                        color: activeColor
-                    )
-                }
+                presentInlineTextEditor(
+                    anchor: first,
+                    width: max(160, CGFloat(width)),
+                    height: max(24, CGFloat(height)),
+                    style: .lightCard,
+                    commit: { [self] text, family, size in
+                        jsonPayload = try buildCalloutAnnotationJSON(
+                            x: minX, y: minY,
+                            text: text,
+                            fontFamily: family,
+                            fontSize: size,
+                            color: activeColor,
+                            tailTip: first
+                        )
+                    }
+                )
             case .mosaicRect:
                 guard width >= 4 && height >= 4 else { return }
                 jsonPayload = try encodeDict([
@@ -1169,7 +1160,49 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         }
     }
 
-    /// Synchronizes toolbar font family & font size controls after confirming `EditorTextPromptPanel`.
+    /// Mounts the inline WYSIWYG text editor at `anchor` canvas pixels and routes its commit callback.
+    ///
+    /// The overlay commits through `commit` (which assigns `jsonPayload` inside the enclosing
+    /// `do` block so the shared add/refresh tail runs unchanged); cancelling leaves the payload
+    /// `nil` and the gesture is dropped.
+    ///
+    /// - Parameters:
+    ///   - anchor: Drag start / click position in image pixels.
+    ///   - width: Preferred editable width in pixels.
+    ///   - height: Preferred editable height in pixels.
+    ///   - style: `TextBoxStyleBridge` for the committed annotation.
+    ///   - commit: Builds the JSON payload from the typed text, family, and size.
+    /// - Returns: None.
+    /// - Throws: Never; payload serialization errors surface in the enclosing `catch`.
+    /// - Example: Called for the `.text` and `.callout` tool cases.
+    private func presentInlineTextEditor(
+        anchor: CGPoint,
+        width: CGFloat,
+        height: CGFloat,
+        style: TextBoxStyleBridge,
+        commit: @escaping (String, String?, Float) throws -> Void
+    ) {
+        let overlay = InlineTextEditorOverlay(
+            fontFamily: activeFontFamily,
+            fontSize: CGFloat(fontSize),
+            color: activeColor,
+            style: style
+        )
+        overlay.onCommit = { [weak self] result in
+            self?.syncToolbarAfterTextPrompt(fontFamily: result.fontFamily, fontSize: result.fontSize)
+            do {
+                try commit(result.text ?? "", result.fontFamily, result.fontSize)
+            } catch {
+                NSAlert(error: error).runModal()
+            }
+        }
+        overlay.onCancel = { [weak self] in
+            self?.setStatusText(L.tr("editor.status.none_selected"))
+        }
+        overlay.start(on: canvasView, anchor: anchor, width: width, height: height)
+    }
+
+    /// Synchronizes toolbar font family & font size controls after confirming text input.
     ///
     /// - Parameters:
     ///   - fontFamily: Chosen font family name (`nil` for System Default).

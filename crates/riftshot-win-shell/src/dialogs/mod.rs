@@ -22,17 +22,7 @@ mod update_paint;
 mod update_win;
 
 /// Ordered shortcut rows displayed in the Windows Settings & Shortcuts window.
-pub const SETTINGS_SHORTCUT_ROWS: &[ShortcutAction] = &[
-    ShortcutAction::CaptureArea,
-    ShortcutAction::CaptureToStitch,
-    ShortcutAction::EditorUndo,
-    ShortcutAction::EditorRedo,
-    ShortcutAction::EditorCopy,
-    ShortcutAction::EditorSave,
-    ShortcutAction::EditorSendToStitch,
-    ShortcutAction::EditorDelete,
-    ShortcutAction::OverlayCopyColor,
-];
+pub const SETTINGS_SHORTCUT_ROWS: &[ShortcutAction] = ShortcutAction::all();
 
 /// Native Win32 implementations of the modern About, Settings & Shortcuts, and Software Update windows.
 #[cfg(windows)]

@@ -13,6 +13,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP,
 };
 
+use riftshot_core::capture_math::LogicalRect;
+
 use super::TrayCommand;
 use super::win32::{ID_LANG_BASE, WM_TRAY_ICON, notify_settings_updated, tray_owner_hwnd};
 use crate::dialogs::win32::{show_about_window, show_settings_window, show_update_window};
@@ -74,6 +76,33 @@ fn start_capture(
     wait_settle: bool,
     restore_stitcher_on_cancel: bool,
 ) {
+    start_capture_with_region(default_action, wait_settle, restore_stitcher_on_cancel, None);
+}
+
+/// Starts the frozen-desktop selection overlay preloaded with an optional region.
+///
+/// # Arguments
+/// * `default_action` - Confirm action for Enter or double-click.
+/// * `wait_settle` - Whether to wait for DWM composition before freezing the desktop.
+/// * `restore_stitcher_on_cancel` - Whether cancel restores a previously hidden Stitcher window.
+/// * `last_region` - Optional selection in virtual-desktop logical points to preselect.
+///
+/// # Returns
+/// * `()` - Opens the overlay or reports the failure.
+///
+/// # Errors / Exceptions
+/// * Capture failures are surfaced through `show_error_box`.
+///
+/// # Examples
+/// ```ignore
+/// start_capture_with_region(WinOverlayAction::Edit, false, false, Some(rect));
+/// ```
+fn start_capture_with_region(
+    default_action: WinOverlayAction,
+    wait_settle: bool,
+    restore_stitcher_on_cancel: bool,
+    last_region: Option<LogicalRect>,
+) {
     if wait_settle {
         settle_desktop_before_capture();
     }
@@ -81,6 +110,7 @@ fn start_capture(
         default_action,
         restore_stitcher_on_cancel,
         OverlayPickMode::Region,
+        last_region,
     ) {
         if restore_stitcher_on_cancel {
             let _ = show_stitcher_window();
@@ -128,7 +158,7 @@ pub(crate) fn launch_region_capture(default_action: WinOverlayAction, wait_settl
 /// ```
 fn launch_pick_capture(pick: OverlayPickMode) {
     settle_desktop_before_capture();
-    if let Err(err) = start_selection_overlay(WinOverlayAction::Edit, false, pick) {
+    if let Err(err) = start_selection_overlay(WinOverlayAction::Edit, false, pick, None) {
         let owner = tray_owner_hwnd();
         // SAFETY: `owner` is the live hidden tray coordinator handle.
         unsafe { show_error_box(owner, &err.to_string()) };
@@ -161,6 +191,7 @@ pub fn start_capture_from_stitcher() {
 /// # Arguments
 /// * `img` - Pixel-accurate cropped RGBA8 screenshot.
 /// * `action` - User-chosen confirm action.
+/// * `region` - Selection rectangle in virtual-desktop logical points.
 ///
 /// # Returns
 /// * `()` - Dispatches action cleanly.
@@ -170,9 +201,16 @@ pub fn start_capture_from_stitcher() {
 ///
 /// # Examples
 /// ```ignore
-/// handle_overlay_completed(cropped, WinOverlayAction::AddToStitch);
+/// handle_overlay_completed(cropped, WinOverlayAction::AddToStitch, region);
 /// ```
-pub fn handle_overlay_completed(img: RgbaImage, action: WinOverlayAction) {
+pub fn handle_overlay_completed(img: RgbaImage, action: WinOverlayAction, region: LogicalRect) {
+    let mut settings = current_settings();
+    if settings.last_region != Some(region) {
+        settings.last_region = Some(region);
+        if let Err(err) = crate::state::apply_and_save_settings(settings) {
+            tracing::warn!(%err, "unable to persist last capture region");
+        }
+    }
     let owner = tray_owner_hwnd();
     match action {
         WinOverlayAction::Copy => {

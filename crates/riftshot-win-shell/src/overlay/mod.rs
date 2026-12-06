@@ -150,6 +150,41 @@ impl OverlayState {
         self.selection
     }
 
+    /// Preloads (or clears) the selection rectangle before the user starts dragging.
+    ///
+    /// Used by the repeat-last-region workflow so Enter immediately re-captures the previous box.
+    /// The rectangle is clamped to this overlay's display bounds.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Overlay state to update.
+    /// * `selection` - Preset rectangle in logical coordinates, or `None` to clear it.
+    ///
+    /// # Returns
+    /// * `()` - Stores the clamped selection.
+    ///
+    /// # Errors / Exceptions
+    /// * None. `None` always clears the selection.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::capture_math::{DisplayGeometry, LogicalRect};
+    /// use riftshot_win_shell::overlay::OverlayState;
+    ///
+    /// let mut state = OverlayState::new(DisplayGeometry::new(0.0, 0.0, 800.0, 600.0, 1.0));
+    /// state.set_selection(Some(LogicalRect::new(10.0, 20.0, 100.0, 80.0)));
+    /// assert_eq!(state.selection().unwrap().width, 100.0);
+    /// ```
+    pub fn set_selection(&mut self, selection: Option<LogicalRect>) {
+        self.selection = selection.map(|rect| {
+            let bounds = self.display.logical_bounds();
+            let x0 = rect.x.clamp(bounds.x, bounds.right());
+            let y0 = rect.y.clamp(bounds.y, bounds.bottom());
+            let x1 = (rect.x + rect.width).clamp(bounds.x, bounds.right());
+            let y1 = (rect.y + rect.height).clamp(bounds.y, bounds.bottom());
+            normalize_drag_rect(x0, y0, x1, y1)
+        });
+    }
+
     /// Returns the last tracked cursor coordinate in display logical space.
     ///
     /// # Arguments

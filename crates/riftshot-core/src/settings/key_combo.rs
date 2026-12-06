@@ -427,6 +427,16 @@ pub struct ShortcutBindings {
     pub capture_area: KeyCombo,
     /// Global shortcut: Capture & Add to Stitcher.
     pub capture_to_stitch: KeyCombo,
+    /// Global shortcut: Re-capture the last selection rectangle.
+    pub repeat_last_region: KeyCombo,
+    /// Global shortcut: Capture the window under the cursor.
+    pub window_pick: KeyCombo,
+    /// Global shortcut: Start an auto-scrolling long-screenshot capture.
+    pub scroll_capture: KeyCombo,
+    /// Global shortcut: Capture the last region into a pinned window.
+    pub quick_pin: KeyCombo,
+    /// Global shortcut: Pin the clipboard image without capturing.
+    pub paste_clipboard_pin: KeyCombo,
     /// Editor shortcut: Undo.
     pub editor_undo: KeyCombo,
     /// Editor shortcut: Redo.
@@ -500,6 +510,11 @@ impl ShortcutBindings {
                 Self {
                     capture_area: KeyCombo::new(ctrl_cmd, ShortcutKey::A),
                     capture_to_stitch: KeyCombo::new(ctrl_cmd, ShortcutKey::S),
+                    repeat_last_region: KeyCombo::new(ctrl_cmd, ShortcutKey::R),
+                    window_pick: KeyCombo::new(ctrl_cmd, ShortcutKey::W),
+                    scroll_capture: KeyCombo::new(ctrl_cmd, ShortcutKey::L),
+                    quick_pin: KeyCombo::new(ctrl_cmd, ShortcutKey::P),
+                    paste_clipboard_pin: KeyCombo::new(shift_cmd, ShortcutKey::V),
                     editor_undo: KeyCombo::new(cmd, ShortcutKey::Z),
                     editor_redo: KeyCombo::new(shift_cmd, ShortcutKey::Z),
                     editor_copy: KeyCombo::new(cmd, ShortcutKey::C),
@@ -516,6 +531,11 @@ impl ShortcutBindings {
                 Self {
                     capture_area: KeyCombo::new(ctrl_alt, ShortcutKey::A),
                     capture_to_stitch: KeyCombo::new(ctrl_alt, ShortcutKey::S),
+                    repeat_last_region: KeyCombo::new(ctrl_alt, ShortcutKey::R),
+                    window_pick: KeyCombo::new(ctrl_alt, ShortcutKey::W),
+                    scroll_capture: KeyCombo::new(ctrl_alt, ShortcutKey::L),
+                    quick_pin: KeyCombo::new(ctrl_alt, ShortcutKey::P),
+                    paste_clipboard_pin: KeyCombo::new(ctrl_alt, ShortcutKey::V),
                     editor_undo: KeyCombo::new(ctrl, ShortcutKey::Z),
                     editor_redo: KeyCombo::new(ctrl, ShortcutKey::Y),
                     editor_copy: KeyCombo::new(ctrl, ShortcutKey::C),
@@ -552,6 +572,11 @@ impl ShortcutBindings {
         match action {
             ShortcutAction::CaptureArea => self.capture_area,
             ShortcutAction::CaptureToStitch => self.capture_to_stitch,
+            ShortcutAction::RepeatLastRegion => self.repeat_last_region,
+            ShortcutAction::WindowPick => self.window_pick,
+            ShortcutAction::ScrollCapture => self.scroll_capture,
+            ShortcutAction::QuickPin => self.quick_pin,
+            ShortcutAction::PasteClipboardPin => self.paste_clipboard_pin,
             ShortcutAction::EditorUndo => self.editor_undo,
             ShortcutAction::EditorRedo => self.editor_redo,
             ShortcutAction::EditorCopy => self.editor_copy,
@@ -625,6 +650,11 @@ impl ShortcutBindings {
         match action {
             ShortcutAction::CaptureArea => self.capture_area = combo,
             ShortcutAction::CaptureToStitch => self.capture_to_stitch = combo,
+            ShortcutAction::RepeatLastRegion => self.repeat_last_region = combo,
+            ShortcutAction::WindowPick => self.window_pick = combo,
+            ShortcutAction::ScrollCapture => self.scroll_capture = combo,
+            ShortcutAction::QuickPin => self.quick_pin = combo,
+            ShortcutAction::PasteClipboardPin => self.paste_clipboard_pin = combo,
             ShortcutAction::EditorUndo => self.editor_undo = combo,
             ShortcutAction::EditorRedo => self.editor_redo = combo,
             ShortcutAction::EditorCopy => self.editor_copy = combo,
@@ -659,7 +689,12 @@ impl ShortcutBindings {
         let cat = builtin_catalog();
 
         // 1. Global shortcuts require at least one modifier key (unless F1..F12).
-        for action in [ShortcutAction::CaptureArea, ShortcutAction::CaptureToStitch] {
+        let global_actions: Vec<ShortcutAction> = ShortcutAction::all()
+            .iter()
+            .copied()
+            .filter(|action| action.is_global())
+            .collect();
+        for &action in &global_actions {
             let combo = self.get(action);
             if !combo.modifiers.any() && !combo.key.is_function_key() {
                 return Err(CoreError::InvalidArgument {
@@ -671,16 +706,21 @@ impl ShortcutBindings {
         }
 
         // 2. Global shortcuts must not collide with each other.
-        if self.capture_area == self.capture_to_stitch {
-            let combo_str = self.capture_area.display_for_platform(platform);
-            let action_lbl = cat.translate(locale, ShortcutAction::CaptureArea.i18n_key());
-            return Err(CoreError::InvalidArgument {
-                detail: cat.translate_args(
-                    locale,
-                    "settings.err.duplicate",
-                    &[("combo", &combo_str), ("action", action_lbl)],
-                ),
-            });
+        for (i, &act_a) in global_actions.iter().enumerate() {
+            let combo_a = self.get(act_a);
+            for &act_b in &global_actions[..i] {
+                if combo_a == self.get(act_b) {
+                    let combo_str = combo_a.display_for_platform(platform);
+                    let action_lbl = cat.translate(locale, act_b.i18n_key());
+                    return Err(CoreError::InvalidArgument {
+                        detail: cat.translate_args(
+                            locale,
+                            "settings.err.duplicate",
+                            &[("combo", &combo_str), ("action", action_lbl)],
+                        ),
+                    });
+                }
+            }
         }
 
         // 3. Editor shortcuts must not collide with one another.

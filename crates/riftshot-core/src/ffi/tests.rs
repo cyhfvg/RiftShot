@@ -170,7 +170,7 @@ fn ffi_i18n_about_icon_and_settings_round_trip() {
     assert_eq!(snap["settings"]["language"].as_str(), Some("en"));
     assert_eq!(
         snap["resolved"].as_object().map(serde_json::Map::len),
-        Some(9)
+        Some(14)
     );
 
     // Verify macOS default global shortcuts are `⌃⌘A` (`0x1100`, key `0x00`) and `⌃⌘S` (`0x1100`, key `0x01`)

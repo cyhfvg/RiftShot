@@ -162,6 +162,16 @@ pub enum ShortcutAction {
     CaptureArea,
     /// Global hotkey: capture rectangular area and append to Multi-Image Stitcher.
     CaptureToStitch,
+    /// Global hotkey: re-capture the last committed selection rectangle.
+    RepeatLastRegion,
+    /// Global hotkey: capture the window under the cursor directly.
+    WindowPick,
+    /// Global hotkey: start an auto-scrolling long-screenshot capture.
+    ScrollCapture,
+    /// Global hotkey: capture the last region straight into a pinned window.
+    QuickPin,
+    /// Global hotkey: pin the clipboard image without capturing.
+    PasteClipboardPin,
     /// Editor shortcut: undo last annotation change.
     EditorUndo,
     /// Editor shortcut: redo last undone annotation change.
@@ -185,7 +195,7 @@ impl ShortcutAction {
     /// * None.
     ///
     /// # Returns
-    /// * `&'static [Self]` - Ordered slice of all 9 shortcut actions.
+    /// * `&'static [Self]` - Ordered slice of all 14 shortcut actions.
     ///
     /// # Errors / Exceptions
     /// * None. Constant slice.
@@ -194,13 +204,18 @@ impl ShortcutAction {
     /// ```
     /// use riftshot_core::settings::ShortcutAction;
     ///
-    /// assert_eq!(ShortcutAction::all().len(), 9);
+    /// assert_eq!(ShortcutAction::all().len(), 14);
     /// ```
     #[must_use]
     pub const fn all() -> &'static [Self] {
         &[
             Self::CaptureArea,
             Self::CaptureToStitch,
+            Self::RepeatLastRegion,
+            Self::WindowPick,
+            Self::ScrollCapture,
+            Self::QuickPin,
+            Self::PasteClipboardPin,
             Self::EditorUndo,
             Self::EditorRedo,
             Self::EditorCopy,
@@ -211,13 +226,47 @@ impl ShortcutAction {
         ]
     }
 
+    /// Returns every action that registers an OS-wide global hotkey, in stable hotkey-ID order.
+    ///
+    /// Shells map index `i` in this slice to local hotkey identifier `i + 1`, so the order must
+    /// stay append-only.
+    ///
+    /// # Arguments
+    /// * None.
+    ///
+    /// # Returns
+    /// * `&'static [Self]` - The 7 global capture and pin actions.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Constant slice.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::settings::ShortcutAction;
+    ///
+    /// assert_eq!(ShortcutAction::globals().len(), 7);
+    /// assert_eq!(ShortcutAction::globals()[0], ShortcutAction::CaptureArea);
+    /// ```
+    #[must_use]
+    pub const fn globals() -> &'static [Self] {
+        &[
+            Self::CaptureArea,
+            Self::CaptureToStitch,
+            Self::RepeatLastRegion,
+            Self::WindowPick,
+            Self::ScrollCapture,
+            Self::QuickPin,
+            Self::PasteClipboardPin,
+        ]
+    }
+
     /// Returns whether this action registers an OS-wide global hotkey.
     ///
     /// # Arguments
     /// * `self` - Action variant.
     ///
     /// # Returns
-    /// * `bool` - `true` for `CaptureArea` and `CaptureToStitch`.
+    /// * `bool` - `true` for every capture/pin action that registers an OS-wide hotkey.
     ///
     /// # Errors / Exceptions
     /// * None.
@@ -227,11 +276,21 @@ impl ShortcutAction {
     /// use riftshot_core::settings::ShortcutAction;
     ///
     /// assert!(ShortcutAction::CaptureArea.is_global());
+    /// assert!(ShortcutAction::RepeatLastRegion.is_global());
     /// assert!(!ShortcutAction::EditorUndo.is_global());
     /// ```
     #[must_use]
     pub const fn is_global(self) -> bool {
-        matches!(self, Self::CaptureArea | Self::CaptureToStitch)
+        matches!(
+            self,
+            Self::CaptureArea
+                | Self::CaptureToStitch
+                | Self::RepeatLastRegion
+                | Self::WindowPick
+                | Self::ScrollCapture
+                | Self::QuickPin
+                | Self::PasteClipboardPin
+        )
     }
 
     /// Returns the `i18n` translation key for this shortcut's user-facing label.
@@ -256,6 +315,11 @@ impl ShortcutAction {
         match self {
             Self::CaptureArea => "settings.shortcut.capture_area",
             Self::CaptureToStitch => "settings.shortcut.capture_stitch",
+            Self::RepeatLastRegion => "settings.shortcut.repeat_region",
+            Self::WindowPick => "settings.shortcut.window_pick",
+            Self::ScrollCapture => "settings.shortcut.scroll_capture",
+            Self::QuickPin => "settings.shortcut.quick_pin",
+            Self::PasteClipboardPin => "settings.shortcut.clipboard_pin",
             Self::EditorUndo => "settings.shortcut.editor_undo",
             Self::EditorRedo => "settings.shortcut.editor_redo",
             Self::EditorCopy => "settings.shortcut.editor_copy",
@@ -400,7 +464,7 @@ pub const fn clamp_history_limit(limit: u32) -> u32 {
 
 /// Persistent user configuration storing interface language (`"en"` default), output quality preferences,
 /// the pre-freeze countdown, and keyboard shortcuts.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
     /// Active UI locale code (defaults to `"en"`).
@@ -428,6 +492,14 @@ pub struct AppSettings {
     pub history_limit: u32,
     /// User-customizable shortcut bindings.
     pub shortcuts: ShortcutBindings,
+    /// Last committed capture rectangle in virtual-desktop logical points, reused by
+    /// [`ShortcutAction::RepeatLastRegion`]. `None` until the first successful capture.
+    #[serde(default)]
+    pub last_region: Option<crate::capture_math::LogicalRect>,
+    /// Register `RiftShot` as a per-user login item so captures stay one shortcut away
+    /// after a reboot. Defaults to `false`.
+    #[serde(default)]
+    pub launch_at_login: bool,
 }
 
 impl Default for AppSettings {
@@ -504,6 +576,8 @@ impl AppSettings {
             history_enabled: default_history_enabled(),
             history_limit: default_history_limit(),
             shortcuts: ShortcutBindings::default_for_platform(platform),
+            last_region: None,
+            launch_at_login: false,
         }
     }
 
@@ -811,165 +885,4 @@ impl AppSettings {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn key_combo_roundtrips_strings_and_platform_keycodes() {
-        let parsed: KeyCombo = "Ctrl+Alt+Shift+F5".parse().expect("parse");
-        assert_eq!(parsed.to_canonical_string(), "Ctrl+Alt+Shift+F5");
-        assert_eq!(
-            parsed.display_for_platform(PlatformKind::Windows),
-            "Ctrl+Alt+Shift+F5"
-        );
-        assert_eq!(parsed.display_for_platform(PlatformKind::MacOs), "⌃⌥⇧F5");
-
-        let (c_mods, c_vk) = parsed.to_macos_carbon();
-        let mac_rt = KeyCombo::from_macos_event(c_vk as u16, c_mods as u16).expect("mac rt");
-        assert_eq!(mac_rt, parsed);
-
-        let (_, w_vk) = parsed.to_win32_hotkey();
-        let win_rt = KeyCombo::from_win32_vk(w_vk as u16, true, true, true, false).expect("win rt");
-        assert_eq!(win_rt, parsed);
-    }
-
-    #[test]
-    fn shortcut_validation_catches_duplicates_and_missing_global_modifiers() {
-        let mut bindings = ShortcutBindings::default_for_platform(PlatformKind::Windows);
-        assert!(bindings.validate(PlatformKind::Windows, "en").is_ok());
-
-        // Duplicate global shortcut rejected
-        let dup = bindings.capture_to_stitch;
-        assert!(
-            bindings
-                .try_set_validated(
-                    ShortcutAction::CaptureArea,
-                    dup,
-                    PlatformKind::Windows,
-                    "en"
-                )
-                .is_err()
-        );
-
-        // Bare function key F2 IS allowed as global shortcut
-        let f2: KeyCombo = "F2".parse().expect("F2");
-        assert!(
-            bindings
-                .try_set_validated(ShortcutAction::CaptureArea, f2, PlatformKind::Windows, "en")
-                .is_ok()
-        );
-    }
-
-    #[test]
-    fn unmodified_delete_and_backspace_conflict_as_editor_shortcuts() {
-        let mut bindings = ShortcutBindings::default_for_platform(PlatformKind::Windows);
-        bindings.editor_copy = "Backspace".parse().expect("backspace");
-        assert!(
-            bindings.validate(PlatformKind::Windows, "en").is_err(),
-            "Backspace aliases the default Delete binding"
-        );
-
-        let mut mac = ShortcutBindings::default_for_platform(PlatformKind::MacOs);
-        mac.editor_copy = "Delete".parse().expect("delete");
-        assert!(
-            mac.validate(PlatformKind::MacOs, "en").is_ok(),
-            "macOS Delete and Backspace are different keys"
-        );
-
-        bindings.editor_copy = "Ctrl+Backspace".parse().expect("modified");
-        assert!(bindings.validate(PlatformKind::Windows, "en").is_ok());
-    }
-
-    #[test]
-    fn settings_persist_and_reload_with_english_default() {
-        let tmp_file = env::temp_dir().join(format!(
-            "riftshot_settings_test_{}.json",
-            std::process::id()
-        ));
-        let _ = fs::remove_file(&tmp_file);
-
-        let mut cfg = AppSettings::default_for_platform(PlatformKind::MacOs);
-        assert_eq!(cfg.language, "en");
-        assert_eq!(cfg.copy_quality, OutputQuality::Compressed);
-        assert_eq!(cfg.save_quality, OutputQuality::Original);
-        cfg.language = "ja".to_string();
-        cfg.copy_quality = OutputQuality::Original;
-        cfg.save_quality = OutputQuality::Compressed;
-        cfg.shortcuts
-            .try_set_validated(
-                ShortcutAction::CaptureArea,
-                "Ctrl+Shift+X".parse().expect("combo"),
-                PlatformKind::MacOs,
-                "ja",
-            )
-            .expect("set valid");
-
-        cfg.save_to_path(&tmp_file, PlatformKind::MacOs)
-            .expect("save");
-        let loaded = AppSettings::load_from_path(&tmp_file, PlatformKind::MacOs).expect("reload");
-        assert_eq!(loaded, cfg);
-
-        let _ = fs::remove_file(&tmp_file);
-
-        set_locale("en");
-    }
-    #[test]
-    fn invalid_shortcuts_keep_language_and_quality() {
-        let tmp_file = env::temp_dir().join(format!(
-            "riftshot_settings_bad_shortcuts_{}.json",
-            std::process::id()
-        ));
-        let _ = fs::remove_file(&tmp_file);
-
-        let mut cfg = AppSettings::default_for_platform(PlatformKind::Windows);
-        cfg.language = "zh-CN".to_string();
-        cfg.copy_quality = OutputQuality::Original;
-        cfg.save_quality = OutputQuality::Compressed;
-        cfg.shortcuts.editor_copy = "Backspace".parse().expect("backspace");
-        let raw = serde_json::to_vec_pretty(&cfg).expect("encode");
-        fs::write(&tmp_file, raw).expect("write");
-
-        let loaded = AppSettings::load_from_path(&tmp_file, PlatformKind::Windows).expect("load");
-        assert_eq!(loaded.language, "zh-CN");
-        assert_eq!(loaded.copy_quality, OutputQuality::Original);
-        assert_eq!(loaded.save_quality, OutputQuality::Compressed);
-        assert_eq!(
-            loaded.shortcuts,
-            ShortcutBindings::default_for_platform(PlatformKind::Windows)
-        );
-
-        let _ = fs::remove_file(&tmp_file);
-    }
-
-    #[test]
-    fn capture_delay_defaults_omitted_field_and_clamps() {
-        assert_eq!(
-            AppSettings::default().capture_delay_secs,
-            DEFAULT_CAPTURE_DELAY_SECS
-        );
-        assert_eq!(clamp_capture_delay_secs(0), 0);
-        assert_eq!(clamp_capture_delay_secs(99), MAX_CAPTURE_DELAY_SECS);
-
-        let tmp_file = env::temp_dir().join(format!(
-            "riftshot_settings_delay_{}.json",
-            std::process::id()
-        ));
-        let _ = fs::remove_file(&tmp_file);
-        fs::write(&tmp_file, br#"{"language":"en","capture_delay_secs":99}"#).expect("write");
-        let loaded = AppSettings::load_from_path(&tmp_file, PlatformKind::MacOs).expect("load");
-        assert_eq!(loaded.capture_delay_secs, MAX_CAPTURE_DELAY_SECS);
-        assert_eq!(loaded.language, "en");
-        let _ = fs::remove_file(&tmp_file);
-
-        let tmp_omit = env::temp_dir().join(format!(
-            "riftshot_settings_delay_omit_{}.json",
-            std::process::id()
-        ));
-        let _ = fs::remove_file(&tmp_omit);
-        fs::write(&tmp_omit, br#"{"language":"ja"}"#).expect("write");
-        let omitted = AppSettings::load_from_path(&tmp_omit, PlatformKind::Windows).expect("load");
-        assert_eq!(omitted.capture_delay_secs, DEFAULT_CAPTURE_DELAY_SECS);
-        assert_eq!(omitted.language, "ja");
-        let _ = fs::remove_file(&tmp_omit);
-    }
-}
+mod tests;
