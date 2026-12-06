@@ -103,6 +103,61 @@ final class PinInlineAnnotator {
         return true
     }
 
+    /// Draws a live preview of the in-progress drag stroke onto `ctx` in unflipped AppKit view coordinates.
+    ///
+    /// - Parameters:
+    ///   - ctx: Active CoreGraphics context of `PinContentView`.
+    ///   - bounds: Destination view bounds.
+    ///   - imageSize: Source pinned image pixel dimensions.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `annotator.drawPreview(in: ctx, bounds: bounds, imageSize: size)`
+    func drawPreview(in ctx: CGContext, bounds: NSRect, imageSize: NSSize) {
+        guard isActive, stroke.count >= 2, imageSize.width > 0, imageSize.height > 0 else { return }
+        let sx = bounds.width / imageSize.width
+        let sy = bounds.height / imageSize.height
+        let mapPt: (CGPoint) -> CGPoint = { pt in
+            CGPoint(x: pt.x * sx, y: bounds.height - pt.y * sy)
+        }
+
+        ctx.saveGState()
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        switch tool {
+        case .highlighter:
+            ctx.setStrokeColor(NSColor(srgbRed: 1.0, green: 0.84, blue: 0.04, alpha: 0.55).cgColor)
+            ctx.setLineWidth(max(4.0, 14.0 * min(sx, sy)))
+            ctx.beginPath()
+            ctx.move(to: mapPt(stroke[0]))
+            for pt in stroke.dropFirst() {
+                ctx.addLine(to: mapPt(pt))
+            }
+            ctx.strokePath()
+        case .rect:
+            let a = mapPt(stroke[0])
+            let b = mapPt(stroke[stroke.count - 1])
+            let rect = CGRect(
+                x: min(a.x, b.x),
+                y: min(a.y, b.y),
+                width: max(2.0, abs(b.x - a.x)),
+                height: max(2.0, abs(b.y - a.y))
+            )
+            ctx.setStrokeColor(DesignColors.primary.cgColor)
+            ctx.setLineWidth(max(1.5, 3.0 * min(sx, sy)))
+            ctx.stroke(rect)
+        case .arrow:
+            let a = mapPt(stroke[0])
+            let b = mapPt(stroke[stroke.count - 1])
+            ctx.setStrokeColor(DesignColors.primary.cgColor)
+            ctx.setLineWidth(max(1.5, 3.0 * min(sx, sy)))
+            ctx.beginPath()
+            ctx.move(to: a)
+            ctx.addLine(to: b)
+            ctx.strokePath()
+        }
+        ctx.restoreGState()
+    }
+
     /// Commits the pending stroke into the session.
     ///
     /// - Parameters: None.

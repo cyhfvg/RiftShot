@@ -106,12 +106,105 @@ pub(super) fn paint_pin(hwnd: HWND) {
             paint_capsule(hdc, hwnd, pin);
         } else {
             paint_pixels(hdc, hwnd, pin);
+            paint_markup_preview(hdc, pin);
             paint_shadow(hdc, hwnd, pin);
             paint_badge(hdc, hwnd, pin);
         }
     });
     // SAFETY: Matches `BeginPaint`.
     unsafe { EndPaint(hwnd, &ps) };
+}
+
+/// Paints a live GDI vector preview of an in-progress pin markup drag stroke.
+///
+/// # Arguments
+/// * `hdc` - Active paint device context.
+/// * `pin` - Live pin state containing the active markup stroke and zoom scale.
+///
+/// # Returns
+/// * `()` - Draws a live highlighter path, rectangle outline, or arrow line onto `hdc`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// paint_markup_preview(hdc, pin);
+/// ```
+fn paint_markup_preview(hdc: windows_sys::Win32::Graphics::Gdi::HDC, pin: &PinState) {
+    use windows_sys::Win32::Graphics::Gdi::{
+        CreatePen, DeleteObject, GetStockObject, LineTo, MoveToEx, NULL_BRUSH, PS_SOLID, Rectangle,
+        SelectObject,
+    };
+
+    let Some(markup) = pin.markup.as_ref() else {
+        return;
+    };
+    if !markup.active || markup.stroke.len() < 2 {
+        return;
+    }
+    let scale = pin.scale.max(0.01) as f32;
+    let (color, width) = match markup.tool {
+        super::state::PinMarkTool::Highlighter => (
+            crate::ui::rgb_to_colorref(riftshot_core::image_buf::RgbaColor::rgb(255, 214, 10)),
+            (14.0 * scale).round().max(4.0) as i32,
+        ),
+        super::state::PinMarkTool::Rect | super::state::PinMarkTool::Arrow => (
+            crate::ui::rgb_to_colorref(riftshot_core::image_buf::RgbaColor::rgb(0, 102, 204)),
+            (3.0 * scale).round().max(2.0) as i32,
+        ),
+    };
+    // SAFETY: Creating a transient GDI pen and restoring previous DC objects before deletion.
+    unsafe {
+        let pen = CreatePen(PS_SOLID, width, color);
+        let old_pen = SelectObject(hdc, pen);
+        let old_brush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+        match markup.tool {
+            super::state::PinMarkTool::Highlighter => {
+                let p0 = markup.stroke[0];
+                MoveToEx(
+                    hdc,
+                    (p0.x * scale).round() as i32,
+                    (p0.y * scale).round() as i32,
+                    std::ptr::null_mut(),
+                );
+                for pt in &markup.stroke[1..] {
+                    LineTo(
+                        hdc,
+                        (pt.x * scale).round() as i32,
+                        (pt.y * scale).round() as i32,
+                    );
+                }
+            }
+            super::state::PinMarkTool::Rect => {
+                let a = markup.stroke[0];
+                let b = markup.stroke[markup.stroke.len() - 1];
+                let x0 = (a.x.min(b.x) * scale).round() as i32;
+                let y0 = (a.y.min(b.y) * scale).round() as i32;
+                let x1 = (a.x.max(b.x) * scale).round() as i32;
+                let y1 = (a.y.max(b.y) * scale).round() as i32;
+                Rectangle(hdc, x0, y0, x1.max(x0 + 2), y1.max(y0 + 2));
+            }
+            super::state::PinMarkTool::Arrow => {
+                let a = markup.stroke[0];
+                let b = markup.stroke[markup.stroke.len() - 1];
+                MoveToEx(
+                    hdc,
+                    (a.x * scale).round() as i32,
+                    (a.y * scale).round() as i32,
+                    std::ptr::null_mut(),
+                );
+                LineTo(
+                    hdc,
+                    (b.x * scale).round() as i32,
+                    (b.y * scale).round() as i32,
+                );
+            }
+        }
+        SelectObject(hdc, old_brush);
+        SelectObject(hdc, old_pen);
+        DeleteObject(pen);
+    }
 }
 
 /// Blits `bgra` across the full client area of `hwnd` and strokes the high-contrast `1px` border.

@@ -595,6 +595,13 @@ final class PinContentView: NSView {
         ctx.saveGState()
         ctx.interpolationQuality = .high
         ctx.draw(bitmap, in: bounds)
+        if let pin = owner {
+            pin.annotator?.drawPreview(
+                in: ctx,
+                bounds: bounds,
+                imageSize: NSSize(width: Int(pin.source.width), height: Int(pin.source.height))
+            )
+        }
         ctx.setStrokeColor(DesignColors.hairline.cgColor)
         ctx.setLineWidth(1.0)
         ctx.stroke(bounds.insetBy(dx: 0.5, dy: 0.5))
