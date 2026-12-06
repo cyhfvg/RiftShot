@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Carbon
 import Foundation
 
@@ -953,6 +954,20 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     /// - Throws: Never.
     /// - Example: Triggered by the Capture Control menu item.
     @objc private func startCaptureControl() {
+        if !AXIsProcessTrusted() {
+            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
+            let alert = NSAlert()
+            alert.messageText = L.tr("overlay.accessibility.title")
+            alert.informativeText = L.tr("overlay.accessibility.message")
+            alert.addButton(withTitle: L.tr("overlay.accessibility.open"))
+            alert.addButton(withTitle: L.tr("settings.btn.cancel"))
+            if alert.runModal() == .alertFirstButtonReturn,
+               let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(url)
+            }
+            return
+        }
         startCapture(defaultAction: .edit, pickMode: .control)
     }
 

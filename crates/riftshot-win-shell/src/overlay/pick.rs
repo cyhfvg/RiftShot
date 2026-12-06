@@ -6,7 +6,9 @@
 use riftshot_core::capture_math::LogicalRect;
 use riftshot_core::capture_pick::{PickRect, tightest_containing_rect};
 use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
-use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows_sys::Win32::Graphics::Dwm::{
+    DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, EnumWindows, GetWindowRect, IsIconic, IsWindowVisible,
 };
@@ -157,8 +159,15 @@ fn visible_pick_rect(hwnd: HWND, overlay: HWND) -> Option<PickRect> {
         right: 0,
         bottom: 0,
     };
-    // SAFETY: `rect` is a writable `RECT` for this window.
-    if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
+    let dwm_ok = unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+            (&mut rect as *mut RECT).cast(),
+            std::mem::size_of::<RECT>() as u32,
+        )
+    } == 0;
+    if !dwm_ok && unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
         return None;
     }
     let width = rect.right.saturating_sub(rect.left);

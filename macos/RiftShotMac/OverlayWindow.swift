@@ -759,6 +759,8 @@ private final class OverlayView: NSView {
     /// - Example: `overlayView.seedPick()`
     func seedPick() {
         guard pickMode != .region else { return }
+        WindowPicker.primeSnapshot()
+        pickLocked = false
         applyPick(at: NSEvent.mouseLocation)
     }
 

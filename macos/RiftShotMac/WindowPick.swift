@@ -61,15 +61,34 @@ enum WindowPicker {
     /// - Returns: Tuple of window frame and owning PID, or `nil` if none matches.
     /// - Throws: Never.
     /// - Example: `WindowPicker.frontWindow(containing: point)`
+    private static var cachedWindowInfo: [[String: Any]]?
+
+    /// Freezes the visible-window list once at overlay start so hover never races the frozen frame.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `WindowPicker.primeSnapshot()`
+    public static func primeSnapshot() {
+        cachedWindowInfo = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements],
+            kCGNullWindowID
+        ) as? [[String: Any]]
+    }
+
     private static func frontWindow(containing screenPoint: NSPoint) -> (rect: NSRect, pid: pid_t)? {
-        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-            as? [[String: Any]] else {
+        if cachedWindowInfo == nil { primeSnapshot() }
+        guard let info = cachedWindowInfo else {
             return nil
         }
         let ownPid = pid_t(ProcessInfo.processInfo.processIdentifier)
         for entry in info {
             let layer = (entry[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
             if layer != 0 {
+                continue
+            }
+            let alpha = (entry[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1
+            if alpha <= 0.01 {
                 continue
             }
             let pid = pid_t((entry[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value ?? -1)
