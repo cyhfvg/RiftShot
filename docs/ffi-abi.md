@@ -38,7 +38,7 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 | `15` | `InvalidArgument` | Generic invalid input parameter (including shortcut validation conflicts) |
 | `99` | `InternalPanic` | Unexpected panic caught at the FFI boundary |
 
-## 3. Exported C ABI Functions (63 Symbols)
+## 3. Exported C ABI Functions (64 Symbols)
 
 ### Version & Cleanup
 - `const char *riftshot_core_version(void)`
@@ -96,6 +96,9 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 - `void riftshot_scroll_session_destroy(RiftShotScrollSessionHandle *handle)` — Frees the session and every accepted frame.
 - `RiftShotResult riftshot_scroll_session_push_frame(RiftShotScrollSessionHandle *handle, const uint8_t *rgba_ptr, size_t rgba_len, uint32_t width, uint32_t height)` — Appends one frame, trimming the rows it shares with the previous capture; returns `{"status":"appended","new_rows":N,"overlap_rows":M}` or `{"status":"duplicate"}`.
 - `RiftShotImageResult riftshot_scroll_session_render(const RiftShotScrollSessionHandle *handle)` — Renders every accepted frame into one tall RGBA8 image.
+
+### Cross-Monitor Selection (FEAT-06)
+- `RiftShotImageResult riftshot_crop_virtual_desktop(const char *selection_json, const RiftShotMonitorFrame *monitors, size_t count)` — Composites a logical-point selection that may straddle several displays. Each `RiftShotMonitorFrame` carries `logical_bounds` (`x`, `y`, `width`, `height`), `scale_factor` and the monitor's RGBA8 snapshot; the output canvas is rendered at the highest intersected scale factor and `FfiErrorCode::EmptySelection` is returned when the rectangle intersects no monitor.
 
 ### Internationalization (`i18n`), Embedded Icons, About & Settings
 - `RiftShotResult riftshot_i18n_locales_json(void)` — Returns JSON array of all compiled-in `LocaleDescriptor` objects (`code`, `native_name`, `english_name`, with `"en"` first).
