@@ -150,6 +150,8 @@ Browse the full documentation index in [`docs/index.md`](./docs/index.md):
 - [C ABI & JSON Protocol Specification](./docs/ffi-abi.md)
 - [User Guide (macOS, Windows, Shortcuts, i18n, CLI)](./docs/user-guide.md)
 - [Development & Build Guide](./docs/development.md)
+- [Codebase Review & UX Fix Plan](./docs/code-review-report.md)
+- [Missing Features & R&D Roadmap](./docs/feature-roadmap.md)
 - [Adding New `i18n` Languages](./resources/i18n/README.md)
 
 ## About & License

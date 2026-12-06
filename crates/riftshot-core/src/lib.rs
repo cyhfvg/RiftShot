@@ -7,8 +7,8 @@
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
-pub mod beautify;
 pub mod annotate;
+pub mod beautify;
 pub mod capture_math;
 pub mod capture_pick;
 pub mod codec;
@@ -57,6 +57,7 @@ pub use image_buf::{RgbaColor, RgbaImage, checked_rgba_len};
 pub use save_name::{
     DEFAULT_FILENAME_TEMPLATE, quick_save_image, render_filename, resolve_save_directory,
 };
+pub use scroll_capture::{ScrollFrameStatus, ScrollStitchSession};
 pub use settings::{
     APP_AUTHOR, APP_NAME, APP_REPOSITORY, APP_VERSION, AboutMetadata, AppSettings, KeyCombo,
     PlatformKind, ShortcutAction, ShortcutBindings, ShortcutKey, ShortcutModifiers,
@@ -66,7 +67,6 @@ pub use stitch::{
     ResizeStrategy, StitchAlignment, StitchConfig, StitchDirection, StitchMemoryLimits,
     StitchPlacement, StitchPlan, StitchQueue, plan_stitch, stitch_images,
 };
-pub use scroll_capture::{ScrollFrameStatus, ScrollStitchSession};
 pub use stitch_overlap::{OverlapSeam, StitchOverlapMode, detect_pair_overlap};
 pub use update::{
     DEFAULT_LATEST_RELEASE_API_URL, DEFAULT_RELEASES_PAGE_URL, MAX_ASSET_BYTES, MAX_JSON_BYTES,

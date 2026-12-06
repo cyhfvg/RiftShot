@@ -144,14 +144,22 @@ fn write_png_unique(dir: &Path, template: &str, bytes: &[u8]) -> CoreResult<Path
         } else {
             dir.join(format!(
                 "{}-{attempt}.png",
-                first.file_stem().and_then(|s| s.to_str()).unwrap_or("RiftShot")
+                first
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("RiftShot")
             ))
         };
-        match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
             Ok(mut file) => {
-                file.write_all(bytes).map_err(|err| CoreError::InvalidArgument {
-                    detail: format!("failed to write {}: {err}", path.display()),
-                })?;
+                file.write_all(bytes)
+                    .map_err(|err| CoreError::InvalidArgument {
+                        detail: format!("failed to write {}: {err}", path.display()),
+                    })?;
                 return Ok(path);
             }
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,

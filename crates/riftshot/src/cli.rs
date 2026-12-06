@@ -4,10 +4,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
 use clap::{Parser, Subcommand, ValueEnum};
-use riftshot_core::beautify::{
-    AspectPreset, BackdropFill, BeautifyConfig, render_beautified,
-};
 use riftshot_core::annotate::{AnnotationItem, render_annotations};
+use riftshot_core::beautify::{AspectPreset, BackdropFill, BeautifyConfig, render_beautified};
 use riftshot_core::capture_math::{DisplayGeometry, LogicalRect, crop_display_rgba};
 use riftshot_core::codec::{
     EncodeOptions, ImageFormat, OutputQuality, decode_image, detect_format, encode_image,

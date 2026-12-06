@@ -218,7 +218,10 @@ pub fn apply_handle_resize(
         ResizeHandle::Left => {
             left += dx;
         }
-        ResizeHandle::Move | ResizeHandle::None | ResizeHandle::LineStart | ResizeHandle::LineEnd => {}
+        ResizeHandle::Move
+        | ResizeHandle::None
+        | ResizeHandle::LineStart
+        | ResizeHandle::LineEnd => {}
     }
 
     let bounds_left = bounds.x;

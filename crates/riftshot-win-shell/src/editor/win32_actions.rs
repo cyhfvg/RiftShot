@@ -472,9 +472,10 @@ fn open_style_dropdown(hwnd: HWND, dropdown: EditorDropdown) {
                             STROKE_PRESETS[clamped],
                             ed.workspace.line_style(),
                         );
-                        let _ = ed.workspace.active_tab_mut().map(|tab| {
-                            tab.ctrl.restyle_selected(style.0, style.1, style.2)
-                        });
+                        let _ = ed
+                            .workspace
+                            .active_tab_mut()
+                            .map(|tab| tab.ctrl.restyle_selected(style.0, style.1, style.2));
                     }
                     EditorDropdown::LineStyle => {
                         let style = if idx == 0 {
@@ -490,7 +491,11 @@ fn open_style_dropdown(hwnd: HWND, dropdown: EditorDropdown) {
                             ed.workspace.line_style(),
                         );
                         let _ = ed.workspace.active_tab_mut().map(|tab| {
-                            tab.ctrl.restyle_selected(style_triple.0, style_triple.1, style_triple.2)
+                            tab.ctrl.restyle_selected(
+                                style_triple.0,
+                                style_triple.1,
+                                style_triple.2,
+                            )
                         });
                     }
                     EditorDropdown::FontFamily => {
@@ -600,9 +605,10 @@ pub(super) fn execute_editor_target_inner(
                         ed.workspace.stroke_width(),
                         ed.workspace.line_style(),
                     );
-                    let _ = ed.workspace.active_tab_mut().map(|tab| {
-                        tab.ctrl.restyle_selected(style.0, style.1, style.2)
-                    });
+                    let _ = ed
+                        .workspace
+                        .active_tab_mut()
+                        .map(|tab| tab.ctrl.restyle_selected(style.0, style.1, style.2));
                     Some(ed.canvas_hwnd)
                 });
                 let _ = restyle_selected_text_if_any(hwnd);

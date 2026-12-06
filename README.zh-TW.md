@@ -107,6 +107,8 @@ scripts/build_macos_app.sh && open dist/RiftShot.app
 - [C ABI 與 JSON 協議規範](./docs/ffi-abi.md)
 - [使用者指南](./docs/user-guide.md)
 - [開發與建置指南](./docs/development.md)
+- [全量程式碼審查報告與 UX 修復方案](./docs/code-review-report.md)
+- [缺失功能盤點與新特性研發規劃](./docs/feature-roadmap.md)
 - [新增 `i18n` 語系指南](./resources/i18n/README.md)
 
 ## 關於與授權條款

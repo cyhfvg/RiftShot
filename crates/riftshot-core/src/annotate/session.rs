@@ -11,10 +11,7 @@ use super::drag::DragPreview;
 use super::geometry::{
     hit_test_handle, hit_test_kind, resize_kind, translate_kind, validate_annotation,
 };
-use super::{
-    AnnotationItem, AnnotationKind, DEFAULT_MAX_HISTORY, LayerOrderOp, LineStyle, SelectionOutline,
-    SessionSnapshot,
-};
+use super::{AnnotationItem, AnnotationKind, DEFAULT_MAX_HISTORY, LayerOrderOp, SessionSnapshot};
 
 /// Reference-counted base bitmap + vector item list stored in Undo/Redo stacks.
 #[derive(Debug, Clone)]
@@ -730,75 +727,6 @@ impl AnnotationSession {
         hit_test_handle(&item.kind, x, y, viewport_scale)
     }
 
-        Ok(Self::restyle_kind(item.kind.clone(), color, stroke_width, line_style))
-
-/// Applies stroke color, width, and dash style to one annotation kind.
-fn restyle_kind(
-    mut kind: AnnotationKind,
-    color: RgbaColor,
-    stroke_width: f32,
-    line_style: LineStyle,
-) -> AnnotationKind {
-    match &mut kind {
-        AnnotationKind::Rect {
-            stroke_color,
-            stroke_width: sw,
-            line_style: ls,
-            ..
-        | AnnotationKind::Ellipse {
-            stroke_color,
-            stroke_width: sw,
-            line_style: ls,
-            ..
-        } => {
-            *stroke_color = color;
-            *sw = stroke_width;
-            *ls = line_style;
-        }
-        AnnotationKind::Line {
-            color: c,
-            stroke_width: sw,
-            line_style: ls,
-            ..
-        }
-        | AnnotationKind::Arrow {
-            color: c,
-            stroke_width: sw,
-            line_style: ls,
-            ..
-        } => {
-            *c = color;
-            *sw = stroke_width;
-            *ls = line_style;
-        }
-        AnnotationKind::Pen {
-            color: c,
-            stroke_width: sw,
-            ..
-        }
-        | AnnotationKind::Highlighter {
-            color: c,
-            stroke_width: sw,
-            ..
-        } => {
-            *c = color;
-            *sw = stroke_width;
-        }
-        AnnotationKind::StepNumber {
-            fill_color,
-            text_color,
-            border_color,
-            ..
-        } => {
-            *fill_color = color;
-            *text_color = RgbaColor::white();
-            *border_color = Some(RgbaColor::white());
-        }
-        AnnotationKind::Text { text_color, .. } => {
-            *text_color = color;
-        _ => {}
-    kind
-}
     /// Reverts the most recent editing mutation (including crop, rotation, or flip) if one exists.
     ///
     /// # Arguments

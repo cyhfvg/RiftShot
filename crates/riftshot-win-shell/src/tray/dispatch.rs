@@ -2,16 +2,16 @@
 
 use std::time::Duration;
 
+use crate::screen::to_wide_null;
 use riftshot_core::i18n::available_locales;
 use riftshot_core::image_buf::RgbaImage;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::DwmFlush;
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, PostQuitMessage, RegisterWindowMessageW, WM_COMMAND,
-    WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP,
-};
 use windows_sys::Win32::UI::Shell::{NIM_ADD, Shell_NotifyIconW};
-use crate::screen::to_wide_null;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    DefWindowProcW, DestroyWindow, PostQuitMessage, RegisterWindowMessageW, WM_COMMAND, WM_DESTROY,
+    WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP,
+};
 
 use super::TrayCommand;
 use super::win32::{ID_LANG_BASE, WM_TRAY_ICON, notify_settings_updated, tray_owner_hwnd};

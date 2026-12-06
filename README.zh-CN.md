@@ -150,6 +150,8 @@ rustup target add x86_64-pc-windows-msvc && cargo clippy --locked --all-targets 
 - [C ABI 与 JSON 协议规范](./docs/ffi-abi.md)
 - [用户使用指南（macOS / Windows / 快捷键 / 多语言 / CLI）](./docs/user-guide.md)
 - [开发、测试与构建指南](./docs/development.md)
+- [全量代码审查报告与 UX 修复方案](./docs/code-review-report.md)
+- [缺失功能盘点与新特性研发规划](./docs/feature-roadmap.md)
 - [新增 `i18n` 语言指南](./resources/i18n/README.md)
 
 ## 关于与许可证

@@ -1,7 +1,7 @@
 //! Extra selected annotations for shift-click and duplicate-on-copy.
 
-use riftshot_core::image_buf::RgbaColor;
 use riftshot_core::error::CoreResult;
+use riftshot_core::image_buf::RgbaColor;
 
 use super::WinEditorController;
 
@@ -101,7 +101,9 @@ pub(super) fn restyle_selected(
     }
     editor.session.begin_gesture();
     for id in ids {
-        let kind = editor.session.update_selected_style(id, color, stroke_width, line_style)?;
+        let kind = editor
+            .session
+            .update_selected_style(id, color, stroke_width, line_style)?;
         editor.session.update_item_coalesced(id, kind)?;
     }
     editor.session.end_gesture();

@@ -126,7 +126,8 @@ where
         )
     };
     if policy_ok == 0 {
-        return Err(std::io::Error::last_os_error()).context("WinHttpSetOption redirect policy failed");
+        return Err(std::io::Error::last_os_error())
+            .context("WinHttpSetOption redirect policy failed");
     }
 
     let host_w = to_wide_null(&parsed.host);
