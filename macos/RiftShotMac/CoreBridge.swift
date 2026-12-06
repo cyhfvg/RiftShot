@@ -898,6 +898,21 @@ public final class AnnotationSessionBridge {
         }
     }
 
+    /// Replaces an annotation inside an open gesture without adding another undo snapshot.
+    ///
+    /// - Parameters:
+    ///   - id: Target annotation identifier.
+    ///   - kindJSON: Updated UTF-8 JSON payload matching `AnnotationKind` in `riftshot-core`.
+    /// - Returns: None.
+    /// - Throws: `CoreBridgeError` if `id` is missing or validation fails.
+    /// - Example: `try session.updateAnnotationJSONCoalesced(id: 1, kindJSON: json)`
+    public func updateAnnotationJSONCoalesced(id: UInt64, kindJSON: String) throws {
+        guard let h = handle else { throw CoreBridgeError(code: 1, message: "session destroyed") }
+        _ = try kindJSON.withCString { ptr in
+            try CoreBridge.consumeResult(riftshot_session_update_coalesced_json(h, id, ptr))
+        }
+    }
+
     /// Returns the serialized `SessionSnapshot` JSON bytes for inspecting current annotations.
     ///
     /// - Parameters: None.

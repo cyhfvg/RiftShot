@@ -311,6 +311,13 @@ RiftShotResult riftshot_settings_set_shortcut_macos_json(
     uint16_t carbon_modifiers
 );
 
+/** Replaces an annotation inside an open undo gesture without another snapshot. */
+RiftShotResult riftshot_session_update_coalesced_json(
+    RiftShotSessionHandle *handle,
+    uint64_t id,
+    const char *kind_json
+);
+
 /** Returns manual update config JSON (current_version, api_url, releases_url, target_triple). */
 RiftShotResult riftshot_update_config_json(void);
 

@@ -678,7 +678,7 @@ pub fn ensure_ffi_symbols_linked() {
         riftshot_session_undo as *const () as usize,
         riftshot_session_redo as *const () as usize,
     ];
-    let extra: [usize; 28] = [
+    let extra: [usize; 29] = [
         riftshot_session_render_rgba as *const () as usize,
         riftshot_session_export_encoded as *const () as usize,
         riftshot_session_begin_drag as *const () as usize,
@@ -706,6 +706,7 @@ pub fn ensure_ffi_symbols_linked() {
         riftshot_history_list_json as *const () as usize,
         riftshot_history_clear as *const () as usize,
         riftshot_history_dir_utf8 as *const () as usize,
+        riftshot_session_update_coalesced_json as *const () as usize,
         riftshot_quick_save_rgba as *const () as usize,
     ];
     let _ = std::hint::black_box((symbols, extra));

@@ -127,10 +127,11 @@ pub struct RasterTextBitmap {
 }
 
 mod shared_bytes {
+    use base64::Engine;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use std::sync::Arc;
 
-    /// Serializes shared RGBA bytes as a plain `u8` sequence.
+    /// Serializes shared RGBA bytes as a compact Base64 string.
     ///
     /// # Arguments
     /// * `bytes` - Shared row-major RGBA8 buffer.
@@ -140,7 +141,7 @@ mod shared_bytes {
     /// * `Result<S::Ok, S::Error>` - Serializer output, or a serde error.
     ///
     /// # Errors / Exceptions
-    /// * Returns the serializer error if the sequence cannot be written.
+    /// * Returns the serializer error if the string cannot be written.
     ///
     /// # Examples
     /// ```ignore
@@ -151,10 +152,11 @@ mod shared_bytes {
     where
         S: Serializer,
     {
-        Serialize::serialize(bytes.as_ref(), serializer)
+        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes.as_ref());
+        Serialize::serialize(&encoded, serializer)
     }
 
-    /// Deserializes a `u8` sequence into a shared RGBA buffer.
+    /// Deserializes a Base64 string into a shared RGBA buffer.
     ///
     /// # Arguments
     /// * `deserializer` - Serde deserializer.
@@ -163,7 +165,7 @@ mod shared_bytes {
     /// * `Result<Arc<[u8]>, D::Error>` - Shared bytes, or a serde error.
     ///
     /// # Errors / Exceptions
-    /// * Returns the deserializer error if the input is not a `u8` sequence.
+    /// * Returns the deserializer error if the input is not valid Base64.
     ///
     /// # Examples
     /// ```ignore
@@ -174,7 +176,11 @@ mod shared_bytes {
     where
         D: Deserializer<'de>,
     {
-        Ok(Arc::from(Vec::<u8>::deserialize(deserializer)?))
+        let encoded = String::deserialize(deserializer)?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(serde::de::Error::custom)?;
+        Ok(Arc::from(bytes))
     }
 }
 

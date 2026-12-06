@@ -340,6 +340,46 @@ impl AnnotationSession {
         Ok(())
     }
 
+    /// Replaces an annotation without pushing an undo snapshot when a gesture is already open.
+    ///
+    /// Use [`Self::begin_gesture`] before the first coalesced change and [`Self::end_gesture`]
+    /// after the burst so the whole style drag lands as one undo step.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable editing session.
+    /// * `id` - Target annotation identifier.
+    /// * `kind` - Updated annotation primitive.
+    ///
+    /// # Returns
+    /// * `CoreResult<()>` - `Ok(())` when updated.
+    ///
+    /// # Errors / Exceptions
+    /// * Returns [`CoreError::InvalidAnnotation`] if `kind` fails validation.
+    /// * Returns [`CoreError::AnnotationNotFound`] if `id` does not exist.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// session.begin_gesture();
+    /// session.update_item_coalesced(id, kind)?;
+    /// session.end_gesture();
+    /// ```
+    pub fn update_item_coalesced(&mut self, id: u64, kind: AnnotationKind) -> CoreResult<()> {
+        validate_annotation(&kind)?;
+        self.sync_drag_preview();
+        let idx = self.find_index(id)?;
+        self.record_gesture_mutation();
+        let (cw, ch) = (
+            self.base_image.width() as i32,
+            self.base_image.height() as i32,
+        );
+        let old = composite::damage_bounds(&self.items[idx].kind, cw, ch);
+        self.items[idx].kind = kind;
+        self.recompute_next_step_number();
+        let new_bounds = composite::damage_bounds(&self.items[idx].kind, cw, ch);
+        self.repaint(composite::union_bounds(old, new_bounds));
+        Ok(())
+    }
+
     /// Deletes an annotation by `id`, recording an undo point.
     ///
     /// # Arguments

@@ -211,6 +211,43 @@ pub unsafe extern "C" fn riftshot_session_update_json(
     })
 }
 
+/// Replaces an annotation inside an open gesture without recording another undo snapshot.
+///
+/// # Arguments
+/// * `handle` - Mutable session handle.
+/// * `id` - Target annotation identifier.
+/// * `kind_json` - NUL-terminated UTF-8 JSON encoding [`AnnotationKind`].
+///
+/// # Returns
+/// * [`RiftShotResult`] - Empty buffer with `code == 0` on success.
+///
+/// # Safety
+/// * `handle` must be a live handle with exclusive access; `kind_json` must be a valid C string.
+///
+/// # Errors / Exceptions
+/// * Returns non-zero `code` if `id` is missing or `kind_json` is invalid.
+///
+/// # Examples
+/// ```ignore
+/// let res = unsafe { riftshot_session_update_coalesced_json(handle, id, kind_cstr) };
+/// ```
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn riftshot_session_update_coalesced_json(
+    handle: *mut RiftShotSessionHandle,
+    id: u64,
+    kind_json: *const c_char,
+) -> RiftShotResult {
+    ffi_guard_result(|| {
+        // SAFETY: Caller guarantees exclusive valid session pointer.
+        let session = unsafe { session_mut(handle) }?;
+        // SAFETY: Caller guarantees valid NUL-terminated C string.
+        let raw = unsafe { read_c_str(kind_json, "kind_json") }?;
+        let kind: AnnotationKind = serde_json::from_str(raw)?;
+        session.update_item_coalesced(id, kind)?;
+        Ok(Vec::new())
+    })
+}
+
 /// Deletes an annotation by `id` from an active session.
 ///
 /// # Arguments

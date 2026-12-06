@@ -76,6 +76,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private var activeLineStyle: String = "solid"
     private var activeFontFamily: String?
     private var fontSize: Float = 20.0
+    private var styleDebounceWorkItem: DispatchWorkItem?
 
     private let tabBar = EditorTabBarView()
     private let scrollView = NSScrollView()
@@ -1312,24 +1313,33 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
               let y = (kind["y"] as? NSNumber)?.floatValue
         else { return }
 
-        do {
-            let updatedJSON = try buildTextAnnotationJSON(
-                x: x,
-                y: y,
-                text: text,
-                fontFamily: activeFontFamily,
-                fontSize: fontSize,
-                color: activeColor
-            )
-            try tab.session.updateAnnotationJSON(id: id, kindJSON: updatedJSON)
-            refreshRenderedImage()
-            let fontName = activeFontFamily ?? L.tr("editor.font_default")
-            setStatusText(
-                L.tr("editor.status.text_updated", ["font": fontName, "size": "\(Int(fontSize.rounded()))"])
-            )
-        } catch {
-            NSAlert(error: error).runModal()
+        let apply = { [weak self] in
+            guard let self, let tab = self.activeTab, let id = tab.selectedAnnotationID else { return }
+            do {
+                try tab.session.beginGesture()
+                let updatedJSON = try self.buildTextAnnotationJSON(
+                    x: x,
+                    y: y,
+                    text: text,
+                    fontFamily: self.activeFontFamily,
+                    fontSize: self.fontSize,
+                    color: self.activeColor
+                )
+                try tab.session.updateAnnotationJSONCoalesced(id: id, kindJSON: updatedJSON)
+                try tab.session.endGesture()
+                self.refreshRenderedImage()
+                let fontName = self.activeFontFamily ?? L.tr("editor.font_default")
+                self.setStatusText(
+                    L.tr("editor.status.text_updated", ["font": fontName, "size": "\(Int(self.fontSize.rounded()))"])
+                )
+            } catch {
+                NSAlert(error: error).runModal()
+            }
         }
+        styleDebounceWorkItem?.cancel()
+        let workItem = DispatchWorkItem(block: apply)
+        styleDebounceWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: workItem)
     }
 
     /// Finds the JSON dictionary of an annotation item's `kind` inside `session` by `id`.
