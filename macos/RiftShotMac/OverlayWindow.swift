@@ -267,6 +267,7 @@ private final class OverlayView: NSView {
     private var dragMode: SelectionDragMode = .none
     private let pickMode: OverlayPickMode
     private var pickArmed = false
+    private var pickLocked = false
     private var cursorPoint: NSPoint = .zero
     private var spacePressed: Bool = false
     private var lastPanPoint: NSPoint?
@@ -813,6 +814,7 @@ private final class OverlayView: NSView {
     /// - Example: Delivered automatically by AppKit.
     override func rightMouseDown(with event: NSEvent) {
         if hasSelection {
+            pickLocked = false
             hasSelection = false
             selection = .zero
             dragMode = .none
@@ -831,6 +833,9 @@ private final class OverlayView: NSView {
             copiedHexFeedback = nil
             cursorPoint = pt
             lastPanPoint = pt
+            if pickLocked {
+                return
+            }
             if let window {
                 let screen = window.convertToScreen(NSRect(origin: event.locationInWindow, size: .zero)).origin
                 applyPick(at: screen)
@@ -881,6 +886,12 @@ private final class OverlayView: NSView {
         }
 
         if pickMode != .region {
+            if pickLocked && hasSelection {
+                if event.clickCount == 2 {
+                    confirmSelection(action: defaultAction)
+                }
+                return
+            }
             pickArmed = true
             return
         }
@@ -989,7 +1000,9 @@ private final class OverlayView: NSView {
             pickArmed = false
             dragMode = .none
             if hasSelection && selection.width >= 1 && selection.height >= 1 {
-                confirmSelection(action: defaultAction)
+                pickLocked = true
+                updateActionBarPosition()
+                needsDisplay = true
             }
             return
         }
@@ -1018,6 +1031,24 @@ private final class OverlayView: NSView {
     /// - Throws: Never.
     /// - Example: Delivered automatically by AppKit.
     override func keyDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.command),
+           let key = event.charactersIgnoringModifiers?.lowercased(),
+           hasSelection
+        {
+            switch key {
+            case "c":
+                confirmSelection(action: .copy)
+                return
+            case "s":
+                confirmSelection(action: .save)
+                return
+            case "p":
+                confirmSelection(action: .pin)
+                return
+            default:
+                break
+            }
+        }
         let stepPx: CGFloat = event.modifierFlags.contains(.shift) ? 10.0 : 1.0
         let logicalStep = stepPx / CGFloat(display.geometry.scale_factor)
 
