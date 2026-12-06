@@ -1,6 +1,6 @@
 //! Windows persistent system tray, customizable global hotkeys, dynamic `i18n` menu, and single-loop Win32 coordinator.
 
-use riftshot_core::settings::ShortcutBindings;
+use riftshot_core::settings::{PlatformKind, ShortcutAction, ShortcutBindings};
 use serde::{Deserialize, Serialize};
 
 /// Tray menu action identifiers shared across tests and the Win32 tray window procedure.
@@ -41,6 +41,14 @@ pub enum TrayCommand {
     UnlockClickThroughPins = 1016,
     /// Close all open desktop pin windows.
     CloseAllPins = 1017,
+    /// Re-capture the last committed selection rectangle.
+    RepeatLastRegion = 1018,
+    /// Auto-scroll the selected region and stitch a long screenshot.
+    ScrollCapture = 1019,
+    /// Capture the last region directly into a pinned window.
+    QuickPin = 1020,
+    /// Pin the clipboard image without capturing.
+    PasteClipboardPin = 1021,
     /// Terminate `RiftShot` cleanly.
     Quit = 1099,
 }
@@ -56,50 +64,51 @@ pub struct HotkeyBinding {
     pub virtual_key: u32,
 }
 
-/// Default Windows global hotkey bindings (`Ctrl+Alt+A` capture, `Ctrl+Alt+S` capture-to-stitch).
+/// Returns the Win32 hotkey descriptor for one global shortcut action.
 ///
 /// # Arguments
-/// * None.
+/// * `shortcuts` - Active user or default shortcut bindings.
+/// * `action` - Global action whose combo should be registered.
 ///
 /// # Returns
-/// * `[HotkeyBinding; 2]` - Pair of default capture and capture-to-stitch hotkeys.
+/// * `Option<HotkeyBinding>` - Descriptor with `id = index + 1` in [`ShortcutAction::globals`], or
+///   `None` when `action` is not a global action.
 ///
 /// # Errors / Exceptions
-/// * None. Infallible constant configuration.
+/// * None.
 ///
 /// # Examples
 /// ```
-/// use riftshot_win_shell::tray::default_hotkey_bindings;
+/// use riftshot_core::settings::{PlatformKind, ShortcutAction, ShortcutBindings};
+/// use riftshot_win_shell::tray::hotkey_binding_for;
 ///
-/// let keys = default_hotkey_bindings();
-/// assert_eq!(keys.len(), 2);
-/// assert_eq!(keys[0].virtual_key, 0x41);
+/// let sc = ShortcutBindings::default_for_platform(PlatformKind::Windows);
+/// let binding = hotkey_binding_for(&sc, ShortcutAction::CaptureArea).expect("global action");
+/// assert_eq!(binding.id, 1);
 /// ```
 #[must_use]
-pub const fn default_hotkey_bindings() -> [HotkeyBinding; 2] {
-    // MOD_ALT (0x0001) | MOD_CONTROL (0x0002) | MOD_NOREPEAT (0x4000)
-    const CTRL_ALT_NOREPEAT: u32 = 0x0001 | 0x0002 | 0x4000;
-    [
-        HotkeyBinding {
-            id: 1,
-            modifiers: CTRL_ALT_NOREPEAT,
-            virtual_key: 0x41, // 'A'
-        },
-        HotkeyBinding {
-            id: 2,
-            modifiers: CTRL_ALT_NOREPEAT,
-            virtual_key: 0x53, // 'S'
-        },
-    ]
+pub fn hotkey_binding_for(
+    shortcuts: &ShortcutBindings,
+    action: ShortcutAction,
+) -> Option<HotkeyBinding> {
+    let index = ShortcutAction::globals()
+        .iter()
+        .position(|&it| it == action)?;
+    let (modifiers, virtual_key) = shortcuts.get(action).to_win32_hotkey();
+    Some(HotkeyBinding {
+        id: i32::try_from(index).ok()? + 1,
+        modifiers,
+        virtual_key,
+    })
 }
 
-/// Converts [`ShortcutBindings`] into the pair of Win32 [`HotkeyBinding`] descriptors (`id = 1` capture, `id = 2` stitch).
+/// Returns every Win32 global hotkey descriptor for the active bindings.
 ///
 /// # Arguments
 /// * `shortcuts` - Active user or default shortcut bindings.
 ///
 /// # Returns
-/// * `[HotkeyBinding; 2]` - Win32 `RegisterHotKey` descriptors.
+/// * `Vec<HotkeyBinding>` - One descriptor per global action, in [`ShortcutAction::globals`] order.
 ///
 /// # Errors / Exceptions
 /// * None.
@@ -113,21 +122,62 @@ pub const fn default_hotkey_bindings() -> [HotkeyBinding; 2] {
 /// assert_eq!(hotkey_bindings_from_shortcuts(&sc), default_hotkey_bindings());
 /// ```
 #[must_use]
-pub const fn hotkey_bindings_from_shortcuts(shortcuts: &ShortcutBindings) -> [HotkeyBinding; 2] {
-    let (m1, vk1) = shortcuts.capture_area.to_win32_hotkey();
-    let (m2, vk2) = shortcuts.capture_to_stitch.to_win32_hotkey();
-    [
-        HotkeyBinding {
-            id: 1,
-            modifiers: m1,
-            virtual_key: vk1,
-        },
-        HotkeyBinding {
-            id: 2,
-            modifiers: m2,
-            virtual_key: vk2,
-        },
-    ]
+pub fn hotkey_bindings_from_shortcuts(shortcuts: &ShortcutBindings) -> Vec<HotkeyBinding> {
+    ShortcutAction::globals()
+        .iter()
+        .filter_map(|&action| hotkey_binding_for(shortcuts, action))
+        .collect()
+}
+
+/// Resolves the [`ShortcutAction`] owning a Win32 hotkey identifier.
+///
+/// # Arguments
+/// * `id` - Hotkey identifier received in `WM_HOTKEY` (`wparam`).
+///
+/// # Returns
+/// * `Option<ShortcutAction>` - Global action for `id`, or `None` for unknown identifiers.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::settings::ShortcutAction;
+/// use riftshot_win_shell::tray::hotkey_action_for_id;
+///
+/// assert_eq!(hotkey_action_for_id(1), Some(ShortcutAction::CaptureArea));
+/// assert_eq!(hotkey_action_for_id(99), None);
+/// ```
+#[must_use]
+pub fn hotkey_action_for_id(id: i32) -> Option<ShortcutAction> {
+    let index = usize::try_from(id).ok()?.checked_sub(1)?;
+    ShortcutAction::globals().get(index).copied()
+}
+
+/// Default Windows global hotkey bindings derived from the platform default shortcuts.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `Vec<HotkeyBinding>` - Descriptor for every global action (`Ctrl+Alt+A` capture first).
+///
+/// # Errors / Exceptions
+/// * None. Infallible constant configuration.
+///
+/// # Examples
+/// ```
+/// use riftshot_win_shell::tray::default_hotkey_bindings;
+///
+/// let keys = default_hotkey_bindings();
+/// assert_eq!(keys.len(), 7);
+/// assert_eq!(keys[0].virtual_key, 0x41);
+/// ```
+#[must_use]
+pub fn default_hotkey_bindings() -> Vec<HotkeyBinding> {
+    hotkey_bindings_from_shortcuts(&ShortcutBindings::default_for_platform(
+        PlatformKind::Windows,
+    ))
 }
 
 /// Escapes literal `&` characters as `&&` so Win32 `AppendMenuW(MF_STRING)` does not consume them as mnemonics.
@@ -349,12 +399,13 @@ pub mod win32 {
                 registered.push(b.id);
             } else {
                 tracing::warn!(hotkey_id = b.id, "global hotkey registration conflict");
-                let combo = if b.id == 1 {
-                    shortcuts.capture_area
-                } else {
-                    shortcuts.capture_to_stitch
-                };
-                failed_badges.push(combo.display_for_platform(PlatformKind::Windows));
+                if let Some(action) = super::hotkey_action_for_id(b.id) {
+                    failed_badges.push(
+                        shortcuts
+                            .get(action)
+                            .display_for_platform(PlatformKind::Windows),
+                    );
+                }
             }
         }
         REGISTERED_HOTKEYS.with(|slot| {

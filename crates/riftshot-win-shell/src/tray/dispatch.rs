@@ -14,6 +14,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use riftshot_core::capture_math::LogicalRect;
+use riftshot_core::settings::ShortcutAction;
 
 use super::TrayCommand;
 use super::win32::{ID_LANG_BASE, WM_TRAY_ICON, notify_settings_updated, tray_owner_hwnd};
@@ -76,7 +77,12 @@ fn start_capture(
     wait_settle: bool,
     restore_stitcher_on_cancel: bool,
 ) {
-    start_capture_with_region(default_action, wait_settle, restore_stitcher_on_cancel, None);
+    start_capture_with_region(
+        default_action,
+        wait_settle,
+        restore_stitcher_on_cancel,
+        None,
+    );
 }
 
 /// Starts the frozen-desktop selection overlay preloaded with an optional region.
@@ -118,6 +124,53 @@ fn start_capture_with_region(
         let owner = tray_owner_hwnd();
         // SAFETY: `owner` is the live hidden tray coordinator handle.
         unsafe { show_error_box(owner, &err.to_string()) };
+    }
+}
+
+/// Runs one global hotkey action.
+///
+/// # Arguments
+/// * `action` - Global [`ShortcutAction`] resolved from the `WM_HOTKEY` identifier.
+///
+/// # Returns
+/// * `()` - Dispatches the capture, pin, or scroll workflow.
+///
+/// # Errors / Exceptions
+/// * Surfaced through `show_error_box` by the individual workflows.
+///
+/// # Examples
+/// ```ignore
+/// dispatch_global_shortcut(ShortcutAction::RepeatLastRegion);
+/// ```
+fn dispatch_global_shortcut(action: ShortcutAction) {
+    match action {
+        ShortcutAction::CaptureArea => start_capture(WinOverlayAction::Edit, false, false),
+        ShortcutAction::CaptureToStitch => {
+            start_capture(WinOverlayAction::AddToStitch, false, false);
+        }
+        ShortcutAction::RepeatLastRegion => {
+            let last = current_settings().last_region;
+            start_capture_with_region(WinOverlayAction::Edit, false, false, last);
+        }
+        ShortcutAction::WindowPick => launch_pick_capture(OverlayPickMode::Window),
+        ShortcutAction::ScrollCapture => {
+            settle_desktop_before_capture();
+            if let Err(err) = crate::scroll_capture::start_scroll_capture() {
+                let owner = tray_owner_hwnd();
+                // SAFETY: `owner` is the live hidden tray coordinator handle.
+                unsafe { show_error_box(owner, &err.to_string()) };
+            }
+        }
+        ShortcutAction::QuickPin => {
+            let last = current_settings().last_region;
+            start_capture_with_region(WinOverlayAction::Pin, false, false, last);
+        }
+        ShortcutAction::PasteClipboardPin => {
+            if let Some(image) = crate::clipboard_file::read_clipboard_rgba() {
+                crate::pin::show_pin_window(image);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -384,10 +437,8 @@ pub(super) unsafe extern "system" fn tray_wnd_proc(
     }
     match msg {
         WM_HOTKEY => {
-            if wparam == 1 {
-                start_capture(WinOverlayAction::Edit, false, false);
-            } else if wparam == 2 {
-                start_capture(WinOverlayAction::AddToStitch, false, false);
+            if let Some(action) = super::hotkey_action_for_id(wparam as i32) {
+                dispatch_global_shortcut(action);
             }
             0
         }
@@ -420,6 +471,23 @@ pub(super) unsafe extern "system" fn tray_wnd_proc(
                 crate::capture_delay::begin_delayed_capture(WinOverlayAction::Edit);
             } else if cmd == TrayCommand::CaptureWindow as u16 {
                 launch_pick_capture(OverlayPickMode::Window);
+            } else if cmd == TrayCommand::RepeatLastRegion as u16 {
+                let last = current_settings().last_region;
+                start_capture_with_region(WinOverlayAction::Edit, false, false, last);
+            } else if cmd == TrayCommand::ScrollCapture as u16 {
+                settle_desktop_before_capture();
+                if let Err(err) = crate::scroll_capture::start_scroll_capture() {
+                    let owner = tray_owner_hwnd();
+                    // SAFETY: `owner` is the live hidden tray coordinator handle.
+                    unsafe { show_error_box(owner, &err.to_string()) };
+                }
+            } else if cmd == TrayCommand::QuickPin as u16 {
+                let last = current_settings().last_region;
+                start_capture_with_region(WinOverlayAction::Pin, false, false, last);
+            } else if cmd == TrayCommand::PasteClipboardPin as u16 {
+                if let Some(image) = crate::clipboard_file::read_clipboard_rgba() {
+                    crate::pin::show_pin_window(image);
+                }
             } else if cmd == TrayCommand::CaptureControl as u16 {
                 launch_pick_capture(OverlayPickMode::Control);
             } else if cmd == TrayCommand::PasteEditor as u16 {

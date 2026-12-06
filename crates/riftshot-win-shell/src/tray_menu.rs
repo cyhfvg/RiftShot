@@ -65,9 +65,13 @@ pub(crate) fn show_tray_context_menu(hwnd: HWND, id_lang_base: u16) {
     add_item(TrayCommand::CaptureDelayed, &delay_lbl);
     add_item(TrayCommand::CaptureWindow, wtr("menu.capture_window"));
     add_item(TrayCommand::CaptureControl, wtr("menu.capture_control"));
+    add_item(TrayCommand::RepeatLastRegion, wtr("menu.repeat_region"));
+    add_item(TrayCommand::ScrollCapture, wtr("menu.scroll_capture"));
+    add_item(TrayCommand::QuickPin, wtr("menu.quick_pin"));
     crate::history_menu::append_history_submenu(hmenu);
     add_item(TrayCommand::PasteEditor, wtr("menu.paste_editor"));
     add_item(TrayCommand::PasteStitch, wtr("menu.paste_stitch"));
+    add_item(TrayCommand::PasteClipboardPin, wtr("menu.paste_pin"));
     let (pin_total, pin_ct) = crate::pin::active_pin_counts();
     if pin_total > 0 {
         add_sep();

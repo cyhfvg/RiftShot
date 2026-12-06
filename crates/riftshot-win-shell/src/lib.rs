@@ -18,6 +18,8 @@ pub mod overlay;
 #[cfg(windows)]
 pub mod pin;
 pub mod screen;
+#[cfg(windows)]
+pub mod scroll_capture;
 pub mod state;
 pub mod stitcher;
 pub mod tray;
