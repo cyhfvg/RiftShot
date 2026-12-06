@@ -81,6 +81,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     var activeFontFamily: String?
     var fontSize: Float = 20.0
     var styleDebounceWorkItem: DispatchWorkItem?
+    var beautifyDebounceWorkItem: DispatchWorkItem?
 
     let tabBar = EditorTabBarView()
     let scrollView = NSScrollView()

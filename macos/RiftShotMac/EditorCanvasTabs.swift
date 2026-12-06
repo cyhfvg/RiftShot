@@ -14,6 +14,8 @@ final class EditorTabItem {
     /// Saved canvas magnification. `1` is 100%.
     var magnification: CGFloat = 1
     var cachedCGImage: CGImage?
+    /// Cached un-beautified composited RGBA image so Beautify slider tweaks skip `session.renderRGBA()`.
+    var cachedAnnotatedRGBA: CoreImageData?
     /// True after an annotation edit that has not been saved.
     var isDirty = false
     /// Beautify frame configuration remembered per tab (`nil` disables beautified output).

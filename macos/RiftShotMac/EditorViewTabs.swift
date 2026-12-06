@@ -180,15 +180,19 @@ extension EditorWindowController {
         if reRender || tab.cachedCGImage == nil {
             do {
                 let rendered = try tab.session.renderRGBA()
-                tab.cachedCGImage = rendered.toCGImage()
+                tab.cachedAnnotatedRGBA = rendered
+                let display = try framedOutput(for: tab, raw: rendered)
+                tab.cachedCGImage = display.toCGImage()
             } catch {
                 NSAlert(error: error).runModal()
             }
         }
+        let imgW = tab.cachedCGImage?.width ?? Int(tab.session.width)
+        let imgH = tab.cachedCGImage?.height ?? Int(tab.session.height)
         canvasView.setImage(
             tab.cachedCGImage,
-            width: Int(tab.session.width),
-            height: Int(tab.session.height)
+            width: imgW,
+            height: imgH
         )
         syncCanvasSelection(tab: tab)
         scrollView.magnification = tab.magnification

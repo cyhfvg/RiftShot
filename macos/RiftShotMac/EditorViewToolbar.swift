@@ -414,7 +414,27 @@ extension EditorWindowController {
             beautifyBtn.buttonStyle = .optionChip(selected: false)
         }
         tab.isDirty = true
-        refreshRenderedImage()
+        beautifyDebounceWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self, weak tab] in
+            guard let self, let tab, self.activeTab?.id == tab.id else { return }
+            do {
+                let raw: CoreImageData
+                if let cached = tab.cachedAnnotatedRGBA {
+                    raw = cached
+                } else {
+                    let fresh = try tab.session.renderRGBA()
+                    tab.cachedAnnotatedRGBA = fresh
+                    raw = fresh
+                }
+                let display = try self.framedOutput(for: tab, raw: raw)
+                tab.cachedCGImage = display.toCGImage()
+                self.reloadActiveTabCanvas(reRender: false)
+            } catch {
+                NSAlert(error: error).runModal()
+            }
+        }
+        beautifyDebounceWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.016, execute: work)
     }
 
 
