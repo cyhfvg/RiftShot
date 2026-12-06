@@ -155,6 +155,7 @@ rustup target add x86_64-pc-windows-msvc && cargo clippy --locked --all-targets 
 - [开发、测试与构建指南](./docs/development.md)
 - [全量代码审查报告与 UX 修复方案](./docs/code-review-report.md)
 - [缺失功能盘点与新特性研发规划](./docs/feature-roadmap.md)
+- [增量实现 Diff 审查报告与修复验收清单](./docs/post-impl-diff-review.md)
 - [新增 `i18n` 语言指南](./resources/i18n/README.md)
 
 ## 关于与许可证

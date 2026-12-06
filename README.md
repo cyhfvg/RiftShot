@@ -155,6 +155,7 @@ Browse the full documentation index in [`docs/index.md`](./docs/index.md):
 - [Development & Build Guide](./docs/development.md)
 - [Codebase Review & UX Fix Plan](./docs/code-review-report.md)
 - [Missing Features & R&D Roadmap](./docs/feature-roadmap.md)
+- [Post-Implementation Diff Review & Verification Checklist](./docs/post-impl-diff-review.md)
 - [Adding New `i18n` Languages](./resources/i18n/README.md)
 
 ## About & License

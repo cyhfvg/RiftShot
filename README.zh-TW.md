@@ -112,6 +112,7 @@ scripts/build_macos_app.sh && open dist/RiftShot.app
 - [開發與建置指南](./docs/development.md)
 - [全量程式碼審查報告與 UX 修復方案](./docs/code-review-report.md)
 - [缺失功能盤點與新特性研發規劃](./docs/feature-roadmap.md)
+- [增量實作 Diff 審查報告與修復驗收清單](./docs/post-impl-diff-review.md)
 - [新增 `i18n` 語系指南](./resources/i18n/README.md)
 
 ## 關於與授權條款
