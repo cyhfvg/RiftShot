@@ -2,7 +2,10 @@
 
 use crate::error::CoreResult;
 use crate::image_buf::RgbaImage;
-use crate::stitch::{StitchConfig, StitchPlan, plan_stitch, stitch_images};
+use crate::stitch::{
+    StitchConfig, StitchDirection, StitchPlan, plan_stitch, stitch_images, stitch_owned_images,
+};
+use crate::stitch_overlap::{StitchOverlapMode, detect_pair_overlap};
 
 /// Stateful multi-image queue supporting reorder, live dimension estimation, and final rendering.
 #[derive(Debug, Clone, Default)]
@@ -328,7 +331,26 @@ impl StitchQueue {
     /// assert_eq!((plan.output_width, plan.output_height), (100, 50));
     /// ```
     pub fn estimate(&self, config: &StitchConfig) -> CoreResult<StitchPlan> {
-        plan_stitch(&self.dimensions(), config)
+        let mut dims = self.dimensions();
+        if config.direction == StitchDirection::Vertical
+            && config.overlap_mode == StitchOverlapMode::Auto
+            && self.items.len() >= 2
+        {
+            for idx in 1..self.items.len() {
+                if let Some(seam) = detect_pair_overlap(&self.items[idx - 1], &self.items[idx], 8) {
+                    if seam.bottom_static_px > 0 {
+                        let trim = seam.bottom_static_px.min(dims[idx - 1].1.saturating_sub(2));
+                        dims[idx - 1].1 = dims[idx - 1].1.saturating_sub(trim);
+                    }
+                    let skip = seam
+                        .top_static_px
+                        .saturating_add(seam.overlap_px)
+                        .min(dims[idx].1.saturating_sub(2));
+                    dims[idx].1 = dims[idx].1.saturating_sub(skip);
+                }
+            }
+        }
+        plan_stitch(&dims, config)
     }
 
     /// Renders all queued images into a single stitched [`RgbaImage`].
@@ -355,6 +377,12 @@ impl StitchQueue {
     /// assert_eq!((out.width(), out.height()), (20, 25));
     /// ```
     pub fn render(&self, config: &StitchConfig) -> CoreResult<RgbaImage> {
+        if config.direction == StitchDirection::Vertical
+            && config.overlap_mode == StitchOverlapMode::Auto
+            && self.items.len() >= 2
+        {
+            return stitch_owned_images(self.items.clone(), config);
+        }
         let refs: Vec<&RgbaImage> = self.items.iter().collect();
         stitch_images(&refs, config)
     }

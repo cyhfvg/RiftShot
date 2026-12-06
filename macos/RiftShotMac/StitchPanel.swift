@@ -662,13 +662,18 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         let dims = entries.map { ($0.image.width, $0.image.height) }
         do {
             let plan = try CoreBridge.stitchEstimate(dimensions: dims, config: cfg)
-            let mb = String(format: "%.2f", Double(plan.estimated_bytes) / (1024.0 * 1024.0))
+            let rendered = try CoreBridge.stitch(images: entries.map(\.image), config: cfg)
+            lastRendered = rendered
+            let outW = cfg.overlap_mode == "auto" ? rendered.width : plan.output_width
+            let outH = cfg.overlap_mode == "auto" ? rendered.height : plan.output_height
+            let outBytes = cfg.overlap_mode == "auto" ? UInt64(rendered.rgba.count) : plan.estimated_bytes
+            let mb = String(format: "%.2f", Double(outBytes) / (1024.0 * 1024.0))
             setSummary(
                 L.tr(
                     "stitch.summary.output",
                     [
-                        "width": "\(plan.output_width)",
-                        "height": "\(plan.output_height)",
+                        "width": "\(outW)",
+                        "height": "\(outH)",
                         "mb": mb,
                         "count": "\(entries.count)",
                     ]
@@ -676,8 +681,6 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
                 isMuted: false,
                 isBlocked: false
             )
-            let rendered = try CoreBridge.stitch(images: entries.map(\.image), config: cfg)
-            lastRendered = rendered
             previewView.setImage(rendered.toCGImage(), hasTransparency: cfg.background.a < 255)
             updateZoomReadout(previewView.zoomStatusText())
             updateZoomControlStates()
