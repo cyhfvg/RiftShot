@@ -1,0 +1,239 @@
+//! Style dropdown menus and live selected-text restyling for the Windows annotation editor.
+
+use std::ptr;
+
+use riftshot_core::annotate::LineStyle;
+use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+
+use super::tool::{FONT_SIZE_PRESETS, WINDOWS_FONT_FAMILIES};
+use super::win32::{EDITOR, EditorDropdown, show_error_box};
+use super::win32_actions::refresh_editor_canvas;
+use super::win32_geom::{LINE_STYLE_KEYS, STROKE_LABELS, STROKE_PRESETS};
+use crate::modern_ui::win32::show_modern_dropdown_menu;
+use crate::state::{wtr, wtr_args};
+use crate::ui::gdi::rasterize_text_gdi;
+
+/// Re-rasterizes and updates the currently selected Text annotation (if any) using the workspace's
+/// active font family, font size, and color.
+///
+/// # Arguments
+/// * `editor_hwnd` - Top-level Editor window handle.
+///
+/// # Returns
+/// * `bool` - `true` if a selected Text annotation was restyled and redrawn.
+///
+/// # Errors / Exceptions
+/// * Validation errors are displayed via [`show_error_box`].
+///
+/// # Examples
+/// ```ignore
+/// let updated = restyle_selected_text_if_any(hwnd);
+/// ```
+pub(super) fn restyle_selected_text_if_any(editor_hwnd: HWND) -> bool {
+    let style_ctx = EDITOR.with(|slot| {
+        let guard = slot.borrow();
+        let ed = guard.as_ref().filter(|e| e.hwnd == editor_hwnd)?;
+        let tab = ed.workspace.active_tab()?;
+        let (text, _, _, _) = tab.ctrl.selected_text_style()?;
+        Some((
+            text,
+            ed.workspace.font_family().map(str::to_string),
+            ed.workspace.font_size(),
+            ed.workspace.color(),
+        ))
+    });
+    let Some((text, fam, size, color)) = style_ctx else {
+        return false;
+    };
+    let bmp = rasterize_text_gdi(&text, fam.as_deref(), size, color);
+    let res = EDITOR.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
+        let tab = ed.workspace.active_tab_mut()?;
+        Some(tab.ctrl.apply_style_to_selected_text(bmp))
+    });
+    match res {
+        Some(Ok(true)) => {
+            let font_label = fam.as_deref().unwrap_or_else(|| wtr("editor.font_default"));
+            refresh_editor_canvas(
+                editor_hwnd,
+                Some(wtr_args(
+                    "editor.status.text_updated",
+                    &[
+                        ("font", font_label),
+                        ("size", &(size.round() as u32).to_string()),
+                    ],
+                )),
+            );
+            true
+        }
+        Some(Err(err)) => {
+            // SAFETY: `editor_hwnd` is the live editor window.
+            unsafe { show_error_box(editor_hwnd, &err.to_string()) };
+            false
+        }
+        _ => false,
+    }
+}
+
+/// Opens a modern popover dropdown for Stroke Width, Font Family, or Font Size and applies selection.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+/// * `dropdown` - Which [`EditorDropdown`] pill was clicked.
+///
+/// # Returns
+/// * `()` - Shows anchored popover, updates workspace style, and restyles selected Text if applicable.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// open_style_dropdown(hwnd, EditorDropdown::FontFamily);
+/// ```
+pub(super) fn open_style_dropdown(hwnd: HWND, dropdown: EditorDropdown) {
+    match dropdown {
+        EditorDropdown::BeautifyBackdrop => {
+            return super::beautify_actions::open_beautify_dropdown(
+                hwnd,
+                super::beautify_actions::BeautifyDropdown::Backdrop,
+            );
+        }
+        EditorDropdown::BeautifyAspect => {
+            return super::beautify_actions::open_beautify_dropdown(
+                hwnd,
+                super::beautify_actions::BeautifyDropdown::Aspect,
+            );
+        }
+        _ => {}
+    }
+    let popup_ctx = EDITOR.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let ed = guard.as_mut().filter(|e| e.hwnd == hwnd)?;
+        ed.active_dropdown = Some(dropdown);
+        let (pill_rc, items, cur_idx) = match dropdown {
+            EditorDropdown::Stroke => (
+                ed.geom.stroke_pill,
+                STROKE_LABELS.iter().map(|&s| s.to_string()).collect(),
+                ed.stroke_idx,
+            ),
+            EditorDropdown::LineStyle => (
+                ed.geom.line_style_pill,
+                LINE_STYLE_KEYS
+                    .iter()
+                    .map(|&k| wtr(k).to_string())
+                    .collect(),
+                if ed.workspace.line_style() == LineStyle::Dashed {
+                    1
+                } else {
+                    0
+                },
+            ),
+            EditorDropdown::FontFamily => {
+                let mut list = Vec::with_capacity(WINDOWS_FONT_FAMILIES.len() + 1);
+                list.push(wtr("editor.font_default").to_string());
+                for &fam in &WINDOWS_FONT_FAMILIES {
+                    list.push(fam.to_string());
+                }
+                (ed.geom.font_family_pill, list, ed.font_family_idx)
+            }
+            EditorDropdown::FontSize => (
+                ed.geom.font_size_pill,
+                FONT_SIZE_PRESETS
+                    .iter()
+                    .map(|&sz| format!("{}px", sz.round() as u32))
+                    .collect(),
+                ed.font_size_idx,
+            ),
+            EditorDropdown::BeautifyBackdrop | EditorDropdown::BeautifyAspect => return None,
+        };
+        Some((pill_rc, items, cur_idx, ed.dpi, ed.canvas_hwnd))
+    });
+    // SAFETY: Highlighting active dropdown border.
+    unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+
+    let Some((pill_rc, items, cur_idx, dpi, canvas_hwnd)) = popup_ctx else {
+        return;
+    };
+    // SAFETY: Opening modern macOS-styled popover menu anchored at `pill_rc`.
+    let chosen = unsafe { show_modern_dropdown_menu(hwnd, pill_rc, &items, cur_idx, dpi) };
+    let mut should_restyle_text = false;
+    EDITOR.with(|slot| {
+        if let Some(ed) = slot.borrow_mut().as_mut()
+            && ed.hwnd == hwnd
+        {
+            ed.active_dropdown = None;
+            if let Some(idx) = chosen {
+                match dropdown {
+                    EditorDropdown::Stroke => {
+                        let clamped = idx.min(STROKE_PRESETS.len() - 1);
+                        ed.stroke_idx = clamped;
+                        ed.workspace.set_stroke_width(STROKE_PRESETS[clamped]);
+                        let style = (
+                            ed.workspace.color(),
+                            STROKE_PRESETS[clamped],
+                            ed.workspace.line_style(),
+                        );
+                        let _ = ed
+                            .workspace
+                            .active_tab_mut()
+                            .map(|tab| tab.ctrl.restyle_selected(style.0, style.1, style.2));
+                    }
+                    EditorDropdown::LineStyle => {
+                        let style = if idx == 0 {
+                            LineStyle::Solid
+                        } else {
+                            LineStyle::Dashed
+                        };
+                        ed.line_style_idx = idx.min(1);
+                        ed.workspace.set_line_style(style);
+                        let style_triple = (
+                            ed.workspace.color(),
+                            ed.workspace.stroke_width(),
+                            ed.workspace.line_style(),
+                        );
+                        let _ = ed.workspace.active_tab_mut().map(|tab| {
+                            tab.ctrl.restyle_selected(
+                                style_triple.0,
+                                style_triple.1,
+                                style_triple.2,
+                            )
+                        });
+                    }
+                    EditorDropdown::FontFamily => {
+                        let max_idx = WINDOWS_FONT_FAMILIES.len();
+                        let clamped = idx.min(max_idx);
+                        ed.font_family_idx = clamped;
+                        let fam = if clamped == 0 {
+                            None
+                        } else {
+                            Some(WINDOWS_FONT_FAMILIES[clamped - 1].to_string())
+                        };
+                        ed.workspace.set_font_family(fam);
+                        should_restyle_text = true;
+                    }
+                    EditorDropdown::FontSize => {
+                        let clamped = idx.min(FONT_SIZE_PRESETS.len() - 1);
+                        ed.font_size_idx = clamped;
+                        ed.workspace.set_font_size(FONT_SIZE_PRESETS[clamped]);
+                        should_restyle_text = true;
+                    }
+                    EditorDropdown::BeautifyBackdrop | EditorDropdown::BeautifyAspect => {}
+                }
+            }
+        }
+    });
+
+    if should_restyle_text {
+        let _ = restyle_selected_text_if_any(hwnd);
+    }
+    // SAFETY: Repainting closed dropdown pill, canvas (e.g. Eraser nib circle), and returning focus.
+    unsafe {
+        InvalidateRect(hwnd, ptr::null(), 0);
+        InvalidateRect(canvas_hwnd, ptr::null(), 0);
+        SetFocus(canvas_hwnd);
+    }
+}

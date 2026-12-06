@@ -7,10 +7,12 @@
 
 pub mod interact;
 mod markup;
+mod menu;
 pub mod paint;
 pub mod resize;
 pub mod state;
 pub mod titlebar;
+mod titlebar_paint;
 
 pub use state::{
     active_pin_counts, close_all_pins, show_pin_window, unlock_all_click_through_pins,

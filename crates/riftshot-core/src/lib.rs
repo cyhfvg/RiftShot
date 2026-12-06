@@ -24,6 +24,7 @@ pub mod scroll_capture;
 pub mod settings;
 pub mod stitch;
 pub mod stitch_overlap;
+mod stitch_queue;
 pub mod text_render;
 pub mod update;
 pub mod virtual_desktop;

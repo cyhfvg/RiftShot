@@ -14,50 +14,50 @@ public struct StitchQueueEntry: Sendable {
 /// dark-gallery preview canvas and Action Blue (`#0066cc`) primary CTA.
 @MainActor
 public final class StitchWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
-    private var entries: [StitchQueueEntry] = []
-    private let onRequestCapture: () -> Void
-    private let onOpenInEditor: (CoreImageData) -> Void
+    var entries: [StitchQueueEntry] = []
+    let onRequestCapture: () -> Void
+    let onOpenInEditor: (CoreImageData) -> Void
 
-    private let queueTitleLabel = NSTextField(labelWithString: "")
-    private let queueCountChip = AppleUtilityCard(
+    let queueTitleLabel = NSTextField(labelWithString: "")
+    let queueCountChip = AppleUtilityCard(
         backgroundColor: DesignColors.canvasParchment,
         borderColor: nil,
         cornerRadius: DesignRadius.pillRadius(forHeight: 20)
     )
-    private let queueCountLabel = NSTextField(labelWithString: "0")
-    private let tableView = NSTableView()
+    let queueCountLabel = NSTextField(labelWithString: "0")
+    let tableView = NSTableView()
 
-    private let paramSectionLabel = NSTextField(labelWithString: "")
-    private let summaryCard = AppleUtilityCard()
-    private let summaryLabel = NSTextField(labelWithString: "")
-    private let previewView = StitchPreviewView()
+    let paramSectionLabel = NSTextField(labelWithString: "")
+    let summaryCard = AppleUtilityCard()
+    let summaryLabel = NSTextField(labelWithString: "")
+    let previewView = StitchPreviewView()
 
-    private let btnZoomOut = AppleActionButton(title: "−", style: .circularIcon, size: .circular(diameter: 28))
-    private let zoomBadgeCard = AppleUtilityCard(
+    let btnZoomOut = AppleActionButton(title: "−", style: .circularIcon, size: .circular(diameter: 28))
+    let zoomBadgeCard = AppleUtilityCard(
         backgroundColor: DesignColors.canvas,
         borderColor: DesignColors.hairline,
         cornerRadius: DesignRadius.pillRadius(forHeight: 28)
     )
-    private let zoomReadoutLabel = NSTextField(labelWithString: "")
-    private let btnZoomIn = AppleActionButton(title: "+", style: .circularIcon, size: .circular(diameter: 28))
-    private let btnZoomFit = AppleActionButton(style: .optionChip(selected: true), size: .compact)
-    private let btnZoomActual = AppleActionButton(style: .optionChip(selected: false), size: .compact)
-    private let zoomHintLabel = NSTextField(labelWithString: "")
+    let zoomReadoutLabel = NSTextField(labelWithString: "")
+    let btnZoomIn = AppleActionButton(title: "+", style: .circularIcon, size: .circular(diameter: 28))
+    let btnZoomFit = AppleActionButton(style: .optionChip(selected: true), size: .compact)
+    let btnZoomActual = AppleActionButton(style: .optionChip(selected: false), size: .compact)
+    let zoomHintLabel = NSTextField(labelWithString: "")
 
-    private let btnCaptureAdd = AppleActionButton(style: .primary, size: .compact)
-    private let btnImport = AppleActionButton(style: .pearlCapsule, size: .compact)
-    private let btnClear = AppleActionButton(style: .pearlCapsule, size: .compact)
-    private let btnUp = AppleActionButton(style: .pearlCapsule, size: .compact)
-    private let btnDown = AppleActionButton(style: .pearlCapsule, size: .compact)
-    private let btnRemove = AppleActionButton(style: .pearlCapsule, size: .compact)
+    let btnCaptureAdd = AppleActionButton(style: .primary, size: .compact)
+    let btnImport = AppleActionButton(style: .pearlCapsule, size: .compact)
+    let btnClear = AppleActionButton(style: .pearlCapsule, size: .compact)
+    let btnUp = AppleActionButton(style: .pearlCapsule, size: .compact)
+    let btnDown = AppleActionButton(style: .pearlCapsule, size: .compact)
+    let btnRemove = AppleActionButton(style: .pearlCapsule, size: .compact)
 
-    private let dirLabel = NSTextField(labelWithString: "")
-    private let alignLabel = NSTextField(labelWithString: "")
-    private let resizeLabel = NSTextField(labelWithString: "")
-    private let gapLabel = NSTextField(labelWithString: "")
-    private let padLabel = NSTextField(labelWithString: "")
-    private let bgLabel = NSTextField(labelWithString: "")
-    private let overlapLabel = NSTextField(labelWithString: "")
+    let dirLabel = NSTextField(labelWithString: "")
+    let alignLabel = NSTextField(labelWithString: "")
+    let resizeLabel = NSTextField(labelWithString: "")
+    let gapLabel = NSTextField(labelWithString: "")
+    let padLabel = NSTextField(labelWithString: "")
+    let bgLabel = NSTextField(labelWithString: "")
+    let overlapLabel = NSTextField(labelWithString: "")
 
     let directionDropdown = AppleDropdownChip(size: .compact)
     let alignmentDropdown = AppleDropdownChip(size: .compact)
@@ -68,13 +68,13 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     let overlapDropdown = AppleDropdownChip(size: .compact)
     let customBgWell = NSColorWell()
 
-    private let btnRefresh = AppleActionButton(style: .pearlCapsule, size: .regular)
-    private let btnCopy = AppleActionButton(style: .pearlCapsule, size: .regular)
-    private let btnOpenEditor = AppleActionButton(style: .secondaryPill, size: .regular)
-    private let btnSave = AppleActionButton(style: .primary, size: .regular)
+    let btnRefresh = AppleActionButton(style: .pearlCapsule, size: .regular)
+    let btnCopy = AppleActionButton(style: .pearlCapsule, size: .regular)
+    let btnOpenEditor = AppleActionButton(style: .secondaryPill, size: .regular)
+    let btnSave = AppleActionButton(style: .primary, size: .regular)
 
-    private var lastRendered: CoreImageData?
-    private let dragPasteboardType = NSPasteboard.PasteboardType("com.riftshot.stitch.row")
+    var lastRendered: CoreImageData?
+    let dragPasteboardType = NSPasteboard.PasteboardType("com.riftshot.stitch.row")
 
     /// Creates a new multi-image stitcher panel window controller.
     ///
@@ -548,7 +548,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: `refreshQueueCountBadge()`
-    private func refreshQueueCountBadge() {
+    func refreshQueueCountBadge() {
         queueCountLabel.attributedStringValue = DesignTextStyle.navLink.attributed(
             "\(entries.count)",
             color: DesignColors.inkMuted80,
@@ -620,7 +620,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: `setSummary("Output: 800 × 600 px", isMuted: false, isBlocked: false)`
-    private func setSummary(_ text: String, isMuted: Bool = false, isBlocked: Bool = false) {
+    func setSummary(_ text: String, isMuted: Bool = false, isBlocked: Bool = false) {
         if isBlocked {
             summaryCard.setSurface(backgroundColor: DesignColors.surfaceTile1, borderColor: nil)
             summaryLabel.attributedStringValue = DesignTextStyle.captionStrong.attributed(
@@ -648,7 +648,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     /// - Returns: None.
     /// - Throws: Never; memory-limit or layout errors are shown directly in `summaryCard`.
     /// - Example: `refreshEstimateAndPreview()`
-    private func refreshEstimateAndPreview() {
+    func refreshEstimateAndPreview() {
         guard !entries.isEmpty else {
             lastRendered = nil
             previewView.setImage(nil, hasTransparency: false)
@@ -713,270 +713,4 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     /// - Example: Triggered by UI controls.
     private func configChanged() { refreshEstimateAndPreview() }
 
-    /// Triggers a new capture-to-stitch selection session.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Triggered by Capture+ button.
-    private func requestCapture() {
-        let wasVisible = window?.isVisible ?? false
-        window?.orderOut(nil)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
-            self?.onRequestCapture()
-            if wasVisible {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                    self?.window?.makeKeyAndOrderFront(nil)
-                }
-            }
-        }
-    }
-
-    /// Imports external PNG/JPEG/WebP files into the stitch queue via `NSOpenPanel`.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never; decode errors are shown via `NSAlert`.
-    /// - Example: Triggered by Import... button.
-    private func importFiles() {
-        do {
-            let loaded = try MacScreenCapture.openImagesInteractive(allowMultiple: true)
-            for (name, img) in loaded {
-                entries.append(StitchQueueEntry(label: name, image: img))
-            }
-            tableView.reloadData()
-            refreshQueueCountBadge()
-            refreshEstimateAndPreview()
-        } catch {
-            NSAlert(error: error).runModal()
-        }
-    }
-
-    /// Moves the currently selected queue row up one slot.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Triggered by Up button.
-    private func moveSelectedUp() {
-        let row = tableView.selectedRow
-        guard row > 0 && row < entries.count else { return }
-        entries.swapAt(row, row - 1)
-        tableView.reloadData()
-        tableView.selectRowIndexes(IndexSet(integer: row - 1), byExtendingSelection: false)
-        refreshEstimateAndPreview()
-    }
-
-    /// Moves the currently selected queue row down one slot.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Triggered by Down button.
-    private func moveSelectedDown() {
-        let row = tableView.selectedRow
-        guard row >= 0 && row + 1 < entries.count else { return }
-        entries.swapAt(row, row + 1)
-        tableView.reloadData()
-        tableView.selectRowIndexes(IndexSet(integer: row + 1), byExtendingSelection: false)
-        refreshEstimateAndPreview()
-    }
-
-    /// Removes the selected image from the stitch queue.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Triggered by Remove button.
-    private func removeSelected() {
-        let row = tableView.selectedRow
-        guard row >= 0 && row < entries.count else { return }
-        entries.remove(at: row)
-        tableView.reloadData()
-        refreshQueueCountBadge()
-        refreshEstimateAndPreview()
-    }
-
-    /// Clears all images from the stitch queue.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Triggered by Clear button.
-    private func clearQueue() {
-        entries.removeAll()
-        tableView.reloadData()
-        refreshQueueCountBadge()
-        refreshEstimateAndPreview()
-    }
-
-    /// Copies the stitched image to the macOS clipboard using the effective quality preference (honors `⌥` override).
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Triggered by Copy button.
-    private func copyStitched() {
-        guard let img = lastRendered else { return }
-        do {
-            let quality = AppStateManager.shared.effectiveCopyQuality(
-                optionOverride: AppStateManager.isOptionOverridePressed()
-            )
-            let bytes = try MacScreenCapture.copyImageToPasteboard(img, quality: quality)
-            setSummary(
-                L.tr(
-                    "stitch.summary.copied_detail",
-                    [
-                        "width": "\(img.width)",
-                        "height": "\(img.height)",
-                        "mode": AppStateManager.shared.qualityShortLabel(quality),
-                        "size": CoreBridge.formatByteSize(bytes),
-                    ]
-                )
-            )
-        } catch {
-            NSAlert(error: error).runModal()
-        }
-    }
-
-    /// Opens the stitched image inside the annotation editor.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Triggered by Open in Editor button.
-    private func editStitched() {
-        guard let img = lastRendered else { return }
-        onOpenInEditor(img)
-    }
-
-    /// Saves the stitched image to PNG, JPEG, or WebP via `NSSavePanel` using the effective quality preference (honors `⌥` override).
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Triggered by Save... button.
-    private func saveStitched() {
-        guard let img = lastRendered else { return }
-        do {
-            let initialQuality = AppStateManager.shared.effectiveSaveQuality(
-                optionOverride: AppStateManager.isOptionOverridePressed()
-            )
-            if let saved = try MacScreenCapture.saveImageInteractive(
-                img,
-                defaultName: "RiftShot-Stitched",
-                initialQuality: initialQuality,
-                parentWindow: window
-            ) {
-                setSummary(
-                    L.tr(
-                        "stitch.summary.saved_detail",
-                        [
-                            "mode": AppStateManager.shared.qualityShortLabel(saved.quality),
-                            "size": CoreBridge.formatByteSize(saved.byteCount),
-                            "file": saved.url.lastPathComponent,
-                        ]
-                    )
-                )
-            }
-        } catch {
-            NSAlert(error: error).runModal()
-        }
-    }
-
-    // MARK: - NSTableViewDataSource / Delegate (including drag-and-drop reorder)
-
-    /// Returns the number of queued images for `tableView`.
-    ///
-    /// - Parameters:
-    ///   - tableView: Queue table view.
-    /// - Returns: Entry count.
-    /// - Throws: Never.
-    /// - Example: Queried automatically by AppKit.
-    public func numberOfRows(in tableView: NSTableView) -> Int {
-        entries.count
-    }
-
-    /// Produces a cell view displaying each queued image's index, label, and pixel dimensions.
-    ///
-    /// - Parameters:
-    ///   - tableView: Queue table view.
-    ///   - tableColumn: Target column.
-    ///   - row: Zero-based row index.
-    /// - Returns: Configured `NSTextField` cell view.
-    /// - Throws: Never.
-    /// - Example: Queried automatically by AppKit.
-    public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let entry = entries[row]
-        let cell = NSTextField(labelWithString: "")
-        cell.attributedStringValue = DesignTextStyle.navLink.attributed(
-            "\(row + 1). \(entry.label)  (\(entry.image.width)×\(entry.image.height))",
-            color: DesignColors.ink,
-            lineBreakMode: .byTruncatingMiddle,
-            tabularDigits: true
-        )
-        return cell
-    }
-
-    /// Provides drag-and-drop pasteboard payload for row reordering.
-    ///
-    /// - Parameters:
-    ///   - tableView: Queue table view.
-    ///   - row: Dragged row index.
-    /// - Returns: `NSPasteboardItem` storing the source row index.
-    /// - Throws: Never.
-    /// - Example: Invoked automatically by AppKit drag initiation.
-    public func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
-        let item = NSPasteboardItem()
-        item.setString(String(row), forType: dragPasteboardType)
-        return item
-    }
-
-    /// Validates drop targets during drag-and-drop row reordering.
-    ///
-    /// - Parameters:
-    ///   - tableView: Queue table view.
-    ///   - info: Dragging session info.
-    ///   - row: Proposed insertion index.
-    ///   - dropOperation: Proposed drop operation.
-    /// - Returns: `.move` when dropping between rows.
-    /// - Throws: Never.
-    /// - Example: Invoked automatically by AppKit.
-    public func tableView(
-        _ tableView: NSTableView,
-        validateDrop info: any NSDraggingInfo,
-        proposedRow row: Int,
-        proposedDropOperation dropOperation: NSTableView.DropOperation
-    ) -> NSDragOperation {
-        dropOperation == .above ? .move : []
-    }
-
-    /// Commits a drag-and-drop reorder inside `entries` and refreshes the stitched preview.
-    ///
-    /// - Parameters:
-    ///   - tableView: Queue table view.
-    ///   - info: Dragging session info.
-    ///   - row: Destination insertion row.
-    ///   - dropOperation: Drop operation.
-    /// - Returns: `true` if reordered successfully.
-    /// - Throws: Never.
-    /// - Example: Invoked automatically by AppKit on drop.
-    public func tableView(
-        _ tableView: NSTableView,
-        acceptDrop info: any NSDraggingInfo,
-        row: Int,
-        dropOperation: NSTableView.DropOperation
-    ) -> Bool {
-        guard let str = info.draggingPasteboard.string(forType: dragPasteboardType),
-              let srcRow = Int(str),
-              srcRow >= 0, srcRow < entries.count
-        else { return false }
-
-        let moved = entries.remove(at: srcRow)
-        let target = srcRow < row ? row - 1 : row
-        entries.insert(moved, at: max(0, min(entries.count, target)))
-        tableView.reloadData()
-        refreshEstimateAndPreview()
-        return true
-    }
 }
