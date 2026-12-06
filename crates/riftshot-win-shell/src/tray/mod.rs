@@ -49,6 +49,8 @@ pub enum TrayCommand {
     QuickPin = 1020,
     /// Pin the clipboard image without capturing.
     PasteClipboardPin = 1021,
+    /// Toggle the per-user Windows login item registration.
+    ToggleLaunchAtLogin = 1022,
     /// Terminate `RiftShot` cleanly.
     Quit = 1099,
 }

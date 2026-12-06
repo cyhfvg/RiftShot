@@ -96,6 +96,25 @@ pub(crate) fn show_tray_context_menu(hwnd: HWND, id_lang_base: u16) {
         TrayCommand::SettingsShortcuts,
         wtr("menu.settings_shortcuts"),
     );
+    {
+        let label = escape_win32_menu_amp(wtr("menu.launch_at_login"));
+        let wide = to_wide_null(&label);
+        let flags = MF_STRING
+            | if current_settings().launch_at_login {
+                MF_CHECKED
+            } else {
+                0
+            };
+        // SAFETY: Valid `hmenu` and NUL-terminated UTF-16 label.
+        unsafe {
+            AppendMenuW(
+                hmenu,
+                flags,
+                usize::from(TrayCommand::ToggleLaunchAtLogin as u16),
+                wide.as_ptr(),
+            );
+        }
+    }
 
     // Dynamic Language submenu populated from all compiled-in `i18n` bundles
     // SAFETY: Creating submenu attached to `hmenu` (freed automatically when `DestroyMenu(hmenu)` runs).

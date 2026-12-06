@@ -541,6 +541,25 @@ pub(super) unsafe extern "system" fn tray_wnd_proc(
                 }
             } else if cmd == TrayCommand::ClearStitchQueue as u16 {
                 clear_stitch_queue();
+            } else if cmd == TrayCommand::ToggleLaunchAtLogin as u16 {
+                let mut cfg = current_settings();
+                cfg.launch_at_login = !cfg.launch_at_login;
+                let enabled = cfg.launch_at_login;
+                match crate::autostart::set_enabled(enabled) {
+                    Ok(()) => match crate::state::apply_and_save_settings(cfg) {
+                        Ok(_) => super::win32::notify_settings_updated(false),
+                        Err(err) => {
+                            let owner = tray_owner_hwnd();
+                            // SAFETY: `owner` is the live tray coordinator window handle.
+                            unsafe { show_error_box(owner, &err.to_string()) };
+                        }
+                    },
+                    Err(err) => {
+                        let owner = tray_owner_hwnd();
+                        // SAFETY: `owner` is the live tray coordinator window handle.
+                        unsafe { show_error_box(owner, &err.to_string()) };
+                    }
+                }
             } else if cmd == TrayCommand::SettingsShortcuts as u16 {
                 if let Err(err) = show_settings_window() {
                     // SAFETY: `hwnd` is live.
