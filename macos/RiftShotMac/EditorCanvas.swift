@@ -14,6 +14,8 @@ final class EditorTabItem {
     /// Saved canvas magnification. `1` is 100%.
     var magnification: CGFloat = 1
     var cachedCGImage: CGImage?
+    /// True after an annotation edit that has not been saved.
+    var isDirty = false
 
     /// Creates a new editor panel tab backed by an independent `AnnotationSessionBridge`.
     ///

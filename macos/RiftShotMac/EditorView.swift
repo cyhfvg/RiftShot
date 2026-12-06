@@ -247,6 +247,23 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         window?.makeFirstResponder(canvasView)
     }
 
+    /// Confirms before closing the Editor window with unsaved annotation edits.
+    ///
+    /// - Parameters:
+    ///   - sender: Editor window requesting close.
+    /// - Returns: `true` to close, `false` when the user cancels.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit.
+    public func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard tabs.contains(where: \.isDirty) else { return true }
+        let alert = NSAlert()
+        alert.messageText = L.tr("editor.unsaved.title")
+        alert.informativeText = L.tr("editor.unsaved.message")
+        alert.addButton(withTitle: L.tr("editor.unsaved.discard"))
+        alert.addButton(withTitle: L.tr("settings.btn.cancel"))
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
     /// Clears open tabs when the user closes the Editor window so sessions are released cleanly.
     ///
     /// - Parameters:
@@ -829,6 +846,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// - Example: `closeTab(id: tab.id)`
     private func closeTab(id: UUID) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
+        if tabs[idx].isDirty {
+            let alert = NSAlert()
+            alert.messageText = L.tr("editor.unsaved.title")
+            alert.informativeText = L.tr("editor.unsaved.message")
+            alert.addButton(withTitle: L.tr("editor.unsaved.discard"))
+            alert.addButton(withTitle: L.tr("common.cancel"))
+            if alert.runModal() != .alertFirstButtonReturn {
+                return
+            }
+        }
         let closingActive = tabs[idx].id == activeTabID
         tabs.remove(at: idx)
         if tabs.isEmpty {
@@ -1102,6 +1129,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 setStatusText(
                     L.tr("editor.status.added", ["id": "\(added.id)", "next": "\(added.next_step_number)"])
                 )
+                tab.isDirty = true
                 refreshRenderedImage()
             }
         } catch {
@@ -1339,6 +1367,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 )
                 try tab.session.updateAnnotationJSONCoalesced(id: id, kindJSON: updatedJSON)
                 try tab.session.endGesture()
+                tab.isDirty = true
                 self.refreshRenderedImage()
                 let fontName = self.activeFontFamily ?? L.tr("editor.font_default")
                 self.setStatusText(
@@ -1448,6 +1477,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                     )
                 }
             }
+            tab.isDirty = true
             syncCanvasSelection(tab: tab)
         } catch {
             NSAlert(error: error).runModal()
@@ -1495,6 +1525,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 color: activeColor
             )
             try tab.session.updateAnnotationJSON(id: id, kindJSON: json)
+            tab.isDirty = true
             refreshRenderedImage()
         } catch {
             NSAlert(error: error).runModal()
@@ -1537,6 +1568,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 try tab.session.updateAnnotationJSONCoalesced(id: id, kindJSON: json)
             }
             try tab.session.endGesture()
+            tab.isDirty = true
             refreshRenderedImage()
         } catch {
             NSAlert(error: error).runModal()
