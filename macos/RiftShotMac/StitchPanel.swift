@@ -59,14 +59,14 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     private let bgLabel = NSTextField(labelWithString: "")
     private let overlapLabel = NSTextField(labelWithString: "")
 
-    private let directionDropdown = AppleDropdownChip(size: .compact)
-    private let alignmentDropdown = AppleDropdownChip(size: .compact)
-    private let resizeDropdown = AppleDropdownChip(size: .compact)
-    private let gapField = ApplePillInputView(initialText: "8", placeholder: "0", height: 26, textStyle: .navLink, tabularDigits: true)
-    private let paddingField = ApplePillInputView(initialText: "12", placeholder: "0", height: 26, textStyle: .navLink, tabularDigits: true)
-    private let bgDropdown = AppleDropdownChip(size: .compact)
-    private let overlapDropdown = AppleDropdownChip(size: .compact)
-    private let customBgWell = NSColorWell()
+    let directionDropdown = AppleDropdownChip(size: .compact)
+    let alignmentDropdown = AppleDropdownChip(size: .compact)
+    let resizeDropdown = AppleDropdownChip(size: .compact)
+    let gapField = ApplePillInputView(initialText: "8", placeholder: "0", height: 26, textStyle: .navLink, tabularDigits: true)
+    let paddingField = ApplePillInputView(initialText: "12", placeholder: "0", height: 26, textStyle: .navLink, tabularDigits: true)
+    let bgDropdown = AppleDropdownChip(size: .compact)
+    let overlapDropdown = AppleDropdownChip(size: .compact)
+    let customBgWell = NSColorWell()
 
     private let btnRefresh = AppleActionButton(style: .pearlCapsule, size: .regular)
     private let btnCopy = AppleActionButton(style: .pearlCapsule, size: .regular)
@@ -609,74 +609,6 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     ) {
         let idx = dropdown.selectedOption == nil ? defaultIndex : dropdown.selectedIndex
         dropdown.setOptions(options, selectedIndex: idx)
-    }
-
-    /// Creates a labeled horizontal parameter row inside the Layout & Background `store-utility-card`.
-    ///
-    /// - Parameters:
-    ///   - label: Parameter label field.
-    ///   - control: Control view placed to the right of the label.
-    /// - Returns: Horizontal `NSStackView`.
-    /// - Throws: Never.
-    /// - Example: `makeParamRow(gapLabel, gapField)`
-    private func makeParamRow(_ label: NSTextField, _ control: NSView) -> NSStackView {
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.widthAnchor.constraint(equalToConstant: 96).isActive = true
-        control.translatesAutoresizingMaskIntoConstraints = false
-        control.widthAnchor.constraint(equalToConstant: 196).isActive = true
-        let row = NSStackView(views: [label, control])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 6
-        return row
-    }
-
-    /// Builds the current `StitchConfigDTO` from UI controls.
-    ///
-    /// - Parameters: None.
-    /// - Returns: Current `StitchConfigDTO` ready for `CoreBridge`.
-    /// - Throws: Never.
-    /// - Example: `let cfg = currentConfig()`
-    private func currentConfig() -> StitchConfigDTO {
-        let direction = directionDropdown.selectedIndex == 1 ? "horizontal" : "vertical"
-        let alignment: String
-        switch alignmentDropdown.selectedIndex {
-        case 0: alignment = "start"
-        case 2: alignment = "end"
-        default: alignment = "center"
-        }
-        let resize: ResizeStrategyDTO
-        switch resizeDropdown.selectedIndex {
-        case 1: resize = ResizeStrategyDTO(mode: "match_max", target: nil)
-        case 2: resize = ResizeStrategyDTO(mode: "match_min", target: nil)
-        case 3: resize = ResizeStrategyDTO(mode: "match_first", target: nil)
-        default: resize = ResizeStrategyDTO(mode: "none", target: nil)
-        }
-        let gap = UInt32(max(0, Int(gapField.textField.stringValue) ?? 0))
-        let padding = UInt32(max(0, Int(paddingField.textField.stringValue) ?? 0))
-        let bg: RgbaColorDTO
-        switch bgDropdown.selectedIndex {
-        case 1: bg = RgbaColorDTO.from(nsColor: DesignColors.surfaceTile1)
-        case 2: bg = RgbaColorDTO.from(nsColor: DesignColors.surfaceBlack.withAlphaComponent(0.0))
-        case 3: bg = RgbaColorDTO.from(nsColor: customBgWell.color)
-        default: bg = RgbaColorDTO.from(nsColor: DesignColors.canvas)
-        }
-        let limits = StitchLimitsDTO(
-            max_width: 16_384,
-            max_height: 16_384,
-            max_pixels: 64_000_000,
-            max_bytes: 256 * 1024 * 1024
-        )
-        return StitchConfigDTO(
-            direction: direction,
-            alignment: alignment,
-            gap: gap,
-            padding: padding,
-            background: bg,
-            resize_strategy: resize,
-            limits: limits,
-            overlap_mode: overlapDropdown.selectedIndex == 1 ? "auto" : "off"
-        )
     }
 
     /// Updates `summaryCard` and `summaryLabel` with normal utility-card or dark-tile alert styling.

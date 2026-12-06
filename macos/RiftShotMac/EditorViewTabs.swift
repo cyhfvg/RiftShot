@@ -1,0 +1,198 @@
+import AppKit
+import Foundation
+
+extension EditorWindowController {
+    /// Writes the active tab composite to a temporary PNG for a file drag.
+    ///
+    /// - Parameters: None.
+    /// - Returns: The file URL, or `nil` when there is no image.
+    /// - Throws: Never.
+    /// - Example: Assigned to `canvasView.onExportDragFile`.
+    func exportDragFile() -> URL? {
+        guard let tab = activeTab,
+              let rendered = try? tab.session.renderRGBA(),
+              let png = try? CoreBridge.encode(
+                image: rendered,
+                format: "png",
+                quality: 100,
+                outputQuality: .original
+              )
+        else { return nil }
+        return MacScreenCapture.writeTempPng(png)
+    }
+
+    /// Saves the active tab's current scroll origin before switching away to another tab.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `saveCurrentTabScrollOrigin()`
+    func saveCurrentTabScrollOrigin() {
+        guard let current = activeTab else { return }
+        current.scrollOrigin = scrollView.contentView.bounds.origin
+        current.magnification = scrollView.magnification
+    }
+
+    /// Zooms the active canvas and stores the magnification on the active tab.
+    ///
+    /// - Parameters:
+    ///   - command: Fit, actual size, or a multiplicative zoom. Wheel and pinch anchors are window points.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `applyCanvasZoom(.fit)`
+    func applyCanvasZoom(_ command: EditorCanvasZoomCommand) {
+        switch command {
+        case let .multiply(factor, windowPoint):
+            let next = min(8, max(0.1, scrollView.magnification * factor))
+            let anchor = windowPoint.map { scrollView.convert($0, from: nil) } ?? canvasZoomAnchor()
+            scrollView.setMagnification(next, centeredAt: anchor)
+        case .fit:
+            let doc = canvasView.frame.size
+            let viewport = scrollView.contentView.frame.size
+            guard doc.width > 1, doc.height > 1, viewport.width > 1, viewport.height > 1 else { return }
+            let fit = min(viewport.width / doc.width, viewport.height / doc.height, 1)
+            scrollView.setMagnification(max(0.1, fit), centeredAt: canvasZoomAnchor())
+        case .actual:
+            scrollView.setMagnification(1, centeredAt: canvasZoomAnchor())
+        }
+        activeTab?.magnification = scrollView.magnification
+        let percent = Int((scrollView.magnification * 100).rounded())
+        setStatusText(L.tr("editor.status.zoom", ["percent": String(percent)]))
+    }
+
+    /// Returns the canvas center in the scroll view's coordinate system.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Center point used when a zoom shortcut has no cursor anchor.
+    /// - Throws: Never.
+    /// - Example: `scrollView.setMagnification(1, centeredAt: canvasZoomAnchor())`
+    func canvasZoomAnchor() -> NSPoint {
+        NSPoint(x: scrollView.bounds.midX, y: scrollView.bounds.midY)
+    }
+
+    /// Copies the session composite into the active tab cache while the canvas is showing drag pixels.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never. A closed session leaves the previous cache in place.
+    /// - Example: `storeLiveCompositeIfNeeded()`
+    func storeLiveCompositeIfNeeded() {
+        guard canvasView.hasLivePixels, let tab = activeTab else { return }
+        guard let rendered = try? tab.session.renderRGBA() else { return }
+        tab.cachedCGImage = rendered.toCGImage()
+    }
+
+    /// Switches the active panel tab to `id`, restoring its image buffer and scroll position.
+    ///
+    /// - Parameters:
+    ///   - id: Target tab UUID.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `selectTab(id: tab.id)`
+    func selectTab(id: UUID) {
+        guard id != activeTabID, tabs.contains(where: { $0.id == id }) else { return }
+        storeLiveCompositeIfNeeded()
+        saveCurrentTabScrollOrigin()
+        activeTabID = id
+        reloadActiveTabCanvas(reRender: false)
+        tabBar.reload(tabs: tabs, activeTabID: activeTabID)
+        updateWindowTitleAndStitchTabsState()
+        refreshReadyStatusLabel()
+        syncBeautifyPanel(for: activeTab)
+        window?.makeFirstResponder(canvasView)
+    }
+
+    /// Closes the panel tab identified by `id`; closes the Editor window when the last tab is closed.
+    ///
+    /// - Parameters:
+    ///   - id: Tab UUID to close.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `closeTab(id: tab.id)`
+    func closeTab(id: UUID) {
+        guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
+        if tabs[idx].isDirty {
+            let alert = NSAlert()
+            alert.messageText = L.tr("editor.unsaved.title")
+            alert.informativeText = L.tr("editor.unsaved.message")
+            alert.addButton(withTitle: L.tr("editor.unsaved.discard"))
+            alert.addButton(withTitle: L.tr("common.cancel"))
+            if alert.runModal() != .alertFirstButtonReturn {
+                return
+            }
+        }
+        let closingActive = tabs[idx].id == activeTabID
+        tabs.remove(at: idx)
+        if tabs.isEmpty {
+            activeTabID = nil
+            window?.close()
+            return
+        }
+        if closingActive {
+            let nextIdx = min(idx, tabs.count - 1)
+            activeTabID = tabs[nextIdx].id
+            reloadActiveTabCanvas(reRender: false)
+        }
+        tabBar.reload(tabs: tabs, activeTabID: activeTabID)
+        updateWindowTitleAndStitchTabsState()
+        window?.makeFirstResponder(canvasView)
+        syncBeautifyPanel(for: activeTab)
+    }
+
+    /// Moves the panel tab `id` to `index` and activates it. Stitch Tabs follows this order.
+    ///
+    /// - Parameters:
+    ///   - id: Tab UUID to move.
+    ///   - index: Destination index in the final tab order.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `moveTab(id: tab.id, to: 0)`
+    func moveTab(id: UUID, to index: Int) {
+        guard let from = tabs.firstIndex(where: { $0.id == id }) else { return }
+        storeLiveCompositeIfNeeded()
+        if from != index, tabs.indices.contains(index) {
+            let item = tabs.remove(at: from)
+            tabs.insert(item, at: index)
+        }
+        if activeTabID != id {
+            saveCurrentTabScrollOrigin()
+            activeTabID = id
+            reloadActiveTabCanvas(reRender: false)
+        }
+        tabBar.reload(tabs: tabs, activeTabID: activeTabID)
+        updateWindowTitleAndStitchTabsState()
+        refreshReadyStatusLabel()
+        window?.makeFirstResponder(canvasView)
+    }
+
+    /// Re-renders (or restores cached) composited pixels for the active tab onto `canvasView`.
+    ///
+    /// - Parameters:
+    ///   - reRender: `true` to re-render fresh RGBA bytes from `riftshot-core`; `false` reuses cached `CGImage` if present.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `reloadActiveTabCanvas(reRender: true)`
+    func reloadActiveTabCanvas(reRender: Bool) {
+        guard let tab = activeTab else {
+            canvasView.setImage(nil, width: 1, height: 1)
+            return
+        }
+        if reRender || tab.cachedCGImage == nil {
+            do {
+                let rendered = try tab.session.renderRGBA()
+                tab.cachedCGImage = rendered.toCGImage()
+            } catch {
+                NSAlert(error: error).runModal()
+            }
+        }
+        canvasView.setImage(
+            tab.cachedCGImage,
+            width: Int(tab.session.width),
+            height: Int(tab.session.height)
+        )
+        syncCanvasSelection(tab: tab)
+        scrollView.magnification = tab.magnification
+        scrollView.contentView.scroll(to: tab.scrollOrigin)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+    }
+}
