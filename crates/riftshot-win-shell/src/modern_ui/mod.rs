@@ -7,9 +7,9 @@
 //! (`rgba(0, 0, 0, 0.22) 3px 5px 30px`), and system-wide `scale(0.95)` press feedback.
 
 mod chips;
-mod surface;
 #[cfg(windows)]
 mod frame;
+mod surface;
 #[cfg(windows)]
 pub mod win32;
 
