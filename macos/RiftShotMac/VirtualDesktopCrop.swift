@@ -23,23 +23,49 @@ public enum VirtualDesktopCrop {
         let selJson = try CoreBridge.encodeJSON(selection)
         var frames: [RiftShotMonitorFrame] = []
         frames.reserveCapacity(displays.count)
-        for display in displays {
-            let image = display.image
-            var slice = RiftShotRgbaSlice(
-                data: nil,
-                len: 0,
+        return try withPinnedMonitorFrames(displays: displays, index: 0, frames: &frames) { pinned in
+            try pinned.withUnsafeBufferPointer { framesPtr in
+                try selJson.withCString { selPtr in
+                    let raw = riftshot_crop_virtual_desktop(
+                        selPtr,
+                        framesPtr.baseAddress,
+                        framesPtr.count
+                    )
+                    return try CoreBridge.consumeImageResult(raw)
+                }
+            }
+        }
+    }
+
+    /// Recursively pins every display RGBA8 `Data` buffer so raw pointers remain valid during the FFI call.
+    ///
+    /// - Parameters:
+    ///   - displays: Captured displays whose backing `Data` buffers must remain pinned.
+    ///   - index: Current recursion index into `displays`.
+    ///   - frames: Accumulated `RiftShotMonitorFrame` descriptors built inside nested `withUnsafeBytes` scopes.
+    ///   - body: Closure invoked once all display buffers are simultaneously pinned.
+    /// - Returns: Result returned by `body`.
+    /// - Throws: Rethrows any error raised by `body`.
+    /// - Example: `try withPinnedMonitorFrames(displays: ds, index: 0, frames: &buf) { ... }`
+    private static func withPinnedMonitorFrames<T>(
+        displays: [CapturedDisplay],
+        index: Int,
+        frames: inout [RiftShotMonitorFrame],
+        body: ([RiftShotMonitorFrame]) throws -> T
+    ) throws -> T {
+        if index == displays.count {
+            return try body(frames)
+        }
+        let display = displays[index]
+        let image = display.image
+        return try image.rgba.withUnsafeBytes { raw in
+            let buf = raw.bindMemory(to: UInt8.self)
+            let slice = RiftShotRgbaSlice(
+                data: buf.baseAddress,
+                len: buf.count,
                 width: image.width,
                 height: image.height
             )
-            image.rgba.withUnsafeBytes { raw in
-                let buf = raw.bindMemory(to: UInt8.self)
-                slice = RiftShotRgbaSlice(
-                    data: buf.baseAddress,
-                    len: buf.count,
-                    width: image.width,
-                    height: image.height
-                )
-            }
             frames.append(
                 RiftShotMonitorFrame(
                     image: slice,
@@ -50,16 +76,12 @@ public enum VirtualDesktopCrop {
                     scale_factor: display.geometry.scale_factor
                 )
             )
-        }
-        return try frames.withUnsafeBufferPointer { framesPtr in
-            try selJson.withCString { selPtr in
-                let raw = riftshot_crop_virtual_desktop(
-                    selPtr,
-                    framesPtr.baseAddress,
-                    framesPtr.count
-                )
-                return try CoreBridge.consumeImageResult(raw)
-            }
+            return try withPinnedMonitorFrames(
+                displays: displays,
+                index: index + 1,
+                frames: &frames,
+                body: body
+            )
         }
     }
 }
