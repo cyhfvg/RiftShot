@@ -34,10 +34,10 @@ use crate::image_transform::{flip_horizontal, rotate_clockwise};
 pub(super) fn decode_jpeg(bytes: &[u8]) -> CoreResult<RgbaImage> {
     let orientation = exif_orientation(bytes).unwrap_or(1);
     let mut decoder = JpegDecoder::new(bytes);
-    let pixels = decoder
-        .decode()
-        .map_err(|err| jpeg_err(&err.to_string()))?;
-    let info = decoder.info().ok_or_else(|| jpeg_err("missing JPEG info"))?;
+    let pixels = decoder.decode().map_err(|err| jpeg_err(&err.to_string()))?;
+    let info = decoder
+        .info()
+        .ok_or_else(|| jpeg_err("missing JPEG info"))?;
     let rgba = expand_to_rgba(&pixels, info.width as usize, info.height as usize)?;
     let image = RgbaImage::new(u32::from(info.width), u32::from(info.height), rgba)
         .map_err(|err| jpeg_err(&err.to_string()))?;
@@ -91,7 +91,8 @@ fn expand_to_rgba(pixels: &[u8], width: usize, height: usize) -> CoreResult<Vec<
 /// ```
 pub(super) fn encode_jpeg(image: &RgbaImage, quality: u8) -> CoreResult<Vec<u8>> {
     let width = u16::try_from(image.width()).map_err(|_| jpeg_err("JPEG width exceeds 65535"))?;
-    let height = u16::try_from(image.height()).map_err(|_| jpeg_err("JPEG height exceeds 65535"))?;
+    let height =
+        u16::try_from(image.height()).map_err(|_| jpeg_err("JPEG height exceeds 65535"))?;
     let quality = quality.clamp(1, 100);
     let mut output = Vec::new();
     Encoder::new(&mut output, quality)
@@ -107,7 +108,9 @@ fn apply_orientation(image: RgbaImage, orientation: u16) -> CoreResult<RgbaImage
         4 => flip_horizontal(&rotate_clockwise(&rotate_clockwise(&image)?)?),
         5 => flip_horizontal(&rotate_clockwise(&image)?),
         6 => rotate_clockwise(&image),
-        7 => flip_horizontal(&rotate_clockwise(&rotate_clockwise(&rotate_clockwise(&image)?)?)?),
+        7 => flip_horizontal(&rotate_clockwise(&rotate_clockwise(&rotate_clockwise(
+            &image,
+        )?)?)?),
         8 => rotate_clockwise(&rotate_clockwise(&rotate_clockwise(&image)?)?),
         _ => Ok(image),
     }

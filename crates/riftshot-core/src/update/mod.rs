@@ -717,7 +717,11 @@ pub fn evaluate_github_release_json(
 
     let asset = if let Some(suffix) = target.expected_asset_suffix() {
         let expected_name = format!("RiftShot-{}{suffix}", release.tag_name);
-        match release.assets.iter().find(|asset| asset.name == expected_name) {
+        match release
+            .assets
+            .iter()
+            .find(|asset| asset.name == expected_name)
+        {
             Some(asset) => {
                 let name = sanitize_asset_filename(&asset.name)?;
                 if !is_safe_update_url(&asset.browser_download_url) {

@@ -75,7 +75,8 @@ pub fn record_history(image: &RgbaImage) -> CoreResult<HistoryEntry> {
             detail: "history directory is unavailable".to_string(),
         });
     };
-    let limit = usize::try_from(clamp_history_limit(settings.history_limit)).unwrap_or(HISTORY_LIMIT);
+    let limit =
+        usize::try_from(clamp_history_limit(settings.history_limit)).unwrap_or(HISTORY_LIMIT);
     record_history_limited(&dir, image, limit)
 }
 
@@ -277,7 +278,8 @@ fn ensure_private_dir(dir: &Path) -> CoreResult<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|err| io_detail(&err))?;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+            .map_err(|err| io_detail(&err))?;
     }
     Ok(())
 }
@@ -286,7 +288,8 @@ fn restrict_file(path: &Path) -> CoreResult<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|err| io_detail(&err))?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+            .map_err(|err| io_detail(&err))?;
     }
     #[cfg(not(unix))]
     {

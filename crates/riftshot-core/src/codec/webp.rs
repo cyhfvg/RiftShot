@@ -31,9 +31,15 @@ use crate::image_buf::RgbaImage;
 /// assert_eq!(decoded.as_bytes(), src.as_bytes());
 /// ```
 pub(super) fn decode_webp(bytes: &[u8]) -> CoreResult<RgbaImage> {
-    let mut decoder = WebPDecoder::new(Cursor::new(bytes)).map_err(|err| webp_err(&err.to_string()))?;
+    let mut decoder =
+        WebPDecoder::new(Cursor::new(bytes)).map_err(|err| webp_err(&err.to_string()))?;
     let (width, height) = decoder.dimensions();
-    let mut pixels = vec![0u8; decoder.output_buffer_size().ok_or_else(|| webp_err("webp size overflow"))?];
+    let mut pixels = vec![
+        0u8;
+        decoder
+            .output_buffer_size()
+            .ok_or_else(|| webp_err("webp size overflow"))?
+    ];
     decoder
         .read_image(&mut pixels)
         .map_err(|err| webp_err(&err.to_string()))?;

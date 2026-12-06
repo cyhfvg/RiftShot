@@ -113,10 +113,8 @@ impl AnnotationSession {
 /// assert_eq!(turned.base_image().width(), 1);
 /// ```
 pub fn rotated_session(session: &AnnotationSession) -> CoreResult<AnnotationSession> {
-    let mut next = AnnotationSession::new(
-        rotate_clockwise(&session.base_image)?,
-        DEFAULT_MAX_HISTORY,
-    );
+    let mut next =
+        AnnotationSession::new(rotate_clockwise(&session.base_image)?, DEFAULT_MAX_HISTORY);
     next.items = session
         .items
         .iter()
@@ -126,10 +124,7 @@ pub fn rotated_session(session: &AnnotationSession) -> CoreResult<AnnotationSess
                 session.base_image.width(),
                 session.base_image.height(),
             )?;
-            Ok(AnnotationItem {
-                id: item.id,
-                kind,
-            })
+            Ok(AnnotationItem { id: item.id, kind })
         })
         .collect::<CoreResult<Vec<_>>>()?;
     next.recompute_next_step_number();
@@ -158,19 +153,14 @@ pub fn rotated_session(session: &AnnotationSession) -> CoreResult<AnnotationSess
 /// assert_eq!(flipped.base_image().width(), 2);
 /// ```
 pub fn flipped_session(session: &AnnotationSession) -> CoreResult<AnnotationSession> {
-    let mut next = AnnotationSession::new(
-        flip_horizontal(&session.base_image)?,
-        DEFAULT_MAX_HISTORY,
-    );
+    let mut next =
+        AnnotationSession::new(flip_horizontal(&session.base_image)?, DEFAULT_MAX_HISTORY);
     next.items = session
         .items
         .iter()
         .map(|item| {
             let kind = transform_kind_flip_h(&item.kind, session.base_image.width())?;
-            Ok(AnnotationItem {
-                id: item.id,
-                kind,
-            })
+            Ok(AnnotationItem { id: item.id, kind })
         })
         .collect::<CoreResult<Vec<_>>>()?;
     next.recompute_next_step_number();
@@ -200,9 +190,11 @@ fn flip_rect(x: f32, y: f32, w: f32, h: f32, width: u32) -> (f32, f32, f32, f32)
 }
 
 fn rotate_bitmap(bitmap: &RasterTextBitmap) -> CoreResult<RasterTextBitmap> {
-    let image = RgbaImage::new(bitmap.width, bitmap.height, bitmap.rgba.to_vec())
-        .map_err(|err| crate::error::CoreError::InvalidAnnotation {
-            reason: err.to_string(),
+    let image =
+        RgbaImage::new(bitmap.width, bitmap.height, bitmap.rgba.to_vec()).map_err(|err| {
+            crate::error::CoreError::InvalidAnnotation {
+                reason: err.to_string(),
+            }
         })?;
     let turned = rotate_clockwise(&image)?;
     Ok(RasterTextBitmap {
@@ -213,9 +205,11 @@ fn rotate_bitmap(bitmap: &RasterTextBitmap) -> CoreResult<RasterTextBitmap> {
 }
 
 fn flip_bitmap(bitmap: &RasterTextBitmap) -> CoreResult<RasterTextBitmap> {
-    let image = RgbaImage::new(bitmap.width, bitmap.height, bitmap.rgba.to_vec())
-        .map_err(|err| crate::error::CoreError::InvalidAnnotation {
-            reason: err.to_string(),
+    let image =
+        RgbaImage::new(bitmap.width, bitmap.height, bitmap.rgba.to_vec()).map_err(|err| {
+            crate::error::CoreError::InvalidAnnotation {
+                reason: err.to_string(),
+            }
         })?;
     let flipped = flip_horizontal(&image)?;
     Ok(RasterTextBitmap {
@@ -225,11 +219,7 @@ fn flip_bitmap(bitmap: &RasterTextBitmap) -> CoreResult<RasterTextBitmap> {
     })
 }
 
-fn transform_kind_cw(
-    kind: &AnnotationKind,
-    width: u32,
-    height: u32,
-) -> CoreResult<AnnotationKind> {
+fn transform_kind_cw(kind: &AnnotationKind, width: u32, height: u32) -> CoreResult<AnnotationKind> {
     let _ = width;
     Ok(match *kind {
         AnnotationKind::Rect {
@@ -359,7 +349,9 @@ fn transform_kind_cw(
             ref raster_bitmap,
         } => AnnotationKind::Text {
             x: height.saturating_sub(1) as f32
-                - (y + raster_bitmap.as_ref().map_or(font_size, |b| b.height as f32)),
+                - (y + raster_bitmap
+                    .as_ref()
+                    .map_or(font_size, |b| b.height as f32)),
             y: x,
             text: text.clone(),
             font_family: font_family.clone(),
@@ -687,8 +679,7 @@ mod tests {
 
     #[test]
     fn rotate_keeps_annotations_editable() {
-        let mut session =
-            AnnotationSession::new(RgbaImage::new(4, 2, vec![255; 32]).unwrap(), 8);
+        let mut session = AnnotationSession::new(RgbaImage::new(4, 2, vec![255; 32]).unwrap(), 8);
         session
             .add_item(AnnotationKind::Line {
                 start: Point2D::new(0.0, 0.0),
