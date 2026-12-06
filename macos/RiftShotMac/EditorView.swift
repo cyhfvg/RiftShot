@@ -268,9 +268,17 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         let alert = NSAlert()
         alert.messageText = L.tr("editor.unsaved.title")
         alert.informativeText = L.tr("editor.unsaved.message")
+        alert.addButton(withTitle: L.tr("editor.btn.save"))
         alert.addButton(withTitle: L.tr("editor.unsaved.discard"))
         alert.addButton(withTitle: L.tr("settings.btn.cancel"))
-        return alert.runModal() == .alertFirstButtonReturn
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            return saveComposited(allowOptionOverride: false)
+        case .alertSecondButtonReturn:
+            return true
+        default:
+            return false
+        }
     }
 
     /// Clears open tabs when the user closes the Editor window so sessions are released cleanly.

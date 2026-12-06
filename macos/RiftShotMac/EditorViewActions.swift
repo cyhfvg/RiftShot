@@ -169,6 +169,7 @@ extension EditorWindowController {
             )
             let bytes = try MacScreenCapture.copyImageToPasteboard(img, quality: quality)
             HistoryStore.recordIfEnabled(img)
+            tab.isDirty = false
             setStatusText(
                 L.tr(
                     "editor.status.copied_detail",
@@ -253,11 +254,12 @@ extension EditorWindowController {
     ///
     /// - Parameters:
     ///   - allowOptionOverride: `true` for button clicks (honors `⌥` one-shot inversion); `false` for shortcuts.
-    /// - Returns: None.
+    /// - Returns: `true` when the file was saved, `false` when cancelled or failed.
     /// - Throws: Never.
     /// - Example: Triggered by Save button or configured Save shortcut.
-    func saveComposited(allowOptionOverride: Bool = false) {
-        guard let tab = activeTab else { return }
+    @discardableResult
+    func saveComposited(allowOptionOverride: Bool = false) -> Bool {
+        guard let tab = activeTab else { return false }
         do {
             let raw = try tab.session.renderRGBA()
             let img = try framedOutput(for: tab, raw: raw)
@@ -271,6 +273,7 @@ extension EditorWindowController {
                 parentWindow: window
             ) {
                 HistoryStore.recordIfEnabled(img)
+                tab.isDirty = false
                 setStatusText(
                     L.tr(
                         "editor.status.saved_detail",
@@ -281,10 +284,12 @@ extension EditorWindowController {
                         ]
                     )
                 )
+                return true
             }
         } catch {
             NSAlert(error: error).runModal()
         }
+        return false
     }
 
     /// Renders the active tab through its remembered Beautify frame before saving.

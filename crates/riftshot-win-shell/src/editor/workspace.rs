@@ -22,6 +22,8 @@ pub struct WinEditorTab {
     pub zoom_millis: i32,
     /// Per-tab Beautify panel configuration (framing applied only on Copy/Save export).
     pub beautify: WinBeautifyPanel,
+    /// Whether this tab has unexported annotation or beautify edits since last Copy/Save.
+    pub is_dirty: bool,
 }
 
 /// Multi-panel tab manager backing the single shared Windows Editor window.
@@ -160,6 +162,7 @@ impl WinEditorWorkspace {
             scroll_y: 0,
             zoom_millis: 1000,
             beautify: WinBeautifyPanel::default(),
+            is_dirty: false,
         });
         self.active_index = self.tabs.len() - 1;
         self.active_index

@@ -47,7 +47,8 @@ pub(super) fn refresh_editor_canvas(editor_hwnd: HWND, status: Option<String>) {
     let canvas_opt = EDITOR.with(|slot| {
         let mut guard = slot.borrow_mut();
         let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
-        if let Some(tab) = ed.workspace.active_tab() {
+        if let Some(tab) = ed.workspace.active_tab_mut() {
+            tab.is_dirty = !tab.ctrl.session.items().is_empty() || tab.beautify.enabled;
             ed.rendered_bgra = std::sync::Arc::new(rgba_to_bgra(&tab.ctrl.render()));
         }
         if let Some(s) = status {
@@ -159,7 +160,77 @@ pub(super) fn select_editor_tool(editor_hwnd: HWND, tool: WinEditorTool) {
 /// ```ignore
 /// close_editor_tab(hwnd, 0);
 /// ```
+/// Prompts before closing an editor tab or window that has unsaved edits.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+/// * `has_dirty` - Whether the tab or window being closed contains unexported edits.
+///
+/// # Returns
+/// * `bool` - `true` to proceed with closing, `false` when the user cancels.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// if !confirm_close_dirty(hwnd, true) { return; }
+/// ```
+pub(super) fn confirm_close_dirty(hwnd: HWND, has_dirty: bool) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IDCANCEL, IDYES, MB_ICONWARNING, MB_YESNOCANCEL, MessageBoxW,
+    };
+
+    if !has_dirty {
+        return true;
+    }
+    let title = crate::screen::to_wide_null(wtr("editor.unsaved.title"));
+    let body = crate::screen::to_wide_null(wtr("editor.unsaved.message"));
+    // SAFETY: Showing a standard modal Yes/No/Cancel confirmation owned by the live editor window.
+    let choice = unsafe {
+        MessageBoxW(
+            hwnd,
+            body.as_ptr(),
+            title.as_ptr(),
+            MB_YESNOCANCEL | MB_ICONWARNING,
+        )
+    };
+    if choice == IDCANCEL {
+        return false;
+    }
+    if choice == IDYES {
+        return execute_save_action(hwnd, false);
+    }
+    true
+}
+
+/// Closes the panel tab at `index` inside the shared Editor window, destroying the window if it was the last tab.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+/// * `index` - Zero-based tab index to close.
+///
+/// # Returns
+/// * `()` - Removes the tab, updates layout/canvas, or destroys the Editor window when empty.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// close_editor_tab(hwnd, 0);
+/// ```
 pub(super) fn close_editor_tab(hwnd: HWND, index: usize) {
+    let tab_dirty = EDITOR.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|e| e.hwnd == hwnd)
+            .and_then(|ed| ed.workspace.tabs().get(index))
+            .is_some_and(|tab| tab.is_dirty)
+    });
+    if !confirm_close_dirty(hwnd, tab_dirty) {
+        return;
+    }
     let (remaining, release_capture) = EDITOR.with(|slot| {
         let mut guard = slot.borrow_mut();
         let Some(ed) = guard.as_mut().filter(|e| e.hwnd == hwnd) else {
@@ -629,37 +700,7 @@ pub(super) fn execute_editor_target_inner(
             }
         }
         EditorHitTarget::Save => {
-            let img = super::beautify_actions::export_active_tab_image(hwnd);
-            if let Some(rendered) = img {
-                let quality = resolve_effective_quality(
-                    current_save_quality(),
-                    allow_alt_override && is_alt_key_down(),
-                );
-                let default_file = format!("RiftShot-{}.png", wtr("editor.annotated_label"));
-                // SAFETY: `hwnd` is the live editor window.
-                match unsafe { save_image_dialog(hwnd, &rendered, &default_file, quality) } {
-                    Ok(Some((path, bytes))) => {
-                        crate::history_menu::record_exported_history(&rendered);
-                        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-                        set_editor_status(
-                            hwnd,
-                            wtr_args(
-                                "editor.status.saved_detail",
-                                &[
-                                    ("mode", quality_short_label(quality)),
-                                    ("size", &format_byte_size(bytes)),
-                                    ("file", name),
-                                ],
-                            ),
-                        );
-                    }
-                    Ok(None) => {}
-                    Err(err) => {
-                        // SAFETY: `hwnd` is the live editor window.
-                        unsafe { show_error_box(hwnd, &err.to_string()) };
-                    }
-                }
-            }
+            let _ = execute_save_action(hwnd, allow_alt_override);
         }
     }
 
@@ -704,6 +745,65 @@ pub(super) fn execute_editor_target_inner(
 /// ```ignore
 /// execute_copy_action(hwnd, true, false);
 /// ```
+/// Saves the active tab's composited image via the Save dialog and clears its dirty flag on success.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+/// * `allow_alt_override` - `true` to honor `Alt` temporary quality inversion.
+///
+/// # Returns
+/// * `bool` - `true` when a file was saved, `false` if cancelled or failed.
+///
+/// # Errors / Exceptions
+/// * Save failures are surfaced via [`show_error_box`].
+///
+/// # Examples
+/// ```ignore
+/// let saved = execute_save_action(hwnd, true);
+/// ```
+pub(super) fn execute_save_action(hwnd: HWND, allow_alt_override: bool) -> bool {
+    let img = super::beautify_actions::export_active_tab_image(hwnd);
+    if let Some(rendered) = img {
+        let quality = resolve_effective_quality(
+            current_save_quality(),
+            allow_alt_override && is_alt_key_down(),
+        );
+        let default_file = format!("RiftShot-{}.png", wtr("editor.annotated_label"));
+        // SAFETY: `hwnd` is the live editor window.
+        match unsafe { save_image_dialog(hwnd, &rendered, &default_file, quality) } {
+            Ok(Some((path, bytes))) => {
+                crate::history_menu::record_exported_history(&rendered);
+                EDITOR.with(|slot| {
+                    if let Some(ed) = slot.borrow_mut().as_mut().filter(|e| e.hwnd == hwnd)
+                        && let Some(tab) = ed.workspace.active_tab_mut()
+                    {
+                        tab.is_dirty = false;
+                    }
+                });
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+                set_editor_status(
+                    hwnd,
+                    wtr_args(
+                        "editor.status.saved_detail",
+                        &[
+                            ("mode", quality_short_label(quality)),
+                            ("size", &format_byte_size(bytes)),
+                            ("file", name),
+                        ],
+                    ),
+                );
+                return true;
+            }
+            Ok(None) => {}
+            Err(err) => {
+                // SAFETY: `hwnd` is the live editor window.
+                unsafe { show_error_box(hwnd, &err.to_string()) };
+            }
+        }
+    }
+    false
+}
+
 pub(super) fn execute_copy_action(hwnd: HWND, from_shortcut: bool, allow_alt_override: bool) {
     let _ = from_shortcut;
     let img = super::beautify_actions::export_active_tab_image(hwnd);
@@ -716,6 +816,13 @@ pub(super) fn execute_copy_action(hwnd: HWND, from_shortcut: bool, allow_alt_ove
         match unsafe { copy_image_to_clipboard(hwnd, &rendered, quality) } {
             Ok(bytes) => {
                 crate::history_menu::record_exported_history(&rendered);
+                EDITOR.with(|slot| {
+                    if let Some(ed) = slot.borrow_mut().as_mut().filter(|e| e.hwnd == hwnd)
+                        && let Some(tab) = ed.workspace.active_tab_mut()
+                    {
+                        tab.is_dirty = false;
+                    }
+                });
                 set_editor_status(
                     hwnd,
                     wtr_args(
