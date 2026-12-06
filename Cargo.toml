@@ -21,6 +21,7 @@ repository = "https://github.com/cyhfvg/RiftShot"
 
 [workspace.dependencies]
 anyhow = "1"
+dirs = "6"
 clap = { version = "4", features = ["derive"] }
 base64 = "0.22"
 png = "0.18"

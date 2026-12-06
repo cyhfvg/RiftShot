@@ -1,6 +1,7 @@
 //! Filename templates and the default quick-save directory.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -82,6 +83,11 @@ pub fn render_filename(template: &str, index: u32) -> String {
 pub fn resolve_save_directory(configured: &str) -> PathBuf {
     let trimmed = configured.trim();
     if !trimmed.is_empty() {
+        if let Some(rest) = trimmed.strip_prefix("~/")
+            && let Some(home) = dirs::home_dir()
+        {
+            return home.join(rest);
+        }
         return PathBuf::from(trimmed);
     }
     pictures_dir().join("RiftShot")
@@ -119,7 +125,6 @@ pub fn quick_save_image(
     fs::create_dir_all(&dir).map_err(|err| CoreError::InvalidArgument {
         detail: format!("failed to create save directory {}: {err}", dir.display()),
     })?;
-    let path = resolve_unique_quick_save_path(&dir, template)?;
     let bytes = encode_image(
         image,
         EncodeOptions {
@@ -128,10 +133,38 @@ pub fn quick_save_image(
             ..EncodeOptions::default()
         },
     )?;
-    fs::write(&path, bytes).map_err(|err| CoreError::InvalidArgument {
-        detail: format!("failed to write {}: {err}", path.display()),
-    })?;
-    Ok(path)
+    write_png_unique(&dir, template, &bytes)
+}
+
+fn write_png_unique(dir: &Path, template: &str, bytes: &[u8]) -> CoreResult<PathBuf> {
+    let first = resolve_unique_quick_save_path(dir, template)?;
+    for attempt in 0..1000u32 {
+        let path = if attempt == 0 {
+            first.clone()
+        } else {
+            dir.join(format!(
+                "{}-{attempt}.png",
+                first.file_stem().and_then(|s| s.to_str()).unwrap_or("RiftShot")
+            ))
+        };
+        match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                file.write_all(bytes).map_err(|err| CoreError::InvalidArgument {
+                    detail: format!("failed to write {}: {err}", path.display()),
+                })?;
+                return Ok(path);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => {
+                return Err(CoreError::InvalidArgument {
+                    detail: format!("failed to create {}: {err}", path.display()),
+                });
+            }
+        }
+    }
+    Err(CoreError::InvalidArgument {
+        detail: format!("no free filename for {template} in {}", dir.display()),
+    })
 }
 
 /// Resolves an unused `.png` file path under `dir` for `template`, advancing `{index}` (`1..10_000`)
@@ -215,6 +248,9 @@ fn unique_png(dir: &Path, stem: &str) -> CoreResult<PathBuf> {
 /// let pics = pictures_dir();
 /// ```
 fn pictures_dir() -> PathBuf {
+    if let Some(pictures) = dirs::picture_dir() {
+        return pictures;
+    }
     if let Some(user) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
         return PathBuf::from(user).join("Pictures");
     }
@@ -582,7 +618,15 @@ fn sanitize_component(raw: &str) -> String {
     }
     let trimmed = out.trim().trim_matches('.');
     if trimmed.is_empty() {
-        "RiftShot".to_string()
+        return "RiftShot".to_string();
+    }
+    let upper = trimmed.to_ascii_uppercase();
+    let reserved = matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (upper.len() == 4
+            && (upper.starts_with("COM") || upper.starts_with("LPT"))
+            && upper.as_bytes()[3].is_ascii_digit());
+    if reserved {
+        format!("{trimmed}_")
     } else {
         trimmed.to_string()
     }

@@ -15,6 +15,7 @@ crate-type = ["rlib", "staticlib"]
 
 [dependencies]
 base64.workspace = true
+dirs.workspace = true
 png.workspace = true
 zune-jpeg.workspace = true
 jpeg-encoder.workspace = true

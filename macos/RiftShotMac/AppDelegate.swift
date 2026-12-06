@@ -1016,6 +1016,14 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     /// - Example: `if let image = clipboardImage() { ... }`
     private func clipboardImage() -> CoreImageData? {
         let board = NSPasteboard.general
+        if let urls = board.readObjects(forClasses: [NSURL.self], options: nil) as? [URL] {
+            for url in urls where url.isFileURL {
+                if let data = try? Data(contentsOf: url),
+                   let image = try? CoreBridge.decode(data: data) {
+                    return image
+                }
+            }
+        }
         if let data = board.data(forType: .png) {
             return try? CoreBridge.decode(data: data)
         }
