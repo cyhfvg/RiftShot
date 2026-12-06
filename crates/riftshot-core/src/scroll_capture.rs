@@ -66,10 +66,13 @@ impl ScrollStitchSession {
             }
             let seam = detect_pair_overlap(previous, &frame, 8);
             if let Some(seam) = seam {
-                if seam.overlap_px + 1 >= frame.height() {
+                let viewport_h = frame
+                    .height()
+                    .saturating_sub(seam.top_static_px.saturating_add(seam.bottom_static_px));
+                if seam.overlap_px + 1 >= viewport_h {
                     return ScrollFrameStatus::Duplicate;
                 }
-                let new_rows = frame.height() - seam.overlap_px;
+                let new_rows = viewport_h.saturating_sub(seam.overlap_px);
                 self.frames.push(frame);
                 return ScrollFrameStatus::Appended {
                     new_rows,
@@ -103,13 +106,23 @@ impl ScrollStitchSession {
         };
         let width = first.width() as usize;
         let mut rows: Vec<u8> = Vec::new();
+        let row_bytes = width * 4;
         for (index, frame) in self.frames.iter().enumerate() {
             let skip = if index == 0 {
                 0
             } else {
-                detect_pair_overlap(&self.frames[index - 1], frame, 8).map_or(0, |s| s.overlap_px)
+                match detect_pair_overlap(&self.frames[index - 1], frame, 8) {
+                    Some(seam) => {
+                        if seam.bottom_static_px > 0 {
+                            let trim = (seam.bottom_static_px as usize * row_bytes).min(rows.len());
+                            rows.truncate(rows.len() - trim);
+                        }
+                        seam.top_static_px.saturating_add(seam.overlap_px)
+                    }
+                    None => 0,
+                }
             };
-            let start = skip as usize * width * 4;
+            let start = (skip as usize * row_bytes).min(frame.as_bytes().len());
             rows.extend_from_slice(&frame.as_bytes()[start..]);
         }
         if self.max_rows > 0 {
