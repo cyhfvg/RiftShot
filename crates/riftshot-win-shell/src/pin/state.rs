@@ -11,6 +11,8 @@ use crate::screen::rgba_to_bgra;
 use crate::screen::to_wide_null;
 use crate::state::{current_copy_quality, current_save_quality, resolve_effective_quality, wtr};
 use crate::ui::gdi::show_error_box;
+use riftshot_core::annotate::{AnnotationKind, AnnotationSession, Point2D};
+use riftshot_core::image_buf::RgbaColor;
 
 use super::paint;
 use super::titlebar;
@@ -31,6 +33,16 @@ pub(super) const PIN_OPACITY_BASE: usize = 100;
 pub(super) const PIN_SHADOW: usize = 6;
 /// Command id for the right-click "Fold to Capsule" action.
 pub(super) const PIN_FOLD: usize = 7;
+/// Right-click command: toggle the highlighter markup tool.
+pub(super) const PIN_MARK_HIGHLIGHT: usize = 8;
+/// Right-click command: toggle the rectangle markup tool.
+pub(super) const PIN_MARK_RECT: usize = 9;
+/// Right-click command: toggle the arrow markup tool.
+pub(super) const PIN_MARK_ARROW: usize = 10;
+/// Right-click command: undo the last inline markup stroke.
+pub(super) const PIN_MARK_UNDO: usize = 11;
+/// Right-click command: drop every inline markup stroke.
+pub(super) const PIN_MARK_CLEAR: usize = 12;
 /// Minimum zoom scale (`0.2`).
 pub(super) const MIN_SCALE: f64 = 0.2;
 /// Maximum zoom scale (`4.0`).
@@ -46,6 +58,27 @@ pub(super) const MIN_OPACITY: u8 = 38;
 pub(super) const MAX_OPACITY: u8 = 255;
 /// Percentage points added or removed per `Ctrl + wheel` step.
 pub(super) const OPACITY_STEP_PCT: u32 = 5;
+
+/// Markup tool selectable while pin markup mode is active.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PinMarkTool {
+    /// Semi-transparent yellow highlighter stroke.
+    Highlighter,
+    /// Solid rounded rectangle outline.
+    Rect,
+    /// Solid arrow from drag start to drag end.
+    Arrow,
+}
+
+/// In-place annotation state attached to a single pin window.
+pub(super) struct PinMarkup {
+    /// Annotation session layered over the pinned screenshot.
+    pub(super) session: AnnotationSession,
+    /// Tool used for the next drag.
+    pub(super) tool: PinMarkTool,
+    /// Points collected for the stroke currently being dragged.
+    pub(super) stroke: Vec<Point2D>,
+}
 
 /// Per-pin geometry, gesture, and chrome state kept while the window lives.
 pub(super) struct PinState {
@@ -77,6 +110,8 @@ pub(super) struct PinState {
     pub(super) badge_pct: Option<u32>,
     /// Monotonic timestamp (ms) when the opacity badge expires.
     pub(super) badge_until: i64,
+    /// Active in-place markup session (`None` while markup mode is off).
+    pub(super) markup: Option<PinMarkup>,
 }
 
 thread_local! {
@@ -179,6 +214,7 @@ pub fn show_pin_window(image: RgbaImage) {
                 folded_scale: scale,
                 badge_pct: None,
                 badge_until: 0,
+                markup: None,
             },
         );
     });
@@ -319,11 +355,7 @@ pub(super) fn pin_is_click_through(hwnd: HWND) -> bool {
 /// if let Some(img) = with_image(hwnd) { ... }
 /// ```
 pub(super) fn with_image(hwnd: HWND) -> Option<RgbaImage> {
-    PINS.with(|slot| {
-        slot.borrow()
-            .get(&(hwnd as isize))
-            .map(|pin| pin.image.clone())
-    })
+    PINS.with(|slot| slot.borrow().get(&(hwnd as isize)).map(display_image))
 }
 
 /// Resolves effective Copy/Save [`OutputQuality`] honoring the `Alt` temporary inversion modifier.
@@ -360,6 +392,193 @@ pub(super) fn quality_now(saved: OutputQuality) -> OutputQuality {
 /// ```ignore
 /// copy_pin(hwnd);
 /// ```
+/// Returns the image a pin should display, copy, or save.
+///
+/// # Arguments
+/// * `pin` - Live pin state.
+///
+/// # Returns
+/// * `RgbaImage` - Composited screenshot including any inline markup.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let img = display_image(&pin);
+/// ```
+pub(super) fn display_image(pin: &PinState) -> RgbaImage {
+    match pin.markup.as_ref() {
+        Some(markup) if !markup.session.items().is_empty() => markup.session.render_composited(),
+        _ => pin.image.clone(),
+    }
+}
+
+/// Rebuilds the cached BGRA buffer from the composited pin image.
+///
+/// # Arguments
+/// * `pin` - Live pin state whose `bgra` cache is refreshed.
+///
+/// # Returns
+/// * `()` - Updates `pin.bgra` in place.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// refresh_markup_bgra(&mut pin);
+/// ```
+pub(super) fn refresh_markup_bgra(pin: &mut PinState) {
+    pin.bgra = rgba_to_bgra(&display_image(pin));
+}
+
+/// Enables in-place markup with `tool`, or exits markup mode when it is already active.
+///
+/// # Arguments
+/// * `pin` - Live pin state.
+/// * `tool` - Tool selected for the next drag.
+///
+/// # Returns
+/// * `()` - Toggles `pin.markup`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// toggle_markup(&mut pin, PinMarkTool::Highlighter);
+/// ```
+pub(super) fn toggle_markup(pin: &mut PinState, tool: PinMarkTool) {
+    match pin.markup.as_ref() {
+        Some(markup) if markup.tool == tool => {
+            pin.markup = None;
+            pin.bgra = rgba_to_bgra(&pin.image);
+        }
+        Some(_) => {
+            if let Some(markup) = pin.markup.as_mut() {
+                markup.tool = tool;
+                markup.stroke.clear();
+            }
+        }
+        None => {
+            pin.markup = Some(PinMarkup {
+                session: AnnotationSession::new(pin.image.clone(), 32),
+                tool,
+                stroke: Vec::new(),
+            });
+        }
+    }
+}
+
+/// Commits the in-progress drag as an annotation on the pin.
+///
+/// # Arguments
+/// * `pin` - Live pin state.
+///
+/// # Returns
+/// * `()` - Adds the pending stroke, or drops it when it is degenerate.
+///
+/// # Errors / Exceptions
+/// * Invalid geometry is reported through `tracing::warn!`; the pin stays usable.
+///
+/// # Examples
+/// ```ignore
+/// commit_markup_stroke(&mut pin);
+/// ```
+pub(super) fn commit_markup_stroke(pin: &mut PinState) {
+    let Some(markup) = pin.markup.as_mut() else {
+        return;
+    };
+    let points = std::mem::take(&mut markup.stroke);
+    let Some(&start) = points.first() else {
+        return;
+    };
+    let end = points.last().copied().unwrap_or(start);
+    let kind = match markup.tool {
+        PinMarkTool::Highlighter => AnnotationKind::Highlighter {
+            points,
+            color: RgbaColor::rgb(255, 214, 10),
+            stroke_width: 14.0,
+        },
+        PinMarkTool::Rect => {
+            let x = start.x.min(end.x);
+            let y = start.y.min(end.y);
+            let w = (end.x - start.x).abs().max(2.0);
+            let h = (end.y - start.y).abs().max(2.0);
+            AnnotationKind::Rect {
+                x,
+                y,
+                width: w,
+                height: h,
+                stroke_color: RgbaColor::rgb(0, 102, 204),
+                stroke_width: 3.0,
+                fill_color: None,
+                line_style: riftshot_core::annotate::LineStyle::Solid,
+                corner_radius: 4.0,
+            }
+        }
+        PinMarkTool::Arrow => AnnotationKind::Arrow {
+            start,
+            end,
+            color: RgbaColor::rgb(0, 102, 204),
+            stroke_width: 3.0,
+            head_length: 18.0,
+            head_width: 9.0,
+            line_style: riftshot_core::annotate::LineStyle::Solid,
+        },
+    };
+    if let Err(err) = markup.session.add_item(kind) {
+        tracing::warn!("pin markup rejected: {err}");
+    }
+    refresh_markup_bgra(pin);
+}
+
+/// Undoes the newest inline markup stroke on a pin.
+///
+/// # Arguments
+/// * `pin` - Live pin state.
+///
+/// # Returns
+/// * `()` - Reverts the last annotation and refreshes the cached pixels.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// undo_markup(&mut pin);
+/// ```
+pub(super) fn undo_markup(pin: &mut PinState) {
+    if let Some(markup) = pin.markup.as_mut() {
+        let _ = markup.session.undo();
+    }
+    refresh_markup_bgra(pin);
+}
+
+/// Drops every inline markup stroke on a pin.
+///
+/// # Arguments
+/// * `pin` - Live pin state.
+///
+/// # Returns
+/// * `()` - Empties the session and refreshes the cached pixels.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// clear_markup(&mut pin);
+/// ```
+pub(super) fn clear_markup(pin: &mut PinState) {
+    if let Some(markup) = pin.markup.as_mut() {
+        markup.session = AnnotationSession::new(pin.image.clone(), 32);
+        markup.stroke.clear();
+    }
+    refresh_markup_bgra(pin);
+}
+
 pub(super) fn copy_pin(hwnd: HWND) {
     let Some(image) = with_image(hwnd) else {
         return;

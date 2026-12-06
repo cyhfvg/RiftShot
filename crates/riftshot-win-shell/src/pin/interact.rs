@@ -21,8 +21,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use super::paint;
 use super::state::{
     DEFAULT_OPACITY, MAX_OPACITY, MIN_OPACITY, OPACITY_PRESETS, OPACITY_STEP_PCT,
-    PIN_CLICK_THROUGH, PIN_CLOSE, PIN_COPY, PIN_EDIT, PIN_FOLD, PIN_OPACITY_BASE, PIN_SAVE,
-    PIN_SHADOW, PINS, forget_pin, pin_is_click_through,
+    PIN_CLICK_THROUGH, PIN_CLOSE, PIN_COPY, PIN_EDIT, PIN_FOLD, PIN_MARK_ARROW, PIN_MARK_CLEAR,
+    PIN_MARK_HIGHLIGHT, PIN_MARK_RECT, PIN_MARK_UNDO, PIN_OPACITY_BASE, PIN_SAVE, PIN_SHADOW, PINS,
+    PinMarkTool, forget_pin, pin_is_click_through,
 };
 use super::titlebar;
 
@@ -66,6 +67,9 @@ pub(super) unsafe extern "system" fn pin_wnd_proc(
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_LBUTTONDOWN => {
+            if super::markup::begin_stroke(hwnd, lparam) {
+                return 0;
+            }
             if super::resize::pin_border_hit(hwnd, super::resize::screen_lparam()).is_some() {
                 super::resize::begin_resize(hwnd);
             } else {
@@ -78,10 +82,16 @@ pub(super) unsafe extern "system" fn pin_wnd_proc(
             0
         }
         WM_LBUTTONUP => {
+            if super::markup::finish_stroke(hwnd) {
+                return 0;
+            }
             super::resize::end_drag(hwnd);
             0
         }
         WM_MOUSEMOVE => {
+            if super::markup::extend_stroke(hwnd, lparam) {
+                return 0;
+            }
             if (wparam & usize::from(VK_LBUTTON)) != 0 {
                 if super::resize::resizing(hwnd) {
                     super::resize::resize_pin(hwnd);
@@ -117,6 +127,9 @@ pub(super) unsafe extern "system" fn pin_wnd_proc(
             let vk = wparam as u16;
             // SAFETY: Reading synchronous modifier key state on the UI thread.
             let ctrl = unsafe { (GetKeyState(i32::from(VK_CONTROL)) as u16 & 0x8000) != 0 };
+            if super::markup::handle_key(hwnd, vk, ctrl) {
+                return 0;
+            }
             if vk == VK_ESCAPE {
                 // SAFETY: Closing this pin only.
                 unsafe { DestroyWindow(hwnd) };
@@ -515,6 +528,36 @@ pub(super) fn show_pin_menu(hwnd: HWND) {
     append_pin_item(menu, PIN_SHADOW, crate::state::wtr("pin.shadow"), shadow);
     append_pin_item(menu, PIN_FOLD, crate::state::wtr("pin.fold"), folded);
 
+    append_pin_item(
+        menu,
+        PIN_MARK_HIGHLIGHT,
+        crate::state::wtr("pin.mark.highlight"),
+        false,
+    );
+    append_pin_item(
+        menu,
+        PIN_MARK_RECT,
+        crate::state::wtr("pin.mark.rect"),
+        false,
+    );
+    append_pin_item(
+        menu,
+        PIN_MARK_ARROW,
+        crate::state::wtr("pin.mark.arrow"),
+        false,
+    );
+    append_pin_item(
+        menu,
+        PIN_MARK_UNDO,
+        crate::state::wtr("pin.mark.undo"),
+        false,
+    );
+    append_pin_item(
+        menu,
+        PIN_MARK_CLEAR,
+        crate::state::wtr("pin.mark.clear"),
+        false,
+    );
     // SAFETY: Attached submenu destroyed recursively by `DestroyMenu(menu)`.
     let opacity_menu = unsafe { CreatePopupMenu() };
     if !opacity_menu.is_null() {
@@ -578,6 +621,11 @@ pub(super) fn dispatch_pin_command(hwnd: HWND, cmd: usize) {
         PIN_CLICK_THROUGH => toggle_click_through(hwnd),
         PIN_SHADOW => toggle_shadow(hwnd),
         PIN_FOLD => toggle_fold(hwnd),
+        PIN_MARK_HIGHLIGHT => super::markup::set_tool(hwnd, PinMarkTool::Highlighter),
+        PIN_MARK_RECT => super::markup::set_tool(hwnd, PinMarkTool::Rect),
+        PIN_MARK_ARROW => super::markup::set_tool(hwnd, PinMarkTool::Arrow),
+        PIN_MARK_UNDO => super::markup::undo(hwnd),
+        PIN_MARK_CLEAR => super::markup::clear(hwnd),
         // SAFETY: Menu close destroys only this pin window, never the process.
         PIN_CLOSE => unsafe {
             DestroyWindow(hwnd);

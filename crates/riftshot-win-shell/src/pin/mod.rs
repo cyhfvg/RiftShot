@@ -6,6 +6,7 @@
 //! [`resize`] / [`titlebar`] implement move/resize and the hover titlebar.
 
 pub mod interact;
+mod markup;
 pub mod paint;
 pub mod resize;
 pub mod state;
