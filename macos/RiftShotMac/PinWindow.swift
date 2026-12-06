@@ -166,28 +166,40 @@ final class PinWindowController {
 
 /// Borderless always-on-top screenshot pin window paired with an auto-hiding `PinTitlebarWindow`.
 @MainActor
-private final class PinWindow: NSWindow {
+final class PinWindow: NSWindow {
     static let titlebarHeight: CGFloat = 28.0
     static let minTitlebarWidth: CGFloat = 148.0
 
-    private let source: CoreImageData
-    private let onCopy: (CoreImageData) -> Void
-    private let onSave: (CoreImageData) -> Void
-    private let onEdit: (CoreImageData) -> Void
-    private let onClose: (PinWindow) -> Void
+    let source: CoreImageData
+    let onCopy: (CoreImageData) -> Void
+    let onSave: (CoreImageData) -> Void
+    let onEdit: (CoreImageData) -> Void
+    let onClose: (PinWindow) -> Void
     private let pixelSize: NSSize
-    private let titlebarWindow: PinTitlebarWindow
+    fileprivate let titlebarWindow: PinTitlebarWindow
 
-    private var scale: CGFloat
-    private var clickThrough = false
-    private var opacity: CGFloat = 1.0
-    private var isClosedPin = false
-    fileprivate var isDraggingWindow = false
-    fileprivate var isShowingContextMenu = false
-    private var dragMouseOrigin: NSPoint = .zero
-    private var dragWindowOrigin: NSPoint = .zero
-    private var isFolded = false
-    private var unfoldedFrame: NSRect?
+    var scale: CGFloat
+    var clickThrough = false
+    var opacity: CGFloat = 1.0
+    var isClosedPin = false
+    var isDraggingWindow = false
+    var isShowingContextMenu = false
+    var dragMouseOrigin: NSPoint = .zero
+    var dragWindowOrigin: NSPoint = .zero
+    var isFolded = false
+    var unfoldedFrame: NSRect?
+
+    /// Whether the pin currently draws the flat drop shadow toggle.
+    var pinShadowEnabled = false
+
+    /// Deadline until which the transient opacity percentage badge stays visible.
+    var opacityBadgeUntil: Date?
+
+    /// One-shot timer that clears the opacity badge.
+    var opacityBadgeTimer: Timer?
+
+    /// Whether the app currently renders the edit cursor/badge with the focused border color.
+    var pinHasKeyFocus = false
 
     /// Creates a borderless always-on-top window displaying `bitmap` with an auto-hiding hover titlebar.
     ///
@@ -249,6 +261,19 @@ private final class PinWindow: NSWindow {
         content.layer?.borderWidth = 1
         content.layer?.borderColor = DesignColors.primary.withAlphaComponent(0.55).cgColor
         refreshLocalizedTitle()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(pinWindowDidBecomeKey),
+            name: NSWindow.didBecomeKeyNotification,
+            object: self
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(pinWindowDidResignKey),
+            name: NSWindow.didResignKeyNotification,
+            object: self
+        )
+        updateFocusBorder()
     }
 
     override var canBecomeKey: Bool { true }
@@ -422,6 +447,10 @@ private final class PinWindow: NSWindow {
             return
         }
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if mods.isEmpty, event.charactersIgnoringModifiers?.lowercased() == "m" {
+            toggleFold()
+            return
+        }
         if mods == .command, let key = event.charactersIgnoringModifiers?.lowercased() {
             switch key {
             case "c":
@@ -484,6 +513,7 @@ private final class PinWindow: NSWindow {
         if event.modifierFlags.contains(.command) {
             let delta: CGFloat = event.scrollingDeltaY > 0 ? 0.05 : -0.05
             pinOpacity = min(1.0, max(0.15, opacity + delta))
+            showOpacityBadge()
             return
         }
         guard abs(event.scrollingDeltaY) > 0.01 else { return }
@@ -503,146 +533,6 @@ private final class PinWindow: NSWindow {
         syncTitlebarFrame()
     }
 
-    /// Presents the localized Pin context menu anchored to `anchorView` for `event`.
-    ///
-    /// Works identically from both the pin image body and the auto-hiding titlebar (including when
-    /// `clickThroughEnabled` is `true`).
-    ///
-    /// - Parameters:
-    ///   - event: Right-click mouse event.
-    ///   - anchorView: View receiving the popup menu.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: `owner?.presentContextMenu(with: event, in: self)`
-    fileprivate func presentContextMenu(with event: NSEvent, in anchorView: NSView) {
-        guard !isClosedPin else { return }
-        let menu = NSMenu()
-        menu.addItem(makeMenuItem("overlay.copy", #selector(copyPinMenuAction)))
-        menu.addItem(makeMenuItem("overlay.save", #selector(savePinMenuAction)))
-        menu.addItem(makeMenuItem("overlay.edit", #selector(editPinMenuAction)))
-        menu.addItem(makeMenuItem("pin.fold", #selector(toggleFoldMenuAction)))
-
-        let ctItem = makeMenuItem("pin.click_through", #selector(toggleClickThroughMenuAction))
-        ctItem.state = clickThroughEnabled ? .on : .off
-        menu.addItem(ctItem)
-
-        let opacityItem = NSMenuItem(title: L.tr("pin.opacity"), action: nil, keyEquivalent: "")
-        let opacitySubmenu = NSMenu(title: L.tr("pin.opacity"))
-        let currentPct = Int((pinOpacity * 100.0).rounded())
-        for percent in [100, 80, 60, 40, 20] {
-            let entry = NSMenuItem(
-                title: "\(percent)%",
-                action: #selector(setOpacityMenuAction(_:)),
-                keyEquivalent: ""
-            )
-            entry.target = self
-            entry.tag = percent
-            entry.state = (currentPct == percent) ? .on : .off
-            opacitySubmenu.addItem(entry)
-        }
-        opacityItem.submenu = opacitySubmenu
-        menu.addItem(opacityItem)
-
-        menu.addItem(.separator())
-        menu.addItem(makeMenuItem("pin.close", #selector(closePinMenuAction)))
-
-        isShowingContextMenu = true
-        NSMenu.popUpContextMenu(menu, with: event, for: anchorView)
-        isShowingContextMenu = false
-        if !isClosedPin {
-            updateHoverState(cursorScreenPoint: NSEvent.mouseLocation)
-        }
-    }
-
-    /// Creates a localized `NSMenuItem` targeting this `PinWindow`.
-    ///
-    /// - Parameters:
-    ///   - key: Localization lookup key.
-    ///   - action: Action selector on `PinWindow`.
-    /// - Returns: Configured `NSMenuItem`.
-    /// - Throws: Never.
-    /// - Example: `makeMenuItem("pin.close", #selector(closePinMenuAction))`
-    private func makeMenuItem(_ key: String, _ action: Selector) -> NSMenuItem {
-        let entry = NSMenuItem(title: L.tr(key), action: action, keyEquivalent: "")
-        entry.target = self
-        return entry
-    }
-
-    /// Copies the pinned screenshot's original pixels to the pasteboard.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Wired to context menu Copy item.
-    @objc private func copyPinMenuAction() {
-        onCopy(source)
-    }
-
-    /// Opens the interactive save sheet for the pinned screenshot's original pixels.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Wired to context menu Save item.
-    @objc private func savePinMenuAction() {
-        onSave(source)
-    }
-
-    /// Opens the pinned screenshot's original pixels as a new Editor tab.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Wired to context menu Edit item.
-    @objc private func editPinMenuAction() {
-        onEdit(source)
-    }
-
-    /// Toggles mouse click-through mode on the pin body while keeping the hover titlebar interactive.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Wired to context menu Click Through item.
-    @objc private func toggleClickThroughMenuAction() {
-        clickThroughEnabled.toggle()
-    }
-
-    /// Applies the selected opacity percentage (`20...100`) from `sender.tag`.
-    ///
-    /// - Parameters:
-    ///   - sender: Clicked opacity submenu item.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Wired to opacity submenu entries.
-    @objc private func setOpacityMenuAction(_ sender: NSMenuItem) {
-        pinOpacity = CGFloat(sender.tag) / 100.0
-    }
-    @objc private func toggleFoldMenuAction() {
-        isFolded.toggle()
-        if isFolded {
-            unfoldedFrame = frame
-            var folded = frame
-            folded.origin.y += folded.height - Self.titlebarHeight
-            folded.size.height = Self.titlebarHeight
-            setFrame(folded, display: true)
-        } else if let restored = unfoldedFrame {
-            setFrame(restored, display: true)
-        }
-        syncTitlebarFrame()
-    }
-
-    /// Schedules closing ONLY this pin window on the next main-loop turn after `NSMenu.popUpContextMenu` unwinds.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Wired to context menu Close item.
-    @objc private func closePinMenuAction() {
-        DispatchQueue.main.async { [weak self] in
-            self?.close()
-        }
-    }
 
     /// Closes both the companion `titlebarWindow` and this `PinWindow` idempotently without affecting RiftShot's lifecycle.
     ///
@@ -727,6 +617,10 @@ private final class PinContentView: NSView {
     /// - Example: Invoked automatically by AppKit.
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        if owner?.isFoldedPin == true {
+            owner?.drawFoldedCapsule(in: bounds, bitmap: bitmap, context: ctx)
+            return
+        }
         ctx.saveGState()
         ctx.interpolationQuality = .high
         ctx.draw(bitmap, in: bounds)
@@ -788,7 +682,7 @@ private final class PinContentView: NSView {
 
 /// Companion borderless floating titlebar window that auto-shows on hover and stays clickable even during Click-Through.
 @MainActor
-private final class PinTitlebarWindow: NSPanel {
+final class PinTitlebarWindow: NSPanel {
     private let barView = PinTitlebarView()
 
     /// Creates the non-activating floating `DESIGN.md` Parchment hover titlebar window.
@@ -855,7 +749,7 @@ private final class PinTitlebarWindow: NSPanel {
 
 /// `DESIGN.md`-compliant Parchment (`#f5f5f7`) auto-hiding Pin titlebar hosting a drag grip, title, right-click menu, and `×` close pill.
 @MainActor
-private final class PinTitlebarView: NSView {
+final class PinTitlebarView: NSView {
     weak var owner: PinWindow?
 
     private var caption: String = ""
@@ -1017,6 +911,10 @@ private final class PinTitlebarView: NSView {
         if closeButtonRect().insetBy(dx: -2, dy: -2).contains(local) {
             closePressed = true
             needsDisplay = true
+            return
+        }
+        if event.clickCount == 2 {
+            owner?.toggleFold()
             return
         }
         owner?.beginInteractiveMove()

@@ -30,6 +30,8 @@ const MACOS_SWIFT_SOURCES: &[&str] = &[
     "CaptureDelay.swift",
     "WindowPick.swift",
     "PinWindow.swift",
+    "PinWindowMenu.swift",
+    "PinWindowFold.swift",
     "HistoryStore.swift",
     "LaunchAtLogin.swift",
     "AppDelegate.swift",

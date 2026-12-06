@@ -4,6 +4,7 @@
 //! [`riftshot_free_bytes`], [`riftshot_free_buffer`], [`riftshot_free_string`],
 //! [`riftshot_free_result`], or [`riftshot_free_image_result`].
 
+mod beautify;
 mod history;
 mod scroll_capture;
 mod session;
@@ -13,6 +14,7 @@ mod stitch_settings;
 mod tests;
 mod update_ffi;
 
+pub use beautify::*;
 pub use history::*;
 pub use scroll_capture::*;
 pub use session::*;

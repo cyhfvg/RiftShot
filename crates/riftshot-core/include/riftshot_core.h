@@ -106,6 +106,21 @@ RiftShotResult riftshot_encode_rgba(
     const char *options_json
 );
 
+/** Applies padding, rounded corners, shadow and backdrop to an RGBA8 screenshot (BeautifyConfig JSON). */
+RiftShotImageResult riftshot_beautify_rgba(
+    const uint8_t *rgba_ptr,
+    size_t rgba_len,
+    uint32_t width,
+    uint32_t height,
+    const char *config_json
+);
+
+/** Returns the default BeautifyConfig as UTF-8 JSON. */
+RiftShotResult riftshot_beautify_defaults_json(void);
+
+/** Returns one BackdropFill preset (0 gradient, 1 white, 2 dark) as UTF-8 JSON. */
+RiftShotResult riftshot_beautify_backdrop_json(uint32_t preset);
+
 /** Decodes PNG, JPEG, or lossless WebP bytes into RGBA8 pixels. */
 RiftShotImageResult riftshot_decode_image(
     const uint8_t *encoded_ptr,
