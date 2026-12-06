@@ -51,6 +51,11 @@ extension PinWindow {
         menu.addItem(opacityItem)
 
         menu.addItem(.separator())
+        menu.addItem(makeMenuItem("pin.mark.highlight", #selector(markHighlightMenuAction)))
+        menu.addItem(makeMenuItem("pin.mark.rect", #selector(markRectMenuAction)))
+        menu.addItem(makeMenuItem("pin.mark.arrow", #selector(markArrowMenuAction)))
+        menu.addItem(makeMenuItem("pin.mark.undo", #selector(markUndoMenuAction)))
+        menu.addItem(.separator())
         menu.addItem(makeMenuItem("pin.close", #selector(closePinMenuAction)))
 
         isShowingContextMenu = true
@@ -154,6 +159,50 @@ extension PinWindow {
     @objc private func closePinMenuAction() {
         DispatchQueue.main.async { [weak self] in
             self?.close()
+        }
+    }
+
+    /// Arms the highlighter markup tool from the context menu.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered by the menu item.
+    @objc private func markHighlightMenuAction() {
+        activateMarkup(.highlighter)
+    }
+
+    /// Arms the rectangle markup tool from the context menu.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered by the menu item.
+    @objc private func markRectMenuAction() {
+        activateMarkup(.rect)
+    }
+
+    /// Arms the arrow markup tool from the context menu.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered by the menu item.
+    @objc private func markArrowMenuAction() {
+        activateMarkup(.arrow)
+    }
+
+    /// Undoes the newest markup stroke from the context menu.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never. Rejected undo leaves the pin unchanged.
+    /// - Example: Delivered by the menu item.
+    @objc private func markUndoMenuAction() {
+        guard let annotator, annotator.hasMarkup else { return }
+        if (try? annotator.undo()) != nil {
+            markedImage = annotator.composited()
+            refreshMarkedImage()
         }
     }
 }
