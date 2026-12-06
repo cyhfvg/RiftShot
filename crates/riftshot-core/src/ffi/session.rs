@@ -462,6 +462,21 @@ pub unsafe extern "C" fn riftshot_session_hit_test_handle(
     })
 }
 
+/// Maps a core [`ResizeHandle`] variant to its stable integer C ABI code.
+///
+/// # Arguments
+/// * `handle` - Core resize handle variant.
+///
+/// # Returns
+/// * `i32` - Stable handle code matching `RIFTSHOT_HANDLE_*` constants in `riftshot_core.h`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let code = resize_handle_code(ResizeHandle::BottomRight);
+/// ```
 fn resize_handle_code(handle: Option<ResizeHandle>) -> u8 {
     match handle {
         None => 0,

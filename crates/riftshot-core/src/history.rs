@@ -103,6 +103,24 @@ pub fn record_history_in(dir: &Path, image: &RgbaImage) -> CoreResult<HistoryEnt
     record_history_limited(dir, image, HISTORY_LIMIT)
 }
 
+/// Writes `image` as a timestamped PNG inside `dir` and prunes older files beyond `limit`.
+///
+/// # Arguments
+/// * `dir` - History directory path.
+/// * `image` - Screenshot to persist.
+/// * `stamp` - Local save timestamp used for filename generation.
+/// * `limit` - Maximum number of PNG entries to retain.
+///
+/// # Returns
+/// * `CoreResult<PathBuf>` - Written history PNG path.
+///
+/// # Errors / Exceptions
+/// * Returns a core error if directory creation, PNG encoding, or file writing fails.
+///
+/// # Examples
+/// ```ignore
+/// let path = record_history_limited(&dir, &img, stamp, 20)?;
+/// ```
 fn record_history_limited(dir: &Path, image: &RgbaImage, limit: usize) -> CoreResult<HistoryEntry> {
     ensure_private_dir(dir)?;
     let bytes = encode_image(image, EncodeOptions::default())?;
@@ -165,6 +183,22 @@ pub fn list_history_in(dir: &Path) -> Vec<HistoryEntry> {
     list_limited(dir, HISTORY_LIMIT)
 }
 
+/// Lists up to `limit` newest history PNG entries stored in `dir`.
+///
+/// # Arguments
+/// * `dir` - History directory path.
+/// * `limit` - Maximum number of entries to return.
+///
+/// # Returns
+/// * `Vec<HistoryEntry>` - Entries sorted newest-first.
+///
+/// # Errors / Exceptions
+/// * None. Unreadable directories return an empty vector.
+///
+/// # Examples
+/// ```ignore
+/// let entries = list_limited(&dir, 20);
+/// ```
 fn list_limited(dir: &Path, limit: usize) -> Vec<HistoryEntry> {
     history_files_newest_first(dir)
         .into_iter()
@@ -258,6 +292,21 @@ pub fn clear_history_in(dir: &Path) -> CoreResult<usize> {
     Ok(removed)
 }
 
+/// Deletes a single history file, ignoring `NotFound` races cleanly.
+///
+/// # Arguments
+/// * `path` - File path to remove.
+///
+/// # Returns
+/// * `bool` - `true` when the file was removed.
+///
+/// # Errors / Exceptions
+/// * None. Permission or lock errors return `false`.
+///
+/// # Examples
+/// ```ignore
+/// let removed = remove_history_file(&entry_path);
+/// ```
 fn remove_history_file(path: &Path) -> std::io::Result<()> {
     #[cfg(test)]
     if path

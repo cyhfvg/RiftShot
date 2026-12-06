@@ -804,6 +804,23 @@ pub(super) fn execute_save_action(hwnd: HWND, allow_alt_override: bool) -> bool 
     false
 }
 
+/// Copies the active tab composited image to the Windows clipboard and clears its dirty flag.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+/// * `from_shortcut` - `true` when invoked via keyboard shortcut.
+/// * `allow_alt_override` - `true` to honor `Alt` temporary quality inversion.
+///
+/// # Returns
+/// * `()` - Copies image to clipboard and updates status text.
+///
+/// # Errors / Exceptions
+/// * Clipboard errors are reported via [`show_error_box`].
+///
+/// # Examples
+/// ```ignore
+/// execute_copy_action(hwnd, false, true);
+/// ```
 pub(super) fn execute_copy_action(hwnd: HWND, from_shortcut: bool, allow_alt_override: bool) {
     let _ = from_shortcut;
     let img = super::beautify_actions::export_active_tab_image(hwnd);

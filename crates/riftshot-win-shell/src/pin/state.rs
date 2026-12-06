@@ -581,6 +581,21 @@ pub(super) fn clear_markup(pin: &mut PinState) {
     refresh_markup_bgra(pin);
 }
 
+/// Copies the pinned image (including any inline markup) to the Windows clipboard.
+///
+/// # Arguments
+/// * `hwnd` - Pin window handle.
+///
+/// # Returns
+/// * `()` - Encodes and copies the pin image to clipboard.
+///
+/// # Errors / Exceptions
+/// * Clipboard errors are reported via [`show_error_box`].
+///
+/// # Examples
+/// ```ignore
+/// copy_pin(hwnd);
+/// ```
 pub(super) fn copy_pin(hwnd: HWND) {
     let Some(image) = with_image(hwnd) else {
         return;

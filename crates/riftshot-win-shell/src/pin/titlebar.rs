@@ -243,6 +243,21 @@ pub(super) fn invalidate(pin: HWND) {
     unsafe { InvalidateRect(bar, ptr::null(), 0) };
 }
 
+/// Looks up the hover titlebar `HWND` associated with `pin`.
+///
+/// # Arguments
+/// * `pin` - Owning pin window handle.
+///
+/// # Returns
+/// * `Option<HWND>` - Hover titlebar window handle, if attached.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// if let Some(bar) = bar_for(pin) { /* ... */ }
+/// ```
 fn bar_for(pin: HWND) -> Option<HWND> {
     let raw = PIN_TO_BAR.with(|slot| slot.borrow().get(&(pin as isize)).copied())?;
     let hwnd = raw as HWND;
@@ -311,6 +326,22 @@ fn place(pin: HWND, bar: HWND) {
     }
 }
 
+/// Shows and positions the hover titlebar above `pin` without stealing focus.
+///
+/// # Arguments
+/// * `pin` - Owning pin window handle.
+/// * `bar` - Hover titlebar window handle.
+///
+/// # Returns
+/// * `()` - Updates visibility and geometry.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// reveal(pin, bar);
+/// ```
 fn reveal(pin: HWND, bar: HWND) {
     place(pin, bar);
     let already = BARS.with(|slot| {
@@ -329,6 +360,21 @@ fn reveal(pin: HWND, bar: HWND) {
     }
 }
 
+/// Hides the hover titlebar window `bar`.
+///
+/// # Arguments
+/// * `bar` - Hover titlebar window handle.
+///
+/// # Returns
+/// * `()` - Calls `ShowWindow(bar, SW_HIDE)`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// conceal(bar);
+/// ```
 fn conceal(bar: HWND) {
     let shown = BARS.with(|slot| {
         slot.borrow()
@@ -430,6 +476,21 @@ fn cursor_hits(pin: HWND, bar: HWND, cursor: POINT) -> bool {
         || contains_padded(&window_rect(bar), cursor, 2)
 }
 
+/// Computes the screen-space rectangle where the hover titlebar sits above `pin`.
+///
+/// # Arguments
+/// * `pin` - Owning pin window handle.
+///
+/// # Returns
+/// * `RECT` - Screen-space titlebar frame clamped to the monitor work area.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let rc = chrome_frame(pin);
+/// ```
 fn chrome_frame(pin: HWND) -> RECT {
     let pin_rc = window_rect(pin);
     let dpi = dpi_of(pin);
@@ -465,6 +526,21 @@ fn chrome_frame(pin: HWND) -> RECT {
     }
 }
 
+/// Queries the outer screen-space `RECT` of `hwnd`.
+///
+/// # Arguments
+/// * `hwnd` - Target window handle.
+///
+/// # Returns
+/// * `RECT` - Screen bounding box (zeroed if the query fails).
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let rc = window_rect(pin);
+/// ```
 fn window_rect(hwnd: HWND) -> RECT {
     let mut rc = RECT {
         left: 0,
@@ -477,12 +553,44 @@ fn window_rect(hwnd: HWND) -> RECT {
     rc
 }
 
+/// Returns the effective DPI for `hwnd`, falling back to `96`.
+///
+/// # Arguments
+/// * `hwnd` - Window handle.
+///
+/// # Returns
+/// * `u32` - Effective window DPI (`>= 96`).
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let dpi = dpi_of(bar);
+/// ```
 pub(super) fn dpi_of(hwnd: HWND) -> u32 {
     // SAFETY: `GetDpiForWindow` returns 0 when the window is invalid.
     let dpi = unsafe { GetDpiForWindow(hwnd) };
     if dpi == 0 { 96 } else { dpi }
 }
 
+/// Tests whether `pt` lies inside `rc` inflated by `pad` pixels on every side.
+///
+/// # Arguments
+/// * `rc` - Base rectangle.
+/// * `pt` - Screen point to test.
+/// * `pad` - Uniform margin in pixels.
+///
+/// # Returns
+/// * `bool` - `true` when `pt` is inside the padded rectangle.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// assert!(contains_padded(&rc, pt, 4));
+/// ```
 fn contains_padded(rc: &RECT, pt: POINT, pad: i32) -> bool {
     pt.x >= rc.left.saturating_sub(pad)
         && pt.x < rc.right.saturating_add(pad)
@@ -490,6 +598,21 @@ fn contains_padded(rc: &RECT, pt: POINT, pad: i32) -> bool {
         && pt.y < rc.bottom.saturating_add(pad)
 }
 
+/// Decodes signed `(x, y)` client coordinates from a Win32 mouse message `LPARAM`.
+///
+/// # Arguments
+/// * `lparam` - Mouse message `LPARAM`.
+///
+/// # Returns
+/// * `POINT` - Client-space point.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let pt = client_point(lparam);
+/// ```
 fn client_point(lparam: LPARAM) -> POINT {
     POINT {
         x: (lparam as i16) as i32,
@@ -497,6 +620,23 @@ fn client_point(lparam: LPARAM) -> POINT {
     }
 }
 
+/// Computes the client-space hit/paint rectangle of the titlebar close button.
+///
+/// # Arguments
+/// * `width` - Titlebar client width in pixels.
+/// * `height` - Titlebar client height in pixels.
+/// * `dpi` - Effective window DPI.
+///
+/// # Returns
+/// * `RECT` - Close button bounding box.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let rc = close_button_rect(200, 28, 96);
+/// ```
 pub(super) fn close_button_rect(width: i32, height: i32, dpi: u32) -> RECT {
     let size = scale_for_dpi(18, dpi).max(14);
     let margin = scale_for_dpi(6, dpi).max(4);
@@ -510,6 +650,22 @@ pub(super) fn close_button_rect(width: i32, height: i32, dpi: u32) -> RECT {
     }
 }
 
+/// Tests whether `pt` lies within the half-open rectangle `rc`.
+///
+/// # Arguments
+/// * `rc` - Bounding rectangle.
+/// * `pt` - Point to test.
+///
+/// # Returns
+/// * `bool` - `true` when `pt` is inside `rc`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let hit = point_in_rect(&close_rc, pt);
+/// ```
 fn point_in_rect(rc: &RECT, pt: POINT) -> bool {
     pt.x >= rc.left && pt.x < rc.right && pt.y >= rc.top && pt.y < rc.bottom
 }
@@ -596,10 +752,41 @@ unsafe extern "system" fn titlebar_wnd_proc(
     }
 }
 
+/// Looks up the owning pin `HWND` for a hover titlebar `bar`.
+///
+/// # Arguments
+/// * `bar` - Hover titlebar window handle.
+///
+/// # Returns
+/// * `Option<HWND>` - Owning pin window handle, if tracked.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// if let Some(pin) = pin_of(bar) { /* ... */ }
+/// ```
 pub(super) fn pin_of(bar: HWND) -> Option<HWND> {
     BARS.with(|slot| slot.borrow().get(&(bar as isize)).map(|state| state.pin))
 }
 
+/// Handles `WM_LBUTTONDOWN` on the hover titlebar (arms close button or begins pin drag).
+///
+/// # Arguments
+/// * `bar` - Hover titlebar window handle.
+/// * `pt` - Client-space press point.
+///
+/// # Returns
+/// * `()` - Captures mouse and updates drag/close state.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// on_mouse_down(bar, pt);
+/// ```
 fn on_mouse_down(bar: HWND, pt: POINT) {
     let Some(pin) = pin_of(bar) else {
         return;
@@ -629,6 +816,21 @@ fn on_mouse_down(bar: HWND, pt: POINT) {
     reveal(pin, bar);
 }
 
+/// Handles `WM_MOUSEMOVE` on the hover titlebar while dragging the owning pin window.
+///
+/// # Arguments
+/// * `bar` - Hover titlebar window handle.
+///
+/// # Returns
+/// * `()` - Translates the owning pin window and titlebar together.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// on_mouse_move(bar);
+/// ```
 fn on_mouse_move(bar: HWND) {
     let Some(pin) = pin_of(bar) else {
         return;
@@ -644,6 +846,22 @@ fn on_mouse_move(bar: HWND) {
     }
 }
 
+/// Handles `WM_LBUTTONUP` on the hover titlebar (closes pin if close button released inside, or ends drag).
+///
+/// # Arguments
+/// * `bar` - Hover titlebar window handle.
+/// * `pt` - Client-space release point.
+///
+/// # Returns
+/// * `()` - Releases mouse capture and executes any armed close action.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// on_mouse_up(bar, pt);
+/// ```
 fn on_mouse_up(bar: HWND, pt: POINT) {
     let Some(pin) = pin_of(bar) else {
         return;
@@ -701,6 +919,21 @@ fn on_capture_lost(bar: HWND) {
     }
 }
 
+/// Removes all thread-local state and timers associated with a destroyed hover titlebar.
+///
+/// # Arguments
+/// * `bar` - Destroyed hover titlebar window handle.
+///
+/// # Returns
+/// * `()` - Cleans up `BARS` and `PIN_TO_BAR` maps.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// forget(bar);
+/// ```
 fn forget(bar: HWND) {
     let pin = BARS.with(|slot| {
         slot.borrow_mut()

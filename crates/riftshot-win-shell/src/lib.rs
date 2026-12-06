@@ -67,6 +67,21 @@ pub fn run_windows_shell() -> Result<()> {
     }
 }
 
+/// Acquires the named per-user Windows single-instance mutex for `RiftShot`.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `Option<SingleInstanceGuard>` - Guard keeping the mutex alive, or `None` if another instance holds it.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let Some(_guard) = acquire_single_instance() else { return Ok(()); };
+/// ```
 #[cfg(windows)]
 fn acquire_single_instance() -> bool {
     use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};

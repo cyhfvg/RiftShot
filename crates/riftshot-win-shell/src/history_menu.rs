@@ -157,6 +157,21 @@ pub(crate) fn record_exported_history(image: &RgbaImage) {
     });
 }
 
+/// Opens the local screenshot history directory in Windows Explorer.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `()` - Creates the history directory if absent and launches Explorer.
+///
+/// # Errors / Exceptions
+/// * None. Shell launch failures are logged and ignored.
+///
+/// # Examples
+/// ```ignore
+/// open_history_folder();
+/// ```
 fn open_history_folder() {
     let Some(dir) = history_directory() else {
         return;
@@ -165,6 +180,21 @@ fn open_history_folder() {
     let _ = std::process::Command::new("explorer").arg(&dir).spawn();
 }
 
+/// Toggles whether exported screenshots are saved to local history and persists settings.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `()` - Flips `history_enabled` in settings.
+///
+/// # Errors / Exceptions
+/// * None. Persistence errors are logged and leave prior settings intact.
+///
+/// # Examples
+/// ```ignore
+/// toggle_history_enabled();
+/// ```
 fn toggle_history_enabled() {
     let mut settings = crate::state::current_settings();
     settings.history_enabled = !settings.history_enabled;

@@ -46,7 +46,24 @@ impl super::AnnotationSession {
         ))
     }
 
-    /// Applies stroke color, width, and dash style to one annotation kind.
+    /// Applies a new stroke/text color, stroke width, and line style to one annotation item.
+    ///
+    /// # Arguments
+    /// * `kind` - Annotation variant to update.
+    /// * `color` - Replacement RGBA8 foreground/stroke color.
+    /// * `stroke_width` - Replacement stroke thickness in pixels.
+    /// * `line_style` - Replacement solid or dashed stroke pattern.
+    ///
+    /// # Returns
+    /// * `AnnotationKind` - Updated annotation variant.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let updated = AnnotationSession::restyle_kind(kind, RgbaColor::black(), 3.0, LineStyle::Solid);
+    /// ```
     fn restyle_kind(
         mut kind: AnnotationKind,
         color: RgbaColor,

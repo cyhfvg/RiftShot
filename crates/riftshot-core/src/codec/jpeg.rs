@@ -53,6 +53,23 @@ pub(super) fn decode_jpeg(bytes: &[u8]) -> CoreResult<RgbaImage> {
     apply_orientation(image, orientation)
 }
 
+/// Expands decoded 1-, 3-, or 4-channel JPEG sample bytes into straight RGBA8.
+///
+/// # Arguments
+/// * `pixels` - Raw decoded pixel bytes from `zune-jpeg`.
+/// * `width` - Image width in pixels.
+/// * `height` - Image height in pixels.
+///
+/// # Returns
+/// * `CoreResult<Vec<u8>>` - Straight RGBA8 byte buffer (`width * height * 4`).
+///
+/// # Errors / Exceptions
+/// * Returns [`CoreError::CodecError`] on size overflow or unsupported channel count.
+///
+/// # Examples
+/// ```ignore
+/// let rgba = expand_to_rgba(&rgb_bytes, 100, 100)?;
+/// ```
 fn expand_to_rgba(pixels: &[u8], width: usize, height: usize) -> CoreResult<Vec<u8>> {
     let count = width
         .checked_mul(height)
@@ -110,6 +127,22 @@ pub(super) fn encode_jpeg(image: &RgbaImage, quality: u8) -> CoreResult<Vec<u8>>
     Ok(output)
 }
 
+/// Applies an EXIF orientation code (`1..=8`) to a decoded RGBA8 image.
+///
+/// # Arguments
+/// * `image` - Decoded RGBA8 image.
+/// * `orientation` - EXIF orientation tag value (`1` is identity).
+///
+/// # Returns
+/// * `CoreResult<RgbaImage>` - Upright RGBA8 image.
+///
+/// # Errors / Exceptions
+/// * Returns a core error if rotation or flip fails.
+///
+/// # Examples
+/// ```ignore
+/// let upright = apply_orientation(img, 6)?;
+/// ```
 fn apply_orientation(image: RgbaImage, orientation: u16) -> CoreResult<RgbaImage> {
     match orientation {
         2 => flip_horizontal(&image),
@@ -125,6 +158,21 @@ fn apply_orientation(image: RgbaImage, orientation: u16) -> CoreResult<RgbaImage
     }
 }
 
+/// Extracts the EXIF orientation tag (`1..=8`) from a JPEG stream if an `APP1` Exif segment exists.
+///
+/// # Arguments
+/// * `bytes` - Raw JPEG byte slice.
+///
+/// # Returns
+/// * `Option<u16>` - EXIF orientation tag value, or `None` when absent or malformed.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let orient = exif_orientation(&jpeg_bytes).unwrap_or(1);
+/// ```
 fn exif_orientation(bytes: &[u8]) -> Option<u16> {
     if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
         return None;
@@ -166,6 +214,21 @@ fn exif_orientation(bytes: &[u8]) -> Option<u16> {
     None
 }
 
+/// Parses a TIFF IFD0 header inside an `APP1` Exif payload to locate tag `0x0112` (Orientation).
+///
+/// # Arguments
+/// * `payload` - `APP1` segment payload beginning with `b"Exif\0\0"`.
+///
+/// # Returns
+/// * `Option<u16>` - Orientation value (`1..=8`), or `None` when not found.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let orient = orientation_in_exif(app1_payload);
+/// ```
 fn orientation_in_exif(payload: &[u8]) -> Option<u16> {
     let rest = payload.strip_prefix(b"Exif\0\0")?;
     if rest.len() < 8 {
@@ -203,6 +266,21 @@ fn orientation_in_exif(payload: &[u8]) -> Option<u16> {
     None
 }
 
+/// Constructs a [`CoreError::CodecError`] tagged with format `"jpeg"`.
+///
+/// # Arguments
+/// * `detail` - Human-readable error message.
+///
+/// # Returns
+/// * `CoreError` - Formatted codec error.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// return Err(jpeg_err("truncated header"));
+/// ```
 fn jpeg_err(detail: &str) -> CoreError {
     CoreError::CodecError {
         format: "jpeg",

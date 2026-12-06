@@ -142,6 +142,24 @@ pub fn quick_save_image(
     write_png_unique(&dir, template, &bytes)
 }
 
+/// Writes `png_bytes` to a unique filename in `dir` derived from `template` and `stamp`.
+///
+/// # Arguments
+/// * `dir` - Target output directory.
+/// * `template` - Filename template string.
+/// * `stamp` - Local save timestamp.
+/// * `png_bytes` - Encoded PNG bytes to write atomically via `create_new`.
+///
+/// # Returns
+/// * `CoreResult<PathBuf>` - Final written file path.
+///
+/// # Errors / Exceptions
+/// * Returns a core error if directory creation fails or no unique filename can be created.
+///
+/// # Examples
+/// ```ignore
+/// let path = write_png_unique(&dir, "RiftShot_{date}_{time}", stamp, &bytes)?;
+/// ```
 fn write_png_unique(dir: &Path, template: &str, bytes: &[u8]) -> CoreResult<PathBuf> {
     let first = resolve_unique_quick_save_path(dir, template)?;
     for attempt in 0..1000u32 {

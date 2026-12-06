@@ -90,6 +90,21 @@ pub(super) fn encode_webp_lossless(image: &RgbaImage) -> CoreResult<Vec<u8>> {
     Ok(output)
 }
 
+/// Constructs a [`CoreError::CodecError`] tagged with format `"webp"`.
+///
+/// # Arguments
+/// * `detail` - Human-readable error message.
+///
+/// # Returns
+/// * `CoreError` - Formatted codec error.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// return Err(webp_err("invalid RIFF header"));
+/// ```
 fn webp_err(detail: &str) -> CoreError {
     CoreError::CodecError {
         format: "webp",

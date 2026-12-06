@@ -720,7 +720,23 @@ impl RgbaImage {
         })
     }
 
-    /// Unpremultiplies an interpolated RGBA sample and writes straight RGBA8 bytes.
+    /// Writes a straight RGBA8 pixel directly at index `offset` inside `self.data`.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable image buffer.
+    /// * `offset` - Byte offset aligned to a 4-byte pixel boundary.
+    /// * `color` - RGBA8 color value to store.
+    ///
+    /// # Returns
+    /// * `()` - Updates four bytes in place.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// self.write_straight(0, RgbaColor::white());
+    /// ```
     fn write_straight(out: &mut [u8], offset: usize, premul: [f32; 4]) {
         let alpha = premul[3].clamp(0.0, 255.0);
         for ch in 0..3 {

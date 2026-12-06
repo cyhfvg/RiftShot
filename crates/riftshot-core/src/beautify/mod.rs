@@ -35,7 +35,23 @@ pub enum AspectPreset {
 }
 
 impl AspectPreset {
-    /// Returns `(width, height)` ratio units.
+    /// Returns the `(width, height)` integer aspect ratio for this preset.
+    ///
+    /// # Arguments
+    /// * `self` - Aspect preset variant.
+    ///
+    /// # Returns
+    /// * `(u32, u32)` - Width and height ratio pair.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::beautify::AspectPreset;
+    ///
+    /// assert_eq!(AspectPreset::Square.ratio(), (1, 1));
+    /// ```
     #[must_use]
     pub const fn ratio(self) -> (u32, u32) {
         match self {
@@ -62,6 +78,24 @@ pub struct BeautifyConfig {
 }
 
 impl Default for BeautifyConfig {
+    /// Returns the default gallery beautify frame configuration.
+    ///
+    /// # Arguments
+    /// * None.
+    ///
+    /// # Returns
+    /// * `Self` - Default `BeautifyConfig`.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::beautify::BeautifyConfig;
+    ///
+    /// let cfg = BeautifyConfig::default();
+    /// assert_eq!(cfg.padding, 64);
+    /// ```
     fn default() -> Self {
         Self {
             padding: 64,

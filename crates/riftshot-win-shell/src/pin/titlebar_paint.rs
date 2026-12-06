@@ -18,6 +18,21 @@ use crate::state::wtr;
 use crate::ui::gdi::{UiFontWeight, create_ui_font_weighted};
 use crate::ui::{rgb_to_colorref, scale_for_dpi};
 
+/// Paints the rounded hover titlebar surface, drag grip, localized caption, and close button.
+///
+/// # Arguments
+/// * `hwnd` - Hover titlebar window handle.
+///
+/// # Returns
+/// * `()` - Completes `BeginPaint` / `EndPaint` cycle.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// paint_titlebar(hwnd);
+/// ```
 pub(super) fn paint_titlebar(hwnd: HWND) {
     // SAFETY: `PAINTSTRUCT` is zeroed only so `BeginPaint` can fill it.
     let mut ps: PAINTSTRUCT = unsafe { zeroed() };
@@ -154,6 +169,27 @@ unsafe fn paint_close_button(hdc: HDC, rc: &RECT) {
     }
 }
 
+/// Draws the localized pin titlebar caption between the drag grip and close button.
+///
+/// # Arguments
+/// * `hdc` - Active paint device context.
+/// * `height` - Titlebar client height in pixels.
+/// * `dpi` - Effective window DPI.
+/// * `close_rc` - Close button bounding rectangle on the right edge.
+///
+/// # Returns
+/// * `()` - Renders clipped caption text into `hdc`.
+///
+/// # Safety
+/// * `hdc` must be a valid device context from `BeginPaint`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// unsafe { paint_caption(hdc, 28, 96, &close_rc); }
+/// ```
 unsafe fn paint_caption(hdc: HDC, height: i32, dpi: u32, close_rc: &RECT, click_through: bool) {
     let mut caption = wtr("pin.window_title").to_string();
     if click_through {

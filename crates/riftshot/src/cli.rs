@@ -550,6 +550,21 @@ fn launch_native_gui() -> Result<()> {
     }
 }
 
+/// Parses a CLI `--resize` flag value into a [`ResizeStrategy`].
+///
+/// # Arguments
+/// * `raw` - CLI string such as `"none"`, `"match-max"`, `"match-min"`, `"width=1200"`, or `"height=800"`.
+///
+/// # Returns
+/// * `Result<ResizeStrategy>` - Parsed resize strategy.
+///
+/// # Errors / Exceptions
+/// * Returns an error when the string does not match any supported resize policy.
+///
+/// # Examples
+/// ```ignore
+/// let strategy = parse_resize_strategy("match-max")?;
+/// ```
 fn parse_resize_strategy(spec: &str) -> Result<ResizeStrategy> {
     let lower = spec.trim().to_ascii_lowercase();
     match lower.as_str() {
