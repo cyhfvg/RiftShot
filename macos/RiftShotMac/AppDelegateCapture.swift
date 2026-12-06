@@ -250,13 +250,15 @@ extension RiftShotAppDelegate {
     ///   - defaultAction: Action executed on `Enter` or double-click.
     ///   - pickMode: Window/control pick mode (defaults to region selection).
     ///   - presetRegion: Optional selection in virtual-desktop logical points to preselect.
+    ///   - onCancelRestore: Optional callback run when capture is cancelled or fails to restore a hidden caller window.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: `startCapture(defaultAction: .edit)`
     func startCapture(
         defaultAction: OverlayConfirmAction,
         pickMode: OverlayPickMode = .region,
-        presetRegion: LogicalRectDTO? = nil
+        presetRegion: LogicalRectDTO? = nil,
+        onCancelRestore: (() -> Void)? = nil
     ) {
         CaptureDelayController.shared.cancel()
         overlayController?.dismissAll()
@@ -268,6 +270,7 @@ extension RiftShotAppDelegate {
             guard let self, self.captureGeneration == generation else { return }
             switch result {
             case .failure(let err):
+                onCancelRestore?()
                 if case MacCaptureError.permissionDenied = err {
                     MacScreenCapture.presentPermissionGuide()
                 } else {
@@ -284,6 +287,7 @@ extension RiftShotAppDelegate {
                     },
                     onCancel: { [weak self] in
                         self?.overlayController = nil
+                        onCancelRestore?()
                     },
                     presetRegion: presetRegion
                 )

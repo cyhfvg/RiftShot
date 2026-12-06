@@ -519,7 +519,12 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         }
         let ctrl = StitchWindowController(
             onRequestCapture: { [weak self] in
-                self?.startCapture(defaultAction: .addToStitch)
+                self?.startCapture(
+                    defaultAction: .addToStitch,
+                    onCancelRestore: { [weak self] in
+                        self?.presentStandaloneWindow(self?.stitchController?.window)
+                    }
+                )
             },
             onOpenInEditor: { [weak self] stitched in
                 self?.openEditor(with: stitched, title: L.tr("editor.tab_stitched"))

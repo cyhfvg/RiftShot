@@ -9,15 +9,9 @@ extension StitchWindowController {
     /// - Throws: Never.
     /// - Example: Triggered by Capture+ button.
     func requestCapture() {
-        let wasVisible = window?.isVisible ?? false
         window?.orderOut(nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
             self?.onRequestCapture()
-            if wasVisible {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                    self?.window?.makeKeyAndOrderFront(nil)
-                }
-            }
         }
     }
 
