@@ -23,6 +23,9 @@ repository = "https://github.com/cyhfvg/RiftShot"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 png = "0.18"
+zune-jpeg = { version = "0.4", default-features = false, features = ["std"] }
+jpeg-encoder = "0.6"
+image-webp = "0.2"
 riftshot-core = { path = "crates/riftshot-core" }
 riftshot-win-shell = { path = "crates/riftshot-win-shell" }
 serde = { version = "1", features = ["derive"] }

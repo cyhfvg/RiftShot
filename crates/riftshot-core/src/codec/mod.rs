@@ -1,9 +1,9 @@
 //! Pure-Rust PNG, JPEG, and WebP image encoding and decoding.
 
-mod jpeg_codec;
+mod jpeg;
 mod png_codec;
 mod png_quant;
-mod webp_codec;
+mod webp;
 
 use std::path::Path;
 
@@ -457,8 +457,8 @@ pub fn encode_image(image: &RgbaImage, options: EncodeOptions) -> CoreResult<Vec
                 }
             }
         },
-        ImageFormat::Jpeg => jpeg_codec::encode_jpeg(image, quality),
-        ImageFormat::Webp => webp_codec::encode_webp_lossless(image),
+        ImageFormat::Jpeg => jpeg::encode_jpeg(image, quality),
+        ImageFormat::Webp => webp::encode_webp_lossless(image),
     }
 }
 
@@ -570,8 +570,8 @@ pub fn format_byte_size(bytes: usize) -> String {
 pub fn decode_image(bytes: &[u8]) -> CoreResult<RgbaImage> {
     match detect_format(bytes)? {
         ImageFormat::Png => png_codec::decode_png(bytes),
-        ImageFormat::Jpeg => jpeg_codec::decode_jpeg(bytes),
-        ImageFormat::Webp => webp_codec::decode_webp(bytes),
+        ImageFormat::Jpeg => jpeg::decode_jpeg(bytes),
+        ImageFormat::Webp => webp::decode_webp(bytes),
     }
 }
 

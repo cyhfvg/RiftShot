@@ -67,7 +67,7 @@ impl Point2D {
 
 /// Maps a UI stroke width (`1..=32`) to a privacy redaction radius or block size.
 ///
-/// Default stroke `3` becomes `16` image pixels so HiDPI text is not still readable.
+/// Default stroke `3` becomes `16` image pixels so `HiDPI` text is not still readable.
 ///
 /// # Arguments
 /// * `stroke_width` - Toolbar stroke preset in pixels.
