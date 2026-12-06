@@ -279,16 +279,20 @@ pub fn handle_overlay_completed(img: RgbaImage, action: WinOverlayAction, region
         WinOverlayAction::Save => {
             let quality = resolve_effective_quality(current_save_quality(), is_alt_key_down());
             let settings = current_settings();
-            if let Err(err) = riftshot_core::save_name::quick_save_image(
+            match riftshot_core::save_name::quick_save_image(
                 &img,
                 &settings.save_directory,
                 &settings.filename_template,
                 quality,
             ) {
-                // SAFETY: `owner` is live.
-                unsafe { show_error_box(owner, &err.to_string()) };
-            } else {
-                crate::history_menu::record_exported_history(&img);
+                Err(err) => {
+                    // SAFETY: `owner` is live.
+                    unsafe { show_error_box(owner, &err.to_string()) };
+                }
+                Ok(saved_path) => {
+                    crate::history_menu::record_exported_history(&img);
+                    show_quick_save_balloon(owner, &saved_path);
+                }
             }
         }
         WinOverlayAction::Edit => {
@@ -603,4 +607,45 @@ pub(super) unsafe extern "system" fn tray_wnd_proc(
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
     }
+}
+
+/// Displays a native non-modal Windows shell notification banner confirming a quick-saved screenshot.
+///
+/// # Arguments
+/// * `hwnd` - Live hidden tray coordinator window handle.
+/// * `path` - Full path to the saved PNG file.
+///
+/// # Returns
+/// * `()` - Updates the tray icon with `NIF_INFO` to emit a Windows toast notification.
+///
+/// # Errors / Exceptions
+/// * None. Shell notification failures are ignored gracefully.
+///
+/// # Examples
+/// ```ignore
+/// show_quick_save_balloon(tray_hwnd, Path::new("C:\\Shots\\RiftShot.png"));
+/// ```
+fn show_quick_save_balloon(hwnd: HWND, path: &std::path::Path) {
+    use windows_sys::Win32::UI::Shell::{NIF_INFO, NIIF_INFO, NIM_MODIFY};
+
+    if hwnd.is_null() {
+        return;
+    }
+    let mut nid = super::win32::build_notify_icon_data(hwnd);
+    nid.uFlags |= NIF_INFO;
+    nid.dwInfoFlags = NIIF_INFO;
+    let title = crate::state::wtr("overlay.save");
+    let body = path.display().to_string();
+    for (dst, src) in nid
+        .szInfoTitle
+        .iter_mut()
+        .zip(title.encode_utf16().take(63))
+    {
+        *dst = src;
+    }
+    for (dst, src) in nid.szInfo.iter_mut().zip(body.encode_utf16().take(255)) {
+        *dst = src;
+    }
+    // SAFETY: `nid` is fully initialized with NUL-terminated UTF-16 buffers and a live tray `hwnd`.
+    unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
 }

@@ -5,6 +5,72 @@ use riftshot_core::image_buf::RgbaColor;
 
 use super::WinEditorController;
 
+/// Selects every annotation whose selection outline intersects the marquee rectangle `(x0, y0)..(x1, y1)`.
+///
+/// # Arguments
+/// * `editor` - Mutable editor controller.
+/// * `x0` - First corner X in image pixels.
+/// * `y0` - First corner Y in image pixels.
+/// * `x1` - Opposite corner X in image pixels.
+/// * `y1` - Opposite corner Y in image pixels.
+///
+/// # Returns
+/// * `usize` - Number of annotations selected inside the marquee.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let count = select_in_marquee(&mut ctrl, 10.0, 10.0, 200.0, 150.0);
+/// ```
+#[cfg(windows)]
+pub(super) fn select_in_marquee(
+    editor: &mut WinEditorController,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+) -> usize {
+    use riftshot_core::annotate::SelectionOutline;
+
+    let left = x0.min(x1);
+    let right = x0.max(x1);
+    let top = y0.min(y1);
+    let bottom = y0.max(y1);
+    let mut matched = Vec::new();
+    for item in editor.session.items() {
+        let Some(outline) = editor.session.selection_outline(item.id) else {
+            continue;
+        };
+        let (il, it, ir, ib) = match outline {
+            SelectionOutline::Rect { x, y, w, h } => (
+                x as f32,
+                y as f32,
+                x.saturating_add(w) as f32,
+                y.saturating_add(h) as f32,
+            ),
+            SelectionOutline::Line { start, end } => (
+                start.x.min(end.x),
+                start.y.min(end.y),
+                start.x.max(end.x),
+                start.y.max(end.y),
+            ),
+        };
+        if ir >= left && il <= right && ib >= top && it <= bottom {
+            matched.push(item.id);
+        }
+    }
+    editor.extra_ids.clear();
+    if let Some((&first, rest)) = matched.split_first() {
+        editor.selected_id = Some(first);
+        editor.extra_ids.extend_from_slice(rest);
+    } else {
+        editor.selected_id = None;
+    }
+    matched.len()
+}
+
 /// Moves the primary selection and every shift-clicked annotation by `(dx, dy)` pixels.
 ///
 /// # Arguments

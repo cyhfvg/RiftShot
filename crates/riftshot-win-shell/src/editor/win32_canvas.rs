@@ -375,6 +375,10 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                                 toolbar_dirty,
                             }
                         } else {
+                            if !shift && near_image {
+                                ed.stroke_points.clear();
+                                ed.stroke_points.push(clamped_pt);
+                            }
                             DownAction::SelectStatus {
                                 status: wtr("editor.status.none_selected").to_string(),
                                 toolbar_dirty,
@@ -424,7 +428,11 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         slot.borrow()
                             .as_ref()
                             .filter(|e| e.hwnd == editor_hwnd)
-                            .is_some_and(|ed| ed.dragging_selection || ed.resizing_handle.is_some())
+                            .is_some_and(|ed| {
+                                ed.dragging_selection
+                                    || ed.resizing_handle.is_some()
+                                    || !ed.stroke_points.is_empty()
+                            })
                     });
                     if dragging {
                         // SAFETY: Capturing pointer while dragging selected annotation.
@@ -581,6 +589,13 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 if active_tool == WinEditorTool::Eraser {
                     ed.hover_image_pt = Some(clamped_pt);
                 }
+                // SAFETY: `GetKeyState` has no preconditions.
+                let shift_down = unsafe { GetKeyState(i32::from(VK_SHIFT)) } < 0;
+                let constrained = if !active_tool.is_freehand() && !ed.stroke_points.is_empty() {
+                    constrain_draw_point(active_tool, ed.stroke_points[0], clamped_pt, shift_down)
+                } else {
+                    clamped_pt
+                };
                 if active_tool.is_freehand() {
                     let should_push = ed.stroke_points.last().is_none_or(|prev| {
                         let dx = clamped_pt.x - prev.x;
@@ -591,9 +606,9 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         ed.stroke_points.push(clamped_pt);
                     }
                 } else if ed.stroke_points.len() >= 2 {
-                    ed.stroke_points[1] = clamped_pt;
+                    ed.stroke_points[1] = constrained;
                 } else {
-                    ed.stroke_points.push(clamped_pt);
+                    ed.stroke_points.push(constrained);
                 }
                 DragPaint::Rubber
             });
@@ -691,12 +706,35 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     ix.clamp(0.0, (iw as f32 - 1.0).max(0.0)),
                     iy.clamp(0.0, (ih as f32 - 1.0).max(0.0)),
                 );
-                if active_tool.is_freehand() {
-                    pts.push(clamped_end);
-                } else if pts.len() >= 2 {
-                    pts[1] = clamped_end;
+                // SAFETY: `GetKeyState` has no preconditions.
+                let shift_down = unsafe { GetKeyState(i32::from(VK_SHIFT)) } < 0;
+                let final_end = if !active_tool.is_freehand() && !pts.is_empty() {
+                    constrain_draw_point(active_tool, pts[0], clamped_end, shift_down)
                 } else {
-                    pts.push(clamped_end);
+                    clamped_end
+                };
+                if active_tool == WinEditorTool::Select {
+                    if pts.len() >= 2 {
+                        let a = pts[0];
+                        let b = final_end;
+                        if (b.x - a.x).abs() >= 4.0 || (b.y - a.y).abs() >= 4.0 {
+                            let _ = super::selection::select_in_marquee(
+                                &mut tab.ctrl,
+                                a.x,
+                                a.y,
+                                b.x,
+                                b.y,
+                            );
+                        }
+                    }
+                    return Some((Ok(None), 0, false, None));
+                }
+                if active_tool.is_freehand() {
+                    pts.push(final_end);
+                } else if pts.len() >= 2 {
+                    pts[1] = final_end;
+                } else {
+                    pts.push(final_end);
                 }
                 if active_tool == WinEditorTool::Callout {
                     let tail_start = pts[0];
@@ -836,5 +874,54 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             // SAFETY: Default Win32 message forwarding.
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
+    }
+}
+
+/// Applies `Shift`-key aspect/angle constraints (squares, circles, and 45-degree lines/arrows).
+///
+/// # Arguments
+/// * `tool` - Active annotation drawing tool.
+/// * `start` - Drag start coordinate in image pixels.
+/// * `end` - Raw drag end coordinate in image pixels.
+/// * `shift` - `true` while the `Shift` key is held.
+///
+/// # Returns
+/// * `Point2D` - Constrained drag end coordinate.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let pt = constrain_draw_point(WinEditorTool::Rect, start, end, true);
+/// ```
+fn constrain_draw_point(tool: WinEditorTool, start: Point2D, end: Point2D, shift: bool) -> Point2D {
+    if !shift {
+        return end;
+    }
+    let dx = end.x - start.x;
+    let dy = end.y - start.y;
+    match tool {
+        WinEditorTool::Line | WinEditorTool::Arrow => {
+            let step = std::f32::consts::FRAC_PI_4;
+            let snapped = (dy.atan2(dx) / step).round() * step;
+            let len = dx.hypot(dy);
+            Point2D::new(start.x + snapped.cos() * len, start.y + snapped.sin() * len)
+        }
+        WinEditorTool::Rect
+        | WinEditorTool::RoundedRect
+        | WinEditorTool::Ellipse
+        | WinEditorTool::MosaicRect
+        | WinEditorTool::BlurRect
+        | WinEditorTool::Spotlight
+        | WinEditorTool::Mask
+        | WinEditorTool::Crop => {
+            let side = dx.abs().max(dy.abs());
+            Point2D::new(
+                start.x + if dx < 0.0 { -side } else { side },
+                start.y + if dy < 0.0 { -side } else { side },
+            )
+        }
+        _ => end,
     }
 }
