@@ -57,7 +57,7 @@ Optional environment:
                        (default: ~/.cache/<GITEA_REPO>-win-ci).
   WIN_CI_LOG_FILE      Job log path (default: /tmp/win-ci.log).
   POLL_INTERVAL        Seconds between polls (default: 5; ci.env uses 20).
-  MAX_WAIT_SECONDS     Give up after this many seconds (default: 1800; ci.env uses 2400).
+  MAX_WAIT_SECONDS     Give up after this many seconds (default: 1800).
 
 Exit codes:
   0  The run's Windows build succeeded.

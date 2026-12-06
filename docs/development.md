@@ -119,7 +119,7 @@ export GITEA_TOKEN="your-token"
 scripts/win_ci_loop.sh
 ```
 
-`GITEA_URL` is an absolute `http` or `https` URL with no userinfo. Optional knobs, all overridable in the environment and defaulted in `scripts/ci.env`: `WIN_CI_BRANCH` (default `ci/snapshot`; the workflow trigger must match), `WIN_CI_WORKFLOW_NAME`, `WIN_CI_WORKFLOW_FILE`, `WIN_CI_CACHE_DIR` (must stay outside the project tree), `WIN_CI_LOG_FILE` (default `/tmp/win-ci.log`), `POLL_INTERVAL` (default 20), `MAX_WAIT_SECONDS` (default 2400). `CI_ENV_FILE` selects a different env file.
+`GITEA_URL` is an absolute `http` or `https` URL with no userinfo. Optional knobs, all overridable in the environment and defaulted in `scripts/ci.env`: `WIN_CI_BRANCH` (default `ci/snapshot`; the workflow trigger must match), `WIN_CI_WORKFLOW_NAME`, `WIN_CI_WORKFLOW_FILE`, `WIN_CI_CACHE_DIR` (must stay outside the project tree), `WIN_CI_LOG_FILE` (default `/tmp/win-ci.log`), `POLL_INTERVAL` (default 20), `MAX_WAIT_SECONDS` (default 1800). `CI_ENV_FILE` selects a different env file.
 
 The script sends tracked and untracked files that are not gitignored, and always drops `target/`, `dist/`, `dist-win/`, `.env`, `.envrc`, `*.pem`, `*.p12`, `*.pfx`, and `.cargo/credentials`. An unchanged tree still gets a new commit so the runner can be asked to build again. Job logs are written to `WIN_CI_LOG_FILE`.
 
