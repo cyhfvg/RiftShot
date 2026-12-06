@@ -130,25 +130,38 @@ fn exif_orientation(bytes: &[u8]) -> Option<u16> {
         return None;
     }
     let mut index = 2usize;
-    while index + 4 <= bytes.len() {
+    while index < bytes.len() {
         if bytes[index] != 0xFF {
             return None;
         }
-        let marker = bytes[index + 1];
+        while index < bytes.len() && bytes[index] == 0xFF {
+            index += 1;
+        }
+        if index >= bytes.len() {
+            return None;
+        }
+        let marker = bytes[index];
+        index += 1;
         if marker == 0xDA || marker == 0xD9 {
             return None;
         }
-        let length = u16::from_be_bytes([bytes[index + 2], bytes[index + 3]]) as usize;
-        if length < 2 || index + 2 + length > bytes.len() {
+        if marker == 0x00 || marker == 0x01 || (0xD0..=0xD8).contains(&marker) {
+            continue;
+        }
+        if index + 2 > bytes.len() {
+            return None;
+        }
+        let length = u16::from_be_bytes([bytes[index], bytes[index + 1]]) as usize;
+        if length < 2 || index + length > bytes.len() {
             return None;
         }
         if marker == 0xE1 {
-            let payload = &bytes[index + 4..index + 2 + length];
+            let payload = &bytes[index + 2..index + length];
             if let Some(orientation) = orientation_in_exif(payload) {
                 return Some(orientation);
             }
         }
-        index += 2 + length;
+        index += length;
     }
     None
 }
@@ -208,6 +221,17 @@ mod tests {
         let mut jpeg = encode_jpeg(&src, 90).expect("encode");
         let app1 = exif_app1(6);
         jpeg.splice(2..2, app1);
+        let decoded = decode_jpeg(&jpeg).expect("decode");
+        assert_eq!((decoded.width(), decoded.height()), (2, 4));
+    }
+
+    #[test]
+    fn exif_orientation_skips_repeated_ff_fill_bytes() {
+        let src = RgbaImage::filled(4, 2, RgbaColor::rgb(9, 8, 7)).expect("image");
+        let mut jpeg = encode_jpeg(&src, 90).expect("encode");
+        let mut padded_app1 = vec![0xFF, 0xFF];
+        padded_app1.extend_from_slice(&exif_app1(6));
+        jpeg.splice(2..2, padded_app1);
         let decoded = decode_jpeg(&jpeg).expect("decode");
         assert_eq!((decoded.width(), decoded.height()), (2, 4));
     }
