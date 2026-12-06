@@ -317,10 +317,26 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     WinEditorTool::Select => {
                         // SAFETY: `GetKeyState` has no preconditions.
                         let shift = unsafe { GetKeyState(i32::from(VK_SHIFT)) } < 0;
-                        let hit = super::selection::select_extending(&mut tab.ctrl, ix, iy, shift);
                         let scale = (vp.zoom_millis as f32 / 1000.0).max(0.01);
-                        let handle =
-                            hit.and_then(|id| tab.ctrl.session.hit_test_handle(id, ix, iy, scale));
+                        let existing_handle = if !shift {
+                            tab.ctrl.selected_id().and_then(|id| {
+                                tab.ctrl
+                                    .session
+                                    .hit_test_handle(id, ix, iy, scale)
+                                    .map(|h| (id, h))
+                            })
+                        } else {
+                            None
+                        };
+                        let (hit, handle) = if let Some((id, h)) = existing_handle {
+                            (Some(id), Some(h))
+                        } else {
+                            let h_id =
+                                super::selection::select_extending(&mut tab.ctrl, ix, iy, shift);
+                            let h = h_id
+                                .and_then(|id| tab.ctrl.session.hit_test_handle(id, ix, iy, scale));
+                            (h_id, h)
+                        };
                         ed.resizing_handle = handle;
                         ed.last_resize_pt = pt;
                         let sel_text_style = tab.ctrl.selected_text_style();
@@ -329,7 +345,9 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         ed.last_select_pt = pt;
                         if let Some(id) = hit {
                             tab.ctrl.begin_move_gesture();
-                            tab.ctrl.session.begin_drag_preview(id);
+                            if ed.dragging_selection {
+                                tab.ctrl.session.begin_drag_preview(id);
+                            }
                         }
                         let mut toolbar_dirty = false;
                         if let Some((_, fam, sz, col)) = sel_text_style {
@@ -406,7 +424,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         slot.borrow()
                             .as_ref()
                             .filter(|e| e.hwnd == editor_hwnd)
-                            .is_some_and(|ed| ed.dragging_selection)
+                            .is_some_and(|ed| ed.dragging_selection || ed.resizing_handle.is_some())
                     });
                     if dragging {
                         // SAFETY: Capturing pointer while dragging selected annotation.
