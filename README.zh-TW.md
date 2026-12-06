@@ -75,7 +75,7 @@ scripts/local_build.sh --release
 scripts/build_macos_app.sh && open dist/RiftShot.app
 ```
 
-> macOS 無法連結 `x86_64-pc-windows-msvc`（缺少 Windows 的 `link.exe`），因此本機交叉檢查不會產生 `RiftShot.exe`。若區網 Gitea 已有 Windows runner，可用 `scripts/win_ci_loop.sh` 先跑本機 format、Clippy、測試與 debug 建置，再於 Windows 跑 format、Clippy、測試與 release 連結並取回實際產物，說明見 [`docs/development.md`](docs/development.md)。
+> macOS 無法連結 `x86_64-pc-windows-msvc`（缺少 Windows 的 `link.exe`），因此本機交叉檢查不會產生 `RiftShot.exe`。若區網 Gitea 已有 Windows runner，可用 `scripts/win_ci_loop.sh` 載入 `scripts/ci.env`，把快照推到 Windows 跑 format、Clippy、測試與 release 連結（`CARGO_TARGET_DIR` 與 sccache 放在工作區外，重複編譯會沿用上次產物）。本機門檻仍是 `scripts/pre_commit_check.sh`，說明見 [`docs/development.md`](docs/development.md)。
 
 ### 預設快捷鍵（可於「設定與快捷鍵」自訂）
 

@@ -5,7 +5,7 @@
 - **Rust**: 1.85+ (Edition 2024) with `rustfmt` and `clippy`.
 - **macOS** (for native AppKit/ScreenCaptureKit thin shell): macOS 14+ with Apple Command Line Tools (`swiftc`, `xcrun`, `ar`; full Xcode is **not** required).
 - **Windows** (for native Win32 thin shell): MSVC toolchain (`x86_64-pc-windows-msvc`).
-- **CI Matrix**: GitHub Actions CI (`.github/workflows/ci.yml`) runs formatting, strict Clippy, tests, and builds on `macos-latest` and `windows-latest` matching the supported desktop targets. The LAN Windows workflow (`.gitea/workflows/windows-build.yml`) runs the same format and Clippy gates, then `cargo test` and a release build for `x86_64-pc-windows-msvc`.
+- **CI Matrix**: GitHub Actions CI (`.github/workflows/ci.yml`) runs formatting, strict Clippy, tests, and a debug build on `macos-latest` and `windows-latest`. Clippy, tests, and that debug build set `CARGO_PROFILE_DEV_DEBUG=0`. The LAN Windows workflow (`.gitea/workflows/windows-build.yml`) runs the same gates plus a release build for `x86_64-pc-windows-msvc`, with sccache and `CARGO_TARGET_DIR` outside the job workspace. Tag pushes to `v*.*.*` package the Windows zip there. GitHub Release (`.github/workflows/release.yml`) tests with the same dev-profile setting, then builds the shipping `[profile.release]` binary.
 
 ## 2. Everyday Development Workflow
 
@@ -95,18 +95,20 @@ codesign --verify --deep --strict dist/RiftShot.app
 
 ## 7. LAN Windows Build (`scripts/win_ci_loop.sh`)
 
-macOS cannot link `x86_64-pc-windows-msvc` (`link.exe` is part of MSVC on Windows). `cargo clippy --target x86_64-pc-windows-msvc` only typechecks. `scripts/win_ci_loop.sh` runs `scripts/pre_commit_check.sh` first (shell syntax, `cargo fmt --all --check`, the `<= 1000`-line limit, host and Windows-target Clippy, strict macOS `swiftc`, `cargo test --locked`, and `cargo build --locked`). A failing local check does not push. It then copies the working tree to a dedicated LAN Gitea repository, force-pushes `ci/snapshot`, and waits for the workflow run of that commit.
+macOS cannot link `x86_64-pc-windows-msvc` (`link.exe` is part of MSVC on Windows). `cargo clippy --target x86_64-pc-windows-msvc` only typechecks. `scripts/win_ci_loop.sh` loads `scripts/ci.env` (override the path with `CI_ENV_FILE`), copies the working tree to a dedicated LAN Gitea repository, force-pushes `ci/snapshot`, and waits for the `Windows Build` run of that commit. It does not run `scripts/pre_commit_check.sh`. Run that script when you want the host gate before spending runner time.
 
-The Windows run checks `cargo fmt --all --check`, runs `cargo clippy --locked --all-targets --all-features --target x86_64-pc-windows-msvc -- -D warnings`, runs `cargo test --locked --target x86_64-pc-windows-msvc`, and builds the release binary.
+The Windows run checks `cargo fmt --all --check`, runs `cargo clippy --locked --all-targets --all-features --target x86_64-pc-windows-msvc -- -D warnings` (`--all-targets` stays because the `riftshot` package is bin-only), runs `cargo test --locked --target x86_64-pc-windows-msvc`, and builds the release binary. `CARGO_PROFILE_DEV_DEBUG=0` drops debuginfo from Clippy and tests. `CARGO_TARGET_DIR` is `C:\gitea-runner\target\riftshot` and `RUSTC_WRAPPER=sccache` (`SCCACHE_DIR=C:\gitea-runner\sccache`), both outside the job workspace, so the next snapshot reuses the previous compile. `RUSTFLAGS=-A linker_messages` keeps MSVC linker diagnostics from failing the job. The runner must already have `rustfmt`, `clippy`, and `sccache`; the workflow does not install them.
+
+`scripts/ci.env` holds the project defaults (`GITEA_REPO`, branch, workflow name and file, cache directory, log path, poll interval, wait limit). Exported environment variables override the file. The loop script has no RiftShot-specific fallback for the repository name, so another project reuses it by swapping `ci.env`.
 
 Keep the snapshot repository separate from the product remote. The script rewrites only `ci/snapshot` inside its private cache (`~/.cache/riftshot-win-ci` by default). It does not change the clone you develop in.
 
 One-time setup:
 
-- Enable Gitea Actions on `${GITEA_USER}/riftshot-ci` (`GITEA_REPO` overrides the name).
-- Register `act_runner` on a Windows machine that has Rust and MSVC. The runner label must be `windows-host`, matching `.gitea/workflows/windows-build.yml`.
+- Enable Gitea Actions on `${GITEA_USER}/riftshot-ci` (`GITEA_REPO` in `scripts/ci.env` overrides the name).
+- Register `act_runner` on a Windows machine that has Rust, `rustfmt`, `clippy`, `sccache`, and MSVC. The runner label must be `windows-host`, matching `.gitea/workflows/windows-build.yml`.
 - The runner must be able to download `actions/checkout@v4` and `actions/upload-artifact@v3`, or `DEFAULT_ACTIONS_URL` must point at an internal mirror.
-- Set `CARGO_HOME` and `CARGO_TARGET_DIR` on that Windows host to directories outside the job workspace. Otherwise every snapshot rebuilds from an empty cache.
+- Leave `CARGO_TARGET_DIR` unset on the runner, or set it to the same directory the workflow uses (`C:\gitea-runner\target\riftshot`). A target directory inside the job workspace is wiped on every checkout.
 - If the first push creates no run, set the CI repository default branch to `ci/snapshot`. Some Gitea versions only load workflow files from the default branch. The workflow file in the snapshot already triggers `push` to `ci/snapshot` and `v*.*.*` tags.
 - Give the token permission to push and to read Actions. Export it as `GITEA_TOKEN` only. Do not put it in a remote URL or in this repository.
 
@@ -117,13 +119,13 @@ export GITEA_TOKEN="your-token"
 scripts/win_ci_loop.sh
 ```
 
-`GITEA_URL` is an absolute `http` or `https` URL with no userinfo. Optional knobs: `WIN_CI_BRANCH` (default `ci/snapshot`; the workflow trigger must match), `WIN_CI_CACHE_DIR` (must stay outside the project tree), `WIN_CI_LOG_FILE` (default `/tmp/win-ci.log`), `WIN_CI_ARTIFACT_DIR` (default `dist-win/`), `POLL_INTERVAL`, `MAX_WAIT_SECONDS`. `--logs-only` skips artifact download.
+`GITEA_URL` is an absolute `http` or `https` URL with no userinfo. Optional knobs, all overridable in the environment and defaulted in `scripts/ci.env`: `WIN_CI_BRANCH` (default `ci/snapshot`; the workflow trigger must match), `WIN_CI_WORKFLOW_NAME`, `WIN_CI_WORKFLOW_FILE`, `WIN_CI_CACHE_DIR` (must stay outside the project tree), `WIN_CI_LOG_FILE` (default `/tmp/win-ci.log`), `POLL_INTERVAL` (default 20), `MAX_WAIT_SECONDS` (default 2400). `CI_ENV_FILE` selects a different env file.
 
-The script sends tracked and untracked files that are not gitignored, and always drops `target/`, `dist/`, `dist-win/`, `.env`, `.envrc`, `*.pem`, `*.p12`, `*.pfx`, and `.cargo/credentials`. An unchanged tree still gets a new commit so the runner can be asked to build again. Job logs are written to `WIN_CI_LOG_FILE`. Zip artifacts replace `dist-win/*.zip` only after a successful download (`dist-win/` is gitignored).
+The script sends tracked and untracked files that are not gitignored, and always drops `target/`, `dist/`, `dist-win/`, `.env`, `.envrc`, `*.pem`, `*.p12`, `*.pfx`, and `.cargo/credentials`. An unchanged tree still gets a new commit so the runner can be asked to build again. Job logs are written to `WIN_CI_LOG_FILE`.
 
-Exit codes: `0` run succeeded and artifacts were saved (or `--logs-only`), `1` run failed, `2` timed out or no run matched the pushed commit, `3` run succeeded but artifacts were not downloaded.
+Exit codes: `0` the Windows run succeeded, `1` the run failed, `2` timed out or no run matched the pushed commit.
 
 Use a private CA by setting `GIT_SSL_CAINFO` and `CURL_CA_BUNDLE` to the same PEM. The script does not disable TLS verification.
 
-The loop is the host gate plus one Windows run. It does not replace the tag release. It is one shot per invocation; run it again when you want another build.
+The loop is one Windows run. It does not replace `scripts/pre_commit_check.sh` or the tag release. It is one shot per invocation; run it again when you want another build.
 

@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 # Publish the working tree to a LAN Gitea snapshot branch and wait for Windows CI.
 #
-# macOS cannot link x86_64-pc-windows-msvc. This script first runs the local
-# CI gate (scripts/pre_commit_check.sh: rustfmt, Clippy, tests, debug build),
-# then copies the project (honoring .gitignore), force-pushes ci/snapshot,
-# waits for that commit's workflow run, and saves job logs. Success means the
-# local gate passed and the Windows format, Clippy, test, and release build
-# steps succeeded.
+# macOS cannot link x86_64-pc-windows-msvc. This script copies the project
+# (honoring .gitignore), force-pushes ci/snapshot, waits for that commit's
+# workflow run, and saves job logs. Success means the Windows format, Clippy,
+# test, and release build steps succeeded.
 #
 # Required environment: GITEA_URL, GITEA_USER, GITEA_TOKEN
+# Project defaults: scripts/ci.env (override with CI_ENV_FILE).
 # Example: scripts/win_ci_loop.sh
 set -Eeuo pipefail
 
@@ -35,9 +34,9 @@ usage() {
 Usage: ${SCRIPT_NAME}
 
 Push the current project tree to a LAN Gitea repository and wait for the
-Windows workflow run of that exact commit. Host checks (format, Clippy, tests,
-and a debug build) run first and a failure does not push. Exits 0 when those
-checks and the Windows run both succeed. Job logs are always saved.
+Windows workflow run of that exact commit. Exits 0 when that run's build
+succeeds. Job logs are always saved. Local gates stay in
+scripts/pre_commit_check.sh and are not run here.
 
 Options:
   -h, --help    Print this help message.
@@ -46,19 +45,23 @@ Required environment:
   GITEA_URL     Absolute http(s) URL of the Gitea instance, no credentials.
   GITEA_USER    Repository owner.
   GITEA_TOKEN   Personal access token with push and Actions read access.
+  GITEA_REPO    Repository name (may be set in CI_ENV_FILE).
 
 Optional environment:
-  GITEA_REPO           Repository name (default: riftshot-ci).
+  CI_ENV_FILE          Env file to load before reading variables
+                       (default: scripts/ci.env if present).
   WIN_CI_BRANCH        Snapshot branch (default: ci/snapshot).
+  WIN_CI_WORKFLOW_NAME Run name to wait for (default: Windows Build).
+  WIN_CI_WORKFLOW_FILE Workflow file to wait for (default: windows-build.yml).
   WIN_CI_CACHE_DIR     Throwaway git cache outside the project tree
-                       (default: ~/.cache/riftshot-win-ci).
+                       (default: ~/.cache/<GITEA_REPO>-win-ci).
   WIN_CI_LOG_FILE      Job log path (default: /tmp/win-ci.log).
-  POLL_INTERVAL        Seconds between polls (default: 5).
-  MAX_WAIT_SECONDS     Give up after this many seconds (default: 1800).
+  POLL_INTERVAL        Seconds between polls (default: 5; ci.env uses 20).
+  MAX_WAIT_SECONDS     Give up after this many seconds (default: 1800; ci.env uses 2400).
 
 Exit codes:
-  0  Local CI checks passed and the Windows run succeeded.
-  1  Local CI checks failed, or the Windows run failed.
+  0  The run's Windows build succeeded.
+  1  The run failed.
   2  Timed out, or no run matched this push.
 
 Example:
@@ -307,15 +310,16 @@ for root, dirs, files in os.walk(dst_abs, topdown=False):
 PY
 }
 
-# Purpose: classify workflow runs for one pushed SHA.
-# Args: $1 expected sha, $2 branch, $3 JSON file.
+# Purpose: classify workflow runs for one pushed SHA and one workflow.
+# Args: $1 expected sha, $2 branch, $3 JSON file, $4 workflow name, $5 workflow file.
 # Stdout: RUN and CANCEL lines. Exits 1 on unreadable JSON.
+# Example: parse_runs "$sha" ci/snapshot runs.json "Windows Build" windows-build.yml
 parse_runs() {
-    python3 - "$1" "$2" "$3" <<'PY'
+    python3 - "$1" "$2" "$3" "$4" "$5" <<'PY'
 import json
 import sys
 
-expected, branch, path = sys.argv[1:]
+expected, branch, path, workflow_name, workflow_file = sys.argv[1:]
 with open(path, encoding="utf-8") as handle:
     try:
         data = json.load(handle)
@@ -361,6 +365,18 @@ def same_branch(value):
     text = str(value or "")
     return text == branch or text == "refs/heads/" + branch
 
+def workflow_verdict(run):
+    name = str(run.get("name") or "")
+    workflow = str(run.get("workflow_id") or run.get("path") or "")
+    workflow = workflow.split("@", 1)[0]
+    if not name and not workflow:
+        return None
+    if workflow == workflow_file or workflow.endswith("/" + workflow_file):
+        return True
+    if name == workflow_name:
+        return True
+    return False
+
 matched = []
 for run in extract_runs(data):
     if not isinstance(run, dict) or run.get("id") is None:
@@ -370,11 +386,16 @@ for run in extract_runs(data):
     conclusion = norm(run.get("conclusion") or run.get("result"))
     phase = phase_of(status, conclusion)
     run_id = int(run.get("id"))
-    if sha == expected:
+    verdict = workflow_verdict(run)
+    if sha == expected and verdict is not False:
         html = str(run.get("html_url") or run.get("url") or "")
         matched.append((run_id, status, conclusion, phase, html))
         continue
-    if same_branch(run.get("head_branch") or run.get("headBranch")) and phase == "running":
+    if (
+        verdict is True
+        and same_branch(run.get("head_branch") or run.get("headBranch"))
+        and phase == "running"
+    ):
         sys.stdout.write("CANCEL\t{0}\n".format(run_id))
 
 if matched:
@@ -481,14 +502,14 @@ poll_run() {
         fi
         elapsed=$((SECONDS - start))
         api_request GET "${REPO_API}/actions/runs?limit=30" "${body}" 60
-        if [[ "${API_HTTP_CODE}" == "200" ]] && parse_runs "${HEAD_SHA}" "${BRANCH_NAME}" "${body}" > "${parsed}"; then
+        if [[ "${API_HTTP_CODE}" == "200" ]] && parse_runs "${HEAD_SHA}" "${BRANCH_NAME}" "${body}" "${WORKFLOW_NAME}" "${WORKFLOW_FILE}" > "${parsed}"; then
             apply_parsed_runs "${parsed}"
         else
             log "waiting for runs API (http ${API_HTTP_CODE}, ${elapsed}s)"
         fi
         if [[ -n "${TARGET_ID}" ]]; then
             api_request GET "${REPO_API}/actions/runs/${TARGET_ID}" "${single}" 60
-            if [[ "${API_HTTP_CODE}" == "200" ]] && parse_runs "${HEAD_SHA}" "${BRANCH_NAME}" "${single}" > "${single_parsed}"; then
+            if [[ "${API_HTTP_CODE}" == "200" ]] && parse_runs "${HEAD_SHA}" "${BRANCH_NAME}" "${single}" "${WORKFLOW_NAME}" "${WORKFLOW_FILE}" > "${single_parsed}"; then
                 if grep -q "^RUN$(printf '\t')" "${single_parsed}"; then
                     apply_parsed_runs "${single_parsed}"
                 fi
@@ -615,20 +636,22 @@ prepare_cache() {
     printf '%s\n' "${cache_real}"
 }
 
-# Purpose: run host CI checks before a snapshot is published.
-# Args: none. Uses SCRIPT_DIR.
-# Stdout: progress lines from scripts/pre_commit_check.sh.
-# Exits: 1 when the local gate is missing or any check fails.
-# Example: run_local_checks
-run_local_checks() {
-    local checker="${SCRIPT_DIR}/pre_commit_check.sh"
-    if [[ ! -f "${checker}" ]]; then
-        die "missing local CI script: ${checker}"
+# Purpose: load project CI defaults from CI_ENV_FILE or scripts/ci.env.
+# Args: none. Reads CI_ENV_FILE and SCRIPT_DIR.
+# Stdout: none.
+# Exits: 1 when CI_ENV_FILE is set but the file is missing.
+# Example: load_ci_env
+load_ci_env() {
+    local env_file
+    if [[ -n "${CI_ENV_FILE:-}" ]]; then
+        env_file="${CI_ENV_FILE}"
+        [[ -f "${env_file}" ]] || die "CI_ENV_FILE not found: ${env_file}"
+    else
+        env_file="${SCRIPT_DIR}/ci.env"
+        [[ -f "${env_file}" ]] || return 0
     fi
-    log "running local CI checks (format, clippy, tests, build)"
-    if ! bash "${checker}"; then
-        die "local CI checks failed; Windows snapshot was not pushed"
-    fi
+    # shellcheck disable=SC1090
+    . "${env_file}"
 }
 
 main() {
@@ -649,10 +672,13 @@ main() {
     trap 'on_error "${LINENO}"' ERR
     trap cleanup EXIT
 
-    GITEA_REPO="${GITEA_REPO:-riftshot-ci}"
+    load_ci_env
+
+    GITEA_REPO="${GITEA_REPO:-}"
     BRANCH_NAME="${WIN_CI_BRANCH:-ci/snapshot}"
+    WORKFLOW_NAME="${WIN_CI_WORKFLOW_NAME:-Windows Build}"
+    WORKFLOW_FILE="${WIN_CI_WORKFLOW_FILE:-windows-build.yml}"
     LOG_FILE="${WIN_CI_LOG_FILE:-/tmp/win-ci.log}"
-    WIN_CI_CACHE_DIR="${WIN_CI_CACHE_DIR:-${HOME}/.cache/riftshot-win-ci}"
     POLL_INTERVAL="${POLL_INTERVAL:-5}"
     MAX_WAIT_SECONDS="${MAX_WAIT_SECONDS:-1800}"
 
@@ -674,6 +700,7 @@ main() {
     case "${BRANCH_NAME}" in
         *[[:space:]]*|*$'\n'*|*..*) die "invalid WIN_CI_BRANCH" ;;
     esac
+    WIN_CI_CACHE_DIR="${WIN_CI_CACHE_DIR:-${HOME}/.cache/${GITEA_REPO}-win-ci}"
     require_uint POLL_INTERVAL "${POLL_INTERVAL}"
     require_uint MAX_WAIT_SECONDS "${MAX_WAIT_SECONDS}"
     export GITEA_USER GITEA_TOKEN
@@ -683,14 +710,13 @@ main() {
     require_command python3
 
     if [[ "${BRANCH_NAME}" != "ci/snapshot" ]]; then
-        log "warning: .gitea/workflows/windows-build.yml triggers ci/snapshot, not ${BRANCH_NAME}"
+        log "warning: .gitea/workflows/${WORKFLOW_FILE} triggers ci/snapshot, not ${BRANCH_NAME}"
     fi
 
     REPO_API="$(build_repo_api "${GITEA_URL}" "${GITEA_USER}" "${GITEA_REPO}")" \
         || die "invalid GITEA_URL"
     log "checking ${REPO_API}"
     check_repo_access
-    run_local_checks
 
     cache="$(prepare_cache)"
     manifest="$(make_temp)"
@@ -720,7 +746,7 @@ main() {
             if [[ -n "${TARGET_ID}" ]]; then
                 fail 2 "timed out waiting for run ${TARGET_ID} (status=${TARGET_STATUS}, conclusion=${TARGET_CONCLUSION}). See ${LOG_FILE}"
             fi
-            fail 2 "timed out waiting for a run of ${HEAD_SHA} on ${GITEA_USER}/${GITEA_REPO}. Actions must be enabled, .gitea/workflows/windows-build.yml must trigger ${BRANCH_NAME}, and a runner with label windows-host must be online."
+            fail 2 "timed out waiting for a run of ${HEAD_SHA} on ${GITEA_USER}/${GITEA_REPO}. Actions must be enabled, .gitea/workflows/${WORKFLOW_FILE} must trigger ${BRANCH_NAME}, and a runner with label windows-host must be online."
             ;;
     esac
 }

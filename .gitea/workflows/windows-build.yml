@@ -18,6 +18,11 @@ env:
   CARGO_TERM_COLOR: always
   BINARY_NAME: RiftShot
   TARGET: x86_64-pc-windows-msvc
+  # Clippy and tests use the dev profile. Skip debuginfo, keep the compile
+  # cache outside the job workspace, and reuse sccache across snapshots.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  RUSTFLAGS: "-A linker_messages"
+  CARGO_TARGET_DIR: C:\gitea-runner\target\riftshot
   RUSTC_WRAPPER: sccache
   SCCACHE_DIR: C:\gitea-runner\sccache
 
@@ -35,7 +40,6 @@ jobs:
           $ErrorActionPreference = "Stop"
           rustc --version
           cargo --version
-          rustup component add rustfmt clippy
           cargo fmt --version
           cargo clippy --version
 
@@ -80,7 +84,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path "dist" | Out-Null
 
           $Files = @(
-            "target/$env:TARGET/release/$env:BINARY_NAME.exe",
+            "$env:CARGO_TARGET_DIR/$env:TARGET/release/$env:BINARY_NAME.exe",
             "README.md",
             "README.zh-CN.md",
             "README.zh-TW.md",

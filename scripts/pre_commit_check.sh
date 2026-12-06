@@ -74,7 +74,7 @@ main() {
     [[ -f "${MANIFEST_PATH}" ]] || die "missing manifest: ${MANIFEST_PATH}"
 
     log "checking shell script syntax"
-    bash -n "${SCRIPT_DIR}/"*.sh
+    bash -n "${SCRIPT_DIR}/"*.sh "${SCRIPT_DIR}/ci.env"
 
     log "keeping protocol labs out of CI workflows"
     local workflow

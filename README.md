@@ -96,7 +96,7 @@ scripts/build_macos_app.sh && open dist/RiftShot.app
 rustup target add x86_64-pc-windows-msvc && cargo clippy --locked --all-targets --all-features --target x86_64-pc-windows-msvc -- -D warnings
 ```
 
-> macOS cannot link `x86_64-pc-windows-msvc` (`link.exe` is Windows-only). The Clippy target check above does not produce `RiftShot.exe`. Contributors with a LAN Gitea Windows runner build that binary with `scripts/win_ci_loop.sh` (local format, Clippy, tests, and a debug build, then Windows format, Clippy, tests, and the release link); see [`docs/development.md`](docs/development.md).
+> macOS cannot link `x86_64-pc-windows-msvc` (`link.exe` is Windows-only). The Clippy target check above does not produce `RiftShot.exe`. Contributors with a LAN Gitea Windows runner build that binary with `scripts/win_ci_loop.sh`, which loads `scripts/ci.env` and waits for the Windows format, Clippy, test, and release build (persistent `CARGO_TARGET_DIR` and sccache). Run `scripts/pre_commit_check.sh` first when you want the local gate. See [`docs/development.md`](docs/development.md).
 
 > **macOS Screen Recording Permission Note**: Running `./target/release/RiftShot` directly from a terminal attributes Screen Recording permission to the **parent terminal app**. Grant Screen Recording access to your terminal app, or launch `dist/RiftShot.app` via `open dist/RiftShot.app` so RiftShot uses its own TCC entry (`dev.csan.riftshot`).
 
