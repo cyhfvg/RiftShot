@@ -58,25 +58,65 @@ pub(super) fn hit_test_handle(
             }
             None
         }
+        AnnotationKind::Callout {
+            x,
+            y,
+            text,
+            font_size,
+            padding,
+            tail_tip,
+            raster_bitmap,
+            ..
+        } => {
+            if near(tail_tip.x, tail_tip.y) {
+                return Some(ResizeHandle::LineStart);
+            }
+            let (tw, th) = if let Some(bmp) = raster_bitmap {
+                (bmp.width as f32, bmp.height as f32)
+            } else {
+                crate::text_render::measure_text(text, *font_size)
+            };
+            let bx = *x - *padding;
+            let by = *y - *padding;
+            let bw = tw + *padding * 2.0;
+            let bh = th + *padding * 2.0;
+            let points = [
+                (bx, by, ResizeHandle::TopLeft),
+                (bx + bw * 0.5, by, ResizeHandle::Top),
+                (bx + bw, by, ResizeHandle::TopRight),
+                (bx + bw, by + bh * 0.5, ResizeHandle::Right),
+                (bx + bw, by + bh, ResizeHandle::BottomRight),
+                (bx + bw * 0.5, by + bh, ResizeHandle::Bottom),
+                (bx, by + bh, ResizeHandle::BottomLeft),
+                (bx, by + bh * 0.5, ResizeHandle::Left),
+            ];
+            points
+                .into_iter()
+                .find(|(hx, hy, _)| near(*hx, *hy))
+                .map(|(_, _, h)| h)
+        }
         _ => {
             let (x, y, w, h) = match kind {
                 AnnotationKind::Text {
                     x,
                     y,
+                    text,
                     font_size,
                     padding,
                     raster_bitmap,
                     ..
                 } => {
-                    let w = raster_bitmap
-                        .as_ref()
-                        .map_or(*font_size, |bmp| bmp.width as f32)
-                        + *padding * 2.0;
-                    let h = raster_bitmap
-                        .as_ref()
-                        .map_or(*font_size, |bmp| bmp.height as f32)
-                        + *padding * 2.0;
-                    (*x, *y, w, h)
+                    let (tw, th) = if let Some(bmp) = raster_bitmap {
+                        (bmp.width as f32, bmp.height as f32)
+                    } else {
+                        crate::text_render::measure_text(text, *font_size)
+                    };
+                    (
+                        *x - *padding,
+                        *y - *padding,
+                        tw + *padding * 2.0,
+                        th + *padding * 2.0,
+                    )
                 }
                 AnnotationKind::Rect {
                     x,

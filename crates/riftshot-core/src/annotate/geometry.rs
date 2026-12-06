@@ -504,7 +504,7 @@ pub(super) fn resize_kind(kind: &mut AnnotationKind, handle: ResizeHandle, dx: f
         AnnotationKind::StepNumber {
             radius, font_size, ..
         } => {
-            let delta = (dx + dy) * 0.5;
+            let delta = outward_resize_delta(handle, dx, dy);
             let new_r = (*radius + delta).clamp(8.0, 96.0);
             let ratio = new_r / (*radius).max(1.0);
             *radius = new_r;
@@ -515,7 +515,8 @@ pub(super) fn resize_kind(kind: &mut AnnotationKind, handle: ResizeHandle, dx: f
             raster_bitmap,
             ..
         } => {
-            let next = (*font_size + dy * 0.5).clamp(8.0, 144.0);
+            let delta = outward_resize_delta(handle, dx, dy);
+            let next = (*font_size + delta * 0.5).clamp(8.0, 144.0);
             let ratio = next / (*font_size).max(0.01);
             if let Some(bmp) = raster_bitmap
                 && (ratio - 1.0).abs() > 0.01
@@ -534,10 +535,17 @@ pub(super) fn resize_kind(kind: &mut AnnotationKind, handle: ResizeHandle, dx: f
         }
         AnnotationKind::Callout {
             font_size,
+            tail_tip,
             raster_bitmap,
             ..
         } => {
-            let next = (*font_size + dy * 0.5).clamp(8.0, 144.0);
+            if handle == ResizeHandle::LineStart {
+                tail_tip.x += dx;
+                tail_tip.y += dy;
+                return;
+            }
+            let delta = outward_resize_delta(handle, dx, dy);
+            let next = (*font_size + delta * 0.5).clamp(8.0, 144.0);
             let ratio = next / (*font_size).max(0.01);
             if let Some(bmp) = raster_bitmap
                 && (ratio - 1.0).abs() > 0.01
@@ -562,6 +570,38 @@ pub(super) fn resize_kind(kind: &mut AnnotationKind, handle: ResizeHandle, dx: f
             translate_kind(kind, dx, dy);
         }
     }
+}
+
+/// Projects drag delta `(dx, dy)` onto the outward growth direction of `handle`.
+///
+/// # Arguments
+/// * `handle` - Active resize handle being dragged.
+/// * `dx` - Horizontal pointer delta in pixels.
+/// * `dy` - Vertical pointer delta in pixels.
+///
+/// # Returns
+/// * `f32` - Positive when dragging outward to enlarge, negative when dragging inward to shrink.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let grow = outward_resize_delta(ResizeHandle::TopLeft, -4.0, -2.0);
+/// assert!(grow > 0.0);
+/// ```
+fn outward_resize_delta(handle: ResizeHandle, dx: f32, dy: f32) -> f32 {
+    let sx = match handle {
+        ResizeHandle::TopLeft | ResizeHandle::Left | ResizeHandle::BottomLeft => -dx,
+        ResizeHandle::TopRight | ResizeHandle::Right | ResizeHandle::BottomRight => dx,
+        _ => 0.0,
+    };
+    let sy = match handle {
+        ResizeHandle::TopLeft | ResizeHandle::Top | ResizeHandle::TopRight => -dy,
+        ResizeHandle::BottomLeft | ResizeHandle::Bottom | ResizeHandle::BottomRight => dy,
+        _ => 0.0,
+    };
+    if sx.abs() >= sy.abs() { sx } else { sy }
 }
 
 /// Returns the arrowhead base corners and the length actually used along the shaft.

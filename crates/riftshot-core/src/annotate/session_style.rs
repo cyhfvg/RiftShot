@@ -109,9 +109,31 @@ impl super::AnnotationSession {
                 *text_color = RgbaColor::white();
                 *border_color = Some(RgbaColor::white());
             }
-            AnnotationKind::Text { text_color, .. }
-            | AnnotationKind::Callout { text_color, .. } => {
+            AnnotationKind::Text {
+                text_color,
+                raster_bitmap,
+                ..
+            }
+            | AnnotationKind::Callout {
+                text_color,
+                raster_bitmap,
+                ..
+            } => {
                 *text_color = color;
+                if let Some(bmp) = raster_bitmap {
+                    let mut tinted = bmp.rgba.to_vec();
+                    for px in tinted.chunks_exact_mut(4) {
+                        if px[3] > 0 {
+                            px[0] = color.r;
+                            px[1] = color.g;
+                            px[2] = color.b;
+                        }
+                    }
+                    bmp.rgba = std::sync::Arc::from(tinted);
+                }
+            }
+            AnnotationKind::Mask { mask_color, .. } => {
+                *mask_color = color;
             }
             _ => {}
         }

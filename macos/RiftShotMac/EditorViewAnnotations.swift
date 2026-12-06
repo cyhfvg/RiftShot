@@ -469,11 +469,31 @@ extension EditorWindowController {
                 let colorKey: String? = switch type {
                 case "rect", "ellipse": "stroke_color"
                 case "step_number": "fill_color"
-                case "line", "arrow", "pen", "highlighter", "text": "color"
+                case "text", "callout": "text_color"
+                case "mask": "mask_color"
+                case "line", "arrow", "pen", "highlighter": "color"
                 default: nil
                 }
                 if let colorKey {
                     kind[colorKey] = colorDict(RgbaColorDTO.from(nsColor: activeColor))
+                }
+                if (type == "text" || type == "callout"),
+                   let text = kind["text"] as? String
+                {
+                    let fam = kind["font_family"] as? String
+                    let fs = (kind["font_size"] as? NSNumber)?.doubleValue ?? Double(fontSize)
+                    if let bmp = MacScreenCapture.rasterizeNativeText(
+                        text,
+                        fontFamily: fam,
+                        fontSize: CGFloat(fs),
+                        color: activeColor
+                    ) {
+                        kind["raster_bitmap"] = [
+                            "width": bmp.width,
+                            "height": bmp.height,
+                            "rgba": bmp.rgba.base64EncodedString(),
+                        ]
+                    }
                 }
                 if type == "rect" || type == "ellipse" || type == "line" || type == "arrow" {
                     kind["stroke_width"] = strokeSize

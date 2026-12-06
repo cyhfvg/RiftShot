@@ -111,8 +111,17 @@ pub(super) fn rasterize_items(
     base: &RgbaImage,
     items: &[super::AnnotationItem],
 ) {
+    let last_spotlight = items
+        .iter()
+        .rposition(|item| matches!(item.kind, AnnotationKind::Spotlight { .. }));
+    let Some(veil_pos) = last_spotlight else {
+        for item in items {
+            rasterize_kind(canvas, base, &item.kind);
+        }
+        return;
+    };
     let mut spotlights: Vec<(f32, f32, f32, f32, RgbaColor)> = Vec::new();
-    for item in items {
+    for item in &items[..=veil_pos] {
         if let AnnotationKind::Spotlight {
             x,
             y,
@@ -127,6 +136,9 @@ pub(super) fn rasterize_items(
         }
     }
     draw_spotlights_union(canvas, &spotlights);
+    for item in &items[(veil_pos + 1)..] {
+        rasterize_kind(canvas, base, &item.kind);
+    }
 }
 
 /// Draws a mask veil: fills the region `(x, y, w, h)` itself with `mask_color`.
