@@ -217,6 +217,7 @@ extension EditorWindowController {
             backBtn,
             statusLabel,
             bottomSpacer,
+            beautifyBtn,
             copyBtn,
             stitchBtn,
             stitchTabsBtn,
@@ -386,14 +387,17 @@ extension EditorWindowController {
         guard let tab else {
             beautifyPanel.config = BeautifyConfigDTO()
             beautifyPanel.enabled = false
+            beautifyBtn.buttonStyle = .optionChip(selected: false)
             return
         }
         let cfg = tab.beautifyConfig ?? BeautifyConfigDTO()
+        let isOn = tab.beautifyConfig != nil
         beautifyPanel.config = cfg
-        beautifyPanel.enabled = tab.beautifyConfig != nil
+        beautifyPanel.enabled = isOn
+        beautifyBtn.buttonStyle = .optionChip(selected: isOn)
     }
 
-    /// Stores a drawer-edited configuration on the active tab and keeps the drawer enabled.
+    /// Stores a drawer-edited configuration on the active tab (or clears it when disabled) and refreshes the canvas.
     ///
     /// - Parameters:
     ///   - newConfig: Configuration edited in the Beautify drawer.
@@ -402,8 +406,15 @@ extension EditorWindowController {
     /// - Example: Wired to `beautifyPanel.onConfigChange`.
     func applyBeautifyConfig(_ newConfig: BeautifyConfigDTO) {
         guard let tab = activeTab else { return }
-        tab.beautifyConfig = newConfig
-        beautifyPanel.enabled = true
+        if beautifyPanel.enabled {
+            tab.beautifyConfig = newConfig
+            beautifyBtn.buttonStyle = .optionChip(selected: true)
+        } else {
+            tab.beautifyConfig = nil
+            beautifyBtn.buttonStyle = .optionChip(selected: false)
+        }
+        tab.isDirty = true
+        refreshRenderedImage()
     }
 
 

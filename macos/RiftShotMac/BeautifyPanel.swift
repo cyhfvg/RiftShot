@@ -58,6 +58,8 @@ public final class BeautifyPanelView: NSView {
             L.tr("editor.beautify.enable"),
             color: DesignColors.inkMuted80
         )
+        enableChip.title = L.tr("editor.beautify.enable")
+        enableChip.onPress = { [weak self] in self?.toggleEnabled() }
 
         paddingRow.onChange = { [weak self] value in self?.updatePadding(value) }
         radiusRow.onChange = { [weak self] value in self?.updateRadius(value) }
@@ -109,6 +111,8 @@ public final class BeautifyPanelView: NSView {
             L.tr("editor.beautify.enable"),
             color: DesignColors.inkMuted80
         )
+        enableChip.title = L.tr("editor.beautify.enable")
+        enableChip.onPress = { [weak self] in self?.toggleEnabled() }
         paddingRow.setTitle(L.tr("editor.beautify.padding"))
         radiusRow.setTitle(L.tr("editor.beautify.radius"))
         shadowChip.title = L.tr("editor.beautify.shadow")
