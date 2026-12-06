@@ -351,10 +351,15 @@ pub(super) fn translate_kind(kind: &mut AnnotationKind, dx: f32, dy: f32) {
         | AnnotationKind::MosaicRect { x, y, .. }
         | AnnotationKind::BlurRect { x, y, .. }
         | AnnotationKind::Spotlight { x, y, .. }
-        | AnnotationKind::Mask { x, y, .. }
-        | AnnotationKind::Callout { x, y, .. } => {
+        | AnnotationKind::Mask { x, y, .. } => {
             *x += dx;
             *y += dy;
+        }
+        AnnotationKind::Callout { x, y, tail_tip, .. } => {
+            *x += dx;
+            *y += dy;
+            tail_tip.x += dx;
+            tail_tip.y += dy;
         }
         AnnotationKind::Line { start, end, .. } | AnnotationKind::Arrow { start, end, .. } => {
             start.x += dx;
