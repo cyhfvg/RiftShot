@@ -13,7 +13,9 @@ use riftshot_core::annotate::Point2D;
 use riftshot_core::error::CoreResult;
 use riftshot_core::image_buf::RgbaColor;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, HDC, SetBkColor, SetTextColor};
+use windows_sys::Win32::Graphics::Gdi::{
+    CreateSolidBrush, DeleteObject, HBRUSH, HDC, HFONT, SetBkColor, SetTextColor,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONTROL};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -83,6 +85,10 @@ struct InlineTextState {
     font_size: f32,
     /// Active annotation ink color.
     color: RgbaColor,
+    /// Owned GDI font applied to the `EDIT` control (deleted on teardown).
+    font: HFONT,
+    /// Cached solid parchment brush returned by `WM_CTLCOLOREDIT` (deleted on teardown).
+    bg_brush: HBRUSH,
 }
 
 /// Returns whether an inline text editor overlay is currently mounted on the canvas.
@@ -257,6 +263,9 @@ pub(crate) fn start(canvas_hwnd: HWND, vp: &CanvasViewport, spec: InlineTextSpec
         None
     };
 
+    // SAFETY: Creating one cached solid background brush freed when the inline editor closes.
+    let bg_brush = unsafe { CreateSolidBrush(rgb_to_colorref(DesignTokens::CANVAS_PARCHMENT)) };
+
     INLINE_TEXT_EDIT.with(|slot| {
         *slot.borrow_mut() = Some(InlineTextState {
             edit_hwnd,
@@ -266,6 +275,8 @@ pub(crate) fn start(canvas_hwnd: HWND, vp: &CanvasViewport, spec: InlineTextSpec
             font_family,
             font_size,
             color,
+            font,
+            bg_brush,
         });
     });
 
@@ -292,10 +303,12 @@ pub(crate) fn start(canvas_hwnd: HWND, vp: &CanvasViewport, spec: InlineTextSpec
 /// }
 /// ```
 pub(crate) fn on_ctl_coloredit(hdc: HDC) -> LRESULT {
-    let text = INLINE_TEXT_EDIT.with(|slot| {
+    let (text, brush) = INLINE_TEXT_EDIT.with(|slot| {
         slot.borrow()
             .as_ref()
-            .map_or(DesignTokens::INK, |state| state.color)
+            .map_or((DesignTokens::INK, ptr::null_mut()), |state| {
+                (state.color, state.bg_brush)
+            })
     });
     let background = DesignTokens::CANVAS_PARCHMENT;
     // SAFETY: `hdc` belongs to the live `EDIT` control being painted.
@@ -303,9 +316,6 @@ pub(crate) fn on_ctl_coloredit(hdc: HDC) -> LRESULT {
         SetBkColor(hdc, rgb_to_colorref(background));
         SetTextColor(hdc, rgb_to_colorref(text));
     }
-    // SAFETY: Creating a solid brush; ownership transfers to the caller, which the window
-    // manager reuses for this control's background.
-    let brush = unsafe { CreateSolidBrush(rgb_to_colorref(background)) };
     brush as LRESULT
 }
 
@@ -461,8 +471,16 @@ pub(crate) fn finish(accept: bool) {
         // SAFETY: Restoring the original `EDIT` procedure prior to destruction.
         unsafe { SetWindowLongPtrW(edit_hwnd, GWLP_WNDPROC, orig as usize as isize) };
     }
-    // SAFETY: Destroying the overlay window.
-    unsafe { DestroyWindow(edit_hwnd) };
+    // SAFETY: Destroying the overlay window before releasing GDI objects it referenced.
+    unsafe {
+        DestroyWindow(edit_hwnd);
+        if !st.font.is_null() {
+            DeleteObject(st.font);
+        }
+        if !st.bg_brush.is_null() {
+            DeleteObject(st.bg_brush);
+        }
+    }
 }
 
 #[cfg(test)]
