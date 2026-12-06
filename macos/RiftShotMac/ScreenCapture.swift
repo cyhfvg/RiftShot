@@ -304,6 +304,50 @@ public enum MacScreenCapture {
         )
     }
 
+    /// Captures a fresh live RGBA8 frame of the display identified by `reference`, excluding RiftShot's own windows.
+    ///
+    /// Used by scrolling capture loops so each scroll tick inspects newly rendered pixels on screen
+    /// rather than reusing the pre-overlay frozen snapshot.
+    ///
+    /// - Parameters:
+    ///   - reference: Initial `CapturedDisplay` whose display ID, frame, and geometry identify the target display.
+    /// - Returns: Fresh `CapturedDisplay` with updated pixels, or `nil` if the display is unavailable.
+    /// - Throws: `ScreenCaptureKit` or `MacCaptureError` when live capture fails.
+    /// - Example: `let live = try await MacScreenCapture.captureDisplayLive(matching: display)`
+    public static func captureDisplayLive(matching reference: CapturedDisplay) async throws -> CapturedDisplay? {
+        guard #available(macOS 14.0, *) else {
+            throw MacCaptureError.captureFailed("macOS 14.0+ ScreenCaptureKit is required")
+        }
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let scDisplay = content.displays.first(where: { $0.displayID == reference.displayID }) else {
+            return nil
+        }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let ownApps = content.applications.filter { $0.processID == ownPID }
+        let filter = SCContentFilter(
+            display: scDisplay,
+            excludingApplications: ownApps,
+            exceptingWindows: []
+        )
+        let config = SCStreamConfiguration()
+        config.width = Int((reference.geometry.width * reference.geometry.scale_factor).rounded())
+        config.height = Int((reference.geometry.height * reference.geometry.scale_factor).rounded())
+        config.showsCursor = false
+        config.capturesAudio = false
+        let shot = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        guard let image = CoreImageData.from(cgImage: shot), let cgImage = image.toCGImage() else {
+            return nil
+        }
+        return CapturedDisplay(
+            displayID: reference.displayID,
+            appKitFrame: reference.appKitFrame,
+            geometry: reference.geometry,
+            image: image,
+            cgImage: cgImage,
+            virtualOrigin: reference.virtualOrigin
+        )
+    }
+
     /// Copies a `CoreImageData` image to the macOS general clipboard (`NSPasteboard`) according to `quality`.
     ///
     /// In `.compressed` mode, writes a visually lossless 256-color PNG8 without attaching an uncompressed

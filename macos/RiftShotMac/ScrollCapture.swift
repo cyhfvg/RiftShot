@@ -130,10 +130,10 @@ public enum ScrollCapture {
                     displays: displays,
                     defaultAction: .edit,
                     pickMode: .region,
-                    onComplete: { cropped, action, region in
-                        Task.detached {
+                    onComplete: { _, _, region in
+                        Task.detached(priority: .userInitiated) {
                             guard let region,
-                                  let stitched = Self.runScrollLoop(
+                                  let stitched = await Self.runScrollLoop(
                                 displays: displays,
                                 region: region
                             ) else {
@@ -149,18 +149,18 @@ public enum ScrollCapture {
         }
     }
 
-    /// Selects the region once, scrolls it, stitches the frames, and returns the tall image.
+    /// Scrolls `region` incrementally, captures live display frames via `ScreenCaptureKit`, and stitches them.
     ///
     /// - Parameters:
-    ///   - displays: Frozen display snapshots captured before the overlay opened.
-    ///   - region: Committed selection rectangle in virtual-desktop logical points.
+    ///   - displays: Initial display snapshots used to locate the target display and seed frame 0.
+    ///   - region: Committed selection rectangle in virtual-desktop top-left logical points.
     /// - Returns: Stitched `CoreImageData`, or `nil` when the region cannot be served.
-    /// - Throws: Never; core errors abort the flow and return `nil`.
-    /// - Example: Called from the overlay completion callback on a detached task.
+    /// - Throws: Never; capture or core errors stop scrolling and return the frames gathered so far.
+    /// - Example: Called from the overlay completion callback on a detached async task.
     private static func runScrollLoop(
         displays: [CapturedDisplay],
         region: LogicalRectDTO
-    ) -> CoreImageData? {
+    ) async -> CoreImageData? {
         guard
             let display = displays.first(where: { d in
                 region.x >= d.geometry.origin_x
@@ -181,22 +181,40 @@ public enum ScrollCapture {
             return nil
         }
 
-        let centerX = region.x + region.width / 2
-        let centerY = region.y + region.height / 2
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        // `CGEvent.location` uses Quartz top-left global coordinates, matching `region`.
         let wheelLocation = CGPoint(
-            x: CGFloat(centerX),
-            y: CGFloat(primaryHeight - centerY)
+            x: CGFloat(region.x + region.width / 2),
+            y: CGFloat(region.y + region.height / 2)
         )
+        let settleNanos = UInt64(frameDelayMS) * 1_000_000
+        var consecutiveDuplicates = 0
 
         for _ in 0..<maxFrames {
             postScrollWheel(at: wheelLocation)
-            Thread.sleep(forTimeInterval: Double(frameDelayMS) / 1000.0)
-            guard let frame = cropRegion(display: display, region: region) else { break }
+            try? await Task.sleep(nanoseconds: settleNanos)
+            guard let liveDisplay = try? await MacScreenCapture.captureDisplayLive(matching: display),
+                  let frame = cropRegion(display: liveDisplay, region: region)
+            else {
+                break
+            }
             do {
                 let status = try session.pushFrame(image: frame)
-                if case .duplicate = status { break }
-                if case .appended(let newRows, _) = status, newRows == 0 { break }
+                switch status {
+                case .duplicate:
+                    consecutiveDuplicates += 1
+                    if consecutiveDuplicates >= 2 {
+                        return try? session.render()
+                    }
+                case .appended(let newRows, _):
+                    if newRows == 0 {
+                        consecutiveDuplicates += 1
+                        if consecutiveDuplicates >= 2 {
+                            return try? session.render()
+                        }
+                    } else {
+                        consecutiveDuplicates = 0
+                    }
+                }
             } catch {
                 break
             }
