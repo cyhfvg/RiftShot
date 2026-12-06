@@ -40,6 +40,34 @@ extension OverlayView {
         needsDisplay = true
     }
 
+    /// Updates the active `NSCursor` based on whether `pt` hovers a selection resize handle, the selection interior, or outside.
+    ///
+    /// - Parameters:
+    ///   - pt: Cursor location in flipped overlay view coordinates.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `updateOverlayCursor(at: pt)`
+    func updateOverlayCursor(at pt: NSPoint) {
+        if hasSelection && selection.width > 0 && selection.height > 0 {
+            if let handle = hitTestHandle(at: pt) {
+                switch handle {
+                case .top, .bottom:
+                    NSCursor.resizeUpDown.set()
+                case .left, .right:
+                    NSCursor.resizeLeftRight.set()
+                case .topLeft, .bottomRight, .topRight, .bottomLeft:
+                    NSCursor.pointingHand.set()
+                }
+                return
+            }
+            if selection.contains(pt) {
+                NSCursor.openHand.set()
+                return
+            }
+        }
+        NSCursor.crosshair.set()
+    }
+
     /// Shows a crosshair cursor across the frozen overlay so precise selection is obvious.
     ///
     /// - Parameters: None.
@@ -74,6 +102,7 @@ extension OverlayView {
     }
     override func mouseMoved(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
+        updateOverlayCursor(at: pt)
         if pickMode != .region && !spacePressed {
             copiedHexFeedback = nil
             cursorPoint = pt

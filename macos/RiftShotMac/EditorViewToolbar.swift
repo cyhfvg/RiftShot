@@ -33,24 +33,27 @@ extension EditorWindowController {
         toolBar.setContentHuggingPriority(.required, for: .horizontal)
 
         for tool in EditorTool.allCases {
+            let label = L.tr(tool.i18nKey)
             let btn = AppleActionButton(
-                title: L.tr(tool.i18nKey),
+                title: label,
                 style: .optionChip(selected: tool == activeTool),
                 size: .compact
             ) { [weak self] in
                 self?.selectTool(tool)
             }
+            btn.toolTip = label
             toolButtons[tool] = btn
             toolBar.addArrangedSubview(btn)
         }
 
-        let toolScroll = NSScrollView()
+        let toolScroll = HorizontalWheelScrollView()
         toolScroll.translatesAutoresizingMaskIntoConstraints = false
         toolScroll.drawsBackground = false
         toolScroll.borderType = .noBorder
         toolScroll.hasHorizontalScroller = true
         toolScroll.hasVerticalScroller = false
-        toolScroll.autohidesScrollers = true
+        toolScroll.autohidesScrollers = false
+        toolScroll.scrollerStyle = .overlay
         toolScroll.documentView = toolBar
 
         let styleBar = NSStackView()
@@ -581,5 +584,31 @@ extension EditorWindowController {
         activeColor = sender.color
         applyStyleToSelection()
         updateSelectedTextAnnotationIfNeeded()
+    }
+}
+
+/// Horizontal `NSScrollView` that maps vertical mouse-wheel movement to horizontal scrolling on narrow tool strips.
+@MainActor
+final class HorizontalWheelScrollView: NSScrollView {
+    /// Scrolls horizontally when the user turns a vertical mouse wheel over the tool bar.
+    ///
+    /// - Parameters:
+    ///   - event: AppKit scroll-wheel event.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered automatically by AppKit.
+    override func scrollWheel(with event: NSEvent) {
+        if abs(event.scrollingDeltaX) < abs(event.scrollingDeltaY),
+           let doc = documentView,
+           doc.frame.width > contentView.bounds.width
+        {
+            let maxX = max(0, doc.frame.width - contentView.bounds.width)
+            let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 18.0
+            let nextX = min(maxX, max(0, contentView.bounds.origin.x - delta))
+            contentView.scroll(to: NSPoint(x: nextX, y: contentView.bounds.origin.y))
+            reflectScrolledClipView(contentView)
+            return
+        }
+        super.scrollWheel(with: event)
     }
 }
