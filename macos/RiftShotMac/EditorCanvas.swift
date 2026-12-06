@@ -588,11 +588,10 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     private var fileDragOrigin: CGPoint = .zero
     private var hoverTrackingArea: NSTrackingArea?
     private var hoverImagePoint: CGPoint?
-    private var livePixels: UnsafeMutablePointer<UInt8>?
-    private var liveWidth = 0
-    private var liveHeight = 0
-    /// True after a drag patch owns a pixel buffer. Tab switches must refresh the cached image first.
-    var hasLivePixels: Bool { livePixels != nil }
+    /// CoreGraphics-owned bitmap. `makeImage()` snapshots are copy-on-write, so released frames never dangle.
+    private var bitmapContext: CGContext?
+    /// True after a drag patch owns the bitmap context. Tab switches must refresh the cached image first.
+    var hasLivePixels: Bool { bitmapContext != nil }
 
     /// Creates a canvas view sized to the pixel dimensions of the screenshot plus gallery pedestal padding.
     ///
@@ -624,7 +623,7 @@ final class EditorCanvasView: NSView, NSDraggingSource {
 
     deinit {
         displayImage = nil
-        livePixels?.deallocate()
+        bitmapContext = nil
     }
 
     /// Updates displayed bitmap and canvas frame dimensions cleanly when switching between panel tabs.
@@ -638,7 +637,7 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     /// - Example: `canvasView.setImage(cg, width: 1200, height: 800)`
     func setImage(_ image: CGImage?, width: Int, height: Int) {
         displayImage = nil
-        releaseLivePixels()
+        bitmapContext = nil
         strokePoints.removeAll()
         draggingSelection = false
         displayImage = image
@@ -649,35 +648,44 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         frame = NSRect(x: 0, y: 0, width: w + pad * 2, height: h + pad * 2)
         needsDisplay = true
     }
-
-    /// Copies a dirty RGBA rectangle into the live pixel buffer and redraws only that view rect.
+    /// Copies a dirty straight-RGBA rectangle into the CoreGraphics bitmap and redraws only that view rect.
+    ///
+    /// Straight RGBA8 is wrapped in a `CFData`-backed `CGImage`, then drawn into a premultiplied context.
+    /// `makeImage()` returns a copy-on-write snapshot, so AppKit may keep the previous frame safely.
     ///
     /// - Parameters:
-    ///   - x: Left edge in image pixels.
+    ///   - x: Left edge in image pixels (top-left origin).
     ///   - y: Top edge in image pixels.
     ///   - width: Patch width in pixels.
     ///   - height: Patch height in pixels.
-    ///   - rgba: Tightly packed RGBA8, `width * height * 4` bytes.
-    /// - Returns: `false` when the live buffer could not be created or the patch is out of range.
+    ///   - rgba: Tightly packed straight RGBA8, `width * height * 4` bytes.
+    /// - Returns: `false` when the bitmap context could not be created or the patch is out of range.
     /// - Throws: Never.
     /// - Example: `canvasView.patchImage(x: 10, y: 12, width: 40, height: 24, rgba: patch.rgba)`
     @discardableResult
     func patchImage(x: Int, y: Int, width: Int, height: Int, rgba: Data) -> Bool {
-        if livePixels == nil, let cg = displayImage {
-            captureLivePixels(from: cg)
+        if bitmapContext == nil, let cg = displayImage {
+            bitmapContext = rebuildBitmapContext(from: cg)
         }
-        guard let pixels = livePixels, width > 0, height > 0 else { return false }
-        guard x >= 0, y >= 0, x + width <= liveWidth, y + height <= liveHeight else { return false }
+        guard let ctx = bitmapContext, width > 0, height > 0 else { return false }
+        let canvasW = ctx.width
+        let canvasH = ctx.height
+        guard x >= 0, y >= 0, x + width <= canvasW, y + height <= canvasH else { return false }
         guard rgba.count == width * height * 4 else { return false }
-        rgba.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
-            for row in 0..<height {
-                let dst = (y + row) * liveWidth * 4 + x * 4
-                let src = row * width * 4
-                pixels.advanced(by: dst).update(from: base.advanced(by: src), count: width * 4)
-            }
-        }
-        guard let image = imageFromLivePixels() else { return false }
+        guard let patch = straightRGBAImage(rgba: rgba, width: width, height: height) else { return false }
+        let dest = CGRect(
+            x: CGFloat(x),
+            y: CGFloat(canvasH - y - height),
+            width: CGFloat(width),
+            height: CGFloat(height)
+        )
+        ctx.saveGState()
+        ctx.interpolationQuality = .none
+        ctx.setBlendMode(.copy)
+        ctx.clear(dest)
+        ctx.draw(patch, in: dest)
+        ctx.restoreGState()
+        guard let image = ctx.makeImage() else { return false }
         displayImage = image
         let pad = Self.pedestalPadding
         setNeedsDisplay(
@@ -691,105 +699,51 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         return true
     }
 
-    /// Deallocates the backing RGBA pixel buffer and resets its dimensions.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: `releaseLivePixels()`
-    private func releaseLivePixels() {
-        livePixels?.deallocate()
-        livePixels = nil
-        liveWidth = 0
-        liveHeight = 0
-    }
-
-    /// Copies `cg` into `dst` when it is already tightly packed straight RGBA.
+    /// Creates or recreates the CoreGraphics-managed RGBA bitmap context for incremental patch updates.
     ///
     /// - Parameters:
-    ///   - cg: Source image.
-    ///   - dst: Uninitialized destination of `count` bytes.
-    ///   - count: `width * height * 4`.
-    /// - Returns: `true` after `dst` is initialized. `false` leaves `dst` uninitialized.
+    ///   - cg: Source `CGImage` drawn into the fresh bitmap context.
+    /// - Returns: Initialized `CGContext`, or `nil` when dimensions are invalid.
     /// - Throws: Never.
-    /// - Example: `copyPackedStraightRGBA(cg, into: ptr, count: count)`
-    private func copyPackedStraightRGBA(
-        _ cg: CGImage,
-        into dst: UnsafeMutablePointer<UInt8>,
-        count: Int
-    ) -> Bool {
-        guard cg.bitsPerPixel == 32,
-              cg.bitsPerComponent == 8,
-              cg.bytesPerRow == cg.width * 4,
-              cg.alphaInfo == .last,
-              cg.byteOrderInfo == .orderDefault || cg.byteOrderInfo == .order32Big,
-              let data = cg.dataProvider?.data,
-              CFDataGetLength(data) >= count,
-              let src = CFDataGetBytePtr(data)
-        else {
-            return false
-        }
-        dst.initialize(from: src, count: count)
-        return true
-    }
-
-    /// Allocates and populates the mutable RGBA pixel buffer from `cg` for incremental patch updates.
-    ///
-    /// - Parameters:
-    ///   - cg: Source `CGImage` whose pixel bytes are copied into `livePixels`.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: `captureLivePixels(from: cg)`
-    private func captureLivePixels(from cg: CGImage) {
-        releaseLivePixels()
+    /// - Example: `let ctx = rebuildBitmapContext(from: image)`
+    private func rebuildBitmapContext(from cg: CGImage) -> CGContext? {
         let w = cg.width
         let h = cg.height
-        guard w > 0, h > 0 else { return }
-        let count = w * h * 4
-        let ptr = UnsafeMutablePointer<UInt8>.allocate(capacity: count)
-        if !copyPackedStraightRGBA(cg, into: ptr, count: count) {
-            guard let extracted = CoreImageData.from(cgImage: cg), extracted.rgba.count == count else {
-                ptr.deallocate()
-                return
-            }
-            let copied = extracted.rgba.withUnsafeBytes { raw -> Bool in
-                guard let base = raw.baseAddress else { return false }
-                ptr.initialize(from: base.assumingMemoryBound(to: UInt8.self), count: count)
-                return true
-            }
-            guard copied else {
-                ptr.deallocate()
-                return
-            }
-        }
-        livePixels = ptr
-        liveWidth = w
-        liveHeight = h
-    }
-
-    /// Wraps `livePixels` into a zero-copy `CGImage` backed by the active live pixel buffer.
-    ///
-    /// - Parameters: None.
-    /// - Returns: `CGImage` backed by `livePixels`, or `nil` if no buffer is allocated.
-    /// - Throws: Never.
-    /// - Example: `if let image = imageFromLivePixels() { displayImage = image }`
-    private func imageFromLivePixels() -> CGImage? {
-        guard let pixels = livePixels, liveWidth > 0, liveHeight > 0 else { return nil }
-        let count = liveWidth * liveHeight * 4
-        guard let provider = CGDataProvider(
-            dataInfo: nil,
-            data: pixels,
-            size: count,
-            releaseData: { _, _, _ in }
+        guard w > 0, h > 0 else { return nil }
+        guard let ctx = CGContext(
+            data: nil,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
         ) else {
             return nil
         }
+        ctx.interpolationQuality = .none
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: CGFloat(w), height: CGFloat(h)))
+        return ctx
+    }
+
+    /// Wraps a straight RGBA8 buffer in a `CGImage` whose bytes are owned by `CFData`.
+    ///
+    /// - Parameters:
+    ///   - rgba: Tightly packed straight RGBA8.
+    ///   - width: Image width in pixels.
+    ///   - height: Image height in pixels.
+    /// - Returns: `CGImage` using `kCGImageAlphaLast`, or `nil` when the provider cannot be created.
+    /// - Throws: Never.
+    /// - Example: `let patch = straightRGBAImage(rgba: rgba, width: 8, height: 8)`
+    private func straightRGBAImage(rgba: Data, width: Int, height: Int) -> CGImage? {
+        guard width > 0, height > 0, rgba.count == width * height * 4 else { return nil }
+        guard let provider = CGDataProvider(data: rgba as CFData) else { return nil }
         return CGImage(
-            width: liveWidth,
-            height: liveHeight,
+            width: width,
+            height: height,
             bitsPerComponent: 8,
             bitsPerPixel: 32,
-            bytesPerRow: liveWidth * 4,
+            bytesPerRow: width * 4,
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
             provider: provider,
