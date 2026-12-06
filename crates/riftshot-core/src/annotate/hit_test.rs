@@ -274,6 +274,35 @@ pub(super) fn hit_test_kind(kind: &AnnotationKind, px: f32, py: f32, tol: f32) -
             let bh = th + *padding * 2.0 + ink * 2.0;
             px >= bx - tol && px <= bx + bw + tol && py >= by - tol && py <= by + bh + tol
         }
+        AnnotationKind::Callout {
+            x,
+            y,
+            text,
+            font_size,
+            padding,
+            raster_bitmap,
+            tail_tip,
+            ..
+        } => {
+            let (tw, th) = if let Some(bmp) = raster_bitmap {
+                (bmp.width as f32, bmp.height as f32)
+            } else {
+                measure_text(text, *font_size)
+            };
+            let ink = if raster_bitmap.is_some() {
+                0.0
+            } else {
+                glyph_ink_pad(*font_size)
+            };
+            let bx = *x - *padding - ink;
+            let by = *y - *padding - ink;
+            let bw = tw + *padding * 2.0 + ink * 2.0;
+            let bh = th + *padding * 2.0 + ink * 2.0;
+            let in_box =
+                px >= bx - tol && px <= bx + bw + tol && py >= by - tol && py <= by + bh + tol;
+            let near_tail = polyline_distance(&[*tail_tip, *tail_tip], px, py) <= tol + 6.0;
+            in_box || near_tail
+        }
         AnnotationKind::MosaicRect {
             x,
             y,

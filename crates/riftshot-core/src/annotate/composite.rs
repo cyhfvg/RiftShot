@@ -316,9 +316,40 @@ pub fn annotation_bounds(kind: &AnnotationKind) -> (i32, i32, i32, i32) {
             points.iter().copied(),
             brush_radius + *blur_radius as f32 + 2.0,
         ),
+        AnnotationKind::Callout {
+            x,
+            y,
+            text,
+            font_size,
+            padding,
+            raster_bitmap,
+            tail_tip,
+            ..
+        } => {
+            let (tw, th) = if let Some(bmp) = raster_bitmap {
+                (bmp.width as f32, bmp.height as f32)
+            } else {
+                measure_text(text, *font_size)
+            };
+            let ink = if raster_bitmap.is_some() {
+                3.0
+            } else {
+                glyph_ink_pad(*font_size)
+            };
+            let (x0, y0, x1, y1) = pad_box(
+                x - padding,
+                y - padding,
+                tw + padding * 2.0,
+                th + padding * 2.0,
+                ink,
+            );
+            union_bounds(
+                (x0, y0, x1, y1),
+                bounds_of_points([*tail_tip, *tail_tip], 3.0),
+            )
+        }
     }
 }
-
 /// Unions two exclusive rectangles. An empty rectangle yields the other one.
 ///
 /// # Arguments

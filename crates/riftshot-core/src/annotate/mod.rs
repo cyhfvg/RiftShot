@@ -1,6 +1,7 @@
 //! `FastStone` Capture-style annotation model, interactive hit-testing, Undo/Redo stack, and burn-in rasterizer.
 
 mod blur;
+mod callout;
 mod composite;
 mod crop;
 mod dash;
@@ -11,6 +12,7 @@ mod hit_test;
 mod mosaic;
 mod raster;
 mod raster_veil;
+pub use callout::{TextBoxStyle, compute_callout_tail_base};
 mod session;
 mod session_style;
 #[cfg(test)]
@@ -428,6 +430,41 @@ pub enum AnnotationKind {
         /// Mask veil color (alpha `0..=255`).
         #[serde(default = "default_mask_color")]
         mask_color: RgbaColor,
+    },
+
+    /// Speech-bubble callout: rounded text box with a triangular tail pointing
+    /// at a target control (`tail_tip`). One drag writes "arrow + text" in a single stroke.
+    Callout {
+        /// Bubble body left X in pixels.
+        x: f32,
+        /// Bubble body top Y in pixels.
+        y: f32,
+        /// UTF-8 bubble text.
+        text: String,
+        /// Optional platform font family name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        font_family: Option<String>,
+        /// Character height in pixels.
+        font_size: f32,
+        /// Foreground text color.
+        text_color: RgbaColor,
+        /// Optional background box fill color.
+        #[serde(default)]
+        background_color: Option<RgbaColor>,
+        /// Padding around text inside the bubble body.
+        #[serde(default = "default_text_padding")]
+        padding: f32,
+        /// Bubble corner radius in pixels.
+        #[serde(default)]
+        corner_radius: f32,
+        /// Visual background treatment preset.
+        #[serde(default)]
+        style: TextBoxStyle,
+        /// Tail apex point the bubble points at (image pixels).
+        tail_tip: Point2D,
+        /// Optional native-rendered RGBA glyph bitmap (shells rasterize CJK/system fonts).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        raster_bitmap: Option<RasterTextBitmap>,
     },
 }
 

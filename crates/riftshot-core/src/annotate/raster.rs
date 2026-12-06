@@ -4,6 +4,7 @@ use crate::image_buf::{RgbaColor, RgbaImage};
 use crate::text_render::{dist_point_to_segment, draw_centered_text, draw_text, measure_text};
 
 use super::blur::{apply_blur_brush, apply_blur_rect};
+use super::callout::{compute_callout_tail_base, fill_callout_tail};
 use super::dash::{dash_pattern, ellipse_outline_gauge, rounded_rect_outline_gauge};
 use super::geometry::{arrow_head_corners, sdf_triangle, step_label_font};
 pub(super) use super::raster_veil::rasterize_items;
@@ -222,6 +223,59 @@ pub(super) fn rasterize_kind(canvas: &mut RgbaImage, base: &RgbaImage, kind: &An
             height,
             mask_color,
         } => draw_mask(canvas, *x, *y, *width, *height, *mask_color),
+        AnnotationKind::Callout {
+            x,
+            y,
+            text,
+            font_family: _,
+            font_size,
+            text_color,
+            background_color,
+            padding,
+            corner_radius,
+            style,
+            tail_tip,
+            raster_bitmap,
+        } => {
+            let (tw, th) = if let Some(bmp) = raster_bitmap {
+                (bmp.width as f32, bmp.height as f32)
+            } else {
+                measure_text(text, *font_size)
+            };
+            let fill = style.fill(*background_color);
+            draw_rounded_rect(
+                canvas,
+                *x - *padding,
+                *y - *padding,
+                tw + *padding * 2.0,
+                th + *padding * 2.0,
+                *corner_radius,
+                style.border().unwrap_or(RgbaColor::transparent()),
+                1.5,
+                Some(fill),
+                LineStyle::Solid,
+            );
+            if let Some((a, b)) = compute_callout_tail_base(
+                (*x, *y, tw + *padding * 2.0, th + *padding * 2.0),
+                *corner_radius,
+                *tail_tip,
+                16.0,
+            ) {
+                fill_callout_tail(canvas, a, b, *tail_tip, fill);
+            }
+            if let Some(bmp) = raster_bitmap {
+                blit_rgba_clipped(
+                    canvas,
+                    bmp.width,
+                    bmp.height,
+                    bmp.rgba.as_ref(),
+                    x.round() as i32,
+                    y.round() as i32,
+                );
+            } else {
+                draw_text(canvas, *x, *y, text, *font_size, *text_color);
+            }
+        }
     }
 }
 

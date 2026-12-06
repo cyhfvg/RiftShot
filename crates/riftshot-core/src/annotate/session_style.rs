@@ -109,7 +109,8 @@ impl super::AnnotationSession {
                 *text_color = RgbaColor::white();
                 *border_color = Some(RgbaColor::white());
             }
-            AnnotationKind::Text { text_color, .. } => {
+            AnnotationKind::Text { text_color, .. }
+            | AnnotationKind::Callout { text_color, .. } => {
                 *text_color = color;
             }
             _ => {}

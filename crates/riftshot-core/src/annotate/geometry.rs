@@ -192,6 +192,44 @@ pub(super) fn validate_annotation(kind: &AnnotationKind) -> CoreResult<()> {
                 }
             }
         }
+        AnnotationKind::Callout {
+            x,
+            y,
+            font_size,
+            padding,
+            corner_radius,
+            raster_bitmap,
+            tail_tip,
+            ..
+        } => {
+            if ![
+                *x,
+                *y,
+                *font_size,
+                *padding,
+                *corner_radius,
+                tail_tip.x,
+                tail_tip.y,
+            ]
+            .into_iter()
+            .all(f32::is_finite)
+                || *font_size <= 0.0
+                || *padding < 0.0
+                || *corner_radius < 0.0
+            {
+                return Err(invalid("callout parameters must be finite and valid"));
+            }
+            if let Some(bmp) = raster_bitmap {
+                let expected = (bmp.width as usize)
+                    .checked_mul(bmp.height as usize)
+                    .and_then(|v| v.checked_mul(4));
+                if expected != Some(bmp.rgba.len()) {
+                    return Err(invalid(
+                        "callout raster_bitmap byte length does not match width*height*4",
+                    ));
+                }
+            }
+        }
         AnnotationKind::MosaicRect {
             x,
             y,
@@ -313,7 +351,8 @@ pub(super) fn translate_kind(kind: &mut AnnotationKind, dx: f32, dy: f32) {
         | AnnotationKind::MosaicRect { x, y, .. }
         | AnnotationKind::BlurRect { x, y, .. }
         | AnnotationKind::Spotlight { x, y, .. }
-        | AnnotationKind::Mask { x, y, .. } => {
+        | AnnotationKind::Mask { x, y, .. }
+        | AnnotationKind::Callout { x, y, .. } => {
             *x += dx;
             *y += dy;
         }
@@ -467,6 +506,28 @@ pub(super) fn resize_kind(kind: &mut AnnotationKind, handle: ResizeHandle, dx: f
             *font_size = (*font_size * ratio).clamp(8.0, 96.0);
         }
         AnnotationKind::Text {
+            font_size,
+            raster_bitmap,
+            ..
+        } => {
+            let next = (*font_size + dy * 0.5).clamp(8.0, 144.0);
+            let ratio = next / (*font_size).max(0.01);
+            if let Some(bmp) = raster_bitmap
+                && (ratio - 1.0).abs() > 0.01
+            {
+                let new_w = ((bmp.width as f32) * ratio).round().max(1.0) as u32;
+                let new_h = ((bmp.height as f32) * ratio).round().max(1.0) as u32;
+                if let Ok(image) = RgbaImage::new(bmp.width, bmp.height, bmp.rgba.to_vec())
+                    && let Ok(resized) = image.resize_bilinear(new_w, new_h)
+                {
+                    bmp.width = resized.width();
+                    bmp.height = resized.height();
+                    bmp.rgba = std::sync::Arc::from(resized.as_bytes());
+                }
+            }
+            *font_size = next;
+        }
+        AnnotationKind::Callout {
             font_size,
             raster_bitmap,
             ..
