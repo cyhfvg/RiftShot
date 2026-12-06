@@ -666,6 +666,33 @@ impl WinEditorController {
         selection::resize_selected(self, handle, dx, dy)
     }
 
+    /// Restyles the current selection with the active color, stroke width, and line style.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable controller.
+    /// * `color` - New stroke or fill color.
+    /// * `stroke_width` - New stroke width in image pixels.
+    /// * `line_style` - Solid or dashed stroke style.
+    ///
+    /// # Returns
+    /// * `CoreResult<bool>` - `true` when at least one selected item changed.
+    ///
+    /// # Errors / Exceptions
+    /// * Returns an error when a selected item cannot be restyled.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// ctrl.restyle_selected(RgbaColor::red(), 4.0, LineStyle::Solid)?;
+    /// ```
+    pub fn restyle_selected(
+        &mut self,
+        color: RgbaColor,
+        stroke_width: f32,
+        line_style: LineStyle,
+    ) -> CoreResult<bool> {
+        selection::restyle_selected(self, color, stroke_width, line_style)
+    }
+
     /// Opens a pointer-drag undo group for the active annotation session.
     ///
     /// # Arguments

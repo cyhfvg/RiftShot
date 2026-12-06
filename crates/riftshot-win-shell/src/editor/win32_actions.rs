@@ -467,6 +467,14 @@ fn open_style_dropdown(hwnd: HWND, dropdown: EditorDropdown) {
                         let clamped = idx.min(STROKE_PRESETS.len() - 1);
                         ed.stroke_idx = clamped;
                         ed.workspace.set_stroke_width(STROKE_PRESETS[clamped]);
+                        let style = (
+                            ed.workspace.color(),
+                            STROKE_PRESETS[clamped],
+                            ed.workspace.line_style(),
+                        );
+                        let _ = ed.workspace.active_tab_mut().map(|tab| {
+                            tab.ctrl.restyle_selected(style.0, style.1, style.2)
+                        });
                     }
                     EditorDropdown::LineStyle => {
                         let style = if idx == 0 {
@@ -476,6 +484,14 @@ fn open_style_dropdown(hwnd: HWND, dropdown: EditorDropdown) {
                         };
                         ed.line_style_idx = idx.min(1);
                         ed.workspace.set_line_style(style);
+                        let style_triple = (
+                            ed.workspace.color(),
+                            ed.workspace.stroke_width(),
+                            ed.workspace.line_style(),
+                        );
+                        let _ = ed.workspace.active_tab_mut().map(|tab| {
+                            tab.ctrl.restyle_selected(style_triple.0, style_triple.1, style_triple.2)
+                        });
                     }
                     EditorDropdown::FontFamily => {
                         let max_idx = WINDOWS_FONT_FAMILIES.len();
@@ -579,6 +595,14 @@ pub(super) fn execute_editor_target_inner(
                     let mut guard = slot.borrow_mut();
                     let ed = guard.as_mut().filter(|e| e.hwnd == hwnd)?;
                     ed.workspace.set_color(chosen);
+                    let style = (
+                        chosen,
+                        ed.workspace.stroke_width(),
+                        ed.workspace.line_style(),
+                    );
+                    let _ = ed.workspace.active_tab_mut().map(|tab| {
+                        tab.ctrl.restyle_selected(style.0, style.1, style.2)
+                    });
                     Some(ed.canvas_hwnd)
                 });
                 let _ = restyle_selected_text_if_any(hwnd);

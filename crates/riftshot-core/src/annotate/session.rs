@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 
 use crate::capture_math::ResizeHandle;
 use crate::error::{CoreError, CoreResult};
-use crate::image_buf::RgbaImage;
+use crate::image_buf::{RgbaColor, RgbaImage};
 
 use super::composite::{self, CompositeFrame};
 use super::drag::DragPreview;
@@ -12,7 +12,7 @@ use super::geometry::{
     hit_test_handle, hit_test_kind, resize_kind, translate_kind, validate_annotation,
 };
 use super::{
-    AnnotationItem, AnnotationKind, DEFAULT_MAX_HISTORY, LayerOrderOp, SelectionOutline,
+    AnnotationItem, AnnotationKind, DEFAULT_MAX_HISTORY, LayerOrderOp, LineStyle, SelectionOutline,
     SessionSnapshot,
 };
 
@@ -727,6 +727,111 @@ impl AnnotationSession {
         let item = self.items.iter().find(|item| item.id == id)?;
         hit_test_handle(&item.kind, x, y, viewport_scale)
     }
+
+    /// Returns a restyled copy of one annotation.
+    ///
+    /// # Arguments
+    /// * `&self` - Session reference.
+    /// * `id` - Target annotation identifier.
+    /// * `color` - New stroke or fill color.
+    /// * `stroke_width` - New stroke width in pixels.
+    /// * `line_style` - Solid or dashed stroke style.
+    ///
+    /// # Returns
+    /// * `CoreResult<AnnotationKind>` - Restyled annotation kind.
+    ///
+    /// # Errors / Exceptions
+    /// * Returns [`CoreError::AnnotationNotFound`] when `id` is absent.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let restyled = session.update_selected_style(id, RgbaColor::red(), 4.0, LineStyle::Solid)?;
+    /// ```
+    pub fn update_selected_style(
+        &self,
+        id: u64,
+        color: RgbaColor,
+        stroke_width: f32,
+        line_style: LineStyle,
+    ) -> CoreResult<AnnotationKind> {
+        let item = self
+            .items
+            .iter()
+            .find(|item| item.id == id)
+            .ok_or(CoreError::AnnotationNotFound { id })?;
+        Ok(Self::restyle_kind(item.kind.clone(), color, stroke_width, line_style))
+    }
+
+/// Applies stroke color, width, and dash style to one annotation kind.
+fn restyle_kind(
+    mut kind: AnnotationKind,
+    color: RgbaColor,
+    stroke_width: f32,
+    line_style: LineStyle,
+) -> AnnotationKind {
+    match &mut kind {
+        AnnotationKind::Rect {
+            stroke_color,
+            stroke_width: sw,
+            line_style: ls,
+            ..
+        }
+        | AnnotationKind::Ellipse {
+            stroke_color,
+            stroke_width: sw,
+            line_style: ls,
+            ..
+        } => {
+            *stroke_color = color;
+            *sw = stroke_width;
+            *ls = line_style;
+        }
+        AnnotationKind::Line {
+            color: c,
+            stroke_width: sw,
+            line_style: ls,
+            ..
+        }
+        | AnnotationKind::Arrow {
+            color: c,
+            stroke_width: sw,
+            line_style: ls,
+            ..
+        } => {
+            *c = color;
+            *sw = stroke_width;
+            *ls = line_style;
+        }
+        AnnotationKind::Pen {
+            color: c,
+            stroke_width: sw,
+            ..
+        }
+        | AnnotationKind::Highlighter {
+            color: c,
+            stroke_width: sw,
+            ..
+        } => {
+            *c = color;
+            *sw = stroke_width;
+        }
+        AnnotationKind::StepNumber {
+            fill_color,
+            text_color,
+            border_color,
+            ..
+        } => {
+            *fill_color = color;
+            *text_color = RgbaColor::white();
+            *border_color = Some(RgbaColor::white());
+        }
+        AnnotationKind::Text { text_color, .. } => {
+            *text_color = color;
+        }
+        _ => {}
+    }
+    kind
+}
 
     /// Returns the FastStone-style [`SelectionOutline`] for one annotation by `id`.
     ///

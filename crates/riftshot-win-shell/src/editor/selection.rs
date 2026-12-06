@@ -1,5 +1,6 @@
 //! Extra selected annotations for shift-click and duplicate-on-copy.
 
+use riftshot_core::image_buf::RgbaColor;
 use riftshot_core::error::CoreResult;
 
 use super::WinEditorController;
@@ -67,6 +68,43 @@ pub(super) fn resize_selected(
         return Ok(false);
     };
     editor.session.resize_item(id, handle, dx, dy)?;
+    Ok(true)
+}
+
+/// Restyles every selected annotation with the active color, stroke width, and line style.
+///
+/// # Arguments
+/// * `editor` - Mutable editor controller.
+/// * `color` - New stroke or fill color.
+/// * `stroke_width` - New stroke width in image pixels.
+/// * `line_style` - Solid or dashed stroke style.
+///
+/// # Returns
+/// * `CoreResult<bool>` - `true` when at least one selected item was restyled.
+///
+/// # Errors / Exceptions
+/// * Returns [`riftshot_core::error::CoreError`] when a selected item cannot be restyled.
+///
+/// # Examples
+/// ```ignore
+/// let changed = restyle_selected(&mut ctrl, RgbaColor::red(), 4.0, LineStyle::Solid)?;
+/// ```
+pub(super) fn restyle_selected(
+    editor: &mut WinEditorController,
+    color: RgbaColor,
+    stroke_width: f32,
+    line_style: riftshot_core::annotate::LineStyle,
+) -> CoreResult<bool> {
+    let ids = selected_ids(editor);
+    if ids.is_empty() {
+        return Ok(false);
+    }
+    editor.session.begin_gesture();
+    for id in ids {
+        let kind = editor.session.update_selected_style(id, color, stroke_width, line_style)?;
+        editor.session.update_item_coalesced(id, kind)?;
+    }
+    editor.session.end_gesture();
     Ok(true)
 }
 

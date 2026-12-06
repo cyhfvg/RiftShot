@@ -349,7 +349,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             let clamped = max(0, min(Self.strokePresets.count - 1, idx))
             self.strokeSize = Self.strokePresets[clamped]
             self.canvasView.eraserNibDiameter = CoreBridge.eraserNibDiameter(for: self.strokeSize)
-            self.window?.makeFirstResponder(self.canvasView)
+            self.applyStyleToSelection()
         }
 
         populateLineStyleDropdown()
@@ -357,7 +357,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         lineStyleDropdown.onSelect = { [weak self] idx, _ in
             guard let self else { return }
             self.activeLineStyle = idx == 1 ? "dashed" : "solid"
-            self.window?.makeFirstResponder(self.canvasView)
+            self.applyStyleToSelection()
         }
 
         let styleSep = AppleHairlineView(color: DesignColors.hairline)
@@ -1495,6 +1495,48 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             NSAlert(error: error).runModal()
         }
     }
+
+    /// Applies the active color, stroke width, and line style to every selected stylable annotation.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called after changing color, stroke, or dash controls.
+    private func applyStyleToSelection() {
+        guard let tab = activeTab else { return }
+        var ids = tab.selectedAnnotationID.map { [$0] } ?? []
+        ids.append(contentsOf: tab.extraSelectedIDs)
+        guard !ids.isEmpty else { return }
+        do {
+            try tab.session.beginGesture()
+            for id in ids {
+                guard var kind = findAnnotationKindDict(in: tab.session, id: id) else { continue }
+                let type = kind["type"] as? String
+                let colorKey: String? = switch type {
+                case "rect", "ellipse": "stroke_color"
+                case "step_number": "fill_color"
+                case "line", "arrow", "pen", "highlighter", "text": "color"
+                default: nil
+                }
+                if let colorKey {
+                    kind[colorKey] = colorDict(RgbaColorDTO.from(nsColor: activeColor))
+                }
+                if type == "rect" || type == "ellipse" || type == "line" || type == "arrow" {
+                    kind["stroke_width"] = strokeSize
+                    kind["line_style"] = activeLineStyle
+                }
+                if type == "pen" || type == "highlighter" {
+                    kind["stroke_width"] = strokeSize
+                }
+                let json = try encodeDict(kind)
+                try tab.session.updateAnnotationJSONCoalesced(id: id, kindJSON: json)
+            }
+            try tab.session.endGesture()
+            refreshRenderedImage()
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
     private func beginSelectionDrag() {
         guard let tab = activeTab else { return }
         do {
@@ -1605,6 +1647,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// - Example: Wired to `colorWell`.
     @objc private func colorChanged(_ sender: NSColorWell) {
         activeColor = sender.color
+        applyStyleToSelection()
         updateSelectedTextAnnotationIfNeeded()
     }
 
