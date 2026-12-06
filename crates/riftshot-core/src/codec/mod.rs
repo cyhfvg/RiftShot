@@ -445,15 +445,12 @@ pub fn encode_image(image: &RgbaImage, options: EncodeOptions) -> CoreResult<Vec
                 if !indexed_png_is_worth_it(image) {
                     return png_codec::encode_png(image);
                 }
+                let lossless = png_codec::encode_png(image)?;
                 let quantized = png_quant::encode_png_compressed(image)?;
-                let raw_bytes = (image.width() as usize)
-                    .checked_mul(image.height() as usize)
-                    .and_then(|pixels| pixels.checked_mul(4))
-                    .unwrap_or(usize::MAX);
-                if quantized.len() <= raw_bytes {
+                if quantized.len() < lossless.len() {
                     Ok(quantized)
                 } else {
-                    png_codec::encode_png(image)
+                    Ok(lossless)
                 }
             }
         },
