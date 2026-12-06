@@ -35,6 +35,7 @@
     "menu.check_permission": "檢查螢幕錄製權限...",
     "menu.settings_shortcuts": "設定與快捷鍵...",
     "menu.language": "語言 (Language)",
+    "menu.launch_at_login": "開機自動啟動",
     "menu.about": "關於 RiftShot",
     "menu.quit": "結束 RiftShot",
     "menu.hide_app": "隱藏 {app}",

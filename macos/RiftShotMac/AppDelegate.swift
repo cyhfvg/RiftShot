@@ -191,6 +191,15 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         appendPinManagementItems(to: menu)
 
         menu.addItem(.separator())
+        let loginItem = NSMenuItem(
+            title: L.tr("menu.launch_at_login"),
+            action: #selector(toggleLaunchAtLogin(_:)),
+            keyEquivalent: ""
+        )
+        loginItem.target = self
+        loginItem.state = LaunchAtLogin.isEnabled ? .on : .off
+        menu.addItem(loginItem)
+
 
         if let editor = editorController, editor.hasOpenTabs {
             let showEditorItem = NSMenuItem(
@@ -1200,6 +1209,16 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         settings.history_enabled.toggle()
         try? AppStateManager.shared.saveAndApply(settings: settings)
     }
+    @objc private func toggleLaunchAtLogin(_ sender: NSMenuItem) {
+        let next = !LaunchAtLogin.isEnabled
+        do {
+            try LaunchAtLogin.set(next)
+            sender.state = next ? .on : .off
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
 
     /// Lazily creates or returns the single shared multi-tab annotation editor window controller.
     ///

@@ -35,6 +35,7 @@
     "menu.check_permission": "Check Screen Recording Permission...",
     "menu.settings_shortcuts": "Settings & Shortcuts...",
     "menu.language": "Language",
+    "menu.launch_at_login": "Launch at Login",
     "menu.about": "About RiftShot",
     "menu.quit": "Quit RiftShot",
     "menu.hide_app": "Hide {app}",

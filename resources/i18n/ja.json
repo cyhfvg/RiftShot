@@ -35,6 +35,7 @@
     "menu.check_permission": "画面収録の権限を確認...",
     "menu.settings_shortcuts": "設定とショートカット...",
     "menu.language": "言語 (Language)",
+    "menu.launch_at_login": "ログイン時に起動",
     "menu.about": "RiftShot について",
     "menu.quit": "RiftShot を終了",
     "menu.hide_app": "{app} を非表示",
