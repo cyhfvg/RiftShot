@@ -108,6 +108,7 @@ pub fn classify_border_hit(
 /// assert!((scale - 1.2).abs() < 1e-9);
 /// ```
 #[must_use]
+#[allow(clippy::too_many_arguments)]
 pub fn resize_scale(
     dx: i32,
     dy: i32,
