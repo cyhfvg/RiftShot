@@ -167,15 +167,23 @@ public enum MacUpdateManager {
     /// - Throws: Never.
     /// - Example: `isSafeDownloadURL("https://github.com/a.zip")`
     private static func isSafeDownloadURL(_ raw: String) -> Bool {
-        let url = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if url.hasPrefix("https://") {
-            let rest = url.dropFirst("https://".count)
-            guard let authority = rest.split(whereSeparator: { "/?#".contains($0) }).first else {
-                return false
-            }
-            return !authority.isEmpty && !authority.contains("@")
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let comps = URLComponents(string: trimmed),
+              let scheme = comps.scheme?.lowercased(),
+              let host = comps.host?.lowercased(),
+              !host.isEmpty,
+              comps.user == nil,
+              comps.password == nil
+        else {
+            return false
         }
-        return url.hasPrefix("http://127.0.0.1") || url.hasPrefix("http://localhost")
+        if scheme == "https" {
+            return true
+        }
+        if scheme == "http" {
+            return host == "127.0.0.1" || host == "localhost" || host == "::1"
+        }
+        return false
     }
 
     /// Manually queries GitHub Releases for the latest published version and evaluates it via `riftshot-core`.

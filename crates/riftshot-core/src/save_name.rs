@@ -83,10 +83,16 @@ pub fn render_filename(template: &str, index: u32) -> String {
 pub fn resolve_save_directory(configured: &str) -> PathBuf {
     let trimmed = configured.trim();
     if !trimmed.is_empty() {
-        if let Some(rest) = trimmed.strip_prefix("~/")
-            && let Some(home) = dirs::home_dir()
-        {
-            return home.join(rest);
+        if let Some(home) = dirs::home_dir() {
+            if trimmed == "~" {
+                return home;
+            }
+            if let Some(rest) = trimmed
+                .strip_prefix("~/")
+                .or_else(|| trimmed.strip_prefix("~\\"))
+            {
+                return home.join(rest);
+            }
         }
         return PathBuf::from(trimmed);
     }
