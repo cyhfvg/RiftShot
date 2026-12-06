@@ -4,7 +4,7 @@ use std::slice;
 
 use super::{RiftShotResult, ffi_guard_result};
 use crate::error::CoreError;
-use crate::history::{list_history, record_history};
+use crate::history::{clear_history, history_directory, list_history, record_history};
 use crate::image_buf::RgbaImage;
 
 /// Saves an RGBA8 screenshot into the local history and returns the entry JSON.
@@ -83,6 +83,65 @@ pub unsafe extern "C" fn riftshot_history_record_rgba(
 #[unsafe(no_mangle)]
 pub extern "C" fn riftshot_history_list_json() -> RiftShotResult {
     ffi_guard_result(|| Ok(serde_json::to_vec(&list_history())?))
+}
+
+/// Deletes every local history PNG and returns the removed count as a JSON integer.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * [`RiftShotResult`] - UTF-8 JSON integer.
+///
+/// # Errors / Exceptions
+/// * Returns non-zero `code` only when JSON encoding fails.
+///
+/// # Examples
+/// ```ignore
+/// use riftshot_core::ffi::{riftshot_free_result, riftshot_history_clear};
+///
+/// let res = riftshot_history_clear();
+/// assert_eq!(res.code, 0);
+/// // SAFETY: `res` was returned by `riftshot_history_clear`.
+/// unsafe { riftshot_free_result(res) };
+/// ```
+#[unsafe(no_mangle)]
+pub extern "C" fn riftshot_history_clear() -> RiftShotResult {
+    ffi_guard_result(|| {
+        let deleted = clear_history()?;
+        Ok(serde_json::to_vec(&deleted)?)
+    })
+}
+
+/// Returns the history directory as UTF-8 bytes without creating it.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * [`RiftShotResult`] - UTF-8 path.
+///
+/// # Errors / Exceptions
+/// * Returns non-zero `code` when the settings directory cannot be resolved.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::ffi::{riftshot_free_result, riftshot_history_dir_utf8};
+///
+/// let res = riftshot_history_dir_utf8();
+/// // SAFETY: `res` was returned by `riftshot_history_dir_utf8`.
+/// unsafe { riftshot_free_result(res) };
+/// ```
+#[unsafe(no_mangle)]
+pub extern "C" fn riftshot_history_dir_utf8() -> RiftShotResult {
+    ffi_guard_result(|| {
+        let Some(path) = history_directory() else {
+            return Err(crate::error::CoreError::InvalidArgument {
+                detail: "history directory is unavailable".to_string(),
+            });
+        };
+        Ok(path.to_string_lossy().into_owned().into_bytes())
+    })
 }
 
 /// Writes an RGBA8 image into the quick-save directory and returns the UTF-8 path.

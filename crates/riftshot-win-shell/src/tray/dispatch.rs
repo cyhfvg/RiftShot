@@ -171,7 +171,6 @@ pub fn start_capture_from_stitcher() {
 /// handle_overlay_completed(cropped, WinOverlayAction::AddToStitch);
 /// ```
 pub fn handle_overlay_completed(img: RgbaImage, action: WinOverlayAction) {
-    let _ = riftshot_core::history::record_history(&img);
     let owner = tray_owner_hwnd();
     match action {
         WinOverlayAction::Copy => {
@@ -180,6 +179,8 @@ pub fn handle_overlay_completed(img: RgbaImage, action: WinOverlayAction) {
             if let Err(err) = unsafe { copy_image_to_clipboard(owner, &img, quality) } {
                 // SAFETY: `owner` is live.
                 unsafe { show_error_box(owner, &err.to_string()) };
+            } else {
+                crate::history_menu::record_exported_history(&img);
             }
         }
         WinOverlayAction::Save => {
@@ -193,6 +194,8 @@ pub fn handle_overlay_completed(img: RgbaImage, action: WinOverlayAction) {
             ) {
                 // SAFETY: `owner` is live.
                 unsafe { show_error_box(owner, &err.to_string()) };
+            } else {
+                crate::history_menu::record_exported_history(&img);
             }
         }
         WinOverlayAction::Edit => {
@@ -202,6 +205,7 @@ pub fn handle_overlay_completed(img: RgbaImage, action: WinOverlayAction) {
             send_image_to_stitcher(img, None);
         }
         WinOverlayAction::Pin => {
+            crate::history_menu::record_exported_history(&img);
             crate::pin::show_pin_window(img);
         }
     }

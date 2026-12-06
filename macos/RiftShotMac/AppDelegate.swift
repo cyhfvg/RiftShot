@@ -1065,13 +1065,13 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     /// - Throws: Never.
     /// - Example: `handleCapturedImage(img, action: .edit)`
     private func handleCapturedImage(_ image: CoreImageData, action: OverlayConfirmAction) {
-        HistoryStore.record(image)
         let optionOverride = AppStateManager.isOptionOverridePressed()
         switch action {
         case .copy:
             do {
                 let quality = AppStateManager.shared.effectiveCopyQuality(optionOverride: optionOverride)
                 _ = try MacScreenCapture.copyImageToPasteboard(image, quality: quality)
+                HistoryStore.recordIfEnabled(image)
             } catch {
                 NSAlert(error: error).runModal()
             }
@@ -1093,6 +1093,7 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
                         )
                         do {
                             _ = try CoreBridge.consumeResult(result)
+                            HistoryStore.recordIfEnabled(image)
                         } catch {
                             NSAlert(error: error).runModal()
                         }
@@ -1100,6 +1101,7 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         case .pin:
+            HistoryStore.recordIfEnabled(image)
             PinWindowController.shared.pin(
                 image,
                 onCopy: { img in
@@ -1127,6 +1129,48 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
                 }
             )
         }
+    }
+
+    /// Opens the local history directory in Finder.
+    ///
+    /// - Parameters:
+    ///   - sender: Menu item. Unused.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to History > Open History Folder.
+    @objc func openHistoryFolder(_ sender: Any?) {
+        guard let data = try? CoreBridge.consumeResult(riftshot_history_dir_utf8()),
+              let path = String(data: data, encoding: .utf8),
+              !path.isEmpty
+        else { return }
+        let url = URL(fileURLWithPath: path)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(url)
+    }
+
+    /// Deletes every PNG in the local history directory.
+    ///
+    /// - Parameters:
+    ///   - sender: Menu item. Unused.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to History > Clear History.
+    @objc func clearScreenshotHistory(_ sender: Any?) {
+        let result = riftshot_history_clear()
+        riftshot_free_result(result)
+    }
+
+    /// Toggles whether exported screenshots are written to the local history.
+    ///
+    /// - Parameters:
+    ///   - sender: Menu item. Unused.
+    /// - Returns: None.
+    /// - Throws: Never. A failed save leaves the previous settings in place.
+    /// - Example: Wired to History > Keep Local History.
+    @objc func toggleHistoryEnabled(_ sender: Any?) {
+        var settings = AppStateManager.shared.snapshot.settings
+        settings.history_enabled.toggle()
+        try? AppStateManager.shared.saveAndApply(settings: settings)
     }
 
     /// Lazily creates or returns the single shared multi-tab annotation editor window controller.

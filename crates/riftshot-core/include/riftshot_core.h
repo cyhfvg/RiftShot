@@ -340,6 +340,12 @@ RiftShotResult riftshot_history_record_rgba(
 /** Returns the newest history entries as a JSON array (at most 20). */
 RiftShotResult riftshot_history_list_json(void);
 
+/** Deletes every history PNG. The buffer is a JSON integer of files removed. */
+RiftShotResult riftshot_history_clear(void);
+
+/** Returns the history directory as UTF-8 bytes without creating it. */
+RiftShotResult riftshot_history_dir_utf8(void);
+
 /** Writes an RGBA8 image to the quick-save directory. Returns the UTF-8 path. */
 RiftShotResult riftshot_quick_save_rgba(
     const uint8_t *data,

@@ -361,6 +361,43 @@ pub const fn clamp_capture_delay_secs(secs: u32) -> u32 {
     }
 }
 
+/// Upper bound for [`AppSettings::history_limit`].
+pub const MAX_HISTORY_LIMIT: u32 = 100;
+
+const fn default_history_enabled() -> bool {
+    false
+}
+
+const fn default_history_limit() -> u32 {
+    20
+}
+
+/// Clamps a history retention count to `0..=MAX_HISTORY_LIMIT`.
+///
+/// # Arguments
+/// * `limit` - Requested number of history screenshots to keep.
+///
+/// # Returns
+/// * `u32` - `limit` limited to the supported range.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::settings::{MAX_HISTORY_LIMIT, clamp_history_limit};
+///
+/// assert_eq!(clamp_history_limit(20), 20);
+/// assert_eq!(clamp_history_limit(500), MAX_HISTORY_LIMIT);
+/// ```
+pub const fn clamp_history_limit(limit: u32) -> u32 {
+    if limit > MAX_HISTORY_LIMIT {
+        MAX_HISTORY_LIMIT
+    } else {
+        limit
+    }
+}
+
 /// Persistent user configuration storing interface language (`"en"` default), output quality preferences,
 /// the pre-freeze countdown, and keyboard shortcuts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -383,6 +420,12 @@ pub struct AppSettings {
     /// Filename template. Empty uses the built-in `RiftShot-{yyyy}{MM}{dd}-{HH}{mm}{ss}` pattern.
     #[serde(default = "AppSettings::default_filename_template")]
     pub filename_template: String,
+    /// When false, exported screenshots are not written under `history/`. Defaults to `false`.
+    #[serde(default = "default_history_enabled")]
+    pub history_enabled: bool,
+    /// Newest history PNG files kept when history is enabled (`0..=100`, default 20).
+    #[serde(default = "default_history_limit")]
+    pub history_limit: u32,
     /// User-customizable shortcut bindings.
     pub shortcuts: ShortcutBindings,
 }
@@ -458,6 +501,8 @@ impl AppSettings {
             capture_delay_secs: default_capture_delay_secs(),
             save_directory: String::new(),
             filename_template: Self::default_filename_template(),
+            history_enabled: default_history_enabled(),
+            history_limit: default_history_limit(),
             shortcuts: ShortcutBindings::default_for_platform(platform),
         }
     }
@@ -558,6 +603,7 @@ impl AppSettings {
             .normalize_locale(&self.language)
             .to_string();
         self.capture_delay_secs = clamp_capture_delay_secs(self.capture_delay_secs);
+        self.history_limit = clamp_history_limit(self.history_limit);
     }
 
     /// Loads [`AppSettings`] from `path`, filling any omitted fields from `platform` defaults.
@@ -594,6 +640,8 @@ impl AppSettings {
             capture_delay_secs: Option<u32>,
             save_directory: Option<String>,
             filename_template: Option<String>,
+            history_enabled: Option<bool>,
+            history_limit: Option<u32>,
             shortcuts: Option<serde_json::Value>,
         }
         let partial: PartialSettings = serde_json::from_str(&raw)?;
@@ -615,6 +663,12 @@ impl AppSettings {
         }
         if let Some(template) = partial.filename_template {
             settings.filename_template = template;
+        }
+        if let Some(enabled) = partial.history_enabled {
+            settings.history_enabled = enabled;
+        }
+        if let Some(limit) = partial.history_limit {
+            settings.history_limit = limit;
         }
         if let Some(sc_val) = partial.shortcuts {
             // Merge partial JSON object over platform defaults so omitted keys keep platform defaults.

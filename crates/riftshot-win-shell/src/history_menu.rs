@@ -5,9 +5,10 @@ use std::fs;
 use std::path::Path;
 
 use riftshot_core::codec::decode_image;
-use riftshot_core::history::list_history;
+use riftshot_core::history::{clear_history, history_directory, list_history, record_history};
+use riftshot_core::image_buf::RgbaImage;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, HMENU, MF_GRAYED, MF_POPUP, MF_STRING,
+    AppendMenuW, CreatePopupMenu, HMENU, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
 };
 
 use crate::screen::to_wide_null;
@@ -18,6 +19,9 @@ use crate::tray::escape_win32_menu_amp;
 pub const HISTORY_ID_BASE: u16 = 1600;
 /// Number of history slots. Matches `riftshot_core::history::HISTORY_LIMIT`.
 pub const HISTORY_ID_COUNT: u16 = 20;
+const HISTORY_CMD_OPEN: u16 = 1580;
+const HISTORY_CMD_CLEAR: u16 = 1581;
+const HISTORY_CMD_TOGGLE: u16 = 1582;
 
 thread_local! {
     static HISTORY_PATHS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
@@ -60,6 +64,30 @@ pub(crate) fn append_history_submenu(hmenu: HMENU) {
             append_item(submenu, id, &entry.name, MF_STRING);
         }
     }
+    append_item(submenu, 0, "", MF_SEPARATOR);
+    append_item(
+        submenu,
+        usize::from(HISTORY_CMD_OPEN),
+        wtr("menu.history_open_folder"),
+        MF_STRING,
+    );
+    append_item(
+        submenu,
+        usize::from(HISTORY_CMD_CLEAR),
+        wtr("menu.history_clear"),
+        MF_STRING,
+    );
+    let toggle_flags = if crate::state::current_settings().history_enabled {
+        MF_STRING | MF_CHECKED
+    } else {
+        MF_STRING
+    };
+    append_item(
+        submenu,
+        usize::from(HISTORY_CMD_TOGGLE),
+        wtr("menu.history_enabled"),
+        toggle_flags,
+    );
     let title = to_wide_null(&escape_win32_menu_amp(wtr("menu.history")));
     // SAFETY: Attaching the history popup to the tray menu.
     unsafe { AppendMenuW(hmenu, MF_POPUP, submenu as usize, title.as_ptr()) };
@@ -81,6 +109,18 @@ pub(crate) fn append_history_submenu(hmenu: HMENU) {
 /// let _ = open_history_command(1600);
 /// ```
 pub(crate) fn open_history_command(cmd: u16) -> bool {
+    if cmd == HISTORY_CMD_OPEN {
+        open_history_folder();
+        return true;
+    }
+    if cmd == HISTORY_CMD_CLEAR {
+        let _ = clear_history();
+        return true;
+    }
+    if cmd == HISTORY_CMD_TOGGLE {
+        toggle_history_enabled();
+        return true;
+    }
     if !(HISTORY_ID_BASE..HISTORY_ID_BASE + HISTORY_ID_COUNT).contains(&cmd) {
         return false;
     }
@@ -90,6 +130,45 @@ pub(crate) fn open_history_command(cmd: u16) -> bool {
         open_history_file(&path);
     }
     true
+}
+
+/// Archives `image` on a background thread when local history is enabled.
+///
+/// # Arguments
+/// * `image` - Final exported RGBA8 screenshot.
+///
+/// # Returns
+/// * `()` - Returns immediately. Encoding happens off the UI thread.
+///
+/// # Errors / Exceptions
+/// * None. Disk errors are ignored.
+///
+/// # Examples
+/// ```ignore
+/// record_exported_history(&image);
+/// ```
+pub(crate) fn record_exported_history(image: &RgbaImage) {
+    if !crate::state::current_settings().history_enabled {
+        return;
+    }
+    let image = image.clone();
+    std::thread::spawn(move || {
+        let _ = record_history(&image);
+    });
+}
+
+fn open_history_folder() {
+    let Some(dir) = history_directory() else {
+        return;
+    };
+    let _ = fs::create_dir_all(&dir);
+    let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+}
+
+fn toggle_history_enabled() {
+    let mut settings = crate::state::current_settings();
+    settings.history_enabled = !settings.history_enabled;
+    let _ = crate::state::apply_and_save_settings(settings);
 }
 
 /// Decodes a history PNG file at `path` and opens it as a tab in the Editor window.

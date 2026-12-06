@@ -40,7 +40,9 @@ pub use codec::{
     encode_image, format_byte_size, format_default_save_filename,
 };
 pub use error::{CoreError, CoreResult, FfiErrorCode};
-pub use history::{HISTORY_LIMIT, HistoryEntry, history_directory, list_history, record_history};
+pub use history::{
+    HISTORY_LIMIT, HistoryEntry, clear_history, history_directory, list_history, record_history,
+};
 pub use i18n::{
     DEFAULT_LOCALE_CODE, I18nCatalog, LocaleDescriptor, TranslationBundle, available_locales,
     builtin_catalog, current_locale, format_placeholders, set_locale, tr, tr_args,

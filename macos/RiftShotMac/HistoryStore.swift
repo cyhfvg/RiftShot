@@ -9,18 +9,21 @@ enum HistoryStore {
         let path: String
     }
 
-    /// Writes `image` into the on-disk history. Failures are ignored.
+    /// Writes `image` on a background queue when local history is enabled.
     ///
     /// - Parameters:
-    ///   - image: Confirmed screenshot.
+    ///   - image: Final exported screenshot. Raw captures that still need redaction must not be passed.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: `HistoryStore.record(cropped)`
-    static func record(_ image: CoreImageData) {
-        image.rgba.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
-            let result = riftshot_history_record_rgba(base, raw.count, image.width, image.height)
-            riftshot_free_result(result)
+    /// - Example: `HistoryStore.recordIfEnabled(exported)`
+    static func recordIfEnabled(_ image: CoreImageData) {
+        guard AppStateManager.shared.snapshot.settings.history_enabled else { return }
+        DispatchQueue.global(qos: .utility).async {
+            image.rgba.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+                let result = riftshot_history_record_rgba(base, raw.count, image.width, image.height)
+                riftshot_free_result(result)
+            }
         }
     }
 
@@ -52,14 +55,37 @@ enum HistoryStore {
             let empty = NSMenuItem(title: L.tr("menu.history_empty"), action: nil, keyEquivalent: "")
             empty.isEnabled = false
             menu.addItem(empty)
-            return menu
+        } else {
+            for entry in items {
+                let item = NSMenuItem(title: entry.name, action: action, keyEquivalent: "")
+                item.target = target
+                item.representedObject = entry.path
+                menu.addItem(item)
+            }
         }
-        for entry in items {
-            let item = NSMenuItem(title: entry.name, action: action, keyEquivalent: "")
-            item.target = target
-            item.representedObject = entry.path
-            menu.addItem(item)
-        }
+        menu.addItem(.separator())
+        let openItem = NSMenuItem(
+            title: L.tr("menu.history_open_folder"),
+            action: #selector(RiftShotAppDelegate.openHistoryFolder(_:)),
+            keyEquivalent: ""
+        )
+        openItem.target = target
+        menu.addItem(openItem)
+        let clearItem = NSMenuItem(
+            title: L.tr("menu.history_clear"),
+            action: #selector(RiftShotAppDelegate.clearScreenshotHistory(_:)),
+            keyEquivalent: ""
+        )
+        clearItem.target = target
+        menu.addItem(clearItem)
+        let toggle = NSMenuItem(
+            title: L.tr("menu.history_enabled"),
+            action: #selector(RiftShotAppDelegate.toggleHistoryEnabled(_:)),
+            keyEquivalent: ""
+        )
+        toggle.target = target
+        toggle.state = AppStateManager.shared.snapshot.settings.history_enabled ? NSControl.StateValue.on : NSControl.StateValue.off
+        menu.addItem(toggle)
         return menu
     }
 

@@ -749,6 +749,7 @@ pub(super) fn execute_editor_target_inner(
                 // SAFETY: `hwnd` is the live editor window.
                 match unsafe { save_image_dialog(hwnd, &rendered, &default_file, quality) } {
                     Ok(Some((path, bytes))) => {
+                        crate::history_menu::record_exported_history(&rendered);
                         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
                         set_editor_status(
                             hwnd,
@@ -843,16 +844,19 @@ pub(super) fn execute_copy_action(hwnd: HWND, from_shortcut: bool, allow_alt_ove
         );
         // SAFETY: `hwnd` is the live editor window; no `RefCell` borrow held.
         match unsafe { copy_image_to_clipboard(hwnd, &rendered, quality) } {
-            Ok(bytes) => set_editor_status(
-                hwnd,
-                wtr_args(
-                    "editor.status.copied_detail",
-                    &[
-                        ("mode", quality_short_label(quality)),
-                        ("size", &format_byte_size(bytes)),
-                    ],
-                ),
-            ),
+            Ok(bytes) => {
+                crate::history_menu::record_exported_history(&rendered);
+                set_editor_status(
+                    hwnd,
+                    wtr_args(
+                        "editor.status.copied_detail",
+                        &[
+                            ("mode", quality_short_label(quality)),
+                            ("size", &format_byte_size(bytes)),
+                        ],
+                    ),
+                );
+            }
             Err(err) => {
                 // SAFETY: `hwnd` is the live editor window.
                 unsafe { show_error_box(hwnd, &err.to_string()) };

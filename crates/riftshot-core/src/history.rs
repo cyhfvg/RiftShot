@@ -1,5 +1,5 @@
-//! Local screenshot history. Confirmed captures are stored as `riftshot-YYYYMMDD_HHMMSS.png`
-//! (local wall-clock, same stamp as Save) and pruned to the newest 20.
+//! Local screenshot history. Exports are stored as `riftshot-YYYYMMDD_HHMMSS.png`
+//! only when history is enabled. Files are owner-readable and pruned to the configured limit.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,7 +11,7 @@ use crate::codec::{EncodeOptions, encode_image};
 use crate::error::{CoreError, CoreResult};
 use crate::image_buf::RgbaImage;
 use crate::save_name::format_local_save_stamp;
-use crate::settings::AppSettings;
+use crate::settings::{AppSettings, PlatformKind, clamp_history_limit};
 
 /// Maximum number of history screenshots kept on disk.
 pub const HISTORY_LIMIT: usize = 20;
@@ -64,12 +64,19 @@ pub fn history_directory() -> Option<PathBuf> {
 /// let _ = record_history(&image)?;
 /// ```
 pub fn record_history(image: &RgbaImage) -> CoreResult<HistoryEntry> {
+    let settings = AppSettings::load_or_default(PlatformKind::current());
+    if !settings.history_enabled {
+        return Err(CoreError::InvalidArgument {
+            detail: "history is disabled".to_string(),
+        });
+    }
     let Some(dir) = history_directory() else {
         return Err(CoreError::InvalidArgument {
             detail: "history directory is unavailable".to_string(),
         });
     };
-    record_history_in(&dir, image)
+    let limit = usize::try_from(clamp_history_limit(settings.history_limit)).unwrap_or(HISTORY_LIMIT);
+    record_history_limited(&dir, image, limit)
 }
 
 /// Saves `image` into `dir` and keeps only the newest [`HISTORY_LIMIT`] PNG files.
@@ -92,12 +99,17 @@ pub fn record_history(image: &RgbaImage) -> CoreResult<HistoryEntry> {
 /// let _ = record_history_in(Path::new("/tmp/riftshot-history"), &image)?;
 /// ```
 pub fn record_history_in(dir: &Path, image: &RgbaImage) -> CoreResult<HistoryEntry> {
-    fs::create_dir_all(dir).map_err(|err| io_detail(&err))?;
+    record_history_limited(dir, image, HISTORY_LIMIT)
+}
+
+fn record_history_limited(dir: &Path, image: &RgbaImage, limit: usize) -> CoreResult<HistoryEntry> {
+    ensure_private_dir(dir)?;
     let bytes = encode_image(image, EncodeOptions::default())?;
     let stamp = current_history_stamp();
     let (name, path) = unused_history_path(dir, &stamp)?;
     fs::write(&path, &bytes).map_err(|err| io_detail(&err))?;
-    prune_history_dir(dir)?;
+    restrict_file(&path)?;
+    prune_history_dir(dir, limit)?;
     Ok(HistoryEntry {
         name,
         path: path.display().to_string(),
@@ -123,7 +135,11 @@ pub fn record_history_in(dir: &Path, image: &RgbaImage) -> CoreResult<HistoryEnt
 /// ```
 #[must_use]
 pub fn list_history() -> Vec<HistoryEntry> {
-    history_directory().map_or_else(Vec::new, |dir| list_history_in(&dir))
+    let limit = usize::try_from(clamp_history_limit(
+        AppSettings::load_or_default(PlatformKind::current()).history_limit,
+    ))
+    .unwrap_or(HISTORY_LIMIT);
+    history_directory().map_or_else(Vec::new, |dir| list_limited(&dir, limit))
 }
 
 /// Lists PNG files in `dir`, newest first, capped at [`HISTORY_LIMIT`].
@@ -145,13 +161,17 @@ pub fn list_history() -> Vec<HistoryEntry> {
 /// ```
 #[must_use]
 pub fn list_history_in(dir: &Path) -> Vec<HistoryEntry> {
+    list_limited(dir, HISTORY_LIMIT)
+}
+
+fn list_limited(dir: &Path, limit: usize) -> Vec<HistoryEntry> {
     history_files_newest_first(dir)
         .into_iter()
-        .take(HISTORY_LIMIT)
+        .take(limit)
         .map(|path| HistoryEntry {
             name: path
                 .file_name()
-                .and_then(|n| n.to_str())
+                .and_then(|name| name.to_str())
                 .unwrap_or("riftshot.png")
                 .to_string(),
             path: path.display().to_string(),
@@ -159,30 +179,118 @@ pub fn list_history_in(dir: &Path) -> Vec<HistoryEntry> {
         .collect()
 }
 
-/// Deletes the oldest `.png` files in `dir` when the count exceeds [`HISTORY_LIMIT`].
+/// Deletes the oldest `.png` files in `dir` when the count exceeds `limit`.
 ///
-/// Oldest means earliest modification time. Equal times break ties by file name ascending.
+/// A single locked file is skipped so the rest of the overflow can still be removed.
 ///
 /// # Arguments
 /// * `dir` - History directory path.
+/// * `limit` - Maximum PNG files to keep.
 ///
 /// # Returns
-/// * `CoreResult<()>` - `Ok(())` once `dir` holds at most [`HISTORY_LIMIT`] PNG files.
+/// * `CoreResult<()>` - `Ok(())` after every overflow file has been attempted.
 ///
 /// # Errors / Exceptions
-/// * Returns [`CoreError::InvalidArgument`] if an overflow file cannot be deleted.
+/// * None. A delete failure is ignored so later files are still removed.
 ///
 /// # Examples
 /// ```ignore
-/// prune_history_dir(Path::new("/tmp/riftshot-history"))?;
+/// prune_history_dir(Path::new("/tmp/riftshot-history"), 20)?;
 /// ```
-fn prune_history_dir(dir: &Path) -> CoreResult<()> {
+fn prune_history_dir(dir: &Path, limit: usize) -> CoreResult<()> {
     let files = history_files_newest_first(dir);
-    if files.len() <= HISTORY_LIMIT {
+    if files.len() <= limit {
         return Ok(());
     }
-    for path in files.into_iter().skip(HISTORY_LIMIT) {
-        fs::remove_file(path).map_err(|err| io_detail(&err))?;
+    for path in files.into_iter().skip(limit) {
+        let _ = remove_history_file(&path);
+    }
+    Ok(())
+}
+
+/// Deletes every history PNG next to the user settings file.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `CoreResult<usize>` - Number of files removed. A missing directory removes nothing.
+///
+/// # Errors / Exceptions
+/// * None. Individual delete failures are skipped and not counted.
+///
+/// # Examples
+/// ```ignore
+/// let removed = clear_history()?;
+/// assert!(removed <= 100);
+/// ```
+pub fn clear_history() -> CoreResult<usize> {
+    match history_directory() {
+        Some(dir) => clear_history_in(&dir),
+        None => Ok(0),
+    }
+}
+
+/// Deletes every `.png` directly inside `dir`.
+///
+/// # Arguments
+/// * `dir` - History directory. A missing directory removes nothing.
+///
+/// # Returns
+/// * `CoreResult<usize>` - Number of files removed.
+///
+/// # Errors / Exceptions
+/// * None. A locked file is skipped.
+///
+/// # Examples
+/// ```ignore
+/// let removed = clear_history_in(Path::new("/tmp/riftshot-history"))?;
+/// assert_eq!(removed, 0);
+/// ```
+pub fn clear_history_in(dir: &Path) -> CoreResult<usize> {
+    let mut removed = 0usize;
+    for path in png_files(dir) {
+        if remove_history_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+fn remove_history_file(path: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.contains(".locked."))
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "simulated lock",
+        ));
+    }
+    fs::remove_file(path)
+}
+
+fn ensure_private_dir(dir: &Path) -> CoreResult<()> {
+    fs::create_dir_all(dir).map_err(|err| io_detail(&err))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|err| io_detail(&err))?;
+    }
+    Ok(())
+}
+
+fn restrict_file(path: &Path) -> CoreResult<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|err| io_detail(&err))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
     }
     Ok(())
 }
@@ -423,6 +531,52 @@ mod tests {
             "entry {} not in {expected:?}",
             entry.name
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clear_history_in_reports_removed_png_count() {
+        let dir = std::env::temp_dir().join(format!("riftshot_hist_{}_clear", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let image = RgbaImage::filled(2, 2, RgbaColor::rgb(4, 5, 6)).expect("image");
+        for _ in 0..3 {
+            record_history_in(&dir, &image).expect("record");
+        }
+        let removed = clear_history_in(&dir).expect("clear");
+        assert_eq!(removed, 3);
+        assert!(png_files(&dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn history_files_are_owner_readable_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("riftshot_hist_{}_mode", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let image = RgbaImage::filled(2, 2, RgbaColor::rgb(1, 1, 1)).expect("image");
+        record_history_in(&dir, &image).expect("record");
+        let dir_mode = fs::metadata(&dir).expect("dir").permissions().mode() & 0o777;
+        assert_eq!(dir_mode, 0o700);
+        let file = png_files(&dir).pop().expect("png");
+        let file_mode = fs::metadata(file).expect("file").permissions().mode() & 0o777;
+        assert_eq!(file_mode, 0o600);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prune_skips_a_locked_file_and_continues() {
+        let dir = std::env::temp_dir().join(format!("riftshot_hist_{}_lock", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("dir");
+        let locked = dir.join("0000.locked.png");
+        fs::write(&locked, b"locked").expect("locked");
+        let image = RgbaImage::filled(2, 2, RgbaColor::rgb(9, 9, 9)).expect("image");
+        for _ in 0..21 {
+            record_history_in(&dir, &image).expect("record");
+        }
+        assert!(locked.exists());
+        assert_eq!(png_files(&dir).len(), HISTORY_LIMIT + 1);
         let _ = fs::remove_dir_all(&dir);
     }
 }

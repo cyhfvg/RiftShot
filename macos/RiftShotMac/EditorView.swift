@@ -1674,6 +1674,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 optionOverride: allowOptionOverride && AppStateManager.isOptionOverridePressed()
             )
             let bytes = try MacScreenCapture.copyImageToPasteboard(img, quality: quality)
+            HistoryStore.recordIfEnabled(img)
             setStatusText(
                 L.tr(
                     "editor.status.copied_detail",
@@ -1774,6 +1775,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                 initialQuality: initialQuality,
                 parentWindow: window
             ) {
+                HistoryStore.recordIfEnabled(img)
                 setStatusText(
                     L.tr(
                         "editor.status.saved_detail",
