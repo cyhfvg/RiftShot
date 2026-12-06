@@ -10,6 +10,9 @@ mod text_prompt;
 mod text_raster;
 mod viewport;
 
+pub use border::{
+    BORDER_PROXIMITY_PX, BorderGrip, anchored_origin, classify_border_hit, resize_scale,
+};
 pub use layouts::{EditorLayout, StitchPreviewZoom, StitcherLayout, fit_aspect_rect};
 pub use viewport::{CanvasProjection, CanvasViewport};
 

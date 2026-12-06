@@ -21,10 +21,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, TPM_RETURNCMD,
     TrackPopupMenu, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
     WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
-    WM_RBUTTONUP, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-    WS_POPUP, WS_VISIBLE,
+    WM_RBUTTONUP, WM_SETCURSOR, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
 
+use crate::modern_ui::win32::set_resize_cursor;
 use crate::screen::rgba_to_bgra;
 use crate::screen::to_wide_null;
 use crate::screen::win32::{copy_image_to_clipboard, is_alt_key_down, save_image_dialog};
@@ -38,7 +39,6 @@ mod pin_paint;
 mod pin_resize;
 #[path = "pin_titlebar.rs"]
 mod pin_titlebar;
-
 
 const PIN_COPY: usize = 1;
 const PIN_SAVE: usize = 2;
@@ -437,7 +437,6 @@ unsafe extern "system" fn pin_wnd_proc(
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
 }
-
 
 /// Scales `hwnd` around its current screen center by `factor`.
 ///
