@@ -59,6 +59,7 @@ pub fn border_grip_code(grip: BorderGrip) -> u32 {
 ///     return hit as LRESULT;
 /// }
 /// ```
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub fn border_resize_hit(hwnd: HWND, lparam: LPARAM) -> Option<u32> {
     let sx = (lparam & 0xFFFF) as i16 as i32;
     let sy = ((lparam >> 16) & 0xFFFF) as i16 as i32;

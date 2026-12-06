@@ -351,9 +351,11 @@ unsafe extern "system" fn pin_wnd_proc(
         WM_SETCURSOR => {
             // SAFETY: Borderless pins stay client windows, so the sizing cursor is chosen here.
             if let Some(hit) = pin_resize::pin_border_hit(hwnd, pin_resize::screen_lparam()) {
+                // SAFETY: Loading a stock resize cursor on the UI thread.
                 unsafe { set_resize_cursor(pin_resize::hit_code(hit)) };
                 return 1;
             }
+            // SAFETY: Default cursor handling for the client area.
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_LBUTTONDOWN => {
