@@ -9,6 +9,8 @@
 mod chips;
 mod surface;
 #[cfg(windows)]
+mod frame;
+#[cfg(windows)]
 pub mod win32;
 
 pub use surface::AaSurface;

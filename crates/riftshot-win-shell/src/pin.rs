@@ -11,7 +11,7 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM}
 
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, VK_CONTROL, VK_ESCAPE, VK_LBUTTON,
+    GetKeyState, ReleaseCapture, VK_CONTROL, VK_ESCAPE, VK_LBUTTON,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CS_DBLCLKS, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
@@ -29,12 +29,16 @@ use crate::screen::rgba_to_bgra;
 use crate::screen::to_wide_null;
 use crate::screen::win32::{copy_image_to_clipboard, is_alt_key_down, save_image_dialog};
 use crate::state::{current_copy_quality, current_save_quality, resolve_effective_quality, wtr};
+use crate::ui::border::BorderGrip;
 use crate::ui::gdi::show_error_box;
 
 #[path = "pin_paint.rs"]
 mod pin_paint;
+#[path = "pin_resize.rs"]
+mod pin_resize;
 #[path = "pin_titlebar.rs"]
 mod pin_titlebar;
+
 
 const PIN_COPY: usize = 1;
 const PIN_SAVE: usize = 2;
@@ -55,6 +59,10 @@ struct PinState {
     scale: f64,
     drag_origin: Option<POINT>,
     window_origin: Option<POINT>,
+    /// Active edge resize grip (`HTLEFT`..=`HTBOTTOMRIGHT`); `None` while moving or idle.
+    resize_hit: Option<BorderGrip>,
+    /// Outer frame captured when an edge resize began.
+    resize_frame: Option<RECT>,
     click_through: bool,
     opacity: u8,
 }
@@ -65,8 +73,9 @@ thread_local! {
 
 /// Opens an always-on-top window showing `image`.
 ///
-/// Drag the image or its hover titlebar to move the window. The mouse wheel zooms it. Right-click
-/// copies, saves, edits, toggles click-through, selects opacity (`100/80/60/40/20%`), or closes it.
+/// Drag the image or its hover titlebar to move the window. Drag an edge or corner to resize it.
+/// The mouse wheel zooms it. Right-click copies, saves, edits, toggles click-through, selects
+/// opacity (`100`/`80`/`60`/`40`/`20%`), or closes it.
 /// Escape destroys only this pin.
 ///
 /// # Arguments
@@ -140,6 +149,8 @@ pub fn show_pin_window(image: RgbaImage) {
                 scale,
                 drag_origin: None,
                 window_origin: None,
+                resize_hit: None,
+                resize_frame: None,
                 click_through: false,
                 opacity: DEFAULT_OPACITY,
             },
@@ -337,26 +348,42 @@ unsafe extern "system" fn pin_wnd_proc(
 ) -> LRESULT {
     match msg {
         WM_ERASEBKGND => 1,
+        WM_SETCURSOR => {
+            // SAFETY: Borderless pins stay client windows, so the sizing cursor is chosen here.
+            if let Some(hit) = pin_resize::pin_border_hit(hwnd, pin_resize::screen_lparam()) {
+                unsafe { set_resize_cursor(pin_resize::hit_code(hit)) };
+                return 1;
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
         WM_LBUTTONDOWN => {
-            begin_drag(hwnd);
+            if pin_resize::pin_border_hit(hwnd, pin_resize::screen_lparam()).is_some() {
+                pin_resize::begin_resize(hwnd);
+            } else {
+                pin_resize::begin_drag(hwnd);
+            }
             0
         }
         WM_LBUTTONDBLCLK => {
             resize_about_center(hwnd, None);
             0
         }
+        WM_LBUTTONUP => {
+            pin_resize::end_drag(hwnd);
+            0
+        }
         WM_MOUSEMOVE => {
             if (wparam & usize::from(VK_LBUTTON)) != 0 {
-                drag_pin(hwnd);
+                if pin_resize::resizing(hwnd) {
+                    pin_resize::resize_pin(hwnd);
+                } else {
+                    pin_resize::drag_pin(hwnd);
+                }
             }
             0
         }
-        WM_LBUTTONUP => {
-            end_drag(hwnd);
-            0
-        }
         WM_CAPTURECHANGED => {
-            clear_drag_state(hwnd);
+            pin_resize::clear_drag_state(hwnd);
             0
         }
         WM_MOUSEWHEEL => {
@@ -411,153 +438,6 @@ unsafe extern "system" fn pin_wnd_proc(
     }
 }
 
-/// Records the cursor and window origin for a drag without capturing the mouse.
-///
-/// # Arguments
-/// * `hwnd` - Pin window handle.
-///
-/// # Returns
-/// * `()` - Stores drag origins. The caller captures either the pin or its titlebar.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// arm_drag(hwnd);
-/// ```
-fn arm_drag(hwnd: HWND) {
-    let mut cursor = POINT { x: 0, y: 0 };
-    let mut frame = RECT {
-        left: 0,
-        top: 0,
-        right: 0,
-        bottom: 0,
-    };
-    // SAFETY: Cursor and window rectangle queries on the pin window.
-    unsafe {
-        GetCursorPos(&mut cursor);
-        GetWindowRect(hwnd, &mut frame);
-    }
-    PINS.with(|slot| {
-        if let Some(pin) = slot.borrow_mut().get_mut(&(hwnd as isize)) {
-            pin.drag_origin = Some(cursor);
-            pin.window_origin = Some(POINT {
-                x: frame.left,
-                y: frame.top,
-            });
-        }
-    });
-}
-
-/// Captures the cursor and records initial window and cursor origins for a left-button drag.
-///
-/// # Arguments
-/// * `hwnd` - Pin window handle.
-///
-/// # Returns
-/// * `()` - Arms window move state and keeps the hover titlebar visible.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// begin_drag(hwnd);
-/// ```
-fn begin_drag(hwnd: HWND) {
-    arm_drag(hwnd);
-    // SAFETY: Capture stays on the pin body for this gesture.
-    unsafe { SetCapture(hwnd) };
-    pin_titlebar::set_dragging(hwnd, true);
-}
-
-/// Ends a pin drag started on the image or the hover titlebar.
-///
-/// # Arguments
-/// * `hwnd` - Pin window handle.
-///
-/// # Returns
-/// * `()` - Clears drag origins and releases mouse capture. Does not close the window.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// end_drag(hwnd);
-/// ```
-fn end_drag(hwnd: HWND) {
-    clear_drag_state(hwnd);
-    // SAFETY: Releasing capture taken by the pin body or its titlebar.
-    unsafe { ReleaseCapture() };
-}
-
-/// Clears active drag origins and notifies the hover titlebar without releasing capture.
-///
-/// # Arguments
-/// * `hwnd` - Pin window handle.
-///
-/// # Returns
-/// * `()` - Resets drag state safely during `WM_CAPTURECHANGED` or `end_drag`.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// clear_drag_state(hwnd);
-/// ```
-fn clear_drag_state(hwnd: HWND) {
-    PINS.with(|slot| {
-        if let Some(pin) = slot.borrow_mut().get_mut(&(hwnd as isize)) {
-            pin.drag_origin = None;
-            pin.window_origin = None;
-        }
-    });
-    pin_titlebar::set_dragging(hwnd, false);
-}
-
-/// Moves `hwnd` by the cursor delta relative to [`begin_drag`].
-///
-/// # Arguments
-/// * `hwnd` - Pin window handle.
-///
-/// # Returns
-/// * `()` - Repositions the pin window.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// drag_pin(hwnd);
-/// ```
-fn drag_pin(hwnd: HWND) {
-    let mut cursor = POINT { x: 0, y: 0 };
-    // SAFETY: Reading the cursor for a drag that began on this window.
-    unsafe { GetCursorPos(&mut cursor) };
-    let delta = PINS.with(|slot| {
-        let guard = slot.borrow();
-        let pin = guard.get(&(hwnd as isize))?;
-        Some((pin.drag_origin?, pin.window_origin?))
-    });
-    if let Some((origin, window_origin)) = delta {
-        // SAFETY: Moving the pin window that owns this procedure.
-        unsafe {
-            SetWindowPos(
-                hwnd,
-                ptr::null_mut(),
-                window_origin.x + cursor.x - origin.x,
-                window_origin.y + cursor.y - origin.y,
-                0,
-                0,
-                SWP_NOSIZE | SWP_NOZORDER,
-            );
-            pin_titlebar::sync(hwnd);
-        }
-    }
-}
 
 /// Scales `hwnd` around its current screen center by `factor`.
 ///

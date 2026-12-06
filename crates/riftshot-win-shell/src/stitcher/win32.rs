@@ -16,8 +16,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     IsWindow, IsWindowVisible, LoadCursorW, MINMAXINFO, RegisterClassW, SW_HIDE, SW_RESTORE,
     SW_SHOW, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos,
     SetWindowTextW, ShowWindow, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR,
-    WM_SIZE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT,
+    WM_SETCURSOR, WM_SIZE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
 use super::WinStitchController;
@@ -32,7 +32,8 @@ use super::win32_paint::paint_modern_stitcher;
 use crate::icons::win32::apply_window_icons;
 use crate::modern_ui::DesignTokens;
 use crate::modern_ui::win32::{
-    WM_MOUSELEAVE_MSG, apply_modern_window_chrome, set_interactive_cursor, track_mouse_leave,
+    WM_MOUSELEAVE_MSG, apply_modern_window_chrome, border_resize_hit, set_interactive_cursor,
+    set_resize_cursor, track_mouse_leave,
 };
 use crate::screen::{
     rgba_to_bgra, to_wide_null,
@@ -744,7 +745,18 @@ unsafe extern "system" fn stitcher_wnd_proc(
             }
             0
         }
+        WM_NCHITTEST => {
+            if let Some(hit) = border_resize_hit(hwnd, lparam) {
+                return hit as LRESULT;
+            }
+            // SAFETY: Pointer is not near the frame; default caption/client hit testing.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
         WM_SETCURSOR => {
+            // SAFETY: Resize grips take the sizing cursor; otherwise the hover hand/arrow.
+            if unsafe { set_resize_cursor((lparam & 0xFFFF) as u32) } {
+                return 1;
+            }
             let hand = STITCHER.with(|slot| {
                 let rt = slot.borrow();
                 rt.panning_preview

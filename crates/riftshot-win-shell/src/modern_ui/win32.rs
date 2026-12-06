@@ -422,6 +422,8 @@ pub unsafe fn set_interactive_cursor(hand: bool) {
     }
 }
 
+pub use super::frame::{border_grip_code, border_resize_hit, set_resize_cursor};
+
 /// Converts a client-space [`UiRect`] inside `hwnd` into screen coordinates.
 ///
 /// # Arguments

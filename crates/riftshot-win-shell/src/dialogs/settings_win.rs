@@ -20,19 +20,20 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, ES_AUTOHSCROLL, GetClientRect, GetWindowTextW,
-    IDC_ARROW, IsIconic, IsWindow, LoadCursorW, RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOW,
-    SendMessageW, SetForegroundWindow, SetWindowTextW, ShowWindow, WM_CLOSE, WM_COMMAND,
-    WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SETFONT, WM_SYSKEYDOWN, WNDCLASSW, WS_CAPTION,
-    WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    IDC_ARROW, IsIconic, IsWindow, LoadCursorW, MINMAXINFO, RegisterClassW, SW_HIDE, SW_RESTORE,
+    SW_SHOW, SendMessageW, SetForegroundWindow, SetWindowTextW, ShowWindow, WM_CLOSE, WM_COMMAND,
+    WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SETFONT, WM_SIZE,
+    WM_SYSKEYDOWN, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPED, WS_SYSMENU,
+    WS_TABSTOP, WS_THICKFRAME, WS_VISIBLE,
 };
 
 use super::settings_paint::paint_settings_frame;
 use crate::icons::win32::apply_window_icons;
 use crate::modern_ui::DesignTokens;
 use crate::modern_ui::win32::{
-    WM_MOUSELEAVE_MSG, apply_modern_window_chrome, set_interactive_cursor,
-    show_modern_dropdown_menu, track_mouse_leave,
+    WM_MOUSELEAVE_MSG, apply_modern_window_chrome, border_resize_hit, set_interactive_cursor,
+    set_resize_cursor, show_modern_dropdown_menu, track_mouse_leave,
 };
 use crate::screen::to_wide_null;
 use crate::state::{apply_and_save_settings, current_settings, switch_language, wtr};
@@ -155,7 +156,7 @@ pub fn show_settings_window() -> Result<()> {
             0,
             cls.as_ptr(),
             title.as_ptr(),
-            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN,
+            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_CLIPCHILDREN,
             100,
             100,
             584,
@@ -677,6 +678,28 @@ unsafe extern "system" fn settings_wnd_proc(
 
     match msg {
         WM_ERASEBKGND => 1,
+        WM_SIZE => {
+            // SAFETY: Repainting the reflowed card layout after a frame resize.
+            unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+            0
+        }
+        WM_GETMINMAXINFO => {
+            if lparam != 0 {
+                let dpi = SETTINGS_WIN.with(|slot| slot.borrow().as_ref().map_or(96, |s| s.dpi));
+                // SAFETY: `lparam` points to a valid writable `MINMAXINFO` struct.
+                let mmi = unsafe { &mut *(lparam as *mut MINMAXINFO) };
+                mmi.ptMinTrackSize.x = scale_for_dpi(584, dpi);
+                mmi.ptMinTrackSize.y = scale_for_dpi(894, dpi);
+            }
+            0
+        }
+        WM_NCHITTEST => {
+            if let Some(hit) = border_resize_hit(hwnd, lparam) {
+                return hit as LRESULT;
+            }
+            // SAFETY: Pointer is not near the frame; default caption/client hit testing.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
         WM_COMMAND => {
             let notify_code = ((wparam >> 16) & 0xFFFF) as u16;
             if notify_code == 0x0100 || notify_code == 0x0200 {
@@ -704,6 +727,10 @@ unsafe extern "system" fn settings_wnd_proc(
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_SETCURSOR => {
+            // SAFETY: Resize grips take the sizing cursor; otherwise the hover hand/arrow.
+            if unsafe { set_resize_cursor((lparam & 0xFFFF) as u32) } {
+                return 1;
+            }
             let on_hit = SETTINGS_WIN
                 .with(|slot| slot.borrow().as_ref().is_some_and(|s| s.hovered.is_some()));
             // SAFETY: Updating pointer cursor.

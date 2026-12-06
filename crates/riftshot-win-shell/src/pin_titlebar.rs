@@ -615,7 +615,7 @@ fn on_mouse_down(bar: HWND, pt: POINT) {
         unsafe { SetCapture(bar) };
         return;
     }
-    super::arm_drag(pin);
+    super::pin_resize::arm_drag(pin);
     BARS.with(|slot| {
         if let Some(state) = slot.borrow_mut().get_mut(&(bar as isize)) {
             state.dragging = true;
@@ -636,7 +636,7 @@ fn on_mouse_move(bar: HWND) {
             .is_some_and(|state| state.dragging && !state.close_armed)
     });
     if dragging {
-        super::drag_pin(pin);
+        super::pin_resize::drag_pin(pin);
         place(pin, bar);
     }
 }
@@ -667,7 +667,7 @@ fn on_mouse_up(bar: HWND, pt: POINT) {
         }
         return;
     }
-    super::end_drag(pin);
+    super::pin_resize::end_drag(pin);
 }
 
 /// Resets titlebar drag and close-button press state when mouse capture is lost externally.
@@ -694,7 +694,7 @@ fn on_capture_lost(bar: HWND) {
         }
     });
     if let Some(pin) = pin_of(bar) {
-        super::clear_drag_state(pin);
+        super::pin_resize::clear_drag_state(pin);
     }
 }
 

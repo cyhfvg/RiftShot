@@ -19,9 +19,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT, GetAncestor, GetClientRect, IDC_ARROW,
     IDC_CROSS, IsIconic, IsWindow, LoadCursorW, MINMAXINFO, RegisterClassW, SW_RESTORE, SW_SHOW,
     SetForegroundWindow, SetWindowTextW, ShowWindow, WM_CAPTURECHANGED, WM_DESTROY, WM_ERASEBKGND,
-    WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
-    WM_SETCURSOR, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
-    WS_HSCROLL, WS_OVERLAPPEDWINDOW, WS_VISIBLE, WS_VSCROLL,
+    WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCHITTEST,
+    WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN,
+    WS_CLIPSIBLINGS, WS_HSCROLL, WS_OVERLAPPEDWINDOW, WS_VISIBLE, WS_VSCROLL,
 };
 
 use super::tool::{FONT_SIZE_PRESETS, WINDOWS_FONT_FAMILIES};
@@ -35,7 +35,8 @@ use super::{WinEditorTool, WinEditorWorkspace};
 use crate::icons::win32::apply_window_icons;
 use crate::modern_ui::DesignTokens;
 use crate::modern_ui::win32::{
-    WM_MOUSELEAVE_MSG, apply_modern_window_chrome, set_interactive_cursor, track_mouse_leave,
+    WM_MOUSELEAVE_MSG, apply_modern_window_chrome, border_resize_hit, set_interactive_cursor,
+    set_resize_cursor, track_mouse_leave,
 };
 use crate::screen::{rgba_to_bgra, to_wide_null};
 use crate::state::{shortcut_badge, wtr_args};
@@ -614,7 +615,18 @@ unsafe extern "system" fn editor_wnd_proc(
             }
             0
         }
+        WM_NCHITTEST => {
+            if let Some(hit) = border_resize_hit(hwnd, lparam) {
+                return hit as LRESULT;
+            }
+            // SAFETY: Pointer is not near the frame; default caption/client hit testing.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
         WM_SETCURSOR => {
+            // SAFETY: Resize grips take the sizing cursor; otherwise the hover hand/arrow.
+            if unsafe { set_resize_cursor((lparam & 0xFFFF) as u32) } {
+                return 1;
+            }
             let on_hit = EDITOR.with(|slot| {
                 slot.borrow().as_ref().is_some_and(|ed| {
                     ed.hovered.is_some_and(|tgt| {

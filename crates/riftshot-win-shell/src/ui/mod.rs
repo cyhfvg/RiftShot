@@ -1,5 +1,6 @@
 //! Portable UI layout math and Win32 GDI/dialog helpers shared across the Windows overlay, editor, and stitcher.
 
+pub mod border;
 #[cfg(windows)]
 pub mod gdi;
 mod layouts;
