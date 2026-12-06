@@ -7,6 +7,7 @@
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
+pub mod beautify;
 pub mod annotate;
 pub mod capture_math;
 pub mod capture_pick;

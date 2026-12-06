@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
 use clap::{Parser, Subcommand, ValueEnum};
+use riftshot_core::beautify::{
+    AspectPreset, BackdropFill, BeautifyConfig, render_beautified,
+};
 use riftshot_core::annotate::{AnnotationItem, render_annotations};
 use riftshot_core::capture_math::{DisplayGeometry, LogicalRect, crop_display_rgba};
 use riftshot_core::codec::{
@@ -137,6 +140,30 @@ pub enum Commands {
         quality: u8,
     },
 
+    /// Frame an image with padding, rounded corners, a backdrop, and an optional aspect ratio.
+    Beautify {
+        /// Input image path.
+        #[arg(short, long)]
+        input: PathBuf,
+        /// Destination image path.
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Uniform padding in pixels.
+        #[arg(long, default_value_t = 64)]
+        padding: u32,
+        /// Corner radius in pixels.
+        #[arg(long, default_value_t = 16)]
+        radius: u32,
+        /// Aspect preset (`wide`, `classic`, `square`).
+        #[arg(long)]
+        aspect: Option<String>,
+        /// Enable the drop shadow.
+        #[arg(long, default_value_t = true)]
+        shadow: bool,
+        /// Output quality (`1..=100`, used for JPEG).
+        #[arg(long, default_value_t = 90)]
+        quality: u8,
+    },
     /// Convert an image between PNG, JPEG, and lossless WebP formats.
     Convert {
         /// Input image path.
@@ -348,6 +375,36 @@ pub fn execute(cli: Cli) -> Result<()> {
             let refs: Vec<&RgbaImage> = decoded.iter().collect();
             let stitched = stitch_images(&refs, &config).context("stitch failed")?;
             save_image(&stitched, &output, quality)
+        }
+        Some(Commands::Beautify {
+            input,
+            output,
+            padding,
+            radius,
+            aspect,
+            shadow,
+            quality,
+        }) => {
+            let img = load_image(&input)?;
+            let aspect = match aspect.as_deref() {
+                None => None,
+                Some("wide") => Some(AspectPreset::Wide),
+                Some("classic") => Some(AspectPreset::Classic),
+                Some("square") => Some(AspectPreset::Square),
+                Some(other) => return Err(anyhow!("invalid --aspect '{other}'")),
+            };
+            let config = BeautifyConfig {
+                padding,
+                corner_radius: radius,
+                shadow,
+                backdrop: BackdropFill::Vertical {
+                    top: RgbaColor::rgb(245, 245, 247),
+                    bottom: RgbaColor::rgb(225, 228, 232),
+                },
+                aspect,
+            };
+            let framed = render_beautified(&img, &config).context("beautify failed")?;
+            save_image(&framed, &output, quality)
         }
         Some(Commands::Convert {
             input,
