@@ -2,20 +2,19 @@ import AppKit
 import Foundation
 
 extension EditorWindowController {
-    /// Mounts the inline WYSIWYG text editor at `anchor` canvas pixels and routes its commit callback.
+    /// Mounts the inline WYSIWYG text editor at `anchor` canvas pixels and routes its async commit callback.
     ///
-    /// The overlay commits through `commit` (which assigns `jsonPayload` inside the enclosing
-    /// `do` block so the shared add/refresh tail runs unchanged); cancelling leaves the payload
-    /// `nil` and the gesture is dropped.
+    /// When the user confirms input, `commit` builds and persists the annotation into the active tab;
+    /// cancelling drops the gesture without modifying the session.
     ///
     /// - Parameters:
     ///   - anchor: Drag start / click position in image pixels.
     ///   - width: Preferred editable width in pixels.
     ///   - height: Preferred editable height in pixels.
     ///   - style: `TextBoxStyleBridge` for the committed annotation.
-    ///   - commit: Builds the JSON payload from the typed text, family, and size.
+    ///   - commit: Async closure persisting the annotation from typed text, family, and size.
     /// - Returns: None.
-    /// - Throws: Never; payload serialization errors surface in the enclosing `catch`.
+    /// - Throws: Never; commit errors are presented in an `NSAlert`.
     /// - Example: Called for the `.text` and `.callout` tool cases.
     func presentInlineTextEditor(
         anchor: CGPoint,
@@ -105,7 +104,7 @@ extension EditorWindowController {
             dict["raster_bitmap"] = [
                 "width": bmp.width,
                 "height": bmp.height,
-                "rgba": bmp.rgba.map { Int($0) },
+                "rgba": bmp.rgba.base64EncodedString(),
             ]
         }
         return try encodeDict(dict)

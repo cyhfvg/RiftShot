@@ -152,17 +152,22 @@ extension EditorWindowController {
                     width: max(160, CGFloat(width)),
                     height: max(24, CGFloat(height)),
                     style: .transparentHalo,
-                    commit: { [self] text, family, size in
-                        jsonPayload = try buildTextAnnotationJSON(
+                    commit: { [weak self] text, family, size in
+                        guard let self,
+                              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        else { return }
+                        let json = try self.buildTextAnnotationJSON(
                             x: Float(first.x),
                             y: Float(first.y),
                             text: text,
                             fontFamily: family,
                             fontSize: size,
-                            color: activeColor
+                            color: self.activeColor
                         )
+                        try self.commitNewAnnotationJSON(json, in: tab)
                     }
                 )
+                return
             case .callout:
                 guard width >= 24 && height >= 12 else { return }
                 // Drag starts at the target control (tail tip) and ends where the
@@ -172,18 +177,23 @@ extension EditorWindowController {
                     width: max(160, CGFloat(width)),
                     height: max(24, CGFloat(height)),
                     style: .lightCard,
-                    commit: { [self] text, family, size in
-                        jsonPayload = try buildCalloutAnnotationJSON(
+                    commit: { [weak self] text, family, size in
+                        guard let self,
+                              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        else { return }
+                        let json = try self.buildCalloutAnnotationJSON(
                             x: minX, y: minY,
                             text: text,
                             fontFamily: family,
                             fontSize: size,
-                            color: activeColor,
+                            color: self.activeColor,
                             tailTip: first,
-                            style: activeCalloutStyle
+                            style: self.activeCalloutStyle
                         )
+                        try self.commitNewAnnotationJSON(json, in: tab)
                     }
                 )
+                return
             case .mosaicRect:
                 guard width >= 4 && height >= 4 else { return }
                 jsonPayload = try encodeDict([
@@ -217,18 +227,30 @@ extension EditorWindowController {
             }
 
             if let json = jsonPayload {
-                let added = try tab.session.addAnnotationJSON(json)
-                tab.selectedAnnotationID = added.id
-                tab.extraSelectedIDs.removeAll()
-                setStatusText(
-                    L.tr("editor.status.added", ["id": "\(added.id)", "next": "\(added.next_step_number)"])
-                )
-                tab.isDirty = true
-                refreshRenderedImage()
+                try commitNewAnnotationJSON(json, in: tab)
             }
         } catch {
             NSAlert(error: error).runModal()
         }
+    }
+
+    /// Appends a serialized annotation JSON payload to `tab`, selects the created item, and refreshes the canvas.
+    ///
+    /// - Parameters:
+    ///   - json: Serialized `AnnotationKind` JSON payload.
+    ///   - tab: Target `EditorTabItem` receiving the annotation.
+    /// - Returns: None.
+    /// - Throws: `CoreBridgeError` if `riftshot-core` rejects the annotation payload.
+    /// - Example: `try commitNewAnnotationJSON(json, in: tab)`
+    func commitNewAnnotationJSON(_ json: String, in tab: EditorTabItem) throws {
+        let added = try tab.session.addAnnotationJSON(json)
+        tab.selectedAnnotationID = added.id
+        tab.extraSelectedIDs.removeAll()
+        setStatusText(
+            L.tr("editor.status.added", ["id": "\(added.id)", "next": "\(added.next_step_number)"])
+        )
+        tab.isDirty = true
+        refreshRenderedImage()
     }
 
     /// Performs top-most hit testing via `riftshot-core` when clicking in Select mode and syncs Text style controls.
