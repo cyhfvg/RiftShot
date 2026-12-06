@@ -247,9 +247,10 @@ extension EditorCanvasView {
     func handleHit(at pt: CGPoint) -> String? {
         let mag = enclosingScrollView?.magnification ?? 1.0
         let radius = 10.0 / max(mag, 0.01)
+        let viewPt = CGPoint(x: pt.x + Self.pedestalPadding, y: pt.y + Self.pedestalPadding)
         for outline in selectedOutlines {
             for (name, point) in handlePoints(for: outline) {
-                if abs(pt.x - point.x) <= radius && abs(pt.y - point.y) <= radius {
+                if abs(viewPt.x - point.x) <= radius && abs(viewPt.y - point.y) <= radius {
                     return name
                 }
             }

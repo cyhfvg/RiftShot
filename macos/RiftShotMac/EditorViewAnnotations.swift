@@ -436,19 +436,8 @@ extension EditorWindowController {
         guard let tab = activeTab, let id = tab.selectedAnnotationID else { return }
         do {
             try tab.session.resize(id: id, handleName: handle, dx: Float(dx), dy: Float(dy))
-            if let patch = try? tab.session.patchDrag() {
-                if patch.width > 0 && patch.height > 0 {
-                    _ = canvasView.patchImage(
-                        x: Int(patch.x),
-                        y: Int(patch.y),
-                        width: Int(patch.width),
-                        height: Int(patch.height),
-                        rgba: patch.rgba
-                    )
-                }
-            }
             tab.isDirty = true
-            syncCanvasSelection(tab: tab)
+            refreshRenderedImage()
         } catch {
             NSAlert(error: error).runModal()
         }

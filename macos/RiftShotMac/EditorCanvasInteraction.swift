@@ -20,6 +20,7 @@ extension EditorCanvasView {
             if let handle = handleHit(at: rawPt) {
                 resizingHandle = handle
                 lastResizeDragPt = rawPt
+                onBeginSelectionDrag?()
                 return
             }
             draggingSelection = onSelectHitTest?(rawPt) ?? false
@@ -214,6 +215,7 @@ extension EditorCanvasView {
         if activeTool == .select {
             if resizingHandle != nil {
                 resizingHandle = nil
+                onEndSelectionDrag?()
             } else if draggingSelection {
                 onEndSelectionDrag?()
             } else if let marquee = marqueeRect {
