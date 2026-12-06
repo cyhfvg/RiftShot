@@ -281,6 +281,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     font_size: f32,
                     color: RgbaColor,
                     dpi: u32,
+                    tail_anchor: Option<Point2D>,
                 },
             }
 
@@ -350,7 +351,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                             }
                         }
                     }
-                    WinEditorTool::Text => {
+                    WinEditorTool::Text | WinEditorTool::Callout => {
                         if !near_image {
                             return DownAction::None;
                         }
@@ -359,6 +360,11 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                             font_size: ed.workspace.font_size(),
                             color: ed.workspace.color(),
                             dpi: ed.dpi,
+                            tail_anchor: if tool == WinEditorTool::Callout {
+                                Some(clamped_pt)
+                            } else {
+                                None
+                            },
                         }
                     }
                     _ => {
@@ -411,6 +417,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     font_size,
                     color,
                     dpi,
+                    tail_anchor,
                 } => {
                     // SAFETY: `editor_hwnd` is the live parent editor window; no `RefCell` borrow held.
                     if let Some(entered) = unsafe { prompt_text_dialog(editor_hwnd, dpi) } {
@@ -421,10 +428,13 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                             let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
                             let tab = ed.workspace.active_tab_mut()?;
                             let (iw, ih) = tab.ctrl.image_dimensions();
-                            let anchor = Point2D::new(
-                                ix.clamp(0.0, (iw as f32 - 1.0).max(0.0)),
-                                iy.clamp(0.0, (ih as f32 - 1.0).max(0.0)),
-                            );
+                            let anchor = match tail_anchor {
+                                Some(tip) => tip,
+                                None => Point2D::new(
+                                    ix.clamp(0.0, (iw as f32 - 1.0).max(0.0)),
+                                    iy.clamp(0.0, (ih as f32 - 1.0).max(0.0)),
+                                ),
+                            };
                             let res = tab.ctrl.commit_stroke(&[anchor], Some(entered), bmp);
                             let next_step = tab.ctrl.next_step_number();
                             Some((res, next_step))

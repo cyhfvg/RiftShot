@@ -56,6 +56,8 @@ pub enum WinEditorTool {
     Spotlight,
     /// Mask: covers the drag rectangle with a translucent veil.
     Mask,
+    /// Speech-bubble callout: rounded text box with a tail pointer.
+    Callout,
     /// Drag a rectangle and crop the image to it.
     Crop,
 }
@@ -76,7 +78,7 @@ impl WinEditorTool {
     /// ```
     /// use riftshot_win_shell::editor::WinEditorTool;
     ///
-    /// assert_eq!(WinEditorTool::all().len(), 18);
+    /// assert_eq!(WinEditorTool::all().len(), 19);
     /// ```
     #[must_use]
     pub const fn all() -> &'static [Self] {
@@ -98,6 +100,7 @@ impl WinEditorTool {
             Self::BlurBrush,
             Self::Spotlight,
             Self::Mask,
+            Self::Callout,
             Self::Crop,
         ]
     }
@@ -140,6 +143,7 @@ impl WinEditorTool {
             Self::BlurBrush => "B-Brush",
             Self::Spotlight => "Spotlight",
             Self::Mask => "Mask",
+            Self::Callout => "Callout",
             Self::Crop => "Crop",
         }
     }
@@ -183,6 +187,7 @@ impl WinEditorTool {
             Self::BlurBrush => "editor.tool.blur_brush",
             Self::Spotlight => "editor.tool.spotlight",
             Self::Mask => "editor.tool.mask",
+            Self::Callout => "editor.tool.callout",
             Self::Crop => "editor.tool.crop",
         };
         crate::state::wtr(key)
