@@ -114,6 +114,7 @@ Every confirmed capture is also written to a local history folder next to `setti
 - **Canvas Zoom & Pan**: Pinch or `⌘`+scroll on macOS, and `Ctrl`+wheel on Windows, zoom around the pointer. `⌘+` / `⌘-` / `⌘0` / `⌘1` (`Ctrl++` / `Ctrl+-` / `Ctrl+0` / `Ctrl+1`) zoom in, out, to fit, or to 100%. Hold Space and drag, or drag with the middle button, to pan. Scrollbars and a normal wheel still scroll. Each tab keeps its own zoom and scroll. Copy and Save stay at full resolution.
 - **Direct Multi-Tab Stitching (`Stitch Tabs`)**: Whenever **2 or more panel tabs** are open, the bottom bar's **Stitch Tabs (`N`)** button becomes enabled (disabled when fewer than 2 tabs are open). Clicking it burns in each tab's annotations and opens all tabs directly inside the Multi-Image Stitcher, which comes to the front of the Editor.
 - **Dedicated Line Style, Text Font Family & Font Size**: Alongside Color, Stroke Width (`2px`–`22px`, or `1`–`32` strength for Mosaic/Blur), and localized **Solid / Dashed** line style, the style bar provides independent **Font Family** and **Font Size** (`12px`–`72px`, plus custom numeric entry on macOS `8`–`200px` and live preview inside the macOS text prompt) controls. Selecting an existing Text annotation with **Select** syncs the toolbar to its style and lets you change Font Family, Font Size, or Color live with full Undo/Redo support.
+- **Beautify (Social Frame)**: the bottom bar's **Beautify** chip opens a compact drawer with padding, corner radius, drop shadow, backdrop presets (parchment gradient, solid white, solid dark) and an optional `16:9` / `4:3` / `1:1` frame. Each panel tab remembers its own settings; **Copy** and **Save** export the framed image while **Send to Stitcher** keeps the raw annotated pixels. The same renderer backs `RiftShot beautify` on the CLI.
 - **Inline Text Editing**: Clicking the canvas with the **Text** or **Callout** tool mounts a borderless multi-line editor exactly where the annotation will land — no modal dialog. `Enter` inserts a newline, `Ctrl+Enter` (`⌘+Enter` on macOS) commits, `Esc` cancels, and clicking elsewhere on the canvas commits non-empty text; an empty box is discarded. Double-clicking an existing Text annotation still opens the style prompt for re-editing.
 - **19 Tools & Export**: `Select`, `Spotlight`, `Mask`, `Crop`, `Rect`, `Round`, `Ellipse`, `Line`, `Arrow`, `Pen`, `Eraser` (restores underlying base-screenshot pixels without punching alpha holes), `Highlighter`, `Step Number (1,2,3)`, `Text` (native CoreText / Win32 GDI rasterization for ASCII & CJK), `Callout` (speech bubble whose tail points at the dragged-from control), `Mosaic Rect`, `Mosaic Brush`, `Blur Rect`, and `Blur Brush`, plus Z-order (**Front** / **Back**), **Copy**, **Send to Stitcher**, **Stitch Tabs**, and **Save...** (`PNG` / `JPEG` / `WebP`, with localized automatic `_YYYYMMDD_HHMMSS` timestamped default filenames).
 
@@ -181,6 +182,13 @@ RiftShot stitch \
   --direction vertical --alignment center \
   --gap 12 --padding 16 --background "#202225FF" \
   --resize match-max --output combined.png
+
+# Trim rows shared by consecutive scrolled captures while stitching
+RiftShot stitch --inputs part1.png part2.png --auto-overlap --output long.png
+
+# Beautify a screenshot with padding, rounded corners, shadow and a 16:9 frame
+RiftShot beautify --input shot.png --output framed.png \
+  --padding 64 --radius 16 --shadow --aspect wide
 
 # Convert between PNG, JPEG, and lossless WebP
 RiftShot convert --input combined.png --output combined.jpg --quality 90

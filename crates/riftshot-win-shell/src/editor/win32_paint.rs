@@ -3,6 +3,7 @@
 use riftshot_core::image_buf::RgbaColor;
 use windows_sys::Win32::Graphics::Gdi::HDC;
 
+use super::WinBeautifyPanel;
 use super::WinEditorTool;
 use super::tool::{FONT_SIZE_PRESETS, WINDOWS_FONT_FAMILIES};
 use super::win32::{EditorDropdown, EditorWindowState};
@@ -68,6 +69,7 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
     let stitch_fg;
     let stitch_tabs_fg;
     let save_fg;
+    let beautify_fg;
 
     {
         let mut surf = dib.surface();
@@ -247,6 +249,86 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
             EditorHitTarget::Save,
             ButtonVisualStyle::Primary,
         );
+
+        // 5. Beautify toggle chip + compact drawer above the bottom bar
+        let beautify_enabled = ed
+            .workspace
+            .active_beautify_panel()
+            .is_some_and(|panel| panel.enabled);
+        beautify_fg = mk(
+            g.beautify_pill,
+            EditorHitTarget::BeautifyToggle,
+            if beautify_enabled {
+                ButtonVisualStyle::Primary
+            } else {
+                ButtonVisualStyle::PearlCapsule
+            },
+        );
+
+        if ed.beautify_drawer_open {
+            let panel: WinBeautifyPanel = ed
+                .workspace
+                .active_beautify_panel()
+                .copied()
+                .unwrap_or_default();
+            surf.fill_rect(g.beautify_drawer, DesignTokens::CANVAS_PARCHMENT);
+            surf.fill_rect(
+                UiRect::new(0, g.beautify_drawer.y, g.beautify_drawer.width, 1),
+                DesignTokens::HAIRLINE,
+            );
+            surf.fill_rect(
+                UiRect::new(
+                    0,
+                    g.beautify_drawer.bottom() - 1,
+                    g.beautify_drawer.width,
+                    1,
+                ),
+                DesignTokens::HAIRLINE,
+            );
+            let _beautify_enable_fg = surf.draw_button(
+                g.beautify_enable,
+                dpi,
+                if panel.enabled {
+                    ButtonVisualStyle::Primary
+                } else {
+                    ButtonVisualStyle::PearlCapsule
+                },
+                ed.pressed == Some(EditorHitTarget::BeautifyEnable),
+            );
+            let (pad_minus, _pad_value, _pad_plus) = surf.draw_stepper_chip(
+                g.beautify_padding_stepper,
+                false,
+                ed.pressed == Some(EditorHitTarget::BeautifyPaddingMinus),
+                ed.pressed == Some(EditorHitTarget::BeautifyPaddingPlus),
+            );
+            let (_rad_minus, _rad_value, _rad_plus) = surf.draw_stepper_chip(
+                g.beautify_radius_stepper,
+                false,
+                ed.pressed == Some(EditorHitTarget::BeautifyRadiusMinus),
+                ed.pressed == Some(EditorHitTarget::BeautifyRadiusPlus),
+            );
+            let _beautify_shadow_fg = surf.draw_button(
+                g.beautify_shadow,
+                dpi,
+                ButtonVisualStyle::OptionChip {
+                    selected: panel.shadow,
+                },
+                ed.pressed == Some(EditorHitTarget::BeautifyShadow),
+            );
+            let _backdrop_chip = surf.draw_dropdown_chip(
+                g.beautify_backdrop_pill,
+                ed.active_dropdown == Some(EditorDropdown::BeautifyBackdrop),
+                ed.pressed == Some(EditorHitTarget::BeautifyBackdrop),
+                chev_w,
+            );
+            let _aspect_chip = surf.draw_dropdown_chip(
+                g.beautify_aspect_pill,
+                ed.active_dropdown == Some(EditorDropdown::BeautifyAspect),
+                ed.pressed == Some(EditorHitTarget::BeautifyAspect),
+                chev_w,
+            );
+            let _ = (pad_minus, _rad_value);
+        }
     }
 
     let dc = dib.hdc();
@@ -403,7 +485,77 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
             stitch_tabs_fg,
         );
         draw_centered_label(dc, g.save_pill, wtr("editor.save"), ed.ui_font, save_fg);
+        draw_centered_label(
+            dc,
+            g.beautify_pill,
+            wtr("editor.beautify"),
+            ed.status_font,
+            beautify_fg,
+        );
 
+        if ed.beautify_drawer_open {
+            let panel: WinBeautifyPanel = ed
+                .workspace
+                .active_beautify_panel()
+                .copied()
+                .unwrap_or_default();
+            let pad_label = format!("{}px", panel.padding);
+            let rad_label = format!("{}px", panel.corner_radius);
+            draw_left_label(
+                dc,
+                UiRect::new(
+                    g.beautify_drawer.x + scale_for_dpi(10, dpi),
+                    g.beautify_drawer.y + scale_for_dpi(4, dpi),
+                    scale_for_dpi(140, dpi),
+                    scale_for_dpi(18, dpi),
+                ),
+                wtr("editor.beautify"),
+                ed.ui_font,
+                DesignTokens::INK,
+            );
+            draw_centered_label(
+                dc,
+                g.beautify_enable,
+                wtr("editor.beautify.enable"),
+                ed.status_font,
+                DesignTokens::INK,
+            );
+            draw_centered_label(
+                dc,
+                g.beautify_padding_value,
+                &pad_label,
+                ed.status_font,
+                DesignTokens::INK,
+            );
+            draw_centered_label(
+                dc,
+                g.beautify_radius_value,
+                &rad_label,
+                ed.status_font,
+                DesignTokens::INK,
+            );
+            draw_centered_label(
+                dc,
+                g.beautify_shadow,
+                wtr("editor.beautify.shadow"),
+                ed.status_font,
+                DesignTokens::INK,
+            );
+            draw_centered_label(
+                dc,
+                g.beautify_backdrop_pill,
+                panel.backdrop.label(),
+                ed.status_font,
+                DesignTokens::INK,
+            );
+            draw_centered_label(
+                dc,
+                g.beautify_aspect_pill,
+                panel.aspect.label(),
+                ed.status_font,
+                DesignTokens::INK,
+            );
+        }
         dib.present(hdc);
     }
 }

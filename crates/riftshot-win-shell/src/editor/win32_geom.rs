@@ -40,6 +40,15 @@ pub(super) enum EditorHitTarget {
     SendToStitch,
     StitchAllTabs,
     Save,
+    BeautifyToggle,
+    BeautifyEnable,
+    BeautifyPaddingMinus,
+    BeautifyPaddingPlus,
+    BeautifyRadiusMinus,
+    BeautifyRadiusPlus,
+    BeautifyShadow,
+    BeautifyBackdrop,
+    BeautifyAspect,
 }
 
 /// Computed `DESIGN.md` geometry for the Editor window's light Parchment tab strip, `sub-nav` toolbar, canvas, and bottom bar.
@@ -65,6 +74,16 @@ pub(super) struct ModernEditorGeometry {
     pub(super) stitch_pill: UiRect,
     pub(super) stitch_tabs_pill: UiRect,
     pub(super) save_pill: UiRect,
+    pub(super) beautify_pill: UiRect,
+    pub(super) beautify_drawer: UiRect,
+    pub(super) beautify_enable: UiRect,
+    pub(super) beautify_padding_stepper: UiRect,
+    pub(super) beautify_padding_value: UiRect,
+    pub(super) beautify_radius_stepper: UiRect,
+    pub(super) beautify_radius_value: UiRect,
+    pub(super) beautify_shadow: UiRect,
+    pub(super) beautify_backdrop_pill: UiRect,
+    pub(super) beautify_aspect_pill: UiRect,
 }
 
 impl ModernEditorGeometry {
@@ -113,10 +132,39 @@ impl ModernEditorGeometry {
             (self.stitch_pill, EditorHitTarget::SendToStitch),
             (self.stitch_tabs_pill, EditorHitTarget::StitchAllTabs),
             (self.save_pill, EditorHitTarget::Save),
+            (self.beautify_pill, EditorHitTarget::BeautifyToggle),
         ];
         for (rc, tgt) in pills {
             if rc.contains(mx, my) {
                 return Some(tgt);
+            }
+        }
+        if self.beautify_drawer.contains(mx, my) {
+            if self.beautify_enable.contains(mx, my) {
+                return Some(EditorHitTarget::BeautifyEnable);
+            }
+            if self.beautify_padding_stepper.contains(mx, my) {
+                let third = self.beautify_padding_stepper.width / 3;
+                if mx < self.beautify_padding_stepper.x + third {
+                    return Some(EditorHitTarget::BeautifyPaddingMinus);
+                }
+                return Some(EditorHitTarget::BeautifyPaddingPlus);
+            }
+            if self.beautify_radius_stepper.contains(mx, my) {
+                let third = self.beautify_radius_stepper.width / 3;
+                if mx < self.beautify_radius_stepper.x + third {
+                    return Some(EditorHitTarget::BeautifyRadiusMinus);
+                }
+                return Some(EditorHitTarget::BeautifyRadiusPlus);
+            }
+            if self.beautify_shadow.contains(mx, my) {
+                return Some(EditorHitTarget::BeautifyShadow);
+            }
+            if self.beautify_backdrop_pill.contains(mx, my) {
+                return Some(EditorHitTarget::BeautifyBackdrop);
+            }
+            if self.beautify_aspect_pill.contains(mx, my) {
+                return Some(EditorHitTarget::BeautifyAspect);
             }
         }
         None
@@ -371,6 +419,75 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
     let status_w = (copy_pill.x - status_x - scale_for_dpi(8, dpi)).max(16);
     let status_rect = UiRect::new(status_x, by, status_w, pill_h);
 
+    // 5. Beautify toggle chip next to the export actions + compact drawer above the bottom bar
+    let beautify_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.beautify"), 22, 66), dpi);
+    let beautify_pill = UiRect::new(copy_pill.x - btn_gap - beautify_w, by, beautify_w, pill_h);
+
+    let drawer_h = scale_for_dpi(132, dpi);
+    let beautify_drawer = UiRect::new(0, bottom_bar.y - drawer_h, cw, drawer_h);
+    let drawer_pad = scale_for_dpi(10, dpi);
+    let drawer_gap = scale_for_dpi(6, dpi);
+    let drawer_chip_h = scale_for_dpi(24, dpi);
+    let stepper_w = scale_for_dpi(120, dpi);
+    let enable_w = scale_for_dpi(
+        estimate_pill_width_96(wtr("editor.beautify.enable"), 20, 64),
+        dpi,
+    );
+    let backdrop_w = scale_for_dpi(
+        estimate_pill_width_96(wtr("editor.beautify.backdrop.parchment"), 20, 96),
+        dpi,
+    );
+    let aspect_w = scale_for_dpi(
+        estimate_pill_width_96(wtr("editor.beautify.aspect.none"), 20, 64),
+        dpi,
+    );
+
+    // Row 1: on/off toggle + padding stepper + radius stepper
+    let enable_rc = UiRect::new(
+        drawer_pad,
+        beautify_drawer.y + drawer_pad,
+        enable_w,
+        drawer_chip_h,
+    );
+    let padding_stepper = UiRect::new(
+        enable_rc.right() + drawer_gap,
+        enable_rc.y,
+        stepper_w,
+        drawer_chip_h,
+    );
+    let radius_stepper = UiRect::new(
+        padding_stepper.right() + drawer_gap,
+        enable_rc.y,
+        stepper_w,
+        drawer_chip_h,
+    );
+
+    // Row 2: shadow checkbox chip
+    let shadow_w = scale_for_dpi(
+        estimate_pill_width_96(wtr("editor.beautify.shadow"), 20, 64),
+        dpi,
+    );
+    let shadow_rc = UiRect::new(
+        drawer_pad,
+        enable_rc.bottom() + drawer_gap,
+        shadow_w,
+        drawer_chip_h,
+    );
+
+    // Row 3: backdrop preset dropdown chip + aspect dropdown chip
+    let backdrop_rc = UiRect::new(
+        drawer_pad,
+        shadow_rc.bottom() + drawer_gap,
+        backdrop_w,
+        drawer_chip_h,
+    );
+    let aspect_rc = UiRect::new(
+        backdrop_rc.right() + drawer_gap,
+        shadow_rc.bottom() + drawer_gap,
+        aspect_w,
+        drawer_chip_h,
+    );
+
     EDITOR.with(|slot| {
         if let Some(ed) = slot.borrow_mut().as_mut()
             && ed.hwnd == hwnd
@@ -396,6 +513,26 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
                 stitch_pill,
                 stitch_tabs_pill,
                 save_pill,
+                beautify_pill,
+                beautify_drawer,
+                beautify_enable: enable_rc,
+                beautify_padding_stepper: padding_stepper,
+                beautify_padding_value: UiRect::new(
+                    padding_stepper.x,
+                    padding_stepper.y,
+                    padding_stepper.width,
+                    padding_stepper.height,
+                ),
+                beautify_radius_stepper: radius_stepper,
+                beautify_radius_value: UiRect::new(
+                    radius_stepper.x,
+                    radius_stepper.y,
+                    radius_stepper.width,
+                    radius_stepper.height,
+                ),
+                beautify_shadow: shadow_rc,
+                beautify_backdrop_pill: backdrop_rc,
+                beautify_aspect_pill: aspect_rc,
             };
         }
     });

@@ -656,7 +656,7 @@ pub unsafe extern "C" fn riftshot_decode_image(
 /// riftshot_core::ffi::ensure_ffi_symbols_linked();
 /// ```
 pub fn ensure_ffi_symbols_linked() {
-    let symbols: [usize; 26] = [
+    let symbols: [usize; 27] = [
         riftshot_core_version as *const () as usize,
         riftshot_free_bytes as *const () as usize,
         riftshot_free_buffer as *const () as usize,
@@ -665,6 +665,7 @@ pub fn ensure_ffi_symbols_linked() {
         riftshot_free_image_result as *const () as usize,
         riftshot_logical_to_physical_json as *const () as usize,
         riftshot_crop_rgba as *const () as usize,
+        riftshot_crop_virtual_desktop as *const () as usize,
         riftshot_encode_rgba as *const () as usize,
         riftshot_decode_image as *const () as usize,
         riftshot_annotate_rgba as *const () as usize,

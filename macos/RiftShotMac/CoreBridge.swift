@@ -356,6 +356,147 @@ public struct Sha256VerifiedDTO: Codable, Sendable {
     public let sha256: String
     public let verified: Bool
 }
+/// Backdrop fill DTO matching `BackdropFill` in `riftshot-core`.
+public enum BackdropFillDTO: Sendable, Equatable {
+    /// Solid backdrop color.
+    case solid(RgbaColorDTO)
+    /// Vertical gradient from `top` to `bottom`.
+    case vertical(top: RgbaColorDTO, bottom: RgbaColorDTO)
+
+    /// Default parchment gradient (`#f5f5f7` → `#e1e4e8`).
+    public static let parchmentGradient = BackdropFillDTO.vertical(
+        top: RgbaColorDTO(r: 245, g: 245, b: 247, a: 255),
+        bottom: RgbaColorDTO(r: 225, g: 228, b: 232, a: 255)
+    )
+
+    /// Solid white backdrop (`#ffffff`).
+    public static let solidWhite = BackdropFillDTO.solid(
+        RgbaColorDTO(r: 255, g: 255, b: 255, a: 255)
+    )
+
+    /// Solid dark backdrop (`#272729`).
+    public static let solidDark = BackdropFillDTO.solid(
+        RgbaColorDTO(r: 39, g: 39, b: 41, a: 255)
+    )
+
+    /// Creates the backdrop fill for one core preset (`0` parchment gradient, `1` white, `2` dark).
+    ///
+    /// - Parameters:
+    ///   - preset: Core backdrop preset identifier.
+    /// - Returns: Matching `BackdropFillDTO`.
+    /// - Throws: Never.
+    /// - Example: `BackdropFillDTO.corePreset(1)` -> `.solidWhite`
+    public static func corePreset(_ preset: UInt32) -> BackdropFillDTO {
+        switch preset {
+        case 1: return solidWhite
+        case 2: return solidDark
+        default: return parchmentGradient
+        }
+    }
+}
+
+/// `Codable` conformance for `BackdropFillDTO` matching the Rust `serde` JSON shape.
+extension BackdropFillDTO: Codable {
+    /// Coding keys matching the Rust `serde` field names.
+    private enum CodingKeys: String, CodingKey {
+        case solid
+        case vertical
+    }
+
+    /// Coding keys for the `vertical` gradient payload.
+    private enum VerticalCodingKeys: String, CodingKey {
+        case top
+        case bottom
+    }
+
+    /// Decodes a `BackdropFillDTO` from `{"solid":[r,g,b,a]}` or `{"vertical":{"top":[...],"bottom":[...]}}`.
+    ///
+    /// - Parameters:
+    ///   - decoder: Decoder positioned on the backdrop JSON object.
+    /// - Returns: Decoded `BackdropFillDTO`.
+    /// - Throws: `DecodingError` when the shape does not match.
+    /// - Example: `let fill = try JSONDecoder().decode(BackdropFillDTO.self, from: data)`
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if container.contains(.solid) {
+            self = .solid(try container.decode(RgbaColorDTO.self, forKey: .solid))
+        } else {
+            let vertical = try container.nestedContainer(keyedBy: VerticalCodingKeys.self, forKey: .vertical)
+            self = .vertical(
+                top: try vertical.decode(RgbaColorDTO.self, forKey: .top),
+                bottom: try vertical.decode(RgbaColorDTO.self, forKey: .bottom)
+            )
+        }
+    }
+
+    /// Encodes a `BackdropFillDTO` into the Rust `serde` JSON shape.
+    ///
+    /// - Parameters:
+    ///   - encoder: Encoder positioned on the backdrop JSON object.
+    /// - Returns: None.
+    /// - Throws: `EncodingError` when serialization fails (unreachable).
+    /// - Example: `try JSONEncoder().encode(BackdropFillDTO.solidWhite)`
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case let .solid(color):
+            try container.encode(color, forKey: .solid)
+        case let .vertical(top, bottom):
+            var vertical = container.nestedContainer(keyedBy: VerticalCodingKeys.self, forKey: .vertical)
+            try vertical.encode(top, forKey: .top)
+            try vertical.encode(bottom, forKey: .bottom)
+        }
+    }
+}
+
+/// Target aspect ratio DTO matching `AspectPreset` in `riftshot-core`.
+public enum AspectPresetDTO: String, Codable, Sendable, Equatable {
+    /// 16:9 widescreen.
+    case wide = "wide"
+    /// 4:3 classic.
+    case classic = "classic"
+    /// 1:1 square.
+    case square = "square"
+}
+
+/// Beautified frame configuration DTO matching `BeautifyConfig` in `riftshot-core`.
+public struct BeautifyConfigDTO: Codable, Sendable, Equatable {
+    /// Uniform padding around the screenshot in pixels.
+    public let padding: UInt32
+    /// Screenshot corner radius in pixels.
+    public let corner_radius: UInt32
+    /// Draw a soft drop shadow under the screenshot.
+    public let shadow: Bool
+    /// Backdrop fill painted behind the framed screenshot.
+    public let backdrop: BackdropFillDTO
+    /// Optional target aspect ratio.
+    public let aspect: AspectPresetDTO?
+
+    /// Creates a beautify configuration matching `BeautifyConfig::default` in `riftshot-core`.
+    ///
+    /// - Parameters:
+    ///   - padding: Uniform padding in pixels (defaults to `64`).
+    ///   - corner_radius: Corner radius in pixels (defaults to `16`).
+    ///   - shadow: Whether to draw the drop shadow (defaults to `true`).
+    ///   - backdrop: Backdrop fill (defaults to the parchment gradient).
+    ///   - aspect: Optional target aspect ratio (`nil` keeps the source ratio).
+    /// - Returns: Initialized `BeautifyConfigDTO`.
+    /// - Throws: Never.
+    /// - Example: `let cfg = BeautifyConfigDTO()`
+    public init(
+        padding: UInt32 = 64,
+        corner_radius: UInt32 = 16,
+        shadow: Bool = true,
+        backdrop: BackdropFillDTO = .parchmentGradient,
+        aspect: AspectPresetDTO? = nil
+    ) {
+        self.padding = padding
+        self.corner_radius = corner_radius
+        self.shadow = shadow
+        self.backdrop = backdrop
+        self.aspect = aspect
+    }
+}
 
 /// Memory-safe namespace bridging Swift calls to the `riftshot-core` C ABI.
 public enum CoreBridge {
@@ -574,6 +715,39 @@ public enum CoreBridge {
                 return try consumeImageResult(raw)
             }
         }
+    }
+
+    /// Applies padding, rounded corners, a drop shadow, and a backdrop fill to an RGBA8 screenshot.
+    ///
+    /// - Parameters:
+    ///   - image: Source RGBA8 screenshot at its original resolution.
+    ///   - config: Beautify frame configuration (`padding`, `corner_radius`, `shadow`, `backdrop`, `aspect`).
+    /// - Returns: Framed `CoreImageData` with fresh RGBA8 pixels.
+    /// - Throws: `CoreBridgeError` if rendering fails (null pointers, size mismatch, or invalid config JSON).
+    /// - Example: `let framed = try CoreBridge.renderBeautified(image: shot, config: cfg)`
+    public static func renderBeautified(
+        image: CoreImageData,
+        config: BeautifyConfigDTO
+    ) throws -> CoreImageData {
+        let configJson = try encodeJSON(config)
+        return try image.rgba.withUnsafeBytes { raw in
+            let buf = raw.bindMemory(to: UInt8.self)
+            return try configJson.withCString { cfgPtr in
+                let result = riftshot_beautify_rgba(buf.baseAddress, buf.count, image.width, image.height, cfgPtr)
+                return try consumeImageResult(result)
+            }
+        }
+    }
+
+    /// Returns the default beautify configuration for shell UIs.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `BeautifyConfigDTO` matching `BeautifyConfig::default` in `riftshot-core`.
+    /// - Throws: `CoreBridgeError` if decoding the core default JSON fails.
+    /// - Example: `let cfg = try CoreBridge.beautifyDefaults()`
+    public static func beautifyDefaults() throws -> BeautifyConfigDTO {
+        let data = try consumeResult(riftshot_beautify_defaults_json())
+        return try decodeJSON(BeautifyConfigDTO.self, from: data)
     }
 
     /// Returns manual update configuration (`current_version`, `api_url`, `releases_url`, `target_triple`).

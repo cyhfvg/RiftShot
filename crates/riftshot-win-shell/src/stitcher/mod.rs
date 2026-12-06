@@ -11,7 +11,7 @@ mod win32_paint;
 
 use riftshot_core::error::CoreResult;
 use riftshot_core::image_buf::RgbaImage;
-use riftshot_core::stitch::{StitchConfig, StitchPlan, StitchQueue};
+use riftshot_core::stitch::{StitchConfig, StitchPlan, StitchQueue, stitch_owned_images};
 use riftshot_core::stitch_overlap::StitchOverlapMode;
 
 /// Portable controller wrapping [`StitchQueue`], [`StitchConfig`], and display labels for the Windows Stitcher window.
@@ -458,15 +458,11 @@ impl WinStitchController {
     /// assert_eq!(out.height(), 25);
     /// ```
     pub fn render(&self) -> CoreResult<RgbaImage> {
-        match self.overlap_mode {
-            StitchOverlapMode::Off => self.queue.render(&self.config),
-            StitchOverlapMode::Auto => {
-                let mut images = self.queue.images().to_vec();
-                riftshot_core::stitch::trim_overlaps(&mut images);
-                let refs: Vec<&RgbaImage> = images.iter().collect();
-                riftshot_core::stitch::stitch_images(&refs, &self.config)
-            }
-        }
+        let config = StitchConfig {
+            overlap_mode: self.overlap_mode,
+            ..self.config
+        };
+        stitch_owned_images(self.queue.images().to_vec(), &config)
     }
 
     /// Returns the active overlap-trimming policy.

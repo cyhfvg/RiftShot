@@ -207,6 +207,7 @@ fn stitch_queue_supports_all_alignments_and_resize_strategies() {
                     background: RgbaColor::transparent(),
                     resize_strategy: strategy,
                     limits: StitchMemoryLimits::default(),
+                    overlap_mode: riftshot_core::stitch_overlap::StitchOverlapMode::Off,
                 };
                 let plan = queue.estimate(&cfg).expect("plan ok");
                 let out = queue.render(&cfg).expect("render ok");

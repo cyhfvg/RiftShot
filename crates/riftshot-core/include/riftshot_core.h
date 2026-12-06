@@ -97,6 +97,23 @@ RiftShotImageResult riftshot_crop_rgba(
     const char *selection_json
 );
 
+/** One monitor frame passed into riftshot_crop_virtual_desktop(). */
+typedef struct RiftShotMonitorFrame {
+    RiftShotRgbaSlice image;
+    double origin_x;
+    double origin_y;
+    double width;
+    double height;
+    double scale_factor;
+} RiftShotMonitorFrame;
+
+/** Crops a selection rectangle that may span multiple monitors using frozen per-display captures. */
+RiftShotImageResult riftshot_crop_virtual_desktop(
+    const char *selection_json,
+    const RiftShotMonitorFrame *monitors,
+    size_t count
+);
+
 /** Encodes an RGBA8 image into PNG, JPEG, or WebP bytes according to EncodeOptions JSON. */
 RiftShotResult riftshot_encode_rgba(
     const uint8_t *rgba_ptr,

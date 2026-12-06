@@ -52,6 +52,8 @@ pub(super) enum EditorDropdown {
     LineStyle,
     FontFamily,
     FontSize,
+    BeautifyBackdrop,
+    BeautifyAspect,
 }
 
 /// Complete state for the single shared multi-tab Win32 annotation editor window.
@@ -91,6 +93,8 @@ pub(super) struct EditorWindowState {
     pub(super) hover_image_pt: Option<Point2D>,
     /// True after `TrackMouseEvent(TME_LEAVE)` has been armed for `canvas_hwnd`.
     pub(super) tracking_canvas_leave: bool,
+    /// True while the compact Beautify drawer is open above the bottom bar.
+    pub(super) beautify_drawer_open: bool,
 }
 
 thread_local! {
@@ -284,6 +288,7 @@ pub fn open_editor_window(image: RgbaImage, title: Option<String>) -> Result<()>
                     ed.stroke_points.clear();
                     ed.dragging_selection = false;
                     ed.active_dropdown = None;
+                    ed.beautify_drawer_open = false;
                     if let Some(tab) = ed.workspace.active_tab() {
                         ed.rendered_bgra = std::sync::Arc::new(rgba_to_bgra(&tab.ctrl.render()));
                         ed.status_text = wtr_args(
@@ -457,6 +462,7 @@ pub fn open_editor_window(image: RgbaImage, title: Option<String>) -> Result<()>
             pan_last_y: 0,
             hover_image_pt: None,
             tracking_canvas_leave: false,
+            beautify_drawer_open: false,
         });
     });
 

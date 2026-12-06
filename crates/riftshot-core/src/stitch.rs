@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, CoreResult};
 use crate::image_buf::{RgbaColor, RgbaImage};
-use crate::stitch_overlap::detect_pair_overlap;
+use crate::stitch_overlap::StitchOverlapMode;
+pub use crate::stitch_overlap::trim_overlaps;
 
 /// Default maximum single-axis output dimension (`16384` pixels).
 pub const DEFAULT_STITCH_MAX_DIMENSION: u32 = 16_384;
@@ -157,55 +158,6 @@ impl Default for StitchMemoryLimits {
     }
 }
 
-/// Trims rows shared between consecutive vertically stacked screenshots.
-///
-/// Feeds each adjacent pair through [`crate::stitch_overlap::detect_pair_overlap`] and drops the
-/// duplicated top rows of the later image, so a scroll-capture sequence stitches without the
-/// repeated band. Pairs whose widths differ or that share fewer than eight rows are left intact.
-///
-/// # Arguments
-/// * `images` - Owned screenshots in scroll order; later entries are trimmed in place.
-///
-/// # Returns
-/// * `usize` - Total number of rows removed across all images.
-///
-/// # Errors / Exceptions
-/// * None. Images that cannot be re-sliced keep their original pixels.
-///
-/// # Examples
-/// ```
-/// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
-/// use riftshot_core::stitch::trim_overlaps;
-///
-/// let top = RgbaImage::filled(10, 20, RgbaColor::white()).unwrap();
-/// let bottom = RgbaImage::filled(10, 20, RgbaColor::black()).unwrap();
-/// let mut images = vec![top, bottom];
-/// assert_eq!(trim_overlaps(&mut images), 0);
-/// assert_eq!(images.len(), 2);
-/// ```
-pub fn trim_overlaps(images: &mut [RgbaImage]) -> usize {
-    let mut removed = 0usize;
-    for index in 1..images.len() {
-        let Some(seam) = detect_pair_overlap(&images[index - 1], &images[index], 8) else {
-            continue;
-        };
-        let width = images[index].width() as usize;
-        let height = images[index].height();
-        let trimmed = seam.overlap_px.min(height.saturating_sub(2));
-        if trimmed == 0 {
-            continue;
-        }
-        let bytes = images[index].as_bytes();
-        let start = trimmed as usize * width * 4;
-        let data = bytes[start..].to_vec();
-        if let Ok(cropped) = RgbaImage::new(images[index].width(), height - trimmed, data) {
-            images[index] = cropped;
-            removed += trimmed as usize;
-        }
-    }
-    removed
-}
-
 /// Complete layout and styling configuration for multi-image stitching.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StitchConfig {
@@ -230,6 +182,9 @@ pub struct StitchConfig {
     /// Pre-allocation dimension and memory guardrails.
     #[serde(default)]
     pub limits: StitchMemoryLimits,
+    /// Overlap policy applied by [`stitch_owned_images`] (`off` keeps every pixel).
+    #[serde(default)]
+    pub overlap_mode: StitchOverlapMode,
 }
 
 impl Default for StitchConfig {
@@ -260,6 +215,7 @@ impl Default for StitchConfig {
             background: RgbaColor::white(),
             resize_strategy: ResizeStrategy::None,
             limits: StitchMemoryLimits::default(),
+            overlap_mode: StitchOverlapMode::Off,
         }
     }
 }
@@ -852,6 +808,45 @@ impl StitchQueue {
         let refs: Vec<&RgbaImage> = self.items.iter().collect();
         stitch_images(&refs, config)
     }
+}
+
+/// Stitches owned images, trimming shared rows first when `config.overlap_mode` is `Auto`.
+///
+/// Use this entry point when the caller already owns the screenshots (stitcher queues, C ABI
+/// slices); the borrowed [`stitch_images`] entry point cannot trim in place.
+///
+/// # Arguments
+/// * `images` - Owned screenshots in stitch order.
+/// * `config` - Direction, spacing, styling, limits, and overlap policy.
+///
+/// # Returns
+/// * `CoreResult<RgbaImage>` - Stitched canvas at full resolution.
+///
+/// # Errors / Exceptions
+/// * Returns [`CoreError::EmptyStitchInput`] when `images` is empty and
+///   [`CoreError::StitchMemoryLimitExceeded`] when the plan exceeds `config.limits`.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+/// use riftshot_core::stitch::{StitchConfig, stitch_owned_images};
+///
+/// let images = vec![
+///     RgbaImage::filled(20, 10, RgbaColor::white()).unwrap(),
+///     RgbaImage::filled(20, 10, RgbaColor::black()).unwrap(),
+/// ];
+/// let out = stitch_owned_images(images, &StitchConfig::default()).unwrap();
+/// assert_eq!(out.height(), 20);
+/// ```
+pub fn stitch_owned_images(
+    mut images: Vec<RgbaImage>,
+    config: &StitchConfig,
+) -> CoreResult<RgbaImage> {
+    if config.overlap_mode == StitchOverlapMode::Auto {
+        let _ = trim_overlaps(&mut images);
+    }
+    let refs: Vec<&RgbaImage> = images.iter().collect();
+    stitch_images(&refs, config)
 }
 
 /// Computes target `(width, height)` for each input image after applying [`ResizeStrategy`].

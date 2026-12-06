@@ -3,7 +3,7 @@
 use riftshot_core::annotate::LineStyle;
 use riftshot_core::image_buf::{RgbaColor, RgbaImage};
 
-use super::{WinEditorController, WinEditorTool};
+use super::{WinBeautifyPanel, WinEditorController, WinEditorTool};
 
 /// Single panel tab entry inside [`WinEditorWorkspace`].
 #[derive(Debug)]
@@ -20,6 +20,8 @@ pub struct WinEditorTab {
     pub scroll_y: i32,
     /// Saved canvas zoom in thousandths (`1000` = 100%).
     pub zoom_millis: i32,
+    /// Per-tab Beautify panel configuration (framing applied only on Copy/Save export).
+    pub beautify: WinBeautifyPanel,
 }
 
 /// Multi-panel tab manager backing the single shared Windows Editor window.
@@ -154,6 +156,7 @@ impl WinEditorWorkspace {
             scroll_x: 0,
             scroll_y: 0,
             zoom_millis: 1000,
+            beautify: WinBeautifyPanel::default(),
         });
         self.active_index = self.tabs.len() - 1;
         self.active_index
@@ -244,6 +247,49 @@ impl WinEditorWorkspace {
     /// ```
     pub fn active_tab_mut(&mut self) -> Option<&mut WinEditorTab> {
         self.tabs.get_mut(self.active_index)
+    }
+
+    /// Borrows the active tab's Beautify panel configuration, if a tab is open.
+    ///
+    /// # Arguments
+    /// * `&self` - Workspace reference.
+    ///
+    /// # Returns
+    /// * `Option<&WinBeautifyPanel>` - Active tab Beautify panel reference.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// assert!(WinEditorWorkspace::new().active_beautify_panel().is_none());
+    /// ```
+    #[must_use]
+    pub fn active_beautify_panel(&self) -> Option<&WinBeautifyPanel> {
+        self.active_tab().map(|tab| &tab.beautify)
+    }
+
+    /// Mutably borrows the active tab's Beautify panel configuration, if a tab is open.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable workspace.
+    ///
+    /// # Returns
+    /// * `Option<&mut WinBeautifyPanel>` - Mutable active tab Beautify panel reference.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// assert!(WinEditorWorkspace::new().active_beautify_panel_mut().is_none());
+    /// ```
+    pub fn active_beautify_panel_mut(&mut self) -> Option<&mut WinBeautifyPanel> {
+        self.active_tab_mut().map(|tab| &mut tab.beautify)
     }
 
     /// Switches active focus to the panel tab at `index` and synchronizes shared tool/style settings.

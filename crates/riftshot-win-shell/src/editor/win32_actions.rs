@@ -1,8 +1,8 @@
 //! Editor multi-tab commands, font/style pickers, and customizable shortcut dispatch.
 
+use riftshot_core::annotate::LayerOrderOp;
 use std::ptr;
 
-use riftshot_core::annotate::LayerOrderOp;
 use riftshot_core::codec::format_byte_size;
 use riftshot_core::image_buf::RgbaColor;
 use windows_sys::Win32::Foundation::{HWND, RECT};
@@ -406,6 +406,21 @@ pub(super) fn switch_editor_tab(hwnd: HWND, index: usize) {
 /// open_style_dropdown(hwnd, EditorDropdown::FontFamily);
 /// ```
 fn open_style_dropdown(hwnd: HWND, dropdown: EditorDropdown) {
+    match dropdown {
+        EditorDropdown::BeautifyBackdrop => {
+            return super::beautify_actions::open_beautify_dropdown(
+                hwnd,
+                super::beautify_actions::BeautifyDropdown::Backdrop,
+            );
+        }
+        EditorDropdown::BeautifyAspect => {
+            return super::beautify_actions::open_beautify_dropdown(
+                hwnd,
+                super::beautify_actions::BeautifyDropdown::Aspect,
+            );
+        }
+        _ => {}
+    }
     let popup_ctx = EDITOR.with(|slot| {
         let mut guard = slot.borrow_mut();
         let ed = guard.as_mut().filter(|e| e.hwnd == hwnd)?;
@@ -444,6 +459,7 @@ fn open_style_dropdown(hwnd: HWND, dropdown: EditorDropdown) {
                     .collect(),
                 ed.font_size_idx,
             ),
+            EditorDropdown::BeautifyBackdrop | EditorDropdown::BeautifyAspect => return None,
         };
         Some((pill_rc, items, cur_idx, ed.dpi, ed.canvas_hwnd))
     });
@@ -516,6 +532,7 @@ fn open_style_dropdown(hwnd: HWND, dropdown: EditorDropdown) {
                         ed.workspace.set_font_size(FONT_SIZE_PRESETS[clamped]);
                         should_restyle_text = true;
                     }
+                    EditorDropdown::BeautifyBackdrop | EditorDropdown::BeautifyAspect => {}
                 }
             }
         }
@@ -587,6 +604,74 @@ pub(super) fn execute_editor_target_inner(
             select_editor_tool(hwnd, tool);
             return;
         }
+        EditorHitTarget::BeautifyToggle => {
+            EDITOR.with(|slot| {
+                if let Some(ed) = slot.borrow_mut().as_mut()
+                    && ed.hwnd == hwnd
+                {
+                    ed.beautify_drawer_open = !ed.beautify_drawer_open;
+                }
+            });
+        }
+        EditorHitTarget::BeautifyEnable => {
+            EDITOR.with(|slot| {
+                if let Some(ed) = slot.borrow_mut().as_mut().filter(|e| e.hwnd == hwnd)
+                    && let Some(panel) = ed.workspace.active_beautify_panel_mut()
+                {
+                    panel.enabled = !panel.enabled;
+                }
+            });
+        }
+        EditorHitTarget::BeautifyPaddingMinus => {
+            super::beautify_actions::step_beautify_field(
+                hwnd,
+                super::beautify_actions::BeautifyField::Padding,
+                -8,
+            );
+        }
+        EditorHitTarget::BeautifyPaddingPlus => {
+            super::beautify_actions::step_beautify_field(
+                hwnd,
+                super::beautify_actions::BeautifyField::Padding,
+                8,
+            );
+        }
+        EditorHitTarget::BeautifyRadiusMinus => {
+            super::beautify_actions::step_beautify_field(
+                hwnd,
+                super::beautify_actions::BeautifyField::Radius,
+                -4,
+            );
+        }
+        EditorHitTarget::BeautifyRadiusPlus => {
+            super::beautify_actions::step_beautify_field(
+                hwnd,
+                super::beautify_actions::BeautifyField::Radius,
+                4,
+            );
+        }
+        EditorHitTarget::BeautifyShadow => {
+            EDITOR.with(|slot| {
+                if let Some(ed) = slot.borrow_mut().as_mut().filter(|e| e.hwnd == hwnd)
+                    && let Some(panel) = ed.workspace.active_beautify_panel_mut()
+                {
+                    panel.shadow = !panel.shadow;
+                }
+            });
+        }
+        EditorHitTarget::BeautifyBackdrop => {
+            super::beautify_actions::open_beautify_dropdown(
+                hwnd,
+                super::beautify_actions::BeautifyDropdown::Backdrop,
+            );
+        }
+        EditorHitTarget::BeautifyAspect => {
+            super::beautify_actions::open_beautify_dropdown(
+                hwnd,
+                super::beautify_actions::BeautifyDropdown::Aspect,
+            );
+        }
+
         EditorHitTarget::ColorPicker => {
             let initial = EDITOR.with(|slot| {
                 slot.borrow()
@@ -763,13 +848,7 @@ pub(super) fn execute_editor_target_inner(
             }
         }
         EditorHitTarget::Save => {
-            let img = EDITOR.with(|slot| {
-                slot.borrow()
-                    .as_ref()
-                    .filter(|e| e.hwnd == hwnd)
-                    .and_then(|ed| ed.workspace.active_tab())
-                    .map(|tab| tab.ctrl.render())
-            });
+            let img = super::beautify_actions::export_active_tab_image(hwnd);
             if let Some(rendered) = img {
                 let quality = resolve_effective_quality(
                     current_save_quality(),
@@ -846,13 +925,7 @@ pub(super) fn execute_editor_target_inner(
 /// ```
 pub(super) fn execute_copy_action(hwnd: HWND, from_shortcut: bool, allow_alt_override: bool) {
     let _ = from_shortcut;
-    let img = EDITOR.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .filter(|e| e.hwnd == hwnd)
-            .and_then(|ed| ed.workspace.active_tab())
-            .map(|tab| tab.ctrl.render())
-    });
+    let img = super::beautify_actions::export_active_tab_image(hwnd);
     if let Some(rendered) = img {
         let quality = resolve_effective_quality(
             current_copy_quality(),

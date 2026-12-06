@@ -2,6 +2,10 @@
 
 use super::*;
 
+fn riftshot_core_stitch_overlap_mode() -> crate::stitch_overlap::StitchOverlapMode {
+    crate::stitch_overlap::StitchOverlapMode::Off
+}
+
 #[test]
 fn memory_limit_guard_blocks_oversized_canvas_before_allocation() {
     let cfg = StitchConfig {
@@ -32,6 +36,7 @@ fn horizontal_alignment_and_resize_strategy_work() {
         background: RgbaColor::dark_gray(),
         resize_strategy: ResizeStrategy::MatchMax,
         limits: StitchMemoryLimits::default(),
+        overlap_mode: riftshot_core_stitch_overlap_mode(),
     };
     let stitched = stitch_images(&[&a, &b], &cfg).expect("stitch ok");
     assert_eq!(

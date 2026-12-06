@@ -16,6 +16,10 @@ final class EditorTabItem {
     var cachedCGImage: CGImage?
     /// True after an annotation edit that has not been saved.
     var isDirty = false
+    /// Beautify frame configuration remembered per tab (`nil` disables beautified output).
+    var beautifyConfig: BeautifyConfigDTO?
+    /// Last beautify drawer height so reopening the drawer restores the previous size.
+    var beautifyDrawerHeight: CGFloat = 132
 
     /// Creates a new editor panel tab backed by an independent `AnnotationSessionBridge`.
     ///

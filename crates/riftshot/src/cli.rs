@@ -13,11 +13,7 @@ use riftshot_core::codec::{
 use riftshot_core::i18n::{available_locales, builtin_catalog};
 use riftshot_core::image_buf::{RgbaColor, RgbaImage};
 use riftshot_core::settings::{AboutMetadata, AppSettings, KeyCombo, PlatformKind, ShortcutAction};
-use riftshot_core::stitch::{
-    DEFAULT_STITCH_MAX_BYTES, DEFAULT_STITCH_MAX_DIMENSION, DEFAULT_STITCH_MAX_PIXELS,
-    ResizeStrategy, StitchAlignment, StitchConfig, StitchDirection, StitchMemoryLimits,
-    stitch_images,
-};
+use riftshot_core::stitch_overlap::StitchOverlapMode;
 use serde::Serialize;
 
 use crate::macos_bridge;
@@ -344,9 +340,6 @@ pub fn execute(cli: Cli) -> Result<()> {
                 decoded.push(load_image(path)?);
             }
             let bg = RgbaColor::from_hex(&background)?;
-            if auto_overlap && matches!(direction, CliDirection::Vertical) {
-                let _removed = riftshot_core::stitch::trim_overlaps(&mut decoded);
-            }
             let strategy = parse_resize_strategy(&resize)?;
             let config = StitchConfig {
                 direction: match direction {
@@ -368,9 +361,13 @@ pub fn execute(cli: Cli) -> Result<()> {
                     max_pixels: DEFAULT_STITCH_MAX_PIXELS.max(max_bytes / 4),
                     max_bytes,
                 },
+                overlap_mode: if auto_overlap && matches!(direction, CliDirection::Vertical) {
+                    StitchOverlapMode::Auto
+                } else {
+                    StitchOverlapMode::Off
+                },
             };
-            let refs: Vec<&RgbaImage> = decoded.iter().collect();
-            let stitched = stitch_images(&refs, &config).context("stitch failed")?;
+            let stitched = stitch_owned_images(decoded, &config).context("stitch failed")?;
             save_image(&stitched, &output, quality)
         }
         Some(Commands::Beautify {

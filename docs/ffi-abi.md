@@ -38,7 +38,7 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 | `15` | `InvalidArgument` | Generic invalid input parameter (including shortcut validation conflicts) |
 | `99` | `InternalPanic` | Unexpected panic caught at the FFI boundary |
 
-## 3. Exported C ABI Functions (52 Symbols)
+## 3. Exported C ABI Functions (63 Symbols)
 
 ### Version & Cleanup
 - `const char *riftshot_core_version(void)`
@@ -85,6 +85,17 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 - `RiftShotResult riftshot_stitch_estimate_json(const char *dimensions_json, const char *config_json)`
 - `RiftShotImageResult riftshot_stitch_rgba(const RiftShotRgbaSlice *images_ptr, size_t count, const char *config_json)`
 - `RiftShotImageResult riftshot_stitch_encoded(const RiftShotByteSlice *buffers_ptr, size_t count, const char *config_json)`
+
+### Screenshot Beautifier (FEAT-04)
+- `RiftShotImageResult riftshot_beautify_rgba(const uint8_t *rgba_ptr, size_t rgba_len, uint32_t width, uint32_t height, const char *config_json)` — Applies padding, rounded corners, an optional drop shadow, a backdrop fill and an optional `16:9` / `4:3` / `1:1` frame to an RGBA8 screenshot, returning the framed RGBA8 image.
+- `RiftShotResult riftshot_beautify_defaults_json(void)` — Returns the default `BeautifyConfig` as UTF-8 JSON so shells can seed their drawer.
+- `RiftShotResult riftshot_beautify_backdrop_json(uint32_t preset)` — Returns one `BackdropFill` preset (`0` parchment gradient, `1` solid white, `2` solid dark `#272729`) as UTF-8 JSON.
+
+### Scrolling Capture Session (FEAT-02)
+- `RiftShotScrollSessionHandle *riftshot_scroll_session_create(uint32_t max_rows)` — Creates a scroll-stitch session bounded to `max_rows` output rows (`0` = unlimited).
+- `void riftshot_scroll_session_destroy(RiftShotScrollSessionHandle *handle)` — Frees the session and every accepted frame.
+- `RiftShotResult riftshot_scroll_session_push_frame(RiftShotScrollSessionHandle *handle, const uint8_t *rgba_ptr, size_t rgba_len, uint32_t width, uint32_t height)` — Appends one frame, trimming the rows it shares with the previous capture; returns `{"status":"appended","new_rows":N,"overlap_rows":M}` or `{"status":"duplicate"}`.
+- `RiftShotImageResult riftshot_scroll_session_render(const RiftShotScrollSessionHandle *handle)` — Renders every accepted frame into one tall RGBA8 image.
 
 ### Internationalization (`i18n`), Embedded Icons, About & Settings
 - `RiftShotResult riftshot_i18n_locales_json(void)` — Returns JSON array of all compiled-in `LocaleDescriptor` objects (`code`, `native_name`, `english_name`, with `"en"` first).
@@ -200,6 +211,19 @@ Supported `"type"` variants:
 - `"mosaic_brush"` (`points`, `radius`, `block_size`)
 - `"blur_rect"` (`x`, `y`, `width`, `height`, `radius`)
 - `"blur_brush"` (`points`, `brush_radius`, `blur_radius`)
+
+### `BeautifyConfig`
+```json
+{
+  "padding": 64,
+  "corner_radius": 16,
+  "shadow": true,
+  "backdrop": { "vertical": { "top": [245, 245, 247, 255], "bottom": [225, 228, 232, 255] } },
+  "aspect": "wide"
+}
+```
+- `backdrop` is either `{ "solid": [r, g, b, a] }` or `{ "vertical": { "top": [r,g,b,a], "bottom": [r,g,b,a] } }`.
+- `aspect` is `null`, `"wide"` (`16:9`), `"classic"` (`4:3`) or `"square"` (`1:1`).
 
 ### `StitchConfig`
 ```json

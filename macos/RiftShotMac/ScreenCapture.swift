@@ -16,6 +16,10 @@ public struct CapturedDisplay: Sendable {
     public let image: CoreImageData
     /// Overlay image viewing the same bytes as `image`. Not a second pixel buffer.
     public let cgImage: CGImage
+    /// Virtual-desktop origin of this display, i.e. `geometry.origin_x` / `geometry.origin_y`.
+    /// Derived from `appKitFrame` against the primary screen's AppKit origin so captures taken
+    /// while displays are rearranged still line up with the frozen snapshots.
+    public let virtualOrigin: NSPoint
 }
 
 /// Errors raised by macOS screen capture, permissions, clipboard, or file dialogs.
@@ -178,7 +182,7 @@ public enum MacScreenCapture {
             completion(.failure(MacCaptureError.noDisplaysFound))
             return
         }
-        let primaryHeight = primaryScreen.frame.height
+        let primaryOrigin = primaryScreen.frame.origin
 
         if #available(macOS 14.0, *) {
             var jobs: [DisplayCaptureJob] = []
@@ -211,7 +215,7 @@ public enum MacScreenCapture {
                                 guard let shot = try await MacScreenCapture.captureDisplay(
                                     job: job,
                                     display: scDisplay,
-                                    primaryHeight: primaryHeight
+                                    primaryOrigin: primaryOrigin
                                 ) else {
                                     return nil
                                 }
@@ -261,15 +265,16 @@ public enum MacScreenCapture {
     /// - Parameters:
     ///   - job: Display id, frame, scale, and result order.
     ///   - display: ScreenCaptureKit display to shoot.
-    ///   - primaryHeight: Primary screen height in points, used to flip AppKit coordinates.
+    ///   - primaryOrigin: Primary screen AppKit origin used to convert frames into
+    ///     top-left virtual-desktop coordinates.
     /// - Returns: The captured display, or `nil` when the RGBA buffer cannot be built.
     /// - Throws: ScreenCaptureKit errors from `SCScreenshotManager.captureImage`.
-    /// - Example: `let shot = try await MacScreenCapture.captureDisplay(job: job, display: screen, primaryHeight: 900)`
+    /// - Example: `let shot = try await MacScreenCapture.captureDisplay(job: job, display: screen, primaryOrigin: .zero)`
     @available(macOS 14.0, *)
     private static func captureDisplay(
         job: DisplayCaptureJob,
         display: SCDisplay,
-        primaryHeight: CGFloat
+        primaryOrigin: NSPoint
     ) async throws -> CapturedDisplay? {
         let config = SCStreamConfiguration()
         config.width = Int((Double(job.frame.width) * job.scale).rounded())
@@ -281,19 +286,21 @@ public enum MacScreenCapture {
         guard let image = CoreImageData.from(cgImage: shot), let cgImage = image.toCGImage() else {
             return nil
         }
-        let topLeftY = Double(primaryHeight - (job.frame.origin.y + job.frame.height))
+        let virtualOriginX = Double(primaryOrigin.x + job.frame.origin.x)
+        let virtualOriginY = Double(primaryOrigin.y - (job.frame.origin.y + job.frame.height))
         return CapturedDisplay(
             displayID: job.displayID,
             appKitFrame: job.frame,
             geometry: DisplayGeometryDTO(
-                origin_x: Double(job.frame.origin.x),
-                origin_y: topLeftY,
+                origin_x: virtualOriginX,
+                origin_y: virtualOriginY,
                 width: Double(job.frame.width),
                 height: Double(job.frame.height),
                 scale_factor: job.scale
             ),
             image: image,
-            cgImage: cgImage
+            cgImage: cgImage,
+            virtualOrigin: NSPoint(x: virtualOriginX, y: virtualOriginY)
         )
     }
 

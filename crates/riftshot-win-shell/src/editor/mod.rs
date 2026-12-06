@@ -1,5 +1,8 @@
 //! Windows macOS-aligned modern annotation editor controller, multi-tab workspace, and native Win32 Editor window.
 
+mod beautify;
+#[cfg(windows)]
+mod beautify_actions;
 #[cfg(windows)]
 mod canvas_zoom;
 mod gesture;
@@ -25,6 +28,7 @@ mod win32_keys;
 mod win32_paint;
 mod workspace;
 pub use crate::stitcher::WinStitchController;
+pub use beautify::{WinAspectPreset, WinBackdropPreset, WinBeautifyPanel, framed_size};
 use riftshot_core::annotate::{
     AnnotationKind, AnnotationSession, DEFAULT_MAX_HISTORY, LayerOrderOp, LineStyle, Point2D,
     RasterTextBitmap,

@@ -109,6 +109,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private let backBtn = AppleActionButton(style: .pearlCapsule, size: .compact)
     private let copyBtn = AppleActionButton(style: .pearlCapsule, size: .compact)
     private let stitchBtn = AppleActionButton(style: .pearlCapsule, size: .compact)
+    private let beautifyBtn = AppleActionButton(style: .pearlCapsule, size: .compact)
+    private let beautifyPanel = BeautifyPanelView()
+    private var beautifyDrawerHeight: CGFloat = 132
     private let stitchTabsBtn = AppleActionButton(style: .secondaryPill, size: .compact)
     private let saveBtn = AppleActionButton(style: .primary, size: .regular)
 
@@ -238,6 +241,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         reloadActiveTabCanvas(reRender: true)
         tabBar.reload(tabs: tabs, activeTabID: activeTabID)
         updateWindowTitleAndStitchTabsState()
+        syncBeautifyPanel(for: activeTab)
 
         if tabs.count > 1 {
             setStatusText(
@@ -474,6 +478,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         }
         stitchBtn.onPress = { [weak self] in self?.sendToStitch() }
         stitchTabsBtn.onPress = { [weak self] in self?.stitchAllOpenTabs() }
+        beautifyBtn.onPress = { [weak self] in self?.toggleBeautifyDrawer() }
         saveBtn.keyEquivalent = "\r"
         saveBtn.onPress = { [weak self] in
             self?.saveComposited(allowOptionOverride: true)
@@ -503,6 +508,11 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         bottomBar.spacing = 6
         bottomBar.translatesAutoresizingMaskIntoConstraints = false
         bottomTile.addSubview(bottomBar)
+        beautifyPanel.isHidden = true
+        beautifyPanel.onConfigChange = { [weak self] newConfig in
+            self?.applyBeautifyConfig(newConfig)
+        }
+        root.addSubview(beautifyPanel)
 
         root.addSubview(tabBar)
         root.addSubview(subNavTile)
@@ -529,11 +539,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             bottomTile.heightAnchor.constraint(equalToConstant: 56),
 
             bottomBar.leadingAnchor.constraint(equalTo: bottomTile.leadingAnchor, constant: 12),
+            beautifyPanel.heightAnchor.constraint(equalToConstant: beautifyDrawerHeight),
+            beautifyPanel.bottomAnchor.constraint(equalTo: bottomTile.topAnchor),
+            beautifyPanel.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            beautifyPanel.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             bottomBar.trailingAnchor.constraint(equalTo: bottomTile.trailingAnchor, constant: -12),
             bottomBar.centerYAnchor.constraint(equalTo: bottomTile.centerYAnchor),
         ])
 
         win.contentView = root
+            beautifyPanel.isHidden = true
     }
 
     /// Populates `lineStyleDropdown` with localized Solid and Dashed options while preserving selection.
@@ -621,10 +636,57 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         stitchBtn.title = L.tr("editor.send_to_stitch")
         saveBtn.title = L.tr("editor.save")
         saveBtn.toolTip = AppStateManager.shared.saveTooltipText()
+        beautifyBtn.title = L.tr("editor.beautify.title")
+        beautifyPanel.refreshLocalizedStrings()
 
         updateWindowTitleAndStitchTabsState()
         refreshReadyStatusLabel()
     }
+
+    /// Toggles the compact Beautify drawer above the bottom bar.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Triggered by `beautifyBtn`.
+    private func toggleBeautifyDrawer() {
+        beautifyPanel.isHidden.toggle()
+        if beautifyPanel.isHidden == false {
+            syncBeautifyPanel(for: activeTab)
+        }
+    }
+
+    /// Mirrors `tab`'s remembered beautify configuration into the drawer controls.
+    ///
+    /// - Parameters:
+    ///   - tab: Active panel tab whose configuration should be mirrored (`nil` clears the drawer).
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called from `selectTab`, `addTab`, and `toggleBeautifyDrawer`.
+    private func syncBeautifyPanel(for tab: EditorTabItem?) {
+        guard let tab else {
+            beautifyPanel.config = BeautifyConfigDTO()
+            beautifyPanel.enabled = false
+            return
+        }
+        let cfg = tab.beautifyConfig ?? BeautifyConfigDTO()
+        beautifyPanel.config = cfg
+        beautifyPanel.enabled = tab.beautifyConfig != nil
+    }
+
+    /// Stores a drawer-edited configuration on the active tab and keeps the drawer enabled.
+    ///
+    /// - Parameters:
+    ///   - newConfig: Configuration edited in the Beautify drawer.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to `beautifyPanel.onConfigChange`.
+    private func applyBeautifyConfig(_ newConfig: BeautifyConfigDTO) {
+        guard let tab = activeTab else { return }
+        tab.beautifyConfig = newConfig
+        beautifyPanel.enabled = true
+    }
+
 
     /// Refreshes the window caption and updates `stitchTabsBtn` caption and enabled state (`tabs.count >= 2`).
     ///
@@ -836,6 +898,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         tabBar.reload(tabs: tabs, activeTabID: activeTabID)
         updateWindowTitleAndStitchTabsState()
         refreshReadyStatusLabel()
+        syncBeautifyPanel(for: activeTab)
         window?.makeFirstResponder(canvasView)
     }
 
@@ -873,6 +936,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         tabBar.reload(tabs: tabs, activeTabID: activeTabID)
         updateWindowTitleAndStitchTabsState()
         window?.makeFirstResponder(canvasView)
+        syncBeautifyPanel(for: activeTab)
     }
 
     /// Moves the panel tab `id` to `index` and activates it. Stitch Tabs follows this order.
@@ -2024,7 +2088,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private func copyComposited(allowOptionOverride: Bool = false) {
         guard let tab = activeTab else { return }
         do {
-            let img = try tab.session.renderRGBA()
+            let raw = try tab.session.renderRGBA()
+            let img = try framedOutput(for: tab, raw: raw)
             let quality = AppStateManager.shared.effectiveCopyQuality(
                 optionOverride: allowOptionOverride && AppStateManager.isOptionOverridePressed()
             )
@@ -2120,7 +2185,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     private func saveComposited(allowOptionOverride: Bool = false) {
         guard let tab = activeTab else { return }
         do {
-            let img = try tab.session.renderRGBA()
+            let raw = try tab.session.renderRGBA()
+            let img = try framedOutput(for: tab, raw: raw)
             let initialQuality = AppStateManager.shared.effectiveSaveQuality(
                 optionOverride: allowOptionOverride && AppStateManager.isOptionOverridePressed()
             )
@@ -2145,6 +2211,19 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         } catch {
             NSAlert(error: error).runModal()
         }
+    }
+
+    /// Renders the active tab through its remembered Beautify frame before saving.
+    ///
+    /// - Parameters:
+    ///   - tab: Active panel tab whose beautify configuration applies.
+    ///   - raw: Raw composited RGBA8 image from the annotation session.
+    /// - Returns: The image that should be written to disk (`raw` when beautify is disabled).
+    /// - Throws: `CoreBridgeError` if the beautify frame fails to render.
+    /// - Example: `let framed = try framedOutput(for: tab, raw: raw)`
+    private func framedOutput(for tab: EditorTabItem, raw: CoreImageData) throws -> CoreImageData {
+        guard let config = tab.beautifyConfig else { return raw }
+        return try CoreBridge.renderBeautified(image: raw, config: config)
     }
 
     /// Converts an `RgbaColorDTO` into a dictionary suitable for `JSONSerialization`.
