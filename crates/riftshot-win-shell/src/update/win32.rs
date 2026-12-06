@@ -11,15 +11,16 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow};
 use riftshot_core::settings::APP_VERSION;
 use riftshot_core::update::{
-    UpdateCheckResult, UpdateTarget, evaluate_github_release_json, is_safe_update_url,
-    latest_release_api_url, verify_asset_sha256,
+    MAX_ASSET_BYTES, MAX_JSON_BYTES, UpdateCheckResult, UpdateTarget, evaluate_github_release_json,
+    is_safe_update_url, latest_release_api_url, sanitize_asset_filename, verify_asset_sha256,
 };
 use windows_sys::Win32::Networking::WinHttp::{
     WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_ADDREQ_FLAG_REPLACE,
     WINHTTP_FLAG_SECURE, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_FLAG_NUMBER,
     WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect,
     WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable, WinHttpQueryHeaders,
-    WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+    WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption,
+    WinHttpSetTimeouts,
 };
 
 use super::{
@@ -88,6 +89,7 @@ pub fn winhttp_get_bytes<F>(
     url: &str,
     user_agent: &str,
     accept: Option<&str>,
+    max_bytes: usize,
     mut on_progress: F,
 ) -> Result<Vec<u8>>
 where
@@ -107,6 +109,24 @@ where
     });
     if session.0.is_null() {
         return Err(std::io::Error::last_os_error()).context("WinHttpOpen failed");
+    }
+    // SAFETY: `session.0` is a live WinHTTP session. Timeouts are milliseconds.
+    let timeouts_ok = unsafe { WinHttpSetTimeouts(session.0, 10_000, 10_000, 30_000, 60_000) };
+    if timeouts_ok == 0 {
+        return Err(std::io::Error::last_os_error()).context("WinHttpSetTimeouts failed");
+    }
+    let policy: u32 = 1; // WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP
+    // SAFETY: `policy` outlives the call and `session.0` came from `WinHttpOpen`.
+    let policy_ok = unsafe {
+        WinHttpSetOption(
+            session.0,
+            88, // WINHTTP_OPTION_REDIRECT_POLICY
+            std::ptr::addr_of!(policy).cast(),
+            std::mem::size_of::<u32>() as u32,
+        )
+    };
+    if policy_ok == 0 {
+        return Err(std::io::Error::last_os_error()).context("WinHttpSetOption redirect policy failed");
     }
 
     let host_w = to_wide_null(&parsed.host);
@@ -234,8 +254,8 @@ where
         if read_now == 0 {
             break;
         }
-        if body.len().saturating_add(read_now as usize) > MAX_UPDATE_ARCHIVE_BYTES {
-            return Err(anyhow!("download exceeded maximum safety limit (128 MiB)"));
+        if body.len().saturating_add(read_now as usize) > max_bytes {
+            return Err(anyhow!("download exceeded maximum safety limit"));
         }
         body.extend_from_slice(&chunk[..read_now as usize]);
         on_progress(body.len() as u64, total_bytes);
@@ -274,7 +294,13 @@ pub fn check_for_updates_sync(api_url_override: Option<&str>) -> Result<UpdateCh
         latest_release_api_url()
     };
     let ua = format!("RiftShot/{APP_VERSION}");
-    let bytes = winhttp_get_bytes(&url, &ua, Some("application/vnd.github+json"), |_, _| {})?;
+    let bytes = winhttp_get_bytes(
+        &url,
+        &ua,
+        Some("application/vnd.github+json"),
+        MAX_JSON_BYTES,
+        |_, _| {},
+    )?;
     let json = String::from_utf8(bytes).context("GitHub Releases response was not valid UTF-8")?;
     Ok(evaluate_github_release_json(
         APP_VERSION,
@@ -318,27 +344,38 @@ where
         .checksums_url
         .as_deref()
         .ok_or_else(|| anyhow!("SHA256SUMS.txt manifest missing; refusing unverified update"))?;
+    if !is_safe_update_url(&asset.download_url) || !is_safe_update_url(checksums_url) {
+        return Err(anyhow!("refusing unsafe update download URL"));
+    }
 
     let ua = format!("RiftShot/{APP_VERSION}");
-    let sum_bytes = winhttp_get_bytes(checksums_url, &ua, None, |_, _| {})
+    let sum_bytes = winhttp_get_bytes(checksums_url, &ua, None, MAX_JSON_BYTES, |_, _| {})
         .context("failed to download SHA256SUMS.txt")?;
     let manifest_text =
         String::from_utf8(sum_bytes).context("SHA256SUMS.txt was not valid UTF-8")?;
 
-    let file_name = asset.name.clone();
+    let file_name = sanitize_asset_filename(&asset.name)
+        .map_err(|err| anyhow!("{err}"))?
+        .to_string();
     let expected_size = asset.size;
     on_event(UpdateWorkerEvent::DownloadProgress {
         file_name: file_name.clone(),
         written: 0,
         total: expected_size,
     });
-    let archive_bytes = winhttp_get_bytes(&asset.download_url, &ua, None, |written, total| {
-        on_event(UpdateWorkerEvent::DownloadProgress {
-            file_name: file_name.clone(),
-            written,
-            total: if total > 0 { total } else { expected_size },
-        });
-    })
+    let archive_bytes = winhttp_get_bytes(
+        &asset.download_url,
+        &ua,
+        None,
+        usize::try_from(MAX_ASSET_BYTES).unwrap_or(usize::MAX),
+        |written, total| {
+            on_event(UpdateWorkerEvent::DownloadProgress {
+                file_name: file_name.clone(),
+                written,
+                total: if total > 0 { total } else { expected_size },
+            });
+        },
+    )
     .context("failed to download Windows release archive")?;
 
     on_event(UpdateWorkerEvent::Verifying);

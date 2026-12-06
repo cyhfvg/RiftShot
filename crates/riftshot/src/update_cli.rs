@@ -5,13 +5,12 @@
 //! atomic in-place upgrades (preserving macOS TCC Screen Recording permissions via stable code
 //! signing and atomic `.app` bundle replacement).
 
-use std::path::PathBuf;
 
 use anyhow::{Context, Result, anyhow};
 use riftshot_core::settings::APP_VERSION;
 use riftshot_core::update::{
-    UpdateCheckResult, UpdateTarget, evaluate_github_release_json, is_safe_update_url,
-    latest_release_api_url,
+    MAX_JSON_BYTES, UpdateCheckResult, UpdateTarget, evaluate_github_release_json,
+    is_safe_update_url, latest_release_api_url, parse_file_url_path,
 };
 #[cfg(any(target_os = "macos", windows))]
 use serde::Serialize;
@@ -121,17 +120,22 @@ pub fn run_update_cli(apply: bool, api_url: Option<&str>) -> Result<()> {
 /// let bytes = fetch_release_json_bytes("https://api.github.com/repos/cyhfvg/RiftShot/releases/latest")?;
 /// ```
 fn fetch_release_json_bytes(endpoint: &str) -> Result<Vec<u8>> {
-    if let Some(raw_path) = endpoint.strip_prefix("file://") {
-        let path = PathBuf::from(raw_path);
-        return std::fs::read(&path)
-            .with_context(|| format!("failed to read local release JSON '{}'", path.display()));
+    if endpoint.starts_with("file://") {
+        let path = parse_file_url_path(endpoint)
+            .ok_or_else(|| anyhow!("invalid file URL '{endpoint}'"))?;
+        let bytes = std::fs::read(&path)
+            .with_context(|| format!("failed to read local release JSON '{}'", path.display()))?;
+        if bytes.len() > MAX_JSON_BYTES {
+            return Err(anyhow!("release JSON exceeds 2 MiB"));
+        }
+        return Ok(bytes);
     }
     if !is_safe_update_url(endpoint) {
         return Err(anyhow!(
             "refusing unsafe update URL '{endpoint}' (requires https://, http://127.0.0.1, http://localhost, or file://)"
         ));
     }
-    fetch_remote_bytes(endpoint, Some("application/vnd.github+json"))
+    fetch_remote_bytes(endpoint, Some("application/vnd.github+json"), MAX_JSON_BYTES)
 }
 
 /// Downloads bytes from a validated remote HTTPS/local HTTP URL using the OS-native HTTP stack.
@@ -152,7 +156,7 @@ fn fetch_release_json_bytes(endpoint: &str) -> Result<Vec<u8>> {
 /// ```ignore
 /// let body = fetch_remote_bytes("https://api.github.com/repos/cyhfvg/RiftShot/releases/latest", Some("application/vnd.github+json"))?;
 /// ```
-fn fetch_remote_bytes(url: &str, accept: Option<&str>) -> Result<Vec<u8>> {
+fn fetch_remote_bytes(url: &str, accept: Option<&str>, max_bytes: usize) -> Result<Vec<u8>> {
     if !is_safe_update_url(url) {
         return Err(anyhow!("refusing unsafe download URL '{url}'"));
     }
@@ -160,20 +164,42 @@ fn fetch_remote_bytes(url: &str, accept: Option<&str>) -> Result<Vec<u8>> {
     #[cfg(windows)]
     {
         let ua = format!("RiftShot/{APP_VERSION}");
-        riftshot_win_shell::update::win32::winhttp_get_bytes(url, &ua, accept, |_, _| {})
+        let bytes = riftshot_win_shell::update::win32::winhttp_get_bytes(
+            url,
+            &ua,
+            accept,
+            max_bytes,
+            |_, _| {},
+        )?;
+        if bytes.len() > max_bytes {
+            return Err(anyhow!("download exceeded {max_bytes} bytes"));
+        }
+        return Ok(bytes);
     }
 
     #[cfg(not(windows))]
     {
+        let https = url.starts_with("https://");
+        let proto = if https { "=https" } else { "=http" };
+        let max_size = max_bytes.to_string();
+        let user_agent = format!("RiftShot/{APP_VERSION}");
         let mut cmd = std::process::Command::new("/usr/bin/curl");
         cmd.args([
             "-fsSL",
+            "--proto",
+            proto,
+            "--proto-redir",
+            proto,
             "--max-redirs",
-            "10",
+            "5",
             "--connect-timeout",
-            "20",
+            "10",
+            "--max-time",
+            "120",
+            "--max-filesize",
+            max_size.as_str(),
             "--user-agent",
-            &format!("RiftShot/{APP_VERSION}"),
+            user_agent.as_str(),
         ]);
         if let Some(accept_hdr) = accept {
             cmd.args(["-H", &format!("Accept: {accept_hdr}")]);
@@ -188,6 +214,9 @@ fn fetch_remote_bytes(url: &str, accept: Option<&str>) -> Result<Vec<u8>> {
                 "curl request failed for '{url}': {}",
                 stderr.trim()
             ));
+        }
+        if out.stdout.len() > max_bytes {
+            return Err(anyhow!("download exceeded {max_bytes} bytes"));
         }
         Ok(out.stdout)
     }
@@ -258,7 +287,10 @@ mod macos {
     use std::process::Command;
 
     use anyhow::{Context, Result, anyhow};
-    use riftshot_core::update::{UpdateCheckResult, verify_asset_sha256};
+    use riftshot_core::update::{
+        MAX_ASSET_BYTES, MAX_JSON_BYTES, UpdateCheckResult, is_safe_update_url,
+        sanitize_asset_filename, verify_asset_sha256,
+    };
 
     use super::{AppliedUpdateOutput, fetch_remote_bytes};
 
@@ -290,25 +322,29 @@ mod macos {
             anyhow!("SHA256SUMS.txt manifest missing; refusing unverified update")
         })?;
 
-        let manifest_bytes =
-            fetch_remote_bytes(checksums_url, None).context("failed to download SHA256SUMS.txt")?;
+        if !is_safe_update_url(&asset.download_url) || !is_safe_update_url(checksums_url) {
+            return Err(anyhow!("refusing unsafe update download URL"));
+        }
+        let safe_name = sanitize_asset_filename(&asset.name).map_err(|err| anyhow!("{err}"))?;
+        let manifest_bytes = fetch_remote_bytes(checksums_url, None, MAX_JSON_BYTES)
+            .context("failed to download SHA256SUMS.txt")?;
         let manifest_text =
             String::from_utf8(manifest_bytes).context("SHA256SUMS.txt was not valid UTF-8")?;
-        let archive_bytes = fetch_remote_bytes(&asset.download_url, None)
-            .context("failed to download macOS release archive")?;
-        let verified_sha = verify_asset_sha256(&manifest_text, &asset.name, &archive_bytes)
+        let archive_bytes = fetch_remote_bytes(
+            &asset.download_url,
+            None,
+            usize::try_from(MAX_ASSET_BYTES).unwrap_or(usize::MAX),
+        )
+        .context("failed to download macOS release archive")?;
+        let verified_sha = verify_asset_sha256(&manifest_text, safe_name, &archive_bytes)
             .context("SHA-256 verification failed")?;
 
         let pid = std::process::id();
-        let staging_dir = std::env::temp_dir().join(format!("RiftShot-CLI-Update-{pid}"));
-        if staging_dir.exists() {
-            let _ = std::fs::remove_dir_all(&staging_dir);
-        }
-        std::fs::create_dir_all(&staging_dir).context("failed to create staging directory")?;
-
-        let apply_res = stage_sign_and_swap(&staging_dir, &asset.name, &archive_bytes, pid);
-        let _ = std::fs::remove_dir_all(&staging_dir);
-        let target_path = apply_res?;
+        let staging = tempfile::Builder::new()
+            .prefix("riftshot-update-")
+            .tempdir()
+            .context("failed to create staging directory")?;
+        let target_path = stage_sign_and_swap(staging.path(), safe_name, &archive_bytes, pid)?;
 
         let summary = AppliedUpdateOutput {
             applied: true,

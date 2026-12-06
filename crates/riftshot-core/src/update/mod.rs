@@ -10,6 +10,7 @@ pub use sha256::{Sha256, parse_sha256_manifest, sha256_hex, verify_asset_sha256}
 
 use std::cmp::Ordering;
 use std::fmt;
+use std::path::PathBuf;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
@@ -576,6 +577,88 @@ fn loopback_http_url(url: &str, host: &str) -> bool {
     rest.is_empty() || matches!(rest.as_bytes().first(), Some(b'/' | b'?' | b'#'))
 }
 
+/// Maximum accepted release-metadata response size (2 MiB).
+pub const MAX_JSON_BYTES: usize = 2 * 1024 * 1024;
+
+/// Maximum accepted update archive size (128 MiB).
+pub const MAX_ASSET_BYTES: u64 = 128 * 1024 * 1024;
+
+/// Rejects empty, absolute, or traversing release asset names.
+///
+/// # Arguments
+/// * `name` - Asset file name from a release manifest.
+///
+/// # Returns
+/// * `CoreResult<&str>` - The same `name` when it is a single safe path component.
+///
+/// # Errors / Exceptions
+/// * Returns [`CoreError::InvalidArgument`] when `name` is empty or contains `/`, `\`, `..`, or a control character.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::update::sanitize_asset_filename;
+///
+/// assert!(sanitize_asset_filename("../../etc/bashrc").is_err());
+/// assert!(sanitize_asset_filename("RiftShot-v0.2.0-x86_64-pc-windows-msvc.zip").is_ok());
+/// ```
+pub fn sanitize_asset_filename(name: &str) -> CoreResult<&str> {
+    let name = name.trim();
+    let unsafe_name = name.is_empty()
+        || name == "."
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains("..")
+        || name.chars().any(char::is_control);
+    if unsafe_name {
+        return Err(CoreError::InvalidArgument {
+            detail: format!("unsafe update asset name '{name}'"),
+        });
+    }
+    Ok(name)
+}
+
+/// Parses a `file://` URL into a filesystem path, including Windows `file:///C:/...`.
+///
+/// # Arguments
+/// * `url` - Candidate `file://` URL.
+///
+/// # Returns
+/// * `Option<PathBuf>` - Local path, or `None` when `url` is not a `file://` URL or the path is empty.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::update::parse_file_url_path;
+///
+/// let path = parse_file_url_path("file:///C:/tmp/rel.json").unwrap();
+/// assert_eq!(path.to_string_lossy().replace('\\', "/"), "C:/tmp/rel.json");
+/// ```
+#[must_use]
+pub fn parse_file_url_path(url: &str) -> Option<PathBuf> {
+    let rest = url.trim().strip_prefix("file://")?;
+    let path = if let Some(after) = rest.strip_prefix('/') {
+        let bytes = after.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'/' | b'\\')
+        {
+            after.to_string()
+        } else {
+            format!("/{after}")
+        }
+    } else {
+        rest.to_string()
+    };
+    if path.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(path))
+    }
+}
+
 /// Evaluates a GitHub Releases API JSON payload against `current_version` and `target`.
 ///
 /// Selects the matching platform release archive (`RiftShot-<tag>-<triple>.<ext>`) and
@@ -632,24 +715,54 @@ pub fn evaluate_github_release_json(
         .filter(|u| is_safe_update_url(u))
         .unwrap_or_else(|| DEFAULT_RELEASES_PAGE_URL.to_string());
 
-    let asset = target.expected_asset_suffix().and_then(|suffix| {
+    let asset = if let Some(suffix) = target.expected_asset_suffix() {
         let expected_name = format!("RiftShot-{}{suffix}", release.tag_name);
-        release
-            .assets
-            .iter()
-            .find(|a| a.name == expected_name && is_safe_update_url(&a.browser_download_url))
-            .map(|a| ReleaseAsset {
-                name: a.name.clone(),
-                download_url: a.browser_download_url.clone(),
-                size: a.size,
-            })
-    });
+        match release.assets.iter().find(|asset| asset.name == expected_name) {
+            Some(asset) => {
+                let name = sanitize_asset_filename(&asset.name)?;
+                if !is_safe_update_url(&asset.browser_download_url) {
+                    return Err(CoreError::InvalidArgument {
+                        detail: format!(
+                            "unsafe asset download URL '{}'",
+                            asset.browser_download_url
+                        ),
+                    });
+                }
+                if asset.size > MAX_ASSET_BYTES {
+                    return Err(CoreError::InvalidArgument {
+                        detail: format!("asset '{}' exceeds 128 MiB", asset.name),
+                    });
+                }
+                Some(ReleaseAsset {
+                    name: name.to_string(),
+                    download_url: asset.browser_download_url.clone(),
+                    size: asset.size,
+                })
+            }
+            None => None,
+        }
+    } else {
+        None
+    };
 
-    let checksums_url = release
+    let checksums_url = match release
         .assets
         .iter()
-        .find(|a| a.name == SHA256SUMS_ASSET_NAME && is_safe_update_url(&a.browser_download_url))
-        .map(|a| a.browser_download_url.clone());
+        .find(|asset| asset.name == SHA256SUMS_ASSET_NAME)
+    {
+        Some(asset) => {
+            if !is_safe_update_url(&asset.browser_download_url) {
+                return Err(CoreError::InvalidArgument {
+                    detail: format!(
+                        "unsafe checksum download URL '{}'",
+                        asset.browser_download_url
+                    ),
+                });
+            }
+            Some(asset.browser_download_url.clone())
+        }
+        None => None,
+    };
 
     Ok(UpdateCheckResult {
         current_version: current.to_string(),
@@ -693,6 +806,20 @@ mod tests {
             streaming.finalize_hex(),
             "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
         );
+    }
+
+    #[test]
+    fn rejects_traversing_names_and_plaintext_asset_urls() {
+        assert!(sanitize_asset_filename("../../etc/bashrc").is_err());
+        assert!(sanitize_asset_filename("ok.zip").is_ok());
+        let path = parse_file_url_path("file:///C:/tmp/rel.json").expect("path");
+        assert_eq!(path.to_string_lossy().replace('\\', "/"), "C:/tmp/rel.json");
+        assert_eq!(
+            parse_file_url_path("file:///tmp/rel.json").expect("unix"),
+            std::path::PathBuf::from("/tmp/rel.json")
+        );
+        let json = r#"{"tag_name":"v9.0.0","assets":[{"name":"RiftShot-v9.0.0-aarch64-apple-darwin.tar.gz","browser_download_url":"http://evil.example/a.tar.gz","size":10}]}"#;
+        assert!(evaluate_github_release_json("0.1.0", UpdateTarget::MacOsArm64, json).is_err());
     }
 
     #[test]

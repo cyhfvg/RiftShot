@@ -64,8 +64,8 @@ pub use stitch::{
     StitchPlacement, StitchPlan, StitchQueue, plan_stitch, stitch_images,
 };
 pub use update::{
-    DEFAULT_LATEST_RELEASE_API_URL, DEFAULT_RELEASES_PAGE_URL, ReleaseAsset, SHA256SUMS_ASSET_NAME,
-    SemVer, Sha256, UpdateCheckResult, UpdateTarget, evaluate_github_release_json,
-    is_safe_update_url, latest_release_api_url, parse_sha256_manifest, sha256_hex,
-    verify_asset_sha256,
+    DEFAULT_LATEST_RELEASE_API_URL, DEFAULT_RELEASES_PAGE_URL, MAX_ASSET_BYTES, MAX_JSON_BYTES,
+    ReleaseAsset, SHA256SUMS_ASSET_NAME, SemVer, Sha256, UpdateCheckResult, UpdateTarget,
+    evaluate_github_release_json, is_safe_update_url, latest_release_api_url, parse_file_url_path,
+    parse_sha256_manifest, sanitize_asset_filename, sha256_hex, verify_asset_sha256,
 };

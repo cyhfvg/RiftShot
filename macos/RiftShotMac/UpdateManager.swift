@@ -122,10 +122,60 @@ public enum MacUpdateManager {
     /// - Returns: `true` if running from a `.app` bundle whose Designated Requirement pins `cdhash`.
     /// - Throws: Never.
     /// - Example: `if MacUpdateManager.currentInstallHasLegacyCdhashDR() { ... }`
+    private static let legacyCdhashLock = NSLock()
+    private static var legacyCdhashCache: Bool?
+
+    /// Returns whether the installed app still pins a legacy `cdhash` Designated Requirement.
+    ///
+    /// The first call runs `codesign` and caches the result. Call it off the main thread.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `true` when the packaged app is ad-hoc signed with a `cdhash` requirement.
+    /// - Throws: Never.
+    /// - Example: `DispatchQueue.global().async { _ = MacUpdateManager.currentInstallHasLegacyCdhashDR() }`
     public static func currentInstallHasLegacyCdhashDR() -> Bool {
+        legacyCdhashLock.lock()
+        if let legacyCdhashCache {
+            legacyCdhashLock.unlock()
+            return legacyCdhashCache
+        }
+        legacyCdhashLock.unlock()
+        let value = computeLegacyCdhashDR()
+        legacyCdhashLock.lock()
+        legacyCdhashCache = value
+        legacyCdhashLock.unlock()
+        return value
+    }
+
+    /// Runs `codesign` against the current bundle.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `true` when the Designated Requirement still pins `cdhash`.
+    /// - Throws: Never.
+    /// - Example: `let legacy = computeLegacyCdhashDR()`
+    private static func computeLegacyCdhashDR() -> Bool {
         guard let target = currentAppBundleURL() else { return false }
         let sig = inspectSignature(at: target)
         return sig.isAdHoc && sig.hasCdhashDR
+    }
+
+    /// Returns whether a download URL is HTTPS without userinfo, or loopback HTTP.
+    ///
+    /// - Parameters:
+    ///   - raw: Candidate download URL.
+    /// - Returns: `true` when the URL is allowed for an update download.
+    /// - Throws: Never.
+    /// - Example: `isSafeDownloadURL("https://github.com/a.zip")`
+    private static func isSafeDownloadURL(_ raw: String) -> Bool {
+        let url = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if url.hasPrefix("https://") {
+            let rest = url.dropFirst("https://".count)
+            guard let authority = rest.split(whereSeparator: { "/?#".contains($0) }).first else {
+                return false
+            }
+            return !authority.isEmpty && !authority.contains("@")
+        }
+        return url.hasPrefix("http://127.0.0.1") || url.hasPrefix("http://localhost")
     }
 
     /// Manually queries GitHub Releases for the latest published version and evaluates it via `riftshot-core`.
@@ -178,6 +228,17 @@ public enum MacUpdateManager {
         guard let checksumsStr = update.checksums_url, let checksumsURL = URL(string: checksumsStr) else {
             throw MacUpdateError.missingChecksums
         }
+        guard isSafeDownloadURL(asset.download_url), isSafeDownloadURL(checksumsStr) else {
+            throw MacUpdateError.invalidEndpoint(asset.download_url)
+        }
+        let safeName = URL(fileURLWithPath: asset.name).lastPathComponent
+        guard safeName == asset.name,
+              !safeName.isEmpty,
+              !safeName.contains(".."),
+              safeName.hasSuffix(".zip") || safeName.hasSuffix(".tar.gz")
+        else {
+            throw MacUpdateError.missingAsset
+        }
 
         let stagingRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("RiftShot-Update-\(UUID().uuidString)", isDirectory: true)
@@ -226,7 +287,7 @@ public enum MacUpdateManager {
         }
         try Task.checkCancellation()
 
-        let archivePath = stagingRoot.appendingPathComponent(asset.name)
+        let archivePath = stagingRoot.appendingPathComponent(safeName)
         if FileManager.default.fileExists(atPath: archivePath.path) {
             try FileManager.default.removeItem(at: archivePath)
         }
@@ -235,10 +296,13 @@ public enum MacUpdateManager {
         // 3. Mandatory pure-Rust SHA-256 verification via riftshot-core
         await onPhase(.verifying)
         let archiveBytes = try Data(contentsOf: archivePath)
+        if sumData.count > 2 * 1024 * 1024 || archiveBytes.count > 128 * 1024 * 1024 {
+            throw MacUpdateError.installFailed("update download exceeded the size limit")
+        }
         _ = try CoreBridge.verifyUpdateSHA256(
             archiveData: archiveBytes,
             manifestText: manifestText,
-            assetName: asset.name
+            assetName: safeName
         )
         try Task.checkCancellation()
 
@@ -314,6 +378,15 @@ public enum MacUpdateManager {
         let stagedSig = inspectSignature(at: stagedAppURL)
         // Official Apple Developer ID / certificate-backed signature: preserve untouched
         if !stagedSig.isAdHoc && stagedSig.teamID != nil {
+            guard Bundle(url: stagedAppURL)?.bundleIdentifier == Bundle.main.bundleIdentifier else {
+                throw MacUpdateError.signingFailed("staged bundle identifier does not match the installed app")
+            }
+            if let currentAppURL {
+                let currentSig = inspectSignature(at: currentAppURL)
+                if let currentTeam = currentSig.teamID, stagedSig.teamID != currentTeam {
+                    throw MacUpdateError.signingFailed("staged team identifier does not match the installed app")
+                }
+            }
             let verify = runProcess("/usr/bin/codesign", arguments: ["--verify", "--deep", "--strict", stagedAppURL.path])
             guard verify.exitCode == 0 else {
                 throw MacUpdateError.signingFailed(verify.output)

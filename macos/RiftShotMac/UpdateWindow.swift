@@ -42,7 +42,13 @@ public final class UpdateWindowController: NSWindowController {
         win.center()
         win.isReleasedWhenClosed = false
         super.init(window: win)
-        hasLegacyCdhashDR = MacUpdateManager.currentInstallHasLegacyCdhashDR()
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let legacy = MacUpdateManager.currentInstallHasLegacyCdhashDR()
+            DispatchQueue.main.async {
+                self?.hasLegacyCdhashDR = legacy
+                self?.refreshLocalizedStrings()
+            }
+        }
         setupUI(in: win)
         refreshLocalizedStrings()
 
