@@ -16,6 +16,12 @@ fn retina_and_windows_fractional_dpi_math_matches_spec() {
     let sel_win = LogicalRect::new(2020.0, -100.0, 200.0, 120.0);
     let px_win = logical_to_physical(win_125, sel_win).expect("valid conversion");
     assert_eq!(px_win, PhysicalRect::new(125, 125, 250, 150));
+
+    // Fractional DPI rounds the right edge once instead of double-rounding width.
+    let frac = DisplayGeometry::new(0.0, 0.0, 1920.0, 1080.0, 1.1);
+    let px_frac = logical_to_physical(frac, LogicalRect::new(0.45, 0.45, 10.45, 10.45))
+        .expect("valid conversion");
+    assert_eq!(px_frac, PhysicalRect::new(0, 0, 12, 12));
 }
 
 #[test]

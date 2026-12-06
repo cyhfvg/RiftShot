@@ -367,15 +367,12 @@ pub fn logical_to_physical(
 
     let raw_x = (dx * s).round();
     let raw_y = (dy * s).round();
-    let raw_w = (norm.width * s).round();
-    let raw_h = (norm.height * s).round();
+    let raw_right = ((norm.x + norm.width - display.origin_x) * s).round();
+    let raw_bottom = ((norm.y + norm.height - display.origin_y) * s).round();
 
-    if raw_w < 1.0 || raw_h < 1.0 {
+    if raw_right - raw_x < 1.0 || raw_bottom - raw_y < 1.0 {
         return Err(CoreError::EmptySelection);
     }
-
-    let raw_right = raw_x + raw_w;
-    let raw_bottom = raw_y + raw_h;
 
     let max_x = f64::from(disp_w);
     let max_y = f64::from(disp_h);
