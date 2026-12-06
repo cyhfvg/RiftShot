@@ -186,6 +186,8 @@ private final class PinWindow: NSWindow {
     fileprivate var isShowingContextMenu = false
     private var dragMouseOrigin: NSPoint = .zero
     private var dragWindowOrigin: NSPoint = .zero
+    private var isFolded = false
+    private var unfoldedFrame: NSRect?
 
     /// Creates a borderless always-on-top window displaying `bitmap` with an auto-hiding hover titlebar.
     ///
@@ -518,6 +520,7 @@ private final class PinWindow: NSWindow {
         menu.addItem(makeMenuItem("overlay.copy", #selector(copyPinMenuAction)))
         menu.addItem(makeMenuItem("overlay.save", #selector(savePinMenuAction)))
         menu.addItem(makeMenuItem("overlay.edit", #selector(editPinMenuAction)))
+        menu.addItem(makeMenuItem("pin.fold", #selector(toggleFoldMenuAction)))
 
         let ctItem = makeMenuItem("pin.click_through", #selector(toggleClickThroughMenuAction))
         ctItem.state = clickThroughEnabled ? .on : .off
@@ -614,6 +617,19 @@ private final class PinWindow: NSWindow {
     /// - Example: Wired to opacity submenu entries.
     @objc private func setOpacityMenuAction(_ sender: NSMenuItem) {
         pinOpacity = CGFloat(sender.tag) / 100.0
+    }
+    @objc private func toggleFoldMenuAction() {
+        isFolded.toggle()
+        if isFolded {
+            unfoldedFrame = frame
+            var folded = frame
+            folded.origin.y += folded.height - Self.titlebarHeight
+            folded.size.height = Self.titlebarHeight
+            setFrame(folded, display: true)
+        } else if let restored = unfoldedFrame {
+            setFrame(restored, display: true)
+        }
+        syncTitlebarFrame()
     }
 
     /// Schedules closing ONLY this pin window on the next main-loop turn after `NSMenu.popUpContextMenu` unwinds.

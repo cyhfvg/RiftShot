@@ -67,6 +67,7 @@
     "pin.window_title": "ピン留め",
     "pin.close": "閉じる",
     "pin.click_through": "クリック透過",
+    "pin.fold": "カプセルに折りたたむ",
     "pin.opacity": "不透明度",
     "overlay.cancel": "キャンセル",
     "overlay.copied_color": "{hex} をコピーしました",

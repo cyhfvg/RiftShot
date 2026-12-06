@@ -67,6 +67,7 @@
     "pin.window_title": "贴图",
     "pin.close": "关闭",
     "pin.click_through": "穿透点击",
+    "pin.fold": "折叠为胶囊",
     "pin.opacity": "透明度",
     "overlay.cancel": "取消",
     "overlay.copied_color": "已复制 {hex}",

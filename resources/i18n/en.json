@@ -68,6 +68,7 @@
     "pin.window_title": "Pinned Screenshot",
     "pin.close": "Close",
     "pin.click_through": "Click Through",
+    "pin.fold": "Fold to Capsule",
     "pin.opacity": "Opacity",
     "overlay.copied_color": "Copied {hex}",
 

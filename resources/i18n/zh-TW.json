@@ -67,6 +67,7 @@
     "pin.window_title": "貼圖",
     "pin.close": "關閉",
     "pin.click_through": "穿透點擊",
+    "pin.fold": "摺疊為膠囊",
     "pin.opacity": "透明度",
     "overlay.cancel": "取消",
     "overlay.copied_color": "已複製 {hex}",
