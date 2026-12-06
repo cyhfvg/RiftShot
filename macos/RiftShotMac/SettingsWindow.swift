@@ -273,7 +273,9 @@ public final class SettingsWindowController: NSWindowController {
         genStack.addArrangedSubview(makeCardDivider())
         genStack.addArrangedSubview(delayRow)
         genStack.addArrangedSubview(makeCardDivider())
-        genStack.addArrangedSubview(buildTextRow(label: saveDirLabel, input: saveDirInput))
+        let browseButton = NSButton(title: L.tr("settings.browse"), target: self, action: #selector(chooseSaveDirectory))
+        browseButton.bezelStyle = .rounded
+        genStack.addArrangedSubview(buildTextRow(label: saveDirLabel, input: saveDirInput, trailingButton: browseButton))
         genStack.addArrangedSubview(makeCardDivider())
         genStack.addArrangedSubview(buildTextRow(label: templateLabel, input: templateInput))
 
@@ -428,24 +430,56 @@ public final class SettingsWindowController: NSWindowController {
     /// - Returns: The row view.
     /// - Throws: Never.
     /// - Example: `buildTextRow(label: saveDirLabel, input: saveDirInput)`
-    private func buildTextRow(label: NSTextField, input: ApplePillInputView) -> NSView {
+    private func buildTextRow(label: NSTextField, input: ApplePillInputView, trailingButton: NSButton? = nil) -> NSView {
         let row = NSView()
         row.translatesAutoresizingMaskIntoConstraints = false
         label.translatesAutoresizingMaskIntoConstraints = false
         input.textField.font = DesignTextStyle.finePrint.font(monospaced: true)
         row.addSubview(label)
         row.addSubview(input)
-        NSLayoutConstraint.activate([
+        var constraints = [
             row.widthAnchor.constraint(equalToConstant: 552),
             row.heightAnchor.constraint(equalToConstant: 42),
             label.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 18),
             label.centerYAnchor.constraint(equalTo: row.centerYAnchor),
             label.trailingAnchor.constraint(lessThanOrEqualTo: input.leadingAnchor, constant: -12),
-            input.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -14),
             input.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-            input.widthAnchor.constraint(equalToConstant: 280),
-        ])
+        ]
+        if let trailingButton {
+            trailingButton.translatesAutoresizingMaskIntoConstraints = false
+            row.addSubview(trailingButton)
+            constraints.append(contentsOf: [
+                trailingButton.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -14),
+                trailingButton.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+                input.trailingAnchor.constraint(equalTo: trailingButton.leadingAnchor, constant: -8),
+                input.widthAnchor.constraint(equalToConstant: 220),
+            ])
+        } else {
+            constraints.append(contentsOf: [
+                input.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -14),
+                input.widthAnchor.constraint(equalToConstant: 280),
+            ])
+        }
+        NSLayoutConstraint.activate(constraints)
         return row
+    }
+
+    /// Opens a folder picker for the quick-save directory.
+    ///
+    /// - Parameters:
+    ///   - sender: Browse button.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to the Browse button.
+    @objc private func chooseSaveDirectory(_ sender: NSButton) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: saveDirInput.textField.stringValue)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        saveDirInput.textField.stringValue = url.path
+        draftSnapshot.settings.save_directory = url.path
     }
     /// Builds the capture delay option row containing the localized title label and delay chip stack.
     ///

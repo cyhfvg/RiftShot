@@ -18,6 +18,7 @@
     "editor.unsaved.message": "此分頁有尚未儲存的修改。",
     "editor.unsaved.discard": "放棄",
     "editor.status.reveal": "在 Finder 中顯示",
+    "settings.browse": "瀏覽...",
     "menu.history_open_folder": "打開歷史資料夾",
     "menu.history_clear": "清空截圖歷史",
     "menu.history_enabled": "保留本機截圖歷史",
