@@ -56,6 +56,10 @@ public struct AppSettingsDTO: Codable, Sendable, Equatable {
     public var history_enabled: Bool
     public var history_limit: UInt32
     public var shortcuts: [String: KeyComboDTO]
+    /// Last committed capture rectangle in virtual-desktop logical points, reused by repeat-region capture.
+    public var last_region: LogicalRectDTO?
+    /// Whether RiftShot registers as a per-user login item after relaunch.
+    public var launch_at_login: Bool
 
     /// Creates an `AppSettingsDTO` with language, quality, freeze delay, and shortcuts.
     ///
@@ -88,6 +92,8 @@ public struct AppSettingsDTO: Codable, Sendable, Equatable {
         self.history_enabled = history_enabled
         self.history_limit = history_limit
         self.shortcuts = shortcuts
+        self.last_region = nil
+        self.launch_at_login = false
     }
 }
 

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use riftshot_core::codec::OutputQuality;
 use riftshot_core::image_buf::RgbaImage;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 
 use crate::screen::rgba_to_bgra;
 use crate::screen::to_wide_null;
@@ -80,7 +80,8 @@ pub(super) struct PinState {
 }
 
 thread_local! {
-    static PINS: RefCell<HashMap<isize, PinState>> = RefCell::new(HashMap::new());
+    /// Live pin states keyed by raw `HWND`, shared with the paint/resize/titlebar submodules.
+    pub(super) static PINS: RefCell<HashMap<isize, PinState>> = RefCell::new(HashMap::new());
 }
 
 /// Opens an always-on-top window showing `image`.
@@ -105,7 +106,6 @@ thread_local! {
 /// show_pin_window(image);
 /// ```
 pub fn show_pin_window(image: RgbaImage) {
-    use windows_sys::Win32::Foundation::POINT;
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CS_DBLCLKS, CreateWindowExW, IDC_ARROW, LoadCursorW, RegisterClassW, SW_SHOW,
@@ -425,25 +425,6 @@ pub(super) fn edit_pin(hwnd: HWND) {
     }
 }
 
-/// Returns the live [`PinState`] for `hwnd` when the window is still open.
-///
-/// # Arguments
-/// * `hwnd` - Pin window handle.
-///
-/// # Returns
-/// * `Option<&'static mut PinState>` - Borrowed state guarded by the caller's matching `PINS.using` scope.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// // Callers must hold the guard for the whole mutation window.
-/// ```
-pub(super) fn pin_state_mut(hwnd: HWND) -> Option<std::cell::RefMut<'static, PinState>> {
-    PINS.with(|slot| slot.borrow_mut().get_mut(&(hwnd as isize)).map(std::cell::RefMut::map))
-}
-
 /// Removes `hwnd`'s state when the window is destroyed.
 ///
 /// # Arguments
@@ -463,26 +444,6 @@ pub(super) fn forget_pin(hwnd: HWND) {
     PINS.with(|slot| {
         slot.borrow_mut().remove(&(hwnd as isize));
     });
-}
-
-/// Re-renders the pin window without an explicit user action.
-///
-/// # Arguments
-/// * `hwnd` - Pin window handle whose chrome changed.
-///
-/// # Returns
-/// * `()` - Queues a paint for the window and refreshes its hover titlebar.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// repaint_pin(hwnd);
-/// ```
-pub(super) fn repaint_pin(hwnd: HWND) {
-    super::interact::repaint_pin(hwnd);
-    titlebar::invalidate(hwnd);
 }
 
 #[cfg(test)]

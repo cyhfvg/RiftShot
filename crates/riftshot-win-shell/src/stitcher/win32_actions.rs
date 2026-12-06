@@ -431,6 +431,14 @@ pub(super) fn execute_stitch_target(hwnd: HWND, target: StitchHitTarget) {
                 refresh_estimate_and_preview();
             }
         }
+        StitchHitTarget::ToggleOverlap => {
+            STITCHER.with(|slot| {
+                slot.borrow_mut().ctrl.toggle_overlap_mode();
+            });
+            refresh_estimate_and_preview();
+            // SAFETY: `hwnd` is the live Stitcher window; repaint after toggling.
+            unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+        }
         StitchHitTarget::Dropdown(field) => {
             open_stitch_dropdown(hwnd, field);
         }

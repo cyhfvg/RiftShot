@@ -21,7 +21,7 @@ use crate::ui::UiRect;
 use crate::ui::gdi::{UiFontWeight, create_ui_font_weighted, draw_stroked_rect};
 use crate::ui::{rgb_to_colorref, scale_for_dpi};
 
-use super::state::{PINS, PinState, pin_state_mut};
+use super::state::{PINS, PinState};
 
 /// Unfocused 1px border (`#00000024`, ~14% black) so white captures stay visible on white desktops.
 pub(super) const BORDER_UNFOCUSED: RgbaColor = RgbaColor::new(0x00, 0x00, 0x00, 36);
@@ -39,8 +39,6 @@ pub(super) const CAPSULE_THUMB_BORDER: RgbaColor = DesignTokens::PRIMARY;
 pub(super) const BADGE_FILL: RgbaColor = RgbaColor::new(0x00, 0x00, 0x00, 184);
 /// Badge percentage text (pure white) drawn inside the pill.
 pub(super) const BADGE_TEXT: RgbaColor = RgbaColor::rgb(0xFF, 0xFF, 0xFF);
-/// Badge label text (soft white) drawn before the percentage.
-pub(super) const BADGE_LABEL: RgbaColor = RgbaColor::rgb(0xD2, 0xD2, 0xD7);
 
 thread_local! {
     /// Capsule geometry last painted per pin, so a repaint without a layout pass stays consistent.
@@ -48,6 +46,7 @@ thread_local! {
 }
 
 /// Cached capsule layout in client pixels for one pin window.
+#[derive(Clone)]
 struct CapsuleGeom {
     /// Client width in pixels (>= 1).
     width: i32,
@@ -98,18 +97,19 @@ pub(super) fn paint_pin(hwnd: HWND) {
         // SAFETY: `BeginPaint` failed, so there is no matching `EndPaint`.
         return;
     }
-    let Some(pin) = pin_state_mut(hwnd) else {
-        // SAFETY: Matches `BeginPaint`.
-        unsafe { EndPaint(hwnd, &ps) };
-        return;
-    };
-    if pin.folded_rect.is_some() {
-        paint_capsule(hdc, hwnd, &pin);
-    } else {
-        paint_pixels(hdc, hwnd, &pin);
-        paint_shadow(hdc, hwnd, &pin);
-        paint_badge(hdc, hwnd, &pin);
-    }
+    PINS.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let Some(pin) = guard.get_mut(&(hwnd as isize)) else {
+            return;
+        };
+        if pin.folded_rect.is_some() {
+            paint_capsule(hdc, hwnd, pin);
+        } else {
+            paint_pixels(hdc, hwnd, pin);
+            paint_shadow(hdc, hwnd, pin);
+            paint_badge(hdc, hwnd, pin);
+        }
+    });
     // SAFETY: Matches `BeginPaint`.
     unsafe { EndPaint(hwnd, &ps) };
 }
@@ -294,7 +294,7 @@ fn paint_badge(
     // SAFETY: Reading the client rect of this pin window.
     unsafe { GetClientRect(hwnd, &mut client) };
     let w = client.right.max(1);
-    let h = client.bottom.max(1);
+    let _h = client.bottom.max(1);
     let dpi = dpi_of(hwnd);
     let pad = scale_for_dpi(6, dpi).max(3);
     let label = wtr("pin.opacity").to_string();
@@ -314,9 +314,9 @@ fn paint_badge(
             hdc,
             wide.as_ptr(),
             (wide.len().saturating_sub(1)) as i32,
-            &mut text_rc,
+            &mut size,
         );
-        (text_rc.right - text_rc.left).max(1)
+        size.cx.max(1)
     };
     let pill_w = text_w + pad * 2;
     let pill_h = scale_for_dpi(18, dpi).max(14);
@@ -538,7 +538,12 @@ fn paint_capsule(
                 hdc,
                 rgb_to_colorref(DesignTokens::INK_MUTED_80),
             );
-            let mut text_rc = geom.caption;
+            let mut text_rc = windows_sys::Win32::Foundation::RECT {
+                left: geom.caption.x,
+                top: geom.caption.y,
+                right: geom.caption.x + geom.caption.width,
+                bottom: geom.caption.y + geom.caption.height,
+            };
             windows_sys::Win32::Graphics::Gdi::DrawTextW(
                 hdc,
                 wide.as_ptr(),

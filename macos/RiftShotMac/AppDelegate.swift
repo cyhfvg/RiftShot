@@ -7,6 +7,11 @@ import Foundation
 private enum GlobalHotKeyID: UInt32 {
     case captureArea = 1
     case captureToStitch = 2
+    case repeatLastRegion = 3
+    case windowPick = 4
+    case scrollCapture = 5
+    case quickPin = 6
+    case pasteClipboardPin = 7
 }
 
 /// Distributed notification name posted when a secondary RiftShot GUI launch hands focus to the primary instance.
@@ -168,6 +173,43 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         )
         controlItem.target = self
         menu.addItem(controlItem)
+
+        menu.addItem(.separator())
+
+        let repeatRegionItem = NSMenuItem(
+            title: L.tr(
+                "menu.repeat_region",
+                ["shortcut": mgr.shortcutDisplay("repeat_last_region")]
+            ),
+            action: #selector(repeatLastRegionCapture),
+            keyEquivalent: ""
+        )
+        repeatRegionItem.target = self
+        menu.addItem(repeatRegionItem)
+
+        let scrollCaptureItem = NSMenuItem(
+            title: L.tr("menu.scroll_capture"),
+            action: #selector(startScrollCapture),
+            keyEquivalent: ""
+        )
+        scrollCaptureItem.target = self
+        menu.addItem(scrollCaptureItem)
+
+        let quickPinItem = NSMenuItem(
+            title: L.tr("menu.quick_pin"),
+            action: #selector(quickPinCapture),
+            keyEquivalent: ""
+        )
+        quickPinItem.target = self
+        menu.addItem(quickPinItem)
+
+        let pastePinItem = NSMenuItem(
+            title: L.tr("menu.paste_pin"),
+            action: #selector(pasteClipboardPin),
+            keyEquivalent: ""
+        )
+        pastePinItem.target = self
+        menu.addItem(pastePinItem)
 
         let historyParent = NSMenuItem(title: L.tr("menu.history"), action: nil, keyEquivalent: "")
         historyParent.submenu = HistoryStore.submenu(target: self, action: #selector(openHistoryItem(_:)))
@@ -663,6 +705,43 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         controlItem.target = self
         menu.addItem(controlItem)
 
+        menu.addItem(.separator())
+
+        let repeatRegionItem = NSMenuItem(
+            title: L.tr(
+                "menu.repeat_region",
+                ["shortcut": mgr.shortcutDisplay("repeat_last_region")]
+            ),
+            action: #selector(repeatLastRegionCapture),
+            keyEquivalent: ""
+        )
+        repeatRegionItem.target = self
+        menu.addItem(repeatRegionItem)
+
+        let scrollCaptureItem = NSMenuItem(
+            title: L.tr("menu.scroll_capture"),
+            action: #selector(startScrollCapture),
+            keyEquivalent: ""
+        )
+        scrollCaptureItem.target = self
+        menu.addItem(scrollCaptureItem)
+
+        let quickPinItem = NSMenuItem(
+            title: L.tr("menu.quick_pin"),
+            action: #selector(quickPinCapture),
+            keyEquivalent: ""
+        )
+        quickPinItem.target = self
+        menu.addItem(quickPinItem)
+
+        let pastePinItem = NSMenuItem(
+            title: L.tr("menu.paste_pin"),
+            action: #selector(pasteClipboardPin),
+            keyEquivalent: ""
+        )
+        pastePinItem.target = self
+        menu.addItem(pastePinItem)
+
         let historyParent = NSMenuItem(title: L.tr("menu.history"), action: nil, keyEquivalent: "")
         historyParent.submenu = HistoryStore.submenu(target: self, action: #selector(openHistoryItem(_:)))
         menu.addItem(historyParent)
@@ -831,6 +910,11 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         let specs: [(GlobalHotKeyID, String)] = [
             (.captureArea, "capture_area"),
             (.captureToStitch, "capture_to_stitch"),
+            (.repeatLastRegion, "repeat_last_region"),
+            (.windowPick, "window_pick"),
+            (.scrollCapture, "scroll_capture"),
+            (.quickPin, "quick_pin"),
+            (.pasteClipboardPin, "clipboard_pin"),
         ]
 
         var conflicts: [String] = []
@@ -879,6 +963,16 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
             startCapture(defaultAction: .edit)
         case .captureToStitch:
             startCapture(defaultAction: .addToStitch)
+        case .repeatLastRegion:
+            repeatLastRegionCapture()
+        case .windowPick:
+            startCapture(defaultAction: .edit, pickMode: .window)
+        case .scrollCapture:
+            startScrollCapture()
+        case .quickPin:
+            quickPinCapture()
+        case .pasteClipboardPin:
+            pasteClipboardPin()
         case nil:
             break
         }
@@ -980,6 +1074,69 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         startCapture(defaultAction: .edit, pickMode: .control)
     }
 
+    /// Re-captures the last committed selection rectangle without a fresh selection step.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Triggered by the repeat-region global hotkey.
+    @objc private func repeatLastRegionCapture() {
+        let last = AppStateManager.shared.snapshot.settings.last_region
+        guard last != nil else { return }
+        startCapture(defaultAction: .edit, presetRegion: last)
+    }
+
+    /// Begins the auto-scrolling long-screenshot workflow on the selected region.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Triggered by the scroll-capture global hotkey or menu item.
+    @objc private func startScrollCapture() {
+        ScrollCapture.start { [weak self] stitched in
+            self?.openEditor(with: stitched, title: L.tr("editor.tab_stitched"))
+        }
+    }
+
+    /// Captures the last region (or a fresh selection when none) straight into a pin window.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Triggered by the quick-pin global hotkey.
+    @objc private func quickPinCapture() {
+        let last = AppStateManager.shared.snapshot.settings.last_region
+        startCapture(defaultAction: .pin, presetRegion: last)
+    }
+
+    /// Pins the current pasteboard image without any capture step.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Triggered by the paste-clipboard-pin global hotkey.
+    @objc private func pasteClipboardPin() {
+        guard let image = clipboardImage() else { return }
+        handleCapturedImage(image, action: .pin, region: nil)
+    }
+
+    /// Persists the committed capture rectangle into settings so repeat-region capture can reuse it.
+    ///
+    /// - Parameters:
+    ///   - region: Committed selection rectangle, or `nil` when unavailable.
+    /// - Returns: None.
+    /// - Throws: Never; a failed save leaves the previous settings in place.
+    /// - Example: Called from `handleCapturedImage` after every successful capture.
+    private func persistLastRegion(_ region: LogicalRectDTO?) {
+        guard let region else { return }
+        var settings = AppStateManager.shared.snapshot.settings
+        if settings.last_region == region {
+            return
+        }
+        settings.last_region = region
+        try? AppStateManager.shared.saveAndApply(settings: settings)
+    }
+
     /// Opens a screenshot chosen from the History menu.
     ///
     /// - Parameters:
@@ -1051,10 +1208,16 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     ///
     /// - Parameters:
     ///   - defaultAction: Action executed on `Enter` or double-click.
+    ///   - pickMode: Window/control pick mode (defaults to region selection).
+    ///   - presetRegion: Optional selection in virtual-desktop logical points to preselect.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: `startCapture(defaultAction: .edit)`
-    private func startCapture(defaultAction: OverlayConfirmAction, pickMode: OverlayPickMode = .region) {
+    private func startCapture(
+        defaultAction: OverlayConfirmAction,
+        pickMode: OverlayPickMode = .region,
+        presetRegion: LogicalRectDTO? = nil
+    ) {
         CaptureDelayController.shared.cancel()
         overlayController?.dismissAll()
         overlayController = nil
@@ -1075,13 +1238,14 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
                     displays: displays,
                     defaultAction: defaultAction,
                     pickMode: pickMode,
-                    onComplete: { [weak self] cropped, action in
+                    onComplete: { [weak self] cropped, action, region in
                         self?.overlayController = nil
-                        self?.handleCapturedImage(cropped, action: action)
+                        self?.handleCapturedImage(cropped, action: action, region: region)
                     },
                     onCancel: { [weak self] in
                         self?.overlayController = nil
-                    }
+                    },
+                    presetRegion: presetRegion
                 )
                 self.overlayController = ctrl
                 ctrl.show()
@@ -1094,11 +1258,17 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     /// - Parameters:
     ///   - image: Cropped RGBA8 image returned by `riftshot-core`.
     ///   - action: User-selected confirm action.
+    ///   - region: Committed selection rectangle in virtual-desktop logical points.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: `handleCapturedImage(img, action: .edit)`
-    private func handleCapturedImage(_ image: CoreImageData, action: OverlayConfirmAction) {
+    /// - Example: `handleCapturedImage(img, action: .edit, region: region)`
+    private func handleCapturedImage(
+        _ image: CoreImageData,
+        action: OverlayConfirmAction,
+        region: LogicalRectDTO?
+    ) {
         let optionOverride = AppStateManager.isOptionOverridePressed()
+        persistLastRegion(region)
         switch action {
         case .copy:
             do {
@@ -1213,6 +1383,9 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         let next = !LaunchAtLogin.isEnabled
         do {
             try LaunchAtLogin.set(next)
+            var settings = AppStateManager.shared.snapshot.settings
+            settings.launch_at_login = next
+            try AppStateManager.shared.saveAndApply(settings: settings)
             sender.state = next ? .on : .off
         } catch {
             NSAlert(error: error).runModal()

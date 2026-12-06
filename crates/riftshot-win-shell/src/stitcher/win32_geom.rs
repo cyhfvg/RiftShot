@@ -43,6 +43,7 @@ pub(super) enum StitchHitTarget {
     StepperValue(StepperField),
     StepperPlus(StepperField),
     BgColorSwatch,
+    ToggleOverlap,
     ZoomOut,
     ZoomIn,
     ZoomFit,
@@ -81,6 +82,8 @@ pub(super) struct ModernStitchGeometry {
     pub(super) step_pad: UiRect,
     pub(super) lbl_bg: UiRect,
     pub(super) dd_bg: UiRect,
+    pub(super) lbl_overlap: UiRect,
+    pub(super) btn_overlap: UiRect,
     pub(super) btn_bg_color: UiRect,
     pub(super) summary_card: UiRect,
     pub(super) preview_card: UiRect,
@@ -122,7 +125,7 @@ impl ModernStitchGeometry {
         let form_row_h = scale_for_dpi(33, dpi);
 
         // Parameter card anchored at bottom of left sidebar
-        let param_h = scale_for_dpi(38, dpi) + form_row_h * 6 + scale_for_dpi(10, dpi);
+        let param_h = scale_for_dpi(38, dpi) + form_row_h * 7 + scale_for_dpi(10, dpi);
         let sidebar_x = pad;
         let sidebar_w = (base.sidebar.width - pad).max(scale_for_dpi(220, dpi));
         let param_y = (ch - pad - param_h).max(scale_for_dpi(210, dpi));
@@ -198,6 +201,8 @@ impl ModernStitchGeometry {
         let swatch_w = scale_for_dpi(34, dpi);
         let dd_bg_w = (ctrl_w - swatch_w - scale_for_dpi(6, dpi)).max(scale_for_dpi(54, dpi));
         let dd_bg = UiRect::new(ctrl_x, pill_y(5), dd_bg_w, pill_h);
+        let lbl_overlap = UiRect::new(param_card.x + inner_pad, row_y(6), lbl_w, form_row_h);
+        let btn_overlap = UiRect::new(ctrl_x, pill_y(6), ctrl_w, pill_h);
         let btn_bg_color = UiRect::new(
             dd_bg.right() + scale_for_dpi(6, dpi),
             pill_y(5),
@@ -282,6 +287,8 @@ impl ModernStitchGeometry {
             lbl_bg,
             dd_bg,
             btn_bg_color,
+            lbl_overlap,
+            btn_overlap,
             summary_card,
             preview_card,
             btn_zoom_out,
@@ -356,6 +363,7 @@ impl ModernStitchGeometry {
                 StitchHitTarget::Dropdown(DropdownField::Background),
             ),
             (self.btn_bg_color, StitchHitTarget::BgColorSwatch),
+            (self.btn_overlap, StitchHitTarget::ToggleOverlap),
             (self.btn_zoom_out, StitchHitTarget::ZoomOut),
             (self.btn_zoom_in, StitchHitTarget::ZoomIn),
             (self.btn_zoom_fit, StitchHitTarget::ZoomFit),

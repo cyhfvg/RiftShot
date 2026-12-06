@@ -65,6 +65,11 @@ Open **Settings & Shortcuts...** from the macOS menu bar or Windows tray menu, c
 | :--- | :--- | :--- | :--- |
 | Capture Area (→ Editor) | `⌃⌘A` | `Ctrl+Alt+A` | Global |
 | Capture & Add to Stitcher | `⌃⌘S` | `Ctrl+Alt+S` | Global |
+| Repeat Last Region | `⌃⌘R` | `Ctrl+Alt+R` | Global |
+| Capture Window | `⌃⌘W` | `Ctrl+Alt+W` | Global |
+| Scrolling Capture (long screenshot) | `⌃⌘L` | `Ctrl+Alt+L` | Global |
+| Quick Pin (last region → pin window) | `⌃⌘P` | `Ctrl+Alt+P` | Global |
+| Pin Clipboard Image | `⌃⇧⌘V` | `Ctrl+Alt+V` | Global |
 | Undo | `⌘Z` | `Ctrl+Z` | Editor |
 | Redo | `⇧⌘Z` | `Ctrl+Y` (also `Ctrl+Shift+Z`) | Editor |
 | Copy Annotated Image (or Duplicate Multi-Selection + Copy) | `⌘C` | `Ctrl+C` | Editor |
@@ -79,6 +84,9 @@ Open **Settings & Shortcuts...** from the macOS menu bar or Windows tray menu, c
 | Delete Selected Annotation(s) | `⌫` (`Backspace`) | `Delete` | Editor |
 | Copy Hovered Pixel `#RRGGBB` | `C` | `C` | Capture Overlay |
 
+- Every capture remembers the confirmed rectangle, so **Repeat Last Region** and **Quick Pin** reopen the overlay preloaded with it. The first run after installation has no remembered region and falls back to a normal selection drag.
+- **Scrolling Capture** freezes the desktop, lets you box-select the viewport, then scrolls that region with synthetic wheel events and appends each step into a stitched long screenshot, stopping as soon as the content stops moving. On Windows it opens the result in the editor after at most 60 frames; macOS support lands with the same workflow.
+- **Launch at Login** is a checkable menu item on macOS (System Settings › General › Login Items via `SMAppService`) and Windows (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`); the choice is stored as `launch_at_login` in `settings.json`.
 - Global shortcuts require at least one modifier (`Ctrl`, `Alt`/`Option`, `Shift`, `Cmd`/`Win`) unless bound to `F1`–`F12`, and are rebound live with the OS as soon as you click **Save & Apply**.
 
 ## 5. Rectangular Selection Overlay & Pin Controls
@@ -106,13 +114,14 @@ Every confirmed capture is also written to a local history folder next to `setti
 - **Canvas Zoom & Pan**: Pinch or `⌘`+scroll on macOS, and `Ctrl`+wheel on Windows, zoom around the pointer. `⌘+` / `⌘-` / `⌘0` / `⌘1` (`Ctrl++` / `Ctrl+-` / `Ctrl+0` / `Ctrl+1`) zoom in, out, to fit, or to 100%. Hold Space and drag, or drag with the middle button, to pan. Scrollbars and a normal wheel still scroll. Each tab keeps its own zoom and scroll. Copy and Save stay at full resolution.
 - **Direct Multi-Tab Stitching (`Stitch Tabs`)**: Whenever **2 or more panel tabs** are open, the bottom bar's **Stitch Tabs (`N`)** button becomes enabled (disabled when fewer than 2 tabs are open). Clicking it burns in each tab's annotations and opens all tabs directly inside the Multi-Image Stitcher, which comes to the front of the Editor.
 - **Dedicated Line Style, Text Font Family & Font Size**: Alongside Color, Stroke Width (`2px`–`22px`, or `1`–`32` strength for Mosaic/Blur), and localized **Solid / Dashed** line style, the style bar provides independent **Font Family** and **Font Size** (`12px`–`72px`, plus custom numeric entry on macOS `8`–`200px` and live preview inside the macOS text prompt) controls. Selecting an existing Text annotation with **Select** syncs the toolbar to its style and lets you change Font Family, Font Size, or Color live with full Undo/Redo support.
+- **Inline Text Editing**: Clicking the canvas with the **Text** or **Callout** tool mounts a borderless multi-line editor exactly where the annotation will land — no modal dialog. `Enter` inserts a newline, `Ctrl+Enter` (`⌘+Enter` on macOS) commits, `Esc` cancels, and clicking elsewhere on the canvas commits non-empty text; an empty box is discarded. Double-clicking an existing Text annotation still opens the style prompt for re-editing.
 - **19 Tools & Export**: `Select`, `Spotlight`, `Mask`, `Crop`, `Rect`, `Round`, `Ellipse`, `Line`, `Arrow`, `Pen`, `Eraser` (restores underlying base-screenshot pixels without punching alpha holes), `Highlighter`, `Step Number (1,2,3)`, `Text` (native CoreText / Win32 GDI rasterization for ASCII & CJK), `Callout` (speech bubble whose tail points at the dragged-from control), `Mosaic Rect`, `Mosaic Brush`, `Blur Rect`, and `Blur Brush`, plus Z-order (**Front** / **Back**), **Copy**, **Send to Stitcher**, **Stitch Tabs**, and **Save...** (`PNG` / `JPEG` / `WebP`, with localized automatic `_YYYYMMDD_HHMMSS` timestamped default filenames).
 
 ## 7. Modern Multi-Image Stitcher with Zoomable Thumbnail Preview (macOS & Windows)
 
 - **Scaled Thumbnail Preview (Full Export Quality)**: The right dark `#272729` gallery preview pedestal renders stitched imagery with the system's signature gallery drop-shadow and always fits tall or wide multi-image stitches as a proportional thumbnail (**Fit**) by default so the Stitcher window never stretches off-screen. Inspect details at any magnification using translucent circular `−` / `+` buttons, **Fit** / **100%** option chips, trackpad pinch / `⌘`+scroll (macOS), mouse wheel over preview (Windows), `⌘+`/`⌘-`/`⌘0`/`⌘1`, and drag-to-pan when zoomed in. Zooming affects preview display only — **Copy**, **Open in Editor**, and **Save...** always export at full lossless pixel resolution.
 - **Queue Management**: Continuous `Capture+` (temporarily hides the Stitcher window while capturing on Windows), multi-file import, direct intake from Editor's **Stitch Tabs**, **pointer drag-and-drop row reordering** (plus **Up** / **Down** buttons), remove, and clear.
-- **Modern Popover & Stepper Controls**: Direction (`Vertical` / `Horizontal`), Alignment (`Start` / `Center` / `End`), Cross-Axis Resize (`Original` / `Match Max` / `Match Min` / `Match First`), `[ - | px | + ]` steppers for `Gap` and `Padding` (click the center readout to type exact pixel values), Background preset + custom color swatch (with transparency checkerboard), and pre-allocation **OOM memory guard**.
+- **Modern Popover & Stepper Controls**: Direction (`Vertical` / `Horizontal`), Alignment (`Start` / `Center` / `End`), Cross-Axis Resize (`Original` / `Match Max` / `Match Min` / `Match First`), `[ - | px | + ]` steppers for `Gap` and `Padding` (click the center readout to type exact pixel values), **Overlap** (`Keep all` / `Auto trim`, which drops rows shared between consecutive scrolled screenshots), Background preset + custom color swatch (with transparency checkerboard), and pre-allocation **OOM memory guard**.
 
 ## 8. Manual Software Updates (No Auto-Update)
 

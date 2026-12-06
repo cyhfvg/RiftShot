@@ -14,6 +14,7 @@ const MACOS_SWIFT_SOURCES: &[&str] = &[
     "DesignTokens.swift",
     "DesignComponents.swift",
     "ScreenCapture.swift",
+    "ScrollCapture.swift",
     "OverlayToolbar.swift",
     "OverlayWindow.swift",
     "EditorTextPrompt.swift",

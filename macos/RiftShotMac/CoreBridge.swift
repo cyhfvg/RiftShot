@@ -156,7 +156,7 @@ public struct DisplayGeometryDTO: Codable, Sendable {
 }
 
 /// JSON DTO matching `LogicalRect` in `riftshot-core`.
-public struct LogicalRectDTO: Codable, Sendable {
+public struct LogicalRectDTO: Codable, Sendable, Equatable {
     public let x: Double
     public let y: Double
     public let width: Double
@@ -662,7 +662,14 @@ public enum CoreBridge {
     /// - Returns: Copied `CoreImageData`.
     /// - Throws: `CoreBridgeError` if `result.code != 0`.
     /// - Example: `let img = try CoreBridge.consumeImageResult(raw)`
-    fileprivate static func consumeImageResult(_ result: RiftShotImageResult) throws -> CoreImageData {
+    /// Consumes a `RiftShotImageResult`, freeing Rust-owned heap memory unconditionally before returning or throwing.
+    ///
+    /// - Parameters:
+    ///   - result: Raw C ABI `RiftShotImageResult` returned by Rust.
+    /// - Returns: Copied `CoreImageData`.
+    /// - Throws: `CoreBridgeError` if `result.code != 0`.
+    /// - Example: `let img = try CoreBridge.consumeImageResult(raw)`
+    internal static func consumeImageResult(_ result: RiftShotImageResult) throws -> CoreImageData {
         defer { riftshot_free_image_result(result) }
         if result.code != 0 {
             let msg = result.error_message.map { String(cString: $0) } ?? "unknown core image error"

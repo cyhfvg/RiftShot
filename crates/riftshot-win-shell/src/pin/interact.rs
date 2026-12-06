@@ -3,11 +3,9 @@
 
 use std::ptr;
 
-use riftshot_core::image_buf::RgbaImage;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, VK_CONTROL, VK_ESCAPE, VK_LBUTTON,
+    GetKeyState, ReleaseCapture, VK_CONTROL, VK_ESCAPE, VK_LBUTTON,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DefWindowProcW, DestroyMenu, DestroyWindow, GetCursorPos,
@@ -18,7 +16,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP,
     WM_SETCURSOR,
 };
-
 use crate::modern_ui::win32::set_resize_cursor;
 use crate::screen::to_wide_null;
 use crate::ui::border::BorderGrip;
@@ -123,7 +120,7 @@ pub(super) unsafe extern "system" fn pin_wnd_proc(
             // SAFETY: Reading synchronous modifier key state on the UI thread.
             let ctrl =
                 unsafe { (GetKeyState(i32::from(VK_CONTROL)) as u16 & 0x8000) != 0 };
-            if vk == u16::from(VK_ESCAPE) {
+            if vk == VK_ESCAPE {
                 // SAFETY: Closing this pin only.
                 unsafe { DestroyWindow(hwnd) };
             } else if ctrl && vk == u16::from(b'C') {
@@ -135,6 +132,10 @@ pub(super) unsafe extern "system" fn pin_wnd_proc(
             } else if !ctrl && vk == u16::from(b'M') {
                 toggle_fold(hwnd);
             }
+            0
+        }
+        WM_TIMER => {
+            on_badge_timer(hwnd, wparam);
             0
         }
         WM_CLOSE => {
@@ -361,7 +362,7 @@ pub(super) fn on_badge_timer(hwnd: HWND, timer_id: usize) {
         }
     });
     // SAFETY: The one-shot badge timer belongs to this pin window.
-    unsafe { KillTimer(hwnd, BADGE_TIMER_ID as usize) };
+    unsafe { KillTimer(hwnd, BADGE_TIMER_ID) };
     repaint_pin(hwnd);
 }
 
@@ -425,11 +426,13 @@ pub(super) fn toggle_fold(hwnd: HWND) {
         titlebar::sync(hwnd);
         repaint_pin(hwnd);
     } else {
-        let (rect, scale) = PINS.with(|slot| {
+        let Some((rect, scale)) = PINS.with(|slot| {
             let guard = slot.borrow();
             let pin = guard.get(&(hwnd as isize))?;
-            (pin.folded_rect?, pin.folded_scale)
-        });
+            Some((pin.folded_rect?, pin.folded_scale))
+        }) else {
+            return;
+        };
         PINS.with(|slot| {
             if let Some(pin) = slot.borrow_mut().get_mut(&(hwnd as isize)) {
                 pin.folded_rect = None;
@@ -490,13 +493,13 @@ pub(super) fn show_pin_menu(hwnd: HWND) {
             })
     });
 
-    append_pin_item(menu, PIN_COPY, super::state::wtr("overlay.copy"), false);
-    append_pin_item(menu, PIN_SAVE, super::state::wtr("overlay.save"), false);
-    append_pin_item(menu, PIN_EDIT, super::state::wtr("overlay.edit"), false);
+    append_pin_item(menu, PIN_COPY, crate::state::wtr("overlay.copy"), false);
+    append_pin_item(menu, PIN_SAVE, crate::state::wtr("overlay.save"), false);
+    append_pin_item(menu, PIN_EDIT, crate::state::wtr("overlay.edit"), false);
     append_pin_item(
         menu,
         PIN_CLICK_THROUGH,
-        super::state::wtr("pin.click_through"),
+        crate::state::wtr("pin.click_through"),
         click_through,
     );
     append_pin_item(
@@ -524,7 +527,7 @@ pub(super) fn show_pin_menu(hwnd: HWND) {
                 cur_opacity == alpha,
             );
         }
-        let wide_opacity = to_wide_null(super::state::wtr("pin.opacity"));
+        let wide_opacity = to_wide_null(crate::state::wtr("pin.opacity"));
         // SAFETY: Attaching live `opacity_menu` popup to `menu`.
         unsafe {
             AppendMenuW(menu, MF_POPUP, opacity_menu as usize, wide_opacity.as_ptr());
@@ -533,7 +536,7 @@ pub(super) fn show_pin_menu(hwnd: HWND) {
 
     // SAFETY: `menu` is a live popup menu handle.
     unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
-    append_pin_item(menu, PIN_CLOSE, super::state::wtr("pin.close"), false);
+    append_pin_item(menu, PIN_CLOSE, crate::state::wtr("pin.close"), false);
     titlebar::set_menu_open(hwnd, true);
     let mut pt = POINT { x: 0, y: 0 };
     // SAFETY: `TPM_RETURNCMD` returns the command id. Close therefore runs only after the menu
@@ -778,6 +781,7 @@ fn append_pin_item(menu: HMENU, id: usize, label: &str, checked: bool) {
 /// repaint_pin(hwnd);
 /// ```
 pub(super) fn repaint_pin(hwnd: HWND) {
+    use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
     // SAFETY: `InvalidateRect` on the live pin window queues a `WM_PAINT`.
     unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
 }

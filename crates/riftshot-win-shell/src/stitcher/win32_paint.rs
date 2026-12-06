@@ -81,6 +81,7 @@ pub(super) unsafe fn paint_modern_stitcher(
     let cpy_fg;
     let edt_fg;
     let sav_fg;
+    let ov_fg;
     let has_preview = rt.preview_bgra.is_some();
     let is_actual =
         has_preview && !rt.preview_zoom.is_fit && (rt.preview_zoom.manual_scale - 1.0).abs() < 0.01;
@@ -298,6 +299,12 @@ pub(super) unsafe fn paint_modern_stitcher(
             swatch_col,
             false,
             rt.pressed == Some(StitchHitTarget::BgColorSwatch),
+        );
+        ov_fg = draw_btn(
+            &mut surf,
+            g.btn_overlap,
+            StitchHitTarget::ToggleOverlap,
+            ButtonVisualStyle::PearlCapsule,
         );
 
         // 2. Right Summary Card (`store-utility-card` or `#272729` high-contrast error card)

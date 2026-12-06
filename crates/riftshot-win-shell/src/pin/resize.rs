@@ -11,7 +11,8 @@ use crate::ui::border::{
     BORDER_PROXIMITY_PX, BorderGrip, anchored_origin, classify_border_hit, resize_scale,
 };
 
-use super::{MAX_SCALE, MIN_SCALE, PINS, pin_titlebar, scaled_size};
+use super::state::{MAX_SCALE, MIN_SCALE, PINS};
+use super::{interact, titlebar};
 
 /// Returns whether an edge resize gesture currently owns `hwnd`.
 ///
@@ -140,7 +141,7 @@ pub(super) fn begin_resize(hwnd: HWND) {
     });
     // SAFETY: Capture stays on the pin so the gesture survives leaving the window.
     unsafe { SetCapture(hwnd) };
-    pin_titlebar::set_dragging(hwnd, true);
+    titlebar::set_dragging(hwnd, true);
 }
 
 /// Applies the cursor delta to the gripped edge, keeping the image aspect ratio and scale bounds.
@@ -183,7 +184,7 @@ pub(super) fn resize_pin(hwnd: HWND) {
     let mut scale = resize_scale(
         dx, dy, base_w, base_h, img_w, img_h, hit, MIN_SCALE, MAX_SCALE,
     );
-    let (win_w, win_h) = scaled_size(img_w, img_h, scale);
+    let (win_w, win_h) = interact::scaled_size(img_w, img_h, scale);
     scale = f64::from(win_w) / f64::from(img_w.max(1));
     let (x, y) = anchored_origin(
         frame.left,
@@ -202,7 +203,7 @@ pub(super) fn resize_pin(hwnd: HWND) {
     // SAFETY: Resizing the pin that owns this gesture. `hwnd` is the pin that owns the gesture.
     unsafe {
         SetWindowPos(hwnd, std::ptr::null_mut(), x, y, win_w, win_h, SWP_NOZORDER);
-        pin_titlebar::sync(hwnd);
+        titlebar::sync(hwnd);
     }
 }
 
@@ -283,7 +284,7 @@ pub(super) fn begin_drag(hwnd: HWND) {
     arm_drag(hwnd);
     // SAFETY: Capture stays on the pin body for this gesture.
     unsafe { SetCapture(hwnd) };
-    pin_titlebar::set_dragging(hwnd, true);
+    titlebar::set_dragging(hwnd, true);
 }
 
 /// Ends a pin drag started on the image or the hover titlebar.
@@ -331,7 +332,7 @@ pub(super) fn clear_drag_state(hwnd: HWND) {
             pin.resize_frame = None;
         }
     });
-    pin_titlebar::set_dragging(hwnd, false);
+    titlebar::set_dragging(hwnd, false);
 }
 
 /// Moves `hwnd` by the cursor delta relative to [`begin_drag`].
@@ -370,7 +371,7 @@ pub(super) fn drag_pin(hwnd: HWND) {
                 0,
                 SWP_NOSIZE | SWP_NOZORDER,
             );
-            pin_titlebar::sync(hwnd);
+            titlebar::sync(hwnd);
         }
     }
 }

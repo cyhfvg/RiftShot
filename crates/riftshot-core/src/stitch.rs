@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, CoreResult};
 use crate::image_buf::{RgbaColor, RgbaImage};
+use crate::stitch_overlap::detect_pair_overlap;
 
 /// Default maximum single-axis output dimension (`16384` pixels).
 pub const DEFAULT_STITCH_MAX_DIMENSION: u32 = 16_384;
@@ -154,6 +155,55 @@ impl Default for StitchMemoryLimits {
             max_bytes: DEFAULT_STITCH_MAX_BYTES,
         }
     }
+}
+
+/// Trims rows shared between consecutive vertically stacked screenshots.
+///
+/// Feeds each adjacent pair through [`crate::stitch_overlap::detect_pair_overlap`] and drops the
+/// duplicated top rows of the later image, so a scroll-capture sequence stitches without the
+/// repeated band. Pairs whose widths differ or that share fewer than eight rows are left intact.
+///
+/// # Arguments
+/// * `images` - Owned screenshots in scroll order; later entries are trimmed in place.
+///
+/// # Returns
+/// * `usize` - Total number of rows removed across all images.
+///
+/// # Errors / Exceptions
+/// * None. Images that cannot be re-sliced keep their original pixels.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+/// use riftshot_core::stitch::trim_overlaps;
+///
+/// let top = RgbaImage::filled(10, 20, RgbaColor::white()).unwrap();
+/// let bottom = RgbaImage::filled(10, 20, RgbaColor::black()).unwrap();
+/// let mut images = vec![top, bottom];
+/// assert_eq!(trim_overlaps(&mut images), 0);
+/// assert_eq!(images.len(), 2);
+/// ```
+pub fn trim_overlaps(images: &mut [RgbaImage]) -> usize {
+    let mut removed = 0usize;
+    for index in 1..images.len() {
+        let Some(seam) = detect_pair_overlap(&images[index - 1], &images[index], 8) else {
+            continue;
+        };
+        let width = images[index].width() as usize;
+        let height = images[index].height();
+        let trimmed = seam.overlap_px.min(height.saturating_sub(2));
+        if trimmed == 0 {
+            continue;
+        }
+        let bytes = images[index].as_bytes();
+        let start = trimmed as usize * width * 4;
+        let data = bytes[start..].to_vec();
+        if let Ok(cropped) = RgbaImage::new(images[index].width(), height - trimmed, data) {
+            images[index] = cropped;
+            removed += trimmed as usize;
+        }
+    }
+    removed
 }
 
 /// Complete layout and styling configuration for multi-image stitching.
@@ -697,6 +747,31 @@ impl StitchQueue {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
+    }
+
+    /// Borrows every queued image in order.
+    ///
+    /// # Arguments
+    /// * `&self` - Queue reference.
+    ///
+    /// # Returns
+    /// * `&[RgbaImage]` - Queued images in stitch order.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_core::stitch::StitchQueue;
+    ///
+    /// let mut queue = StitchQueue::new();
+    /// queue.push(RgbaImage::filled(4, 4, RgbaColor::white()).unwrap());
+    /// assert_eq!(queue.images().len(), 1);
+    /// ```
+    #[must_use]
+    pub fn images(&self) -> &[RgbaImage] {
+        &self.items
     }
 
     /// Returns `(width, height)` tuples for all queued images in order.

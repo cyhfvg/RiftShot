@@ -4,7 +4,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 
 use super::{RiftShotImageResult, RiftShotResult, ffi_guard_image, ffi_guard_result, read_bytes};
-use crate::error::{CoreError, CoreResult};
+use crate::error::CoreError;
 use crate::image_buf::RgbaImage;
 use crate::scroll_capture::{ScrollFrameStatus, ScrollStitchSession};
 
@@ -31,12 +31,14 @@ pub struct RiftShotScrollSessionHandle {
 /// unsafe { riftshot_scroll_session_destroy(handle) };
 /// ```
 #[unsafe(no_mangle)]
-pub extern "C" fn riftshot_scroll_session_create(max_rows: u32) -> *mut RiftShotScrollSessionHandle {
+pub extern "C" fn riftshot_scroll_session_create(
+    max_rows: u32,
+) -> *mut RiftShotScrollSessionHandle {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         let boxed = Box::new(RiftShotScrollSessionHandle {
             session: ScrollStitchSession::new(max_rows),
         });
-        Ok(Box::into_raw(boxed))
+        Ok::<*mut RiftShotScrollSessionHandle, CoreError>(Box::into_raw(boxed))
     }));
     match outcome {
         Ok(Ok(ptr)) => ptr,
@@ -49,6 +51,10 @@ pub extern "C" fn riftshot_scroll_session_create(max_rows: u32) -> *mut RiftShot
 /// # Arguments
 /// * `handle` - Opaque session pointer (null is a safe no-op).
 ///
+/// # Safety
+/// * `handle` must be a live pointer returned by [`riftshot_scroll_session_create`], or `null` (a safe no-op).
+/// * The handle must not be used after destruction, and must be destroyed at most once.
+///
 /// # Returns
 /// * `()` - Frees the session and every accepted frame.
 ///
@@ -59,6 +65,8 @@ pub extern "C" fn riftshot_scroll_session_create(max_rows: u32) -> *mut RiftShot
 /// ```ignore
 /// unsafe { riftshot_scroll_session_destroy(handle) };
 /// ```
+/// # Safety
+/// * `handle` must be a live handle returned by [`riftshot_scroll_session_create`], or null.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn riftshot_scroll_session_destroy(handle: *mut RiftShotScrollSessionHandle) {
     if handle.is_null() {
@@ -84,10 +92,18 @@ pub unsafe extern "C" fn riftshot_scroll_session_destroy(handle: *mut RiftShotSc
 /// # Errors / Exceptions
 /// * Returns non-zero `code` (`NullPointer`, `InvalidArgument`) on invalid input.
 ///
+/// # Safety
+/// * `handle` must be a live pointer returned by [`riftshot_scroll_session_create`] with exclusive access
+///   for the duration of the call, or a null pointer (which returns an error).
+/// * `rgba_ptr` must point at `rgba_len` readable bytes when non-null.
+///
 /// # Examples
 /// ```ignore
 /// let res = unsafe { riftshot_scroll_session_push_frame(handle, ptr, len, w, h) };
 /// ```
+/// # Safety
+/// * `handle` must be a live handle returned by [`riftshot_scroll_session_create`].
+/// * `(rgba_ptr, rgba_len)` must describe a readable RGBA8 buffer of `width * height * 4` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn riftshot_scroll_session_push_frame(
     handle: *mut RiftShotScrollSessionHandle,
@@ -99,7 +115,7 @@ pub unsafe extern "C" fn riftshot_scroll_session_push_frame(
     ffi_guard_result(|| {
         if handle.is_null() {
             return Err(CoreError::NullPointer {
-                detail: "null scroll session handle".to_string(),
+                name: "scroll session handle".to_string(),
             });
         }
         // SAFETY: Caller guarantees readable slice `(rgba_ptr, rgba_len)`.
@@ -145,10 +161,16 @@ pub unsafe extern "C" fn riftshot_scroll_session_push_frame(
 /// # Errors / Exceptions
 /// * Returns [`CoreError::EmptyStitchInput`] when no frame was accepted.
 ///
+/// # Safety
+/// * `handle` must be a live pointer returned by [`riftshot_scroll_session_create`], or a null pointer
+///   (which returns an error).
+///
 /// # Examples
 /// ```ignore
 /// let img = unsafe { riftshot_scroll_session_render(handle) };
 /// ```
+/// # Safety
+/// * `handle` must be a live handle returned by [`riftshot_scroll_session_create`], or null.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn riftshot_scroll_session_render(
     handle: *const RiftShotScrollSessionHandle,
@@ -156,7 +178,7 @@ pub unsafe extern "C" fn riftshot_scroll_session_render(
     ffi_guard_image(|| {
         if handle.is_null() {
             return Err(CoreError::NullPointer {
-                detail: "null scroll session handle".to_string(),
+                name: "scroll session handle".to_string(),
             });
         }
         // SAFETY: `handle` is a live scroll session borrowed read-only for this call.

@@ -19,6 +19,7 @@ pub struct WinStitchController {
     queue: StitchQueue,
     labels: Vec<String>,
     config: StitchConfig,
+    overlap_mode: StitchOverlapMode,
 }
 
 impl WinStitchController {
@@ -456,7 +457,90 @@ impl WinStitchController {
     /// assert_eq!(out.height(), 25);
     /// ```
     pub fn render(&self) -> CoreResult<RgbaImage> {
-        self.queue.render(&self.config)
+        match self.overlap_mode {
+            StitchOverlapMode::Off => self.queue.render(&self.config),
+            StitchOverlapMode::Auto => {
+                let mut images = self.queue.images().to_vec();
+                riftshot_core::stitch::trim_overlaps(&mut images);
+                let refs: Vec<&RgbaImage> = images.iter().collect();
+                riftshot_core::stitch::stitch_images(&refs, &self.config)
+            }
+        }
+    }
+
+    /// Returns the active overlap-trimming policy.
+    ///
+    /// # Arguments
+    /// * `&self` - Controller reference.
+    ///
+    /// # Returns
+    /// * [`StitchOverlapMode`] - `Off` (full images) or `Auto` (trim shared rows).
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::stitch_overlap::StitchOverlapMode;
+    /// use riftshot_win_shell::stitcher::WinStitchController;
+    ///
+    /// let ctrl = WinStitchController::new();
+    /// assert_eq!(ctrl.overlap_mode(), StitchOverlapMode::Off);
+    /// ```
+    #[must_use]
+    pub const fn overlap_mode(&self) -> StitchOverlapMode {
+        self.overlap_mode
+    }
+
+    /// Sets the overlap-trimming policy applied by [`Self::render`].
+    ///
+    /// # Arguments
+    /// * `mode` - New trimming policy.
+    ///
+    /// # Returns
+    /// * `()` - Stores the policy for the next render.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::stitch_overlap::StitchOverlapMode;
+    /// use riftshot_win_shell::stitcher::WinStitchController;
+    ///
+    /// let mut ctrl = WinStitchController::new();
+    /// ctrl.set_overlap_mode(StitchOverlapMode::Auto);
+    /// assert_eq!(ctrl.overlap_mode(), StitchOverlapMode::Auto);
+    /// ```
+    pub fn set_overlap_mode(&mut self, mode: StitchOverlapMode) {
+        self.overlap_mode = mode;
+    }
+
+    /// Toggles between full-image and auto-trimmed stitching.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Controller reference.
+    ///
+    /// # Returns
+    /// * [`StitchOverlapMode`] - Policy in effect after the toggle.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::stitch_overlap::StitchOverlapMode;
+    /// use riftshot_win_shell::stitcher::WinStitchController;
+    ///
+    /// let mut ctrl = WinStitchController::new();
+    /// assert_eq!(ctrl.toggle_overlap_mode(), StitchOverlapMode::Auto);
+    /// ```
+    pub fn toggle_overlap_mode(&mut self) -> StitchOverlapMode {
+        self.overlap_mode = match self.overlap_mode {
+            StitchOverlapMode::Off => StitchOverlapMode::Auto,
+            StitchOverlapMode::Auto => StitchOverlapMode::Off,
+        };
+        self.overlap_mode
     }
 }
 

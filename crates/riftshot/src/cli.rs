@@ -18,7 +18,6 @@ use riftshot_core::stitch::{
     ResizeStrategy, StitchAlignment, StitchConfig, StitchDirection, StitchMemoryLimits,
     stitch_images,
 };
-use riftshot_core::stitch_overlap::detect_pair_overlap;
 use serde::Serialize;
 
 use crate::macos_bridge;
@@ -346,7 +345,7 @@ pub fn execute(cli: Cli) -> Result<()> {
             }
             let bg = RgbaColor::from_hex(&background)?;
             if auto_overlap && matches!(direction, CliDirection::Vertical) {
-                trim_vertical_overlaps(&mut decoded);
+                let _removed = riftshot_core::stitch::trim_overlaps(&mut decoded);
             }
             let strategy = parse_resize_strategy(&resize)?;
             let config = StitchConfig {
@@ -546,56 +545,6 @@ fn launch_native_gui() -> Result<()> {
         Err(anyhow!(
             "RiftShot native GUI shell supports macOS and Windows; use CLI subcommands (`RiftShot --help`) on this platform"
         ))
-    }
-}
-
-/// Parses a CLI resize strategy token (`none`, `match-max`, `match-min`, `match-first`, `fixed:<px>`).
-///
-/// # Arguments
-/// * `spec` - Strategy specifier string.
-///
-/// # Returns
-/// * `Result<ResizeStrategy>` - Parsed strategy variant.
-///
-/// # Errors / Exceptions
-/// * Returns an error if the strategy string or fixed pixel value is invalid.
-///
-/// # Examples
-/// ```ignore
-/// assert_eq!(parse_resize_strategy("match-max")?, ResizeStrategy::MatchMax);
-/// ```
-/// Trims detected overlap rows from the top of each subsequent vertical capture.
-///
-/// # Arguments
-/// * `images` - Mutable ordered captures.
-///
-/// # Returns
-/// * `()` - Shortens images in place.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// trim_vertical_overlaps(&mut images);
-/// ```
-fn trim_vertical_overlaps(images: &mut [RgbaImage]) {
-    for index in 1..images.len() {
-        let Some(seam) = detect_pair_overlap(&images[index - 1], &images[index], 8) else {
-            continue;
-        };
-        let width = images[index].width() as usize;
-        let height = images[index].height();
-        let trimmed = seam.overlap_px.min(height.saturating_sub(2));
-        if trimmed == 0 {
-            continue;
-        }
-        let bytes = images[index].as_bytes();
-        let start = trimmed as usize * width * 4;
-        let data = bytes[start..].to_vec();
-        if let Ok(cropped) = RgbaImage::new(images[index].width(), height - trimmed, data) {
-            images[index] = cropped;
-        }
     }
 }
 

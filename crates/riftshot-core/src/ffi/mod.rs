@@ -5,6 +5,7 @@
 //! [`riftshot_free_result`], or [`riftshot_free_image_result`].
 
 mod history;
+mod scroll_capture;
 mod session;
 mod session_ops;
 mod stitch_settings;
@@ -13,6 +14,7 @@ mod tests;
 mod update_ffi;
 
 pub use history::*;
+pub use scroll_capture::*;
 pub use session::*;
 pub use session_ops::*;
 pub use stitch_settings::*;
@@ -680,7 +682,11 @@ pub fn ensure_ffi_symbols_linked() {
         riftshot_session_undo as *const () as usize,
         riftshot_session_redo as *const () as usize,
     ];
-    let extra: [usize; 30] = [
+    let extra: [usize; 34] = [
+        riftshot_scroll_session_create as *const () as usize,
+        riftshot_scroll_session_destroy as *const () as usize,
+        riftshot_scroll_session_push_frame as *const () as usize,
+        riftshot_scroll_session_render as *const () as usize,
         riftshot_session_render_rgba as *const () as usize,
         riftshot_session_export_encoded as *const () as usize,
         riftshot_session_begin_drag as *const () as usize,

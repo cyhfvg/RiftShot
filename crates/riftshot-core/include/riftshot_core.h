@@ -133,6 +133,27 @@ RiftShotSessionHandle *riftshot_session_create(
 /** Destroys a session handle created by riftshot_session_create(). */
 void riftshot_session_destroy(RiftShotSessionHandle *handle);
 
+/** Opaque scroll-stitch session handle for long-screenshot capture. */
+typedef struct RiftShotScrollSessionHandle RiftShotScrollSessionHandle;
+
+/** Creates an empty scroll-stitch session capped at max_rows output rows (0 = unlimited). */
+RiftShotScrollSessionHandle *riftshot_scroll_session_create(uint32_t max_rows);
+
+/** Destroys a scroll session handle created by riftshot_scroll_session_create(). */
+void riftshot_scroll_session_destroy(RiftShotScrollSessionHandle *handle);
+
+/** Appends one scroll frame; returns JSON {"status":"appended","new_rows":N,"overlap_rows":M} or {"status":"duplicate"}. */
+RiftShotResult riftshot_scroll_session_push_frame(
+    RiftShotScrollSessionHandle *handle,
+    const uint8_t *rgba_ptr,
+    size_t rgba_len,
+    uint32_t width,
+    uint32_t height
+);
+
+/** Renders all accepted scroll frames into one vertically stitched RGBA8 image. */
+RiftShotImageResult riftshot_scroll_session_render(const RiftShotScrollSessionHandle *handle);
+
 /** Adds a JSON AnnotationKind to the session; returns {"id", "next_step_number"}. */
 RiftShotResult riftshot_session_add_json(
     RiftShotSessionHandle *handle,

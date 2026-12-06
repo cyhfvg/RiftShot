@@ -30,8 +30,9 @@ public final class MultiDisplayOverlayController {
     private var windows: [OverlayWindow] = []
     private let defaultAction: OverlayConfirmAction
     private let pickMode: OverlayPickMode
-    private let onComplete: (CoreImageData, OverlayConfirmAction) -> Void
+    private let onComplete: (CoreImageData, OverlayConfirmAction, LogicalRectDTO?) -> Void
     private let onCancel: () -> Void
+    private let presetRegion: LogicalRectDTO?
     private var settingsObserver: NSObjectProtocol?
 
     /// Creates a multi-monitor overlay controller for the captured display snapshots.
@@ -39,8 +40,9 @@ public final class MultiDisplayOverlayController {
     /// - Parameters:
     ///   - displays: Captured snapshots of all active displays.
     ///   - defaultAction: Action triggered by `Enter` or double-click (`.edit` for normal capture, `.addToStitch` for stitch capture).
-    ///   - onComplete: Callback invoked with cropped `CoreImageData` and chosen action.
+    ///   - onComplete: Callback invoked with cropped `CoreImageData`, chosen action, and committed `LogicalRectDTO?`.
     ///   - onCancel: Callback invoked when cancelled via `Esc` or Cancel button.
+    ///   - presetRegion: Optional selection in virtual-desktop logical points to preselect on every display.
     /// - Returns: Initialized overlay controller.
     /// - Throws: Never.
     /// - Example: `let ctrl = MultiDisplayOverlayController(displays: ds, defaultAction: .edit, onComplete: ..., onCancel: ...)`
@@ -48,13 +50,15 @@ public final class MultiDisplayOverlayController {
         displays: [CapturedDisplay],
         defaultAction: OverlayConfirmAction = .edit,
         pickMode: OverlayPickMode = .region,
-        onComplete: @escaping (CoreImageData, OverlayConfirmAction) -> Void,
-        onCancel: @escaping () -> Void
+        onComplete: @escaping (CoreImageData, OverlayConfirmAction, LogicalRectDTO?) -> Void,
+        onCancel: @escaping () -> Void,
+        presetRegion: LogicalRectDTO? = nil
     ) {
         self.defaultAction = defaultAction
         self.pickMode = pickMode
         self.onComplete = onComplete
         self.onCancel = onCancel
+        self.presetRegion = presetRegion
 
         for disp in displays {
             var createdWin: OverlayWindow?
@@ -66,14 +70,15 @@ public final class MultiDisplayOverlayController {
                     guard let self, let active = createdWin else { return }
                     self.clearSelections(except: active)
                 },
-                onConfirm: { [weak self] cropped, action in
+                onConfirm: { [weak self] cropped, action, region in
                     self?.dismissAll()
-                    self?.onComplete(cropped, action)
+                    self?.onComplete(cropped, action, region)
                 },
                 onCancel: { [weak self] in
                     self?.dismissAll()
                     self?.onCancel()
-                }
+                },
+                presetRegion: presetRegion
             )
             createdWin = win
             windows.append(win)
@@ -168,6 +173,7 @@ public final class OverlayWindow: NSWindow {
     ///   - onSelectionBegan: Invoked when the user begins interacting on this display.
     ///   - onConfirm: Invoked with cropped image and action when confirmed.
     ///   - onCancel: Invoked when cancelled via `Esc` or Cancel button.
+    ///   - presetRegion: Optional selection in virtual-desktop logical points to preselect.
     /// - Returns: Configured `OverlayWindow`.
     /// - Throws: Never.
     /// - Example: `let win = OverlayWindow(display: d, defaultAction: .edit, onSelectionBegan: {}, onConfirm: ..., onCancel: ...)`
@@ -176,8 +182,9 @@ public final class OverlayWindow: NSWindow {
         defaultAction: OverlayConfirmAction,
         pickMode: OverlayPickMode = .region,
         onSelectionBegan: @escaping () -> Void = {},
-        onConfirm: @escaping (CoreImageData, OverlayConfirmAction) -> Void,
-        onCancel: @escaping () -> Void
+        onConfirm: @escaping (CoreImageData, OverlayConfirmAction, LogicalRectDTO?) -> Void,
+        onCancel: @escaping () -> Void,
+        presetRegion: LogicalRectDTO? = nil
     ) {
         self.overlayView = OverlayView(
             frame: NSRect(origin: .zero, size: display.appKitFrame.size),
@@ -186,7 +193,8 @@ public final class OverlayWindow: NSWindow {
             onSelectionBegan: onSelectionBegan,
             onConfirm: onConfirm,
             onCancel: onCancel,
-            pickMode: pickMode
+            pickMode: pickMode,
+            presetRegion: presetRegion
         )
         super.init(
             contentRect: display.appKitFrame,
@@ -203,6 +211,7 @@ public final class OverlayWindow: NSWindow {
         self.acceptsMouseMovedEvents = true
         self.contentView = overlayView
         self.makeFirstResponder(overlayView)
+        overlayView.applyPresetRegion()
     }
 
     /// Highlights the window or control under the cursor when pick mode is active.
@@ -259,8 +268,9 @@ private final class OverlayView: NSView {
     private let display: CapturedDisplay
     private let defaultAction: OverlayConfirmAction
     private let onSelectionBegan: () -> Void
-    private let onConfirm: (CoreImageData, OverlayConfirmAction) -> Void
+    private let onConfirm: (CoreImageData, OverlayConfirmAction, LogicalRectDTO?) -> Void
     private let onCancel: () -> Void
+    private let presetRegion: LogicalRectDTO?
 
     private var selection: NSRect = .zero
     private var hasSelection: Bool = false
@@ -284,8 +294,9 @@ private final class OverlayView: NSView {
     ///   - display: Captured display data.
     ///   - defaultAction: Default confirm action.
     ///   - onSelectionBegan: Callback clearing selections on sibling monitors.
-    ///   - onConfirm: Completion callback.
+    ///   - onConfirm: Completion callback carrying the committed logical rectangle.
     ///   - onCancel: Cancellation callback.
+    ///   - presetRegion: Optional selection in virtual-desktop logical points to preselect.
     /// - Returns: Initialized `OverlayView`.
     /// - Throws: Never.
     /// - Example: Created by `OverlayWindow`.
@@ -294,9 +305,10 @@ private final class OverlayView: NSView {
         display: CapturedDisplay,
         defaultAction: OverlayConfirmAction,
         onSelectionBegan: @escaping () -> Void,
-        onConfirm: @escaping (CoreImageData, OverlayConfirmAction) -> Void,
+        onConfirm: @escaping (CoreImageData, OverlayConfirmAction, LogicalRectDTO?) -> Void,
         onCancel: @escaping () -> Void,
-        pickMode: OverlayPickMode = .region
+        pickMode: OverlayPickMode = .region,
+        presetRegion: LogicalRectDTO? = nil
     ) {
         self.display = display
         self.defaultAction = defaultAction
@@ -304,6 +316,7 @@ private final class OverlayView: NSView {
         self.onSelectionBegan = onSelectionBegan
         self.onConfirm = onConfirm
         self.onCancel = onCancel
+        self.presetRegion = presetRegion
         super.init(frame: frame)
         setupActionBar()
     }
@@ -1164,10 +1177,39 @@ private final class OverlayView: NSView {
         needsDisplay = true
     }
 
+    /// Preselects `presetRegion` (virtual-desktop logical points) as the active selection on this display.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called during `OverlayView` initialization when repeat-region capture supplies a preset.
+    func applyPresetRegion() {
+        guard let preset = presetRegion else { return }
+        let localX = preset.x - display.geometry.origin_x
+        let localY = preset.y - display.geometry.origin_y
+        guard localX >= 0, localY >= 0 else { return }
+        let localW = preset.width
+        let localH = preset.height
+        guard
+            localX + localW <= Double(bounds.width),
+            localY + localH <= Double(bounds.height),
+            localW >= 1, localH >= 1
+        else { return }
+        selection = NSRect(
+            x: localX,
+            y: localY,
+            width: localW,
+            height: localH
+        )
+        hasSelection = true
+        needsDisplay = true
+        updateActionBarPosition()
+    }
+
     /// Crops the selected region through `riftshot-core` DPI math and delivers the result to `onConfirm`.
     ///
     /// - Parameters:
-    ///   - action: Chosen output action (`.edit`, `.copy`, `.addToStitch`, or `.save`).
+    ///   - action: Chosen output action (`.edit`, `.copy`, `.addToStitch`, `.save`, or `.pin`).
     /// - Returns: None.
     /// - Throws: Never; core errors are displayed via `NSAlert`.
     /// - Example: `confirmSelection(action: .copy)`
@@ -1185,7 +1227,7 @@ private final class OverlayView: NSView {
                 display: display.geometry,
                 selection: globalLogical
             )
-            onConfirm(cropped, action)
+            onConfirm(cropped, action, globalLogical)
         } catch {
             let alert = NSAlert(error: error)
             alert.runModal()
