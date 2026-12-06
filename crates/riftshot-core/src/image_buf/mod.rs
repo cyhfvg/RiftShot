@@ -635,39 +635,80 @@ impl RgbaImage {
         let max_sy = self.height - 1;
         let src_stride = (self.width as usize) * 4;
         let dst_stride = (new_width as usize) * 4;
-
-        let mut x_lut = Vec::with_capacity(new_width as usize);
-        for dx in 0..new_width {
-            let src_x = ((f64::from(dx) + 0.5) * scale_x - 0.5).clamp(0.0, f64::from(max_sx));
-            let x0 = src_x.floor() as u32;
-            let x1 = (x0 + 1).min(max_sx);
-            let fx = (src_x - f64::from(x0)) as f32;
-            x_lut.push(((x0 as usize) * 4, (x1 as usize) * 4, fx, 1.0 - fx));
-        }
+        let downsample = scale_x > 1.0 || scale_y > 1.0;
+        let sample = |row: &[u8], off: usize| -> [f32; 4] {
+            let a = f32::from(row[off + 3]) / 255.0;
+            [
+                f32::from(row[off]) * a,
+                f32::from(row[off + 1]) * a,
+                f32::from(row[off + 2]) * a,
+                f32::from(row[off + 3]),
+            ]
+        };
 
         for dy in 0..new_height {
-            let src_y = ((f64::from(dy) + 0.5) * scale_y - 0.5).clamp(0.0, f64::from(max_sy));
-            let y0 = src_y.floor() as u32;
-            let y1 = (y0 + 1).min(max_sy);
-            let fy = (src_y - f64::from(y0)) as f32;
-            let inv_fy = 1.0 - fy;
+            let (src_y0, src_y1, fy) = if downsample {
+                let start = (f64::from(dy) * scale_y).floor().max(0.0) as u32;
+                let end = (((f64::from(dy) + 1.0) * scale_y).ceil() as u32).min(max_sy);
+                (start.min(max_sy), end, 0.0f32)
+            } else {
+                let src_y = ((f64::from(dy) + 0.5) * scale_y - 0.5).clamp(0.0, f64::from(max_sy));
+                let y0 = src_y.floor() as u32;
+                let y1 = (y0 + 1).min(max_sy);
+                (y0, y1, (src_y - f64::from(y0)) as f32)
+            };
 
-            let row0 = &self.data[(y0 as usize) * src_stride..(y0 as usize + 1) * src_stride];
-            let row1 = &self.data[(y1 as usize) * src_stride..(y1 as usize + 1) * src_stride];
-            let dst_row = &mut out[(dy as usize) * dst_stride..(dy as usize + 1) * dst_stride];
+            for dx in 0..new_width {
+                let (x0, x1, fx) = if downsample {
+                    let start = (f64::from(dx) * scale_x).floor().max(0.0) as u32;
+                    let end = (((f64::from(dx) + 1.0) * scale_x).ceil() as u32).min(max_sx);
+                    (start.min(max_sx), end, 0.0f32)
+                } else {
+                    let src_x =
+                        ((f64::from(dx) + 0.5) * scale_x - 0.5).clamp(0.0, f64::from(max_sx));
+                    let s0 = src_x.floor() as u32;
+                    let s1 = (s0 + 1).min(max_sx);
+                    (s0, s1, (src_x - f64::from(s0)) as f32)
+                };
 
-            for (dx, &(x0_off, x1_off, fx, inv_fx)) in x_lut.iter().enumerate() {
-                let w00 = inv_fx * inv_fy;
-                let w10 = fx * inv_fy;
-                let w01 = inv_fx * fy;
-                let w11 = fx * fy;
-                let dst_off = dx * 4;
-                for ch in 0..4 {
-                    let val = f32::from(row0[x0_off + ch]) * w00
-                        + f32::from(row0[x1_off + ch]) * w10
-                        + f32::from(row1[x0_off + ch]) * w01
-                        + f32::from(row1[x1_off + ch]) * w11;
-                    dst_row[dst_off + ch] = val.round().clamp(0.0, 255.0) as u8;
+                let dst_off = (dy as usize) * dst_stride + dx as usize * 4;
+                if downsample {
+                    let mut sum = [0.0f32; 4];
+                    let mut count = 0u32;
+                    for sy in src_y0..=src_y1 {
+                        for sx in x0..=x1 {
+                            let row = &self.data[sy as usize * src_stride..];
+                            let s = sample(row, sx as usize * 4);
+                            for ch in 0..4 {
+                                sum[ch] += s[ch];
+                            }
+                            count += 1;
+                        }
+                    }
+                    if count > 0 {
+                        for value in &mut sum {
+                            *value /= count as f32;
+                        }
+                        Self::write_straight(&mut out, dst_off, sum);
+                    }
+                } else {
+                    let inv_fx = 1.0 - fx;
+                    let inv_fy = 1.0 - fy;
+                    let w00 = inv_fx * inv_fy;
+                    let w10 = fx * inv_fy;
+                    let w01 = inv_fx * fy;
+                    let w11 = fx * fy;
+                    let row0 = &self.data[src_y0 as usize * src_stride..];
+                    let row1 = &self.data[src_y1 as usize * src_stride..];
+                    let c00 = sample(row0, x0 as usize * 4);
+                    let c10 = sample(row0, x1 as usize * 4);
+                    let c01 = sample(row1, x0 as usize * 4);
+                    let c11 = sample(row1, x1 as usize * 4);
+                    let mut sum = [0.0f32; 4];
+                    for ch in 0..4 {
+                        sum[ch] = c00[ch] * w00 + c10[ch] * w10 + c01[ch] * w01 + c11[ch] * w11;
+                    }
+                    Self::write_straight(&mut out, dst_off, sum);
                 }
             }
         }
@@ -677,6 +718,20 @@ impl RgbaImage {
             height: new_height,
             data: out,
         })
+    }
+
+    /// Unpremultiplies an interpolated RGBA sample and writes straight RGBA8 bytes.
+    fn write_straight(out: &mut [u8], offset: usize, premul: [f32; 4]) {
+        let alpha = premul[3].clamp(0.0, 255.0);
+        for ch in 0..3 {
+            let straight = if alpha > 0.0 {
+                (premul[ch] * 255.0 / alpha).clamp(0.0, 255.0)
+            } else {
+                0.0
+            };
+            out[offset + ch] = straight.round() as u8;
+        }
+        out[offset + 3] = alpha.round() as u8;
     }
 
     /// Computes the byte offset for pixel `(x, y)` if in bounds.
