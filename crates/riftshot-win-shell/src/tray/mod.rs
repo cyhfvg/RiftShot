@@ -254,6 +254,7 @@ pub mod win32 {
     use crate::update::win32::{spawn_relaunched_gui, spawn_stale_update_backup_cleanup};
 
     pub(super) const WM_TRAY_ICON: u32 = WM_APP + 1;
+    pub(crate) const WM_SCROLL_CAPTURE_DONE: u32 = WM_APP + 2;
     pub(super) const ID_LANG_BASE: u16 = 1300;
 
     thread_local! {
@@ -277,7 +278,7 @@ pub mod win32 {
     /// ```ignore
     /// let owner = tray_owner_hwnd();
     /// ```
-    pub(super) fn tray_owner_hwnd() -> HWND {
+    pub(crate) fn tray_owner_hwnd() -> HWND {
         TRAY_HWND.with(Cell::get)
     }
 
