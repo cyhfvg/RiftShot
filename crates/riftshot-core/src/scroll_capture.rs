@@ -134,7 +134,7 @@ mod tests {
             session.push_frame(first),
             ScrollFrameStatus::Appended { .. }
         ));
-        assert_eq!(session.push_frame(second.clone()), ScrollFrameStatus::Duplicate);
+        assert_eq!(session.push_frame(second), ScrollFrameStatus::Duplicate);
         let out = session.render().expect("render");
         assert_eq!(out.width(), 4);
     }

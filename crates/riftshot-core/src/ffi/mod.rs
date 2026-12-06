@@ -6,6 +6,7 @@
 
 mod history;
 mod session;
+mod session_ops;
 mod stitch_settings;
 #[cfg(test)]
 mod tests;
@@ -13,6 +14,7 @@ mod update_ffi;
 
 pub use history::*;
 pub use session::*;
+pub use session_ops::*;
 pub use stitch_settings::*;
 pub use update_ffi::*;
 

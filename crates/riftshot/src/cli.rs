@@ -752,6 +752,7 @@ mod tests {
                 resize: "none".to_string(),
                 max_dimension: 16_384,
                 max_bytes: 256 * 1024 * 1024,
+                auto_overlap: false,
                 quality: 92,
             }),
         })

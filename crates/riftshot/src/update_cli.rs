@@ -174,7 +174,7 @@ fn fetch_remote_bytes(url: &str, accept: Option<&str>, max_bytes: usize) -> Resu
         if bytes.len() > max_bytes {
             return Err(anyhow!("download exceeded {max_bytes} bytes"));
         }
-        return Ok(bytes);
+        Ok(bytes)
     }
 
     #[cfg(not(windows))]

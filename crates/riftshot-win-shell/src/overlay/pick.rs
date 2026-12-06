@@ -159,6 +159,7 @@ fn visible_pick_rect(hwnd: HWND, overlay: HWND) -> Option<PickRect> {
         right: 0,
         bottom: 0,
     };
+    // SAFETY: `hwnd` is a live window handle from the enumerator; `rect` is a stack buffer.
     let dwm_ok = unsafe {
         DwmGetWindowAttribute(
             hwnd,
@@ -167,6 +168,7 @@ fn visible_pick_rect(hwnd: HWND, overlay: HWND) -> Option<PickRect> {
             std::mem::size_of::<RECT>() as u32,
         )
     } == 0;
+    // SAFETY: `rect` is a stack buffer owned by this call; `hwnd` outlives it.
     if !dwm_ok && unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
         return None;
     }

@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 
 use crate::capture_math::ResizeHandle;
 use crate::error::{CoreError, CoreResult};
-use crate::image_buf::{RgbaColor, RgbaImage};
+use crate::image_buf::RgbaImage;
 
 use super::composite::{self, CompositeFrame};
 use super::drag::DragPreview;
@@ -307,7 +307,7 @@ impl AnnotationSession {
     ///
     /// # Examples
     /// ```
-    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession, Point2D};
+    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession, LineStyle, Point2D};
     /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
     ///
     /// let mut session = AnnotationSession::new(RgbaImage::filled(100, 100, RgbaColor::white()).unwrap(), 50);
@@ -316,12 +316,14 @@ impl AnnotationSession {
     ///     end: Point2D::new(10.0, 10.0),
     ///     color: RgbaColor::black(),
     ///     stroke_width: 2.0,
+    ///     line_style: LineStyle::Solid,
     /// }).unwrap();
     /// session.update_item(id, AnnotationKind::Line {
     ///     start: Point2D::new(5.0, 5.0),
     ///     end: Point2D::new(50.0, 50.0),
     ///     color: RgbaColor::rgb(255, 0, 0),
     ///     stroke_width: 4.0,
+    ///     line_style: LineStyle::Dashed,
     /// }).unwrap();
     /// ```
     pub fn update_item(&mut self, id: u64, kind: AnnotationKind) -> CoreResult<()> {
@@ -728,39 +730,7 @@ impl AnnotationSession {
         hit_test_handle(&item.kind, x, y, viewport_scale)
     }
 
-    /// Returns a restyled copy of one annotation.
-    ///
-    /// # Arguments
-    /// * `&self` - Session reference.
-    /// * `id` - Target annotation identifier.
-    /// * `color` - New stroke or fill color.
-    /// * `stroke_width` - New stroke width in pixels.
-    /// * `line_style` - Solid or dashed stroke style.
-    ///
-    /// # Returns
-    /// * `CoreResult<AnnotationKind>` - Restyled annotation kind.
-    ///
-    /// # Errors / Exceptions
-    /// * Returns [`CoreError::AnnotationNotFound`] when `id` is absent.
-    ///
-    /// # Examples
-    /// ```ignore
-    /// let restyled = session.update_selected_style(id, RgbaColor::red(), 4.0, LineStyle::Solid)?;
-    /// ```
-    pub fn update_selected_style(
-        &self,
-        id: u64,
-        color: RgbaColor,
-        stroke_width: f32,
-        line_style: LineStyle,
-    ) -> CoreResult<AnnotationKind> {
-        let item = self
-            .items
-            .iter()
-            .find(|item| item.id == id)
-            .ok_or(CoreError::AnnotationNotFound { id })?;
         Ok(Self::restyle_kind(item.kind.clone(), color, stroke_width, line_style))
-    }
 
 /// Applies stroke color, width, and dash style to one annotation kind.
 fn restyle_kind(
@@ -775,7 +745,6 @@ fn restyle_kind(
             stroke_width: sw,
             line_style: ls,
             ..
-        }
         | AnnotationKind::Ellipse {
             stroke_color,
             stroke_width: sw,
@@ -829,72 +798,8 @@ fn restyle_kind(
             *text_color = color;
         }
         _ => {}
-    }
     kind
 }
-
-    /// Returns the FastStone-style [`SelectionOutline`] for one annotation by `id`.
-    ///
-    /// Straight lines and arrows yield [`SelectionOutline::Line`] along `start -> end` so native
-    /// shells render a black dashed segment rather than an axis-aligned rectangle; all other
-    /// primitives yield a padded [`SelectionOutline::Rect`].
-    ///
-    /// # Arguments
-    /// * `&self` - Session reference.
-    /// * `id` - Annotation identifier.
-    ///
-    /// # Returns
-    /// * `Option<SelectionOutline>` - Geometric selection indicator, or `None` when `id` is absent.
-    ///
-    /// # Errors / Exceptions
-    /// * None. Infallible lookup.
-    ///
-    /// # Examples
-    /// ```
-    /// use riftshot_core::annotate::{
-    ///     AnnotationKind, AnnotationSession, LineStyle, Point2D, SelectionOutline,
-    /// };
-    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
-    ///
-    /// let mut session = AnnotationSession::new(RgbaImage::filled(60, 40, RgbaColor::white()).unwrap(), 50);
-    /// let rect_id = session.add_item(AnnotationKind::Rect {
-    ///     x: 10.0, y: 10.0, width: 30.0, height: 20.0,
-    ///     stroke_color: RgbaColor::black(), stroke_width: 3.0,
-    ///     fill_color: None, line_style: LineStyle::Solid, corner_radius: 0.0,
-    /// }).unwrap();
-    /// assert_eq!(
-    ///     session.selection_outline(rect_id),
-    ///     Some(SelectionOutline::Rect { x: 5, y: 5, w: 40, h: 30 })
-    /// );
-    /// let line_id = session.add_item(AnnotationKind::Line {
-    ///     start: Point2D::new(4.0, 6.0), end: Point2D::new(40.0, 30.0),
-    ///     color: RgbaColor::black(), stroke_width: 2.0,
-    /// }).unwrap();
-    /// assert_eq!(
-    ///     session.selection_outline(line_id),
-    ///     Some(SelectionOutline::Line { start: Point2D::new(4.0, 6.0), end: Point2D::new(40.0, 30.0) })
-    /// );
-    /// ```
-    #[must_use]
-    pub fn selection_outline(&self, id: u64) -> Option<SelectionOutline> {
-        self.items
-            .iter()
-            .find(|item| item.id == id)
-            .map(|item| match item.kind {
-                AnnotationKind::Line { start, end, .. }
-                | AnnotationKind::Arrow { start, end, .. } => SelectionOutline::Line { start, end },
-                _ => {
-                    let (x0, y0, x1, y1) = composite::annotation_bounds(&item.kind);
-                    SelectionOutline::Rect {
-                        x: x0,
-                        y: y0,
-                        w: (x1 - x0).max(0),
-                        h: (y1 - y0).max(0),
-                    }
-                }
-            })
-    }
-
     /// Reverts the most recent editing mutation (including crop, rotation, or flip) if one exists.
     ///
     /// # Arguments

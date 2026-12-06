@@ -7,9 +7,12 @@ mod dash;
 mod drag;
 mod duplicate;
 mod geometry;
+mod hit_test;
 mod mosaic;
 mod raster;
+mod raster_veil;
 mod session;
+mod session_style;
 #[cfg(test)]
 mod tests;
 mod transform;
@@ -642,7 +645,7 @@ pub struct SessionSnapshot {
 ///
 /// # Examples
 /// ```
-/// use riftshot_core::annotate::{AnnotationItem, AnnotationKind, Point2D, render_annotations};
+/// use riftshot_core::annotate::{AnnotationItem, AnnotationKind, LineStyle, Point2D, render_annotations};
 /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
 ///
 /// let base = RgbaImage::filled(80, 40, RgbaColor::white()).unwrap();
@@ -655,6 +658,7 @@ pub struct SessionSnapshot {
 ///         stroke_width: 3.0,
 ///         head_length: 14.0,
 ///         head_width: 10.0,
+///         line_style: LineStyle::Solid,
 ///     },
 /// }];
 /// let out = render_annotations(&base, &items).unwrap();

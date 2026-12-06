@@ -25,15 +25,15 @@ impl AnnotationSession {
     ///
     /// # Examples
     /// ```
-    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession, Point2D};
+    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession, LineStyle, Point2D};
     /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
-    ///
     /// let mut session = AnnotationSession::new(RgbaImage::new(4, 2, vec![255; 32]).unwrap(), 8);
     /// session.add_item(AnnotationKind::Line {
     ///     start: Point2D::new(0.0, 0.0),
     ///     end: Point2D::new(3.0, 0.0),
-    ///     color: RgbaColor::red(),
+    ///     color: RgbaColor::rgb(255, 0, 0),
     ///     stroke_width: 2.0,
+    ///     line_style: LineStyle::Solid,
     /// }).unwrap();
     /// session.rotate_cw().unwrap();
     /// assert_eq!((session.base_image().width(), session.base_image().height()), (2, 4));

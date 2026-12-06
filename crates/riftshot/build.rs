@@ -29,6 +29,7 @@ const MACOS_SWIFT_SOURCES: &[&str] = &[
     "WindowPick.swift",
     "PinWindow.swift",
     "HistoryStore.swift",
+    "LaunchAtLogin.swift",
     "AppDelegate.swift",
 ];
 
