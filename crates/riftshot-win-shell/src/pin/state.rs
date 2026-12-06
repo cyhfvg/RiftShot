@@ -76,6 +76,8 @@ pub(super) struct PinMarkup {
     pub(super) session: AnnotationSession,
     /// Tool used for the next drag.
     pub(super) tool: PinMarkTool,
+    /// Whether left-click dragging draws markup (`false` returns to normal pin move/zoom while preserving drawn strokes).
+    pub(super) active: bool,
     /// Points collected for the stroke currently being dragged.
     pub(super) stroke: Vec<Point2D>,
 }
@@ -450,21 +452,21 @@ pub(super) fn refresh_markup_bgra(pin: &mut PinState) {
 /// toggle_markup(&mut pin, PinMarkTool::Highlighter);
 /// ```
 pub(super) fn toggle_markup(pin: &mut PinState, tool: PinMarkTool) {
-    match pin.markup.as_ref() {
-        Some(markup) if markup.tool == tool => {
-            pin.markup = None;
-            pin.bgra = rgba_to_bgra(&pin.image);
+    match pin.markup.as_mut() {
+        Some(markup) if markup.active && markup.tool == tool => {
+            markup.active = false;
+            markup.stroke.clear();
         }
-        Some(_) => {
-            if let Some(markup) = pin.markup.as_mut() {
-                markup.tool = tool;
-                markup.stroke.clear();
-            }
+        Some(markup) => {
+            markup.tool = tool;
+            markup.active = true;
+            markup.stroke.clear();
         }
         None => {
             pin.markup = Some(PinMarkup {
                 session: AnnotationSession::new(pin.image.clone(), 32),
                 tool,
+                active: true,
                 stroke: Vec::new(),
             });
         }

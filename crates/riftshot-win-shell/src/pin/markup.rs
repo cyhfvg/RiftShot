@@ -7,8 +7,7 @@ use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
 
 use super::state::{
-    PINS, PinMarkTool, clear_markup, commit_markup_stroke, refresh_markup_bgra, toggle_markup,
-    undo_markup,
+    PINS, PinMarkTool, clear_markup, commit_markup_stroke, toggle_markup, undo_markup,
 };
 
 /// Converts mouse-message client coordinates into pin image coordinates.
@@ -53,7 +52,7 @@ pub(super) fn markup_active(hwnd: HWND) -> bool {
     PINS.with(|slot| {
         slot.borrow()
             .get(&(hwnd as isize))
-            .is_some_and(|pin| pin.markup.is_some())
+            .is_some_and(|pin| pin.markup.as_ref().is_some_and(|m| m.active))
     })
 }
 
@@ -109,6 +108,9 @@ pub(super) fn begin_stroke(hwnd: HWND, lparam: LPARAM) -> bool {
         let Some(markup) = pin.markup.as_mut() else {
             return false;
         };
+        if !markup.active {
+            return false;
+        }
         markup.stroke.clear();
         markup.stroke.push(client_to_image(lparam, scale));
         true
@@ -146,6 +148,9 @@ pub(super) fn extend_stroke(hwnd: HWND, lparam: LPARAM) -> bool {
         let Some(markup) = pin.markup.as_mut() else {
             return false;
         };
+        if !markup.active {
+            return false;
+        }
         if markup.stroke.is_empty() {
             return false;
         }
@@ -252,13 +257,13 @@ pub(super) fn handle_key(hwnd: HWND, vk: u16, ctrl: bool) -> bool {
     true
 }
 
-/// Leaves markup mode and restores the unmarked pixels.
+/// Leaves markup drawing mode while preserving all committed annotations on the pin.
 ///
 /// # Arguments
 /// * `hwnd` - Pin window handle.
 ///
 /// # Returns
-/// * `()` - Clears the markup session and repaints.
+/// * `()` - Deactivates the drawing tool, discards any in-progress stroke, and repaints.
 ///
 /// # Errors / Exceptions
 /// * None.
@@ -270,12 +275,13 @@ pub(super) fn handle_key(hwnd: HWND, vk: u16, ctrl: bool) -> bool {
 pub(super) fn exit_mode(hwnd: HWND) {
     PINS.with(|slot| {
         if let Some(pin) = slot.borrow_mut().get_mut(&(hwnd as isize)) {
-            clear_markup(pin);
-            pin.markup = None;
-            refresh_markup_bgra(pin);
+            if let Some(markup) = pin.markup.as_mut() {
+                markup.active = false;
+                markup.stroke.clear();
+            }
         }
     });
-    // SAFETY: Repainting the pin without the markup overlay.
+    // SAFETY: Repainting the pin after leaving markup drawing mode.
     unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
 }
 

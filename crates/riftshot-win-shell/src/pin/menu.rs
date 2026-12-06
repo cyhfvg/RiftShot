@@ -39,17 +39,19 @@ pub(super) fn show_pin_menu(hwnd: HWND) {
     if menu.is_null() {
         return;
     }
-    let (click_through, cur_opacity, shadow, folded) = PINS.with(|slot| {
-        slot.borrow()
-            .get(&(hwnd as isize))
-            .map_or((false, DEFAULT_OPACITY, false, false), |p| {
+    let (click_through, cur_opacity, shadow, folded, active_tool) = PINS.with(|slot| {
+        slot.borrow().get(&(hwnd as isize)).map_or(
+            (false, DEFAULT_OPACITY, false, false, None),
+            |p| {
                 (
                     p.click_through,
                     p.opacity,
                     p.shadow,
                     p.folded_rect.is_some(),
+                    p.markup.as_ref().filter(|m| m.active).map(|m| m.tool),
                 )
-            })
+            },
+        )
     });
 
     append_pin_item(menu, PIN_COPY, crate::state::wtr("overlay.copy"), false);
@@ -68,19 +70,19 @@ pub(super) fn show_pin_menu(hwnd: HWND) {
         menu,
         PIN_MARK_HIGHLIGHT,
         crate::state::wtr("pin.mark.highlight"),
-        false,
+        active_tool == Some(PinMarkTool::Highlighter),
     );
     append_pin_item(
         menu,
         PIN_MARK_RECT,
         crate::state::wtr("pin.mark.rect"),
-        false,
+        active_tool == Some(PinMarkTool::Rect),
     );
     append_pin_item(
         menu,
         PIN_MARK_ARROW,
         crate::state::wtr("pin.mark.arrow"),
-        false,
+        active_tool == Some(PinMarkTool::Arrow),
     );
     append_pin_item(
         menu,
