@@ -279,6 +279,39 @@ pub(super) unsafe fn paint_editor_canvas(
                         }
                     }
                 }
+                for outline in &s.selected_outlines {
+                    let points: Vec<(f32, f32)> = match *outline {
+                        SelectionOutline::Rect { x, y, w, h } => {
+                            let (x0, y0) = (x as f32, y as f32);
+                            let (x1, y1) = ((x + w) as f32, (y + h) as f32);
+                            let xs = [x0, (x0 + x1) * 0.5, x1];
+                            let ys = [y0, (y0 + y1) * 0.5, y1];
+                            vec![
+                                (xs[0], ys[0]), (xs[1], ys[0]), (xs[2], ys[0]),
+                                (xs[0], ys[1]), (xs[2], ys[1]),
+                                (xs[0], ys[2]), (xs[1], ys[2]), (xs[2], ys[2]),
+                            ]
+                        }
+                        SelectionOutline::Line { start, end } => {
+                            vec![(start.x, start.y), (end.x, end.y)]
+                        }
+                    };
+                    for (ix, iy) in points {
+                        let (sx, sy) = s.vp.image_to_screen(ix, iy);
+                        let sx = sx as f32;
+                        let sy = sy as f32;
+                        let half = scale_for_dpi(4, s.dpi).max(2) as f32;
+                        let core_half = scale_for_dpi(2, s.dpi).max(1) as f32;
+                        surf.fill_rect(
+                            UiRect::new((sx - half) as i32, (sy - half) as i32, (half * 2.0) as i32, (half * 2.0) as i32),
+                            DesignTokens::PRIMARY,
+                        );
+                        surf.fill_rect(
+                            UiRect::new((sx - core_half) as i32, (sy - core_half) as i32, (core_half * 2.0) as i32, (core_half * 2.0) as i32),
+                            RgbaColor::white(),
+                        );
+                    }
+                }
             }
 
             if s.active_tool == WinEditorTool::Eraser

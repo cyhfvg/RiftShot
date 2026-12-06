@@ -8,7 +8,9 @@ use crate::image_buf::RgbaImage;
 
 use super::composite::{self, CompositeFrame};
 use super::drag::DragPreview;
-use super::geometry::{hit_test_kind, resize_kind, translate_kind, validate_annotation};
+use super::geometry::{
+    hit_test_handle, hit_test_kind, resize_kind, translate_kind, validate_annotation,
+};
 use super::{
     AnnotationItem, AnnotationKind, DEFAULT_MAX_HISTORY, LayerOrderOp, SelectionOutline,
     SessionSnapshot,
@@ -693,6 +695,37 @@ impl AnnotationSession {
             }
         }
         None
+    }
+
+    /// Returns the resize handle under `(x, y)` for the selected annotation.
+    ///
+    /// # Arguments
+    /// * `&self` - Session reference.
+    /// * `id` - Target annotation identifier.
+    /// * `x` - Query X in image pixels.
+    /// * `y` - Query Y in image pixels.
+    /// * `viewport_scale` - Canvas zoom factor (image pixels per screen point).
+    ///
+    /// # Returns
+    /// * `Option<ResizeHandle>` - Hit handle, or `None` when `id` is absent or no handle is nearby.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let handle = session.hit_test_handle(id, 20.0, 20.0, 1.0);
+    /// ```
+    #[must_use]
+    pub fn hit_test_handle(
+        &self,
+        id: u64,
+        x: f32,
+        y: f32,
+        viewport_scale: f32,
+    ) -> Option<ResizeHandle> {
+        let item = self.items.iter().find(|item| item.id == id)?;
+        hit_test_handle(&item.kind, x, y, viewport_scale)
     }
 
     /// Returns the FastStone-style [`SelectionOutline`] for one annotation by `id`.

@@ -564,6 +564,7 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     var onMoveSelected: ((CGFloat, CGFloat) -> Void)?
     var onBeginSelectionDrag: (() -> Void)?
     var onEndSelectionDrag: (() -> Void)?
+    var onResizeSelected: ((String, CGFloat, CGFloat) -> Void)?
     var onExportDragFile: (() -> URL?)?
     var onUndoShortcut: (() -> Void)?
     var onRedoShortcut: (() -> Void)?
@@ -584,6 +585,8 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     private var strokePoints: [CGPoint] = []
     private var draggingSelection: Bool = false
     private var lastSelectDragPt: CGPoint = .zero
+    private var resizingHandle: String?
+    private var lastResizeDragPt: CGPoint = .zero
     private var fileDragArmed = false
     private var fileDragOrigin: CGPoint = .zero
     private var hoverTrackingArea: NSTrackingArea?
@@ -888,6 +891,70 @@ final class EditorCanvasView: NSView, NSDraggingSource {
             }
             ctx.restoreGState()
         }
+        for outline in selectedOutlines {
+            for (_, point) in handlePoints(for: outline) {
+                let dot = CGRect(x: point.x - 4.0 * invMag, y: point.y - 4.0 * invMag,
+                                 width: 8.0 * invMag, height: 8.0 * invMag)
+                ctx.setFillColor(NSColor.white.cgColor)
+                ctx.fillEllipse(in: dot)
+                ctx.setStrokeColor(DesignColors.primary.cgColor)
+                ctx.setLineWidth(1.5 * invMag)
+                ctx.strokeEllipse(in: dot)
+            }
+        }
+    }
+
+    /// Returns screen-space handle points for one selection outline.
+    ///
+    /// - Parameters:
+    ///   - outline: Selected annotation outline.
+    /// - Returns: Handle label and point pairs in image coordinates.
+    /// - Throws: Never.
+    /// - Example: `for (name, pt) in handlePoints(for: outline) { ... }`
+    private func handlePoints(for outline: CanvasSelectionOutline) -> [(String, CGPoint)] {
+        switch outline {
+        case let .rect(rect):
+            let xs = [rect.minX, rect.midX, rect.maxX]
+            let ys = [rect.minY, rect.midY, rect.maxY]
+            let names = [
+                "top_left", "top", "top_right",
+                "left", nil, "right",
+                "bottom_left", "bottom", "bottom_right",
+            ]
+            var index = 0
+            var result: [(String, CGPoint)] = []
+            for (row, y) in ys.enumerated() {
+                for (col, x) in xs.enumerated() {
+                    if let name = names[row * 3 + col] {
+                        result.append((name, CGPoint(x: x, y: y)))
+                    }
+                    index += 1
+                }
+            }
+            return result
+        case let .line(start, end):
+            return [("line_start", start), ("line_end", end)]
+        }
+    }
+
+    /// Returns the handle name under `pt`, if any.
+    ///
+    /// - Parameters:
+    ///   - pt: Query point in image coordinates.
+    /// - Returns: Handle label, or `nil`.
+    /// - Throws: Never.
+    /// - Example: `if let handle = handleHit(at: pt) { ... }`
+    private func handleHit(at pt: CGPoint) -> String? {
+        let mag = enclosingScrollView?.magnification ?? 1.0
+        let radius = 10.0 / max(mag, 0.01)
+        for outline in selectedOutlines {
+            for (name, point) in handlePoints(for: outline) {
+                if abs(pt.x - point.x) <= radius && abs(pt.y - point.y) <= radius {
+                    return name
+                }
+            }
+        }
+        return nil
     }
 
     /// Draws a soft translucent capsule trail matching `eraserNibDiameter` while dragging with the Eraser tool.
@@ -1066,6 +1133,11 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         }
         let rawPt = imagePoint(from: event, clampToImage: false)
         if activeTool == .select {
+            if let handle = handleHit(at: rawPt) {
+                resizingHandle = handle
+                lastResizeDragPt = rawPt
+                return
+            }
             draggingSelection = onSelectHitTest?(rawPt) ?? false
             lastSelectDragPt = rawPt
             fileDragArmed = !draggingSelection
@@ -1150,7 +1222,12 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         }
         if activeTool == .select {
             let pt = imagePoint(from: event, clampToImage: false)
-            if draggingSelection {
+            if let handle = resizingHandle {
+                let dx = pt.x - lastResizeDragPt.x
+                let dy = pt.y - lastResizeDragPt.y
+                lastResizeDragPt = pt
+                onResizeSelected?(handle, dx, dy)
+            } else if draggingSelection {
                 let dx = pt.x - lastSelectDragPt.x
                 let dy = pt.y - lastSelectDragPt.y
                 lastSelectDragPt = pt
@@ -1225,7 +1302,9 @@ final class EditorCanvasView: NSView, NSDraggingSource {
             return
         }
         if activeTool == .select {
-            if draggingSelection {
+            if resizingHandle != nil {
+                resizingHandle = nil
+            } else if draggingSelection {
                 onEndSelectionDrag?()
             }
             draggingSelection = false

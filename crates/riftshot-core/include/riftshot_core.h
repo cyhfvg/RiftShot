@@ -318,6 +318,16 @@ RiftShotResult riftshot_session_update_coalesced_json(
     const char *kind_json
 );
 
+/** Writes the resize handle code under (x, y) for `id` into out_handle (0 = none). */
+RiftShotResult riftshot_session_hit_test_handle(
+    RiftShotSessionHandle *handle,
+    uint64_t id,
+    float x,
+    float y,
+    float viewport_scale,
+    uint8_t *out_handle
+);
+
 /** Returns manual update config JSON (current_version, api_url, releases_url, target_triple). */
 RiftShotResult riftshot_update_config_json(void);
 

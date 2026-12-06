@@ -692,6 +692,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         canvasView.onEndSelectionDrag = { [weak self] in
             self?.endSelectionDrag()
         }
+        canvasView.onResizeSelected = { [weak self] handle, dx, dy in
+            self?.handleResizeSelected(handle: handle, dx: dx, dy: dy)
+        }
         canvasView.onUndoShortcut = { [weak self] in self?.performUndo() }
         canvasView.onRedoShortcut = { [weak self] in self?.performRedo() }
         canvasView.onDeleteShortcut = { [weak self] in self?.deleteSelected() }
@@ -1409,6 +1412,36 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             } else {
                 refreshRenderedImage()
             }
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    /// Resizes the selected annotation through a named handle.
+    ///
+    /// - Parameters:
+    ///   - handle: Snake-case resize handle name (e.g. `"bottom_right"`, `"line_start"`).
+    ///   - dx: Horizontal delta in pixels.
+    ///   - dy: Vertical delta in pixels.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called while dragging a selection handle.
+    private func handleResizeSelected(handle: String, dx: CGFloat, dy: CGFloat) {
+        guard let tab = activeTab, let id = tab.selectedAnnotationID else { return }
+        do {
+            try tab.session.resize(id: id, handleName: handle, dx: Float(dx), dy: Float(dy))
+            if let patch = try? tab.session.patchDrag() {
+                if patch.width > 0 && patch.height > 0 {
+                    _ = canvasView.patchImage(
+                        x: Int(patch.x),
+                        y: Int(patch.y),
+                        width: Int(patch.width),
+                        height: Int(patch.height),
+                        rgba: patch.rgba
+                    )
+                }
+            }
+            syncCanvasSelection(tab: tab)
         } catch {
             NSAlert(error: error).runModal()
         }

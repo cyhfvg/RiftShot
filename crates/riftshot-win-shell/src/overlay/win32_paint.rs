@@ -648,6 +648,7 @@ pub(super) fn update_overlay_cursor(client_x: i32, client_y: i32) {
             ResizeHandle::Left | ResizeHandle::Right => IDC_SIZEWE,
             ResizeHandle::Move => IDC_SIZEALL,
             ResizeHandle::None => IDC_CROSS,
+            ResizeHandle::LineStart | ResizeHandle::LineEnd => IDC_SIZEALL,
         }
     });
     // SAFETY: Loading standard system cursor resource and setting it on the current thread.

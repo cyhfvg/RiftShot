@@ -639,6 +639,33 @@ impl WinEditorController {
         selection::move_selected(self, dx, dy)
     }
 
+    /// Resizes the primary selection through a resize handle.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable controller.
+    /// * `handle` - Resize handle to apply.
+    /// * `dx` - Horizontal delta in image pixels.
+    /// * `dy` - Vertical delta in image pixels.
+    ///
+    /// # Returns
+    /// * `CoreResult<bool>` - `true` when the selection was resized.
+    ///
+    /// # Errors / Exceptions
+    /// * Returns an error when the selection is stale.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// ctrl.resize_selected(ResizeHandle::BottomRight, 10.0, 5.0)?;
+    /// ```
+    pub fn resize_selected(
+        &mut self,
+        handle: riftshot_core::capture_math::ResizeHandle,
+        dx: f32,
+        dy: f32,
+    ) -> CoreResult<bool> {
+        selection::resize_selected(self, handle, dx, dy)
+    }
+
     /// Opens a pointer-drag undo group for the active annotation session.
     ///
     /// # Arguments

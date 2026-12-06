@@ -39,6 +39,37 @@ pub(super) fn move_selected(
     Ok(true)
 }
 
+/// Resizes the primary selection through a named [`riftshot_core::capture_math::ResizeHandle`].
+///
+/// # Arguments
+/// * `editor` - Mutable editor controller.
+/// * `handle` - Resize handle hit on the primary selection.
+/// * `dx` - Horizontal delta in image pixels.
+/// * `dy` - Vertical delta in image pixels.
+///
+/// # Returns
+/// * `CoreResult<bool>` - `true` when the selected item was resized.
+///
+/// # Errors / Exceptions
+/// * Returns [`riftshot_core::error::CoreError::AnnotationNotFound`] when the selection is stale.
+///
+/// # Examples
+/// ```ignore
+/// let resized = resize_selected(&mut ctrl, ResizeHandle::BottomRight, 10.0, 5.0)?;
+/// ```
+pub(super) fn resize_selected(
+    editor: &mut WinEditorController,
+    handle: riftshot_core::capture_math::ResizeHandle,
+    dx: f32,
+    dy: f32,
+) -> CoreResult<bool> {
+    let Some(id) = editor.selected_id() else {
+        return Ok(false);
+    };
+    editor.session.resize_item(id, handle, dx, dy)?;
+    Ok(true)
+}
+
 /// Hit-tests `(x, y)` and replaces or toggles membership in the multi-selection set when `extend` is `true`.
 ///
 /// # Arguments

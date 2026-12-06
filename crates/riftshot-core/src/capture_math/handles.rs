@@ -28,6 +28,10 @@ pub enum ResizeHandle {
     BottomLeft,
     /// Left edge midpoint handle.
     Left,
+    /// Line or arrow start endpoint handle.
+    LineStart,
+    /// Line or arrow end endpoint handle.
+    LineEnd,
 }
 
 /// Translates a logical selection rectangle while keeping its width and height constant and clamped within `bounds`.
@@ -214,7 +218,7 @@ pub fn apply_handle_resize(
         ResizeHandle::Left => {
             left += dx;
         }
-        ResizeHandle::Move | ResizeHandle::None => {}
+        ResizeHandle::Move | ResizeHandle::None | ResizeHandle::LineStart | ResizeHandle::LineEnd => {}
     }
 
     let bounds_left = bounds.x;

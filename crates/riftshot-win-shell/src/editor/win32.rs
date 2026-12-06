@@ -79,6 +79,8 @@ pub(super) struct EditorWindowState {
     /// Pill index the pointer would drop onto. Equal to [`Self::dragging_tab`] until the pointer moves.
     pub(super) drag_tab_target: Option<usize>,
     pub(super) last_select_pt: Point2D,
+    pub(super) resizing_handle: Option<riftshot_core::capture_math::ResizeHandle>,
+    pub(super) last_resize_pt: Point2D,
     /// True while Space-drag or middle-drag is panning the canvas.
     pub(super) canvas_panning: bool,
     /// Last client X used to compute a pan delta.
@@ -448,6 +450,8 @@ pub fn open_editor_window(image: RgbaImage, title: Option<String>) -> Result<()>
             dragging_tab: None,
             drag_tab_target: None,
             last_select_pt: Point2D::new(0.0, 0.0),
+            resizing_handle: None,
+            last_resize_pt: Point2D::new(0.0, 0.0),
             canvas_panning: false,
             pan_last_x: 0,
             pan_last_y: 0,

@@ -417,6 +417,73 @@ pub unsafe extern "C" fn riftshot_session_resize(
     })
 }
 
+/// Writes the resize handle code under `(x, y)` for `id` into `out_handle`.
+///
+/// `0` means no handle; other codes map to [`ResizeHandle`] discriminants understood by the shells.
+///
+/// # Arguments
+/// * `handle` - Live session handle.
+/// * `id` - Target annotation identifier.
+/// * `x` - Query X in image pixels.
+/// * `y` - Query Y in image pixels.
+/// * `viewport_scale` - Canvas zoom factor.
+/// * `out_handle` - Non-null pointer receiving the handle code.
+///
+/// # Returns
+/// * [`RiftShotResult`] - Empty buffer with `code == 0` on success.
+///
+/// # Safety
+/// * `handle` must be live; `out_handle` must be writable for one byte.
+///
+/// # Errors / Exceptions
+/// * Returns non-zero `code` on a null handle or null output pointer.
+///
+/// # Examples
+/// ```ignore
+/// let res = unsafe { riftshot_session_hit_test_handle(session, id, x, y, 1.0, &mut code) };
+/// ```
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn riftshot_session_hit_test_handle(
+    handle: *mut RiftShotSessionHandle,
+    id: u64,
+    x: f32,
+    y: f32,
+    viewport_scale: f32,
+    out_handle: *mut u8,
+) -> RiftShotResult {
+    ffi_guard_result(|| {
+        // SAFETY: Caller guarantees valid session pointer and writable output byte.
+        let session = unsafe { session_ref(handle) }?;
+        if out_handle.is_null() {
+            return Err(crate::error::CoreError::NullPointer {
+                name: "out_handle".to_string(),
+            });
+        }
+        // SAFETY: Caller guarantees a writable one-byte output slot.
+        unsafe { *out_handle = resize_handle_code(session.hit_test_handle(id, x, y, viewport_scale)) };
+        Ok(Vec::new())
+    })
+}
+
+fn resize_handle_code(handle: Option<ResizeHandle>) -> u8 {
+    match handle {
+        None => 0,
+        Some(ResizeHandle::None) => 0,
+        Some(ResizeHandle::Move) => 1,
+        Some(ResizeHandle::TopLeft) => 2,
+        Some(ResizeHandle::Top) => 3,
+        Some(ResizeHandle::TopRight) => 4,
+        Some(ResizeHandle::Right) => 5,
+        Some(ResizeHandle::BottomRight) => 6,
+        Some(ResizeHandle::Bottom) => 7,
+        Some(ResizeHandle::BottomLeft) => 8,
+        Some(ResizeHandle::Left) => 9,
+        Some(ResizeHandle::LineStart) => 10,
+        Some(ResizeHandle::LineEnd) => 11,
+    }
+}
+
+
 /// Reorders an annotation in the session's Z-order stack.
 ///
 /// # Arguments

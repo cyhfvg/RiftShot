@@ -305,9 +305,14 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         // SAFETY: `GetKeyState` has no preconditions.
                         let shift = unsafe { GetKeyState(i32::from(VK_SHIFT)) } < 0;
                         let hit = super::selection::select_extending(&mut tab.ctrl, ix, iy, shift);
+                        let scale = (vp.zoom_millis as f32 / 1000.0).max(0.01);
+                        let handle =
+                            hit.and_then(|id| tab.ctrl.session.hit_test_handle(id, ix, iy, scale));
+                        ed.resizing_handle = handle;
+                        ed.last_resize_pt = pt;
                         let sel_text_style = tab.ctrl.selected_text_style();
                         let selected_count = tab.ctrl.selected_count();
-                        ed.dragging_selection = hit.is_some();
+                        ed.dragging_selection = hit.is_some() && handle.is_none();
                         ed.last_select_pt = pt;
                         if let Some(id) = hit {
                             tab.ctrl.begin_move_gesture();
@@ -479,6 +484,18 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 }
                 let active_tool = ed.workspace.tool();
                 let stroke_width = ed.workspace.stroke_width();
+                if let Some(handle) = ed.resizing_handle {
+                    let dx = pt.x - ed.last_resize_pt.x;
+                    let dy = pt.y - ed.last_resize_pt.y;
+                    ed.last_resize_pt = pt;
+                    let Some(tab) = ed.workspace.active_tab_mut() else {
+                        return DragPaint::None;
+                    };
+                    if !tab.ctrl.resize_selected(handle, dx, dy).unwrap_or(false) {
+                        return DragPaint::None;
+                    }
+                    return DragPaint::Full;
+                }
                 if ed.dragging_selection {
                     let dx = pt.x - ed.last_select_pt.x;
                     let dy = pt.y - ed.last_select_pt.y;
@@ -635,6 +652,14 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             let commit = EDITOR.with(|slot| {
                 let mut guard = slot.borrow_mut();
                 let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
+                if ed.resizing_handle.is_some() {
+                    ed.resizing_handle = None;
+                    if let Some(tab) = ed.workspace.active_tab_mut() {
+                        tab.ctrl.end_move_gesture();
+                        tab.ctrl.session.end_drag_preview();
+                    }
+                    return None;
+                }
                 if ed.dragging_selection {
                     ed.dragging_selection = false;
                     if let Some(tab) = ed.workspace.active_tab_mut() {

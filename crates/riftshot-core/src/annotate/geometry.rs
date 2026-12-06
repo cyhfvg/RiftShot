@@ -384,7 +384,7 @@ pub(super) fn resize_kind(kind: &mut AnnotationKind, handle: ResizeHandle, dx: f
                 bottom += dy;
             }
             ResizeHandle::Left => left += dx,
-            ResizeHandle::Move | ResizeHandle::None => {}
+            ResizeHandle::Move | ResizeHandle::None | ResizeHandle::LineStart | ResizeHandle::LineEnd => {}
         }
         *x = left.min(right);
         *y = top.min(bottom);
@@ -437,6 +437,8 @@ pub(super) fn resize_kind(kind: &mut AnnotationKind, handle: ResizeHandle, dx: f
         } => apply_box(x, y, width, height),
         AnnotationKind::Line { start, end, .. } | AnnotationKind::Arrow { start, end, .. } => {
             let move_start = match handle {
+                ResizeHandle::LineStart => true,
+                ResizeHandle::LineEnd => false,
                 ResizeHandle::TopLeft | ResizeHandle::Left | ResizeHandle::BottomLeft => true,
                 ResizeHandle::TopRight | ResizeHandle::Right | ResizeHandle::BottomRight => false,
                 ResizeHandle::Top => start.y < end.y,
@@ -488,6 +490,137 @@ pub(super) fn resize_kind(kind: &mut AnnotationKind, handle: ResizeHandle, dx: f
         | AnnotationKind::Pen { .. }
         | AnnotationKind::Eraser { .. } => {
             translate_kind(kind, dx, dy);
+        }
+    }
+}
+
+/// Returns the resize handle under `(px, py)` for a selected annotation.
+///
+/// # Arguments
+/// * `kind` - Annotation primitive.
+/// * `px` - Query X in image pixels.
+/// * `py` - Query Y in image pixels.
+/// * `viewport_scale` - Canvas zoom factor (image pixels per screen point).
+///
+/// # Returns
+/// * `Option<ResizeHandle>` - Hit handle, or `None` when no handle is nearby.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let handle = hit_test_handle(&kind, 20.0, 20.0, 1.0);
+/// ```
+pub(super) fn hit_test_handle(
+    kind: &AnnotationKind,
+    px: f32,
+    py: f32,
+    viewport_scale: f32,
+) -> Option<ResizeHandle> {
+    let radius = 10.0 / viewport_scale.max(0.01);
+    let near = |x: f32, y: f32| (px - x).abs() <= radius && (py - y).abs() <= radius;
+    match kind {
+        AnnotationKind::Line { start, end, .. } | AnnotationKind::Arrow { start, end, .. } => {
+            if near(start.x, start.y) {
+                Some(ResizeHandle::LineStart)
+            } else if near(end.x, end.y) {
+                Some(ResizeHandle::LineEnd)
+            } else {
+                None
+            }
+        }
+        AnnotationKind::StepNumber { center, radius: r, .. } => {
+            for (dx, dy, handle) in [
+                (0.0, -*r, ResizeHandle::Top),
+                (*r, 0.0, ResizeHandle::Right),
+                (0.0, *r, ResizeHandle::Bottom),
+                (-*r, 0.0, ResizeHandle::Left),
+            ] {
+                if near(center.x + dx, center.y + dy) {
+                    return Some(handle);
+                }
+            }
+            None
+        }
+        _ => {
+            let (x, y, w, h) = match kind {
+                AnnotationKind::Text {
+                    x,
+                    y,
+                    font_size,
+                    padding,
+                    raster_bitmap,
+                    ..
+                } => {
+                    let w = raster_bitmap
+                        .as_ref()
+                        .map_or(*font_size, |bmp| bmp.width as f32)
+                        + *padding * 2.0;
+                    let h = raster_bitmap
+                        .as_ref()
+                        .map_or(*font_size, |bmp| bmp.height as f32)
+                        + *padding * 2.0;
+                    (*x, *y, w, h)
+                }
+                AnnotationKind::Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                    ..
+                }
+                | AnnotationKind::Ellipse {
+                    x,
+                    y,
+                    width,
+                    height,
+                    ..
+                }
+                | AnnotationKind::MosaicRect {
+                    x,
+                    y,
+                    width,
+                    height,
+                    ..
+                }
+                | AnnotationKind::BlurRect {
+                    x,
+                    y,
+                    width,
+                    height,
+                    ..
+                }
+                | AnnotationKind::Spotlight {
+                    x,
+                    y,
+                    width,
+                    height,
+                    ..
+                }
+                | AnnotationKind::Mask {
+                    x,
+                    y,
+                    width,
+                    height,
+                    ..
+                } => (*x, *y, *width, *height),
+                _ => return None,
+            };
+            let points = [
+                (x, y, ResizeHandle::TopLeft),
+                (x + w * 0.5, y, ResizeHandle::Top),
+                (x + w, y, ResizeHandle::TopRight),
+                (x + w, y + h * 0.5, ResizeHandle::Right),
+                (x + w, y + h, ResizeHandle::BottomRight),
+                (x + w * 0.5, y + h, ResizeHandle::Bottom),
+                (x, y + h, ResizeHandle::BottomLeft),
+                (x, y + h * 0.5, ResizeHandle::Left),
+            ];
+            points
+                .into_iter()
+                .find(|(hx, hy, _)| near(*hx, *hy))
+                .map(|(_, _, handle)| handle)
         }
     }
 }
