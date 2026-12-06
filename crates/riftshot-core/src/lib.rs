@@ -20,6 +20,7 @@ pub mod icons;
 pub mod image_buf;
 pub mod image_transform;
 pub mod save_name;
+pub mod scroll_capture;
 pub mod settings;
 pub mod stitch;
 pub mod stitch_overlap;
@@ -65,6 +66,7 @@ pub use stitch::{
     ResizeStrategy, StitchAlignment, StitchConfig, StitchDirection, StitchMemoryLimits,
     StitchPlacement, StitchPlan, StitchQueue, plan_stitch, stitch_images,
 };
+pub use scroll_capture::{ScrollFrameStatus, ScrollStitchSession};
 pub use stitch_overlap::{OverlapSeam, StitchOverlapMode, detect_pair_overlap};
 pub use update::{
     DEFAULT_LATEST_RELEASE_API_URL, DEFAULT_RELEASES_PAGE_URL, MAX_ASSET_BYTES, MAX_JSON_BYTES,
