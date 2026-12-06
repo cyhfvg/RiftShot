@@ -793,6 +793,38 @@ private final class OverlayView: NSView {
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Delivered automatically by AppKit.
+
+    /// Shows a crosshair cursor across the frozen overlay so precise selection is obvious.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit.
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .crosshair)
+    }
+
+    /// Right-click clears the current selection and returns to pick mode, or cancels when idle.
+    ///
+    /// - Parameters:
+    ///   - event: AppKit right-mouse event.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered automatically by AppKit.
+    override func rightMouseDown(with event: NSEvent) {
+        if hasSelection {
+            hasSelection = false
+            selection = .zero
+            dragMode = .none
+            if pickMode != .region {
+                seedPick()
+            }
+            updateActionBarPosition()
+            needsDisplay = true
+            return
+        }
+        onCancel()
+    }
     override func mouseMoved(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
         if pickMode != .region && !spacePressed {
@@ -895,11 +927,18 @@ private final class OverlayView: NSView {
         case .creating(let origin):
             let clampedX = max(0, min(bounds.width, pt.x))
             let clampedY = max(0, min(bounds.height, pt.y))
+            var width = abs(clampedX - origin.x)
+            var height = abs(clampedY - origin.y)
+            if event.modifierFlags.contains(.shift) {
+                let side = max(width, height)
+                width = side
+                height = side
+            }
             selection = NSRect(
-                x: min(origin.x, clampedX),
-                y: min(origin.y, clampedY),
-                width: abs(clampedX - origin.x),
-                height: abs(clampedY - origin.y)
+                x: clampedX >= origin.x ? origin.x : origin.x - width,
+                y: clampedY >= origin.y ? origin.y : origin.y - height,
+                width: width,
+                height: height
             )
         case .moving(let startMouse, let initial):
             let dx = pt.x - startMouse.x
@@ -997,13 +1036,29 @@ private final class OverlayView: NSView {
                 needsDisplay = true
             }
         case 123: // Left arrow
-            nudgeSelection(dx: -logicalStep, dy: 0)
+            if event.modifierFlags.contains(.option) {
+                resizeSelectionEdges(dx: -logicalStep, dy: 0)
+            } else {
+                nudgeSelection(dx: -logicalStep, dy: 0)
+            }
         case 124: // Right arrow
-            nudgeSelection(dx: logicalStep, dy: 0)
+            if event.modifierFlags.contains(.option) {
+                resizeSelectionEdges(dx: logicalStep, dy: 0)
+            } else {
+                nudgeSelection(dx: logicalStep, dy: 0)
+            }
         case 125: // Down arrow
-            nudgeSelection(dx: 0, dy: logicalStep)
+            if event.modifierFlags.contains(.option) {
+                resizeSelectionEdges(dx: 0, dy: logicalStep)
+            } else {
+                nudgeSelection(dx: 0, dy: logicalStep)
+            }
         case 126: // Up arrow
-            nudgeSelection(dx: 0, dy: -logicalStep)
+            if event.modifierFlags.contains(.option) {
+                resizeSelectionEdges(dx: 0, dy: -logicalStep)
+            } else {
+                nudgeSelection(dx: 0, dy: -logicalStep)
+            }
         default:
             if AppStateManager.shared.matchesShortcut("overlay_copy_color", event: event) {
                 let scale = display.geometry.scale_factor
@@ -1046,6 +1101,32 @@ private final class OverlayView: NSView {
         guard hasSelection else { return }
         selection.origin.x = max(0, min(bounds.width - selection.width, selection.origin.x + dx))
         selection.origin.y = max(0, min(bounds.height - selection.height, selection.origin.y + dy))
+        updateActionBarPosition()
+        needsDisplay = true
+    }
+
+    /// Expands or shrinks the selection by dragging one edge with `Option`+arrow keys.
+    ///
+    /// - Parameters:
+    ///   - dx: Horizontal edge delta in logical points.
+    ///   - dy: Vertical edge delta in logical points.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `resizeSelectionEdges(dx: 1, dy: 0)`
+    private func resizeSelectionEdges(dx: CGFloat, dy: CGFloat) {
+        guard hasSelection else { return }
+        if dx > 0 {
+            selection.size.width = min(bounds.width - selection.minX, selection.width + dx)
+        } else if dx < 0 {
+            selection.origin.x = max(0, selection.origin.x + dx)
+            selection.size.width = max(1, selection.width - dx)
+        }
+        if dy > 0 {
+            selection.size.height = min(bounds.height - selection.minY, selection.height + dy)
+        } else if dy < 0 {
+            selection.origin.y = max(0, selection.origin.y + dy)
+            selection.size.height = max(1, selection.height - dy)
+        }
         updateActionBarPosition()
         needsDisplay = true
     }
