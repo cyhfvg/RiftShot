@@ -565,6 +565,7 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     var onBeginSelectionDrag: (() -> Void)?
     var onEndSelectionDrag: (() -> Void)?
     var onResizeSelected: ((String, CGFloat, CGFloat) -> Void)?
+    var onDoubleClick: (() -> Void)?
     var onExportDragFile: (() -> URL?)?
     var onUndoShortcut: (() -> Void)?
     var onRedoShortcut: (() -> Void)?
@@ -1144,6 +1145,9 @@ final class EditorCanvasView: NSView, NSDraggingSource {
             fileDragOrigin = rawPt
             if draggingSelection {
                 onBeginSelectionDrag?()
+            }
+            if event.clickCount == 2 {
+                onDoubleClick?()
             }
             return
         }

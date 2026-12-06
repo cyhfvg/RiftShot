@@ -46,13 +46,15 @@ public final class EditorTextPromptPanel: NSObject, NSTextFieldDelegate, NSWindo
         installedFontFamilies: [String],
         initialFontFamily: String?,
         initialFontSize: Float,
-        textColor: NSColor
+        textColor: NSColor,
+        initialText: String = ""
     ) -> EditorTextPromptResult? {
         let controller = EditorTextPromptPanel(
             installedFontFamilies: installedFontFamilies,
             initialFontFamily: initialFontFamily,
             initialFontSize: initialFontSize,
-            textColor: textColor
+            textColor: textColor,
+            initialText: initialText
         )
         return controller.present()
     }
@@ -71,7 +73,8 @@ public final class EditorTextPromptPanel: NSObject, NSTextFieldDelegate, NSWindo
         installedFontFamilies: [String],
         initialFontFamily: String?,
         initialFontSize: Float,
-        textColor: NSColor
+        textColor: NSColor,
+        initialText: String
     ) {
         self.installedFontFamilies = installedFontFamilies
         self.chosenFontFamily = initialFontFamily
@@ -96,6 +99,7 @@ public final class EditorTextPromptPanel: NSObject, NSTextFieldDelegate, NSWindo
         panel.title = L.tr("editor.text_prompt.title")
         panel.center()
         setupUI()
+        textField.stringValue = initialText
     }
 
     /// Runs the modal event loop until the user confirms (`Add` / `Return`) or dismisses (`Cancel` / `Esc`).

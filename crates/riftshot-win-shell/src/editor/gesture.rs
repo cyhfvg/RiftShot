@@ -193,7 +193,7 @@ impl WinEditorController {
                 font_family: self.font_family.clone(),
                 font_size: self.font_size,
                 text_color: self.color,
-                background_color: Some(RgbaColor::new(255, 252, 230, 225)),
+                background_color: None,
                 padding: 6.0,
                 corner_radius: 4.0,
                 raster_bitmap,

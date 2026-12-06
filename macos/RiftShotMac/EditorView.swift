@@ -695,6 +695,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         canvasView.onResizeSelected = { [weak self] handle, dx, dy in
             self?.handleResizeSelected(handle: handle, dx: dx, dy: dy)
         }
+        canvasView.onDoubleClick = { [weak self] in
+            self?.editSelectedText()
+        }
         canvasView.onUndoShortcut = { [weak self] in self?.performUndo() }
         canvasView.onRedoShortcut = { [weak self] in self?.performRedo() }
         canvasView.onDeleteShortcut = { [weak self] in self?.deleteSelected() }
@@ -1147,7 +1150,6 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
             "text": text,
             "font_size": fontSize,
             "text_color": colorDict(dtoColor),
-            "background_color": colorDict(RgbaColorDTO(r: 255, g: 252, b: 230, a: 225)),
             "padding": Float(6),
             "corner_radius": Float(4),
         ]
@@ -1453,6 +1455,46 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// - Returns: None.
     /// - Throws: Never. A closed session is reported with an alert.
     /// - Example: Called from `EditorCanvasView.mouseDown`.
+
+    /// Opens the text prompt pre-filled with the selected Text annotation for inline re-editing.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Invoked on double-click over a selected Text annotation.
+    private func editSelectedText() {
+        guard let tab = activeTab, let id = tab.selectedAnnotationID,
+              let kind = findAnnotationKindDict(in: tab.session, id: id),
+              (kind["type"] as? String) == "text",
+              let text = kind["text"] as? String,
+              let x = (kind["x"] as? NSNumber)?.floatValue,
+              let y = (kind["y"] as? NSNumber)?.floatValue
+        else { return }
+        let family = kind["font_family"] as? String
+        let size = (kind["font_size"] as? NSNumber)?.floatValue ?? fontSize
+        guard let prompt = EditorTextPromptPanel.runModal(
+            installedFontFamilies: installedFontFamilies,
+            initialFontFamily: family,
+            initialFontSize: size,
+            textColor: activeColor,
+            initialText: text
+        ) else { return }
+        syncToolbarAfterTextPrompt(fontFamily: prompt.fontFamily, fontSize: prompt.fontSize)
+        do {
+            let json = try buildTextAnnotationJSON(
+                x: x,
+                y: y,
+                text: prompt.text,
+                fontFamily: prompt.fontFamily,
+                fontSize: prompt.fontSize,
+                color: activeColor
+            )
+            try tab.session.updateAnnotationJSON(id: id, kindJSON: json)
+            refreshRenderedImage()
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
     private func beginSelectionDrag() {
         guard let tab = activeTab else { return }
         do {
