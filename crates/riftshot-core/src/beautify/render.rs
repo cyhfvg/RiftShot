@@ -27,9 +27,11 @@ pub fn render_beautified(image: &RgbaImage, config: &BeautifyConfig) -> CoreResu
     if let Some(aspect) = config.aspect {
         let (rw, rh) = aspect.ratio();
         if u64::from(width) * u64::from(rh) > u64::from(height) * u64::from(rw) {
-            height = u32::try_from((u64::from(width) * u64::from(rh) / u64::from(rw)).max(1)).unwrap_or(height);
+            height = u32::try_from((u64::from(width) * u64::from(rh) / u64::from(rw)).max(1))
+                .unwrap_or(height);
         } else {
-            width = u32::try_from((u64::from(height) * u64::from(rw) / u64::from(rh)).max(1)).unwrap_or(width);
+            width = u32::try_from((u64::from(height) * u64::from(rw) / u64::from(rh)).max(1))
+                .unwrap_or(width);
         }
     }
     let bytes = vec![0u8; (width as usize) * (height as usize) * 4];
@@ -41,7 +43,12 @@ pub fn render_beautified(image: &RgbaImage, config: &BeautifyConfig) -> CoreResu
         let shadow = RgbaColor::new(0, 0, 0, 60);
         for dy in 0..image.height().min(height.saturating_sub(y)) {
             for dx in 0..image.width().min(width.saturating_sub(x)) {
-                let _ = canvas.blend_pixel_coverage((x + dx + 6) as i32, (y + dy + 10) as i32, shadow, 0.35);
+                canvas.blend_pixel_coverage(
+                    (x + dx + 6) as i32,
+                    (y + dy + 10) as i32,
+                    shadow,
+                    0.35,
+                );
             }
         }
     }
@@ -54,7 +61,9 @@ fn fill_backdrop(canvas: &mut RgbaImage, fill: BackdropFill) {
     for y in 0..canvas.height() {
         let color = match fill {
             BackdropFill::Solid(c) => c,
-            BackdropFill::Vertical { top, bottom } => lerp(top, bottom, y as f32 / (h - 1).max(1) as f32),
+            BackdropFill::Vertical { top, bottom } => {
+                lerp(top, bottom, y as f32 / (h - 1).max(1) as f32)
+            }
         };
         for x in 0..canvas.width() {
             let _ = canvas.set_pixel(x, y, color);
@@ -98,7 +107,12 @@ mod tests {
         let img = RgbaImage::filled(20, 10, RgbaColor::rgb(1, 2, 3)).expect("img");
         let framed = render_beautified(&img, &BeautifyConfig::default()).expect("frame");
         assert_eq!((framed.width(), framed.height()), (148, 138));
-        let square = BeautifyConfig { padding: 5, corner_radius: 0, aspect: Some(crate::beautify::AspectPreset::Square), ..BeautifyConfig::default() };
+        let square = BeautifyConfig {
+            padding: 5,
+            corner_radius: 0,
+            aspect: Some(crate::beautify::AspectPreset::Square),
+            ..BeautifyConfig::default()
+        };
         let out = render_beautified(&img, &square).expect("square");
         assert_eq!(out.width(), out.height());
     }

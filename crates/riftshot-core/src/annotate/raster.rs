@@ -6,6 +6,7 @@ use crate::text_render::{dist_point_to_segment, draw_centered_text, draw_text, m
 use super::blur::{apply_blur_brush, apply_blur_rect};
 use super::dash::{dash_pattern, ellipse_outline_gauge, rounded_rect_outline_gauge};
 use super::geometry::{arrow_head_corners, sdf_triangle, step_label_font};
+pub(super) use super::raster_veil::rasterize_items;
 use super::raster_veil::{blit_rgba_clipped, draw_filled_circle, draw_mask, draw_spotlight};
 use super::{AnnotationKind, LineStyle, Point2D};
 
@@ -547,14 +548,14 @@ fn draw_arrow(
     head_width: f32,
     line_style: LineStyle,
 ) {
-    let (left, right, actual_head_len) = match arrow_head_corners(start, end, head_length, head_width)
-    {
-        Some(corners) => corners,
-        None => {
-            draw_segment(canvas, start, end, color, stroke_width, line_style);
-            return;
-        }
-    };
+    let (left, right, actual_head_len) =
+        match arrow_head_corners(start, end, head_length, head_width) {
+            Some(corners) => corners,
+            None => {
+                draw_segment(canvas, start, end, color, stroke_width, line_style);
+                return;
+            }
+        };
     let dx = end.x - start.x;
     let dy = end.y - start.y;
     let len = (dx * dx + dy * dy).sqrt();
@@ -779,4 +780,3 @@ fn draw_eraser(canvas: &mut RgbaImage, base: &RgbaImage, points: &[Point2D], str
         }
     });
 }
-

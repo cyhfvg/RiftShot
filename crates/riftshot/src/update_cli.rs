@@ -5,7 +5,6 @@
 //! atomic in-place upgrades (preserving macOS TCC Screen Recording permissions via stable code
 //! signing and atomic `.app` bundle replacement).
 
-
 use anyhow::{Context, Result, anyhow};
 use riftshot_core::settings::APP_VERSION;
 use riftshot_core::update::{
@@ -135,7 +134,11 @@ fn fetch_release_json_bytes(endpoint: &str) -> Result<Vec<u8>> {
             "refusing unsafe update URL '{endpoint}' (requires https://, http://127.0.0.1, http://localhost, or file://)"
         ));
     }
-    fetch_remote_bytes(endpoint, Some("application/vnd.github+json"), MAX_JSON_BYTES)
+    fetch_remote_bytes(
+        endpoint,
+        Some("application/vnd.github+json"),
+        MAX_JSON_BYTES,
+    )
 }
 
 /// Downloads bytes from a validated remote HTTPS/local HTTP URL using the OS-native HTTP stack.

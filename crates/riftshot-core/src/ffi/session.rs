@@ -455,7 +455,9 @@ pub unsafe extern "C" fn riftshot_session_hit_test_handle(
             });
         }
         // SAFETY: Caller guarantees a writable one-byte output slot.
-        unsafe { *out_handle = resize_handle_code(session.hit_test_handle(id, x, y, viewport_scale)) };
+        unsafe {
+            *out_handle = resize_handle_code(session.hit_test_handle(id, x, y, viewport_scale));
+        };
         Ok(Vec::new())
     })
 }
@@ -477,7 +479,6 @@ fn resize_handle_code(handle: Option<ResizeHandle>) -> u8 {
         Some(ResizeHandle::LineEnd) => 11,
     }
 }
-
 
 /// Reorders an annotation in the session's Z-order stack.
 ///

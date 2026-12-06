@@ -385,7 +385,10 @@ pub(super) fn resize_kind(kind: &mut AnnotationKind, handle: ResizeHandle, dx: f
                 bottom += dy;
             }
             ResizeHandle::Left => left += dx,
-            ResizeHandle::Move | ResizeHandle::None | ResizeHandle::LineStart | ResizeHandle::LineEnd => {}
+            ResizeHandle::Move
+            | ResizeHandle::None
+            | ResizeHandle::LineStart
+            | ResizeHandle::LineEnd => {}
         }
         *x = left.min(right);
         *y = top.min(bottom);
@@ -494,8 +497,6 @@ pub(super) fn resize_kind(kind: &mut AnnotationKind, handle: ResizeHandle, dx: f
         }
     }
 }
-
-        AnnotationKind::StepNumber { center, radius: r, .. } => {
 
 /// Returns the arrowhead base corners and the length actually used along the shaft.
 ///
