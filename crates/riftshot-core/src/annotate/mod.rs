@@ -65,6 +65,55 @@ impl Point2D {
     }
 }
 
+/// Maps a UI stroke width (`1..=32`) to a privacy redaction radius or block size.
+///
+/// Default stroke `3` becomes `16` image pixels so HiDPI text is not still readable.
+///
+/// # Arguments
+/// * `stroke_width` - Toolbar stroke preset in pixels.
+///
+/// # Returns
+/// * `u32` - Redaction block or blur radius, at least `10`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::annotate::stroke_width_to_redaction_px;
+///
+/// assert_eq!(stroke_width_to_redaction_px(3.0), 16);
+/// assert_eq!(stroke_width_to_redaction_px(2.0), 10);
+/// ```
+pub fn stroke_width_to_redaction_px(stroke_width: f32) -> u32 {
+    const CURVE: [(f32, u32); 6] = [
+        (2.0, 10),
+        (3.0, 16),
+        (5.0, 22),
+        (8.0, 30),
+        (14.0, 42),
+        (22.0, 56),
+    ];
+    let width = if stroke_width.is_finite() {
+        stroke_width.clamp(1.0, 32.0)
+    } else {
+        3.0
+    };
+    if width <= CURVE[0].0 {
+        return CURVE[0].1;
+    }
+    for pair in CURVE.windows(2) {
+        let (x0, y0) = pair[0];
+        let (x1, y1) = pair[1];
+        if width <= x1 {
+            let t = (width - x0) / (x1 - x0);
+            let value = y0 as f32 + (y1 as f32 - y0 as f32) * t;
+            return value.round() as u32;
+        }
+    }
+    CURVE[CURVE.len() - 1].1
+}
+
 /// Optional pre-rasterized RGBA glyph bitmap. Pixel bytes are reference-counted, so clones and undo snapshots share them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RasterTextBitmap {

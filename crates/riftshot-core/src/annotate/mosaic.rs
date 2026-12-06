@@ -183,9 +183,9 @@ fn average_block_color(image: &RgbaImage, x0: u32, y0: u32, x1: u32, y1: u32) ->
         return RgbaColor::transparent();
     }
     RgbaColor::new(
-        (sr / count) as u8,
-        (sg / count) as u8,
-        (sb / count) as u8,
+        ((sr / count) as u8) & 0xF8,
+        ((sg / count) as u8) & 0xF8,
+        ((sb / count) as u8) & 0xF8,
         (sa / count) as u8,
     )
 }
@@ -206,7 +206,7 @@ mod tests {
             2.0,
             2,
         );
-        let avg = RgbaColor::rgb(25, 25, 25);
+        let avg = RgbaColor::rgb(24, 24, 24);
         assert_eq!(canvas.pixel(0, 0), Some(avg));
         assert_eq!(canvas.pixel(1, 1), Some(avg));
         assert_eq!(canvas.pixel(2, 0), Some(RgbaColor::rgb(0, 0, 0)));

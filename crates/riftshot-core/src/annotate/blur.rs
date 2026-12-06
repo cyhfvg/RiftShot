@@ -173,7 +173,7 @@ fn box_blur_region(
     let mut pg = vec![0u64; prefix_len];
     let mut pb = vec![0u64; prefix_len];
     let mut pa = vec![0u64; prefix_len];
-    for _ in 0..2 {
+    for _ in 0..3 {
         for ry in 0..rh {
             let row = ry * rw * 4;
             pr[0] = 0;

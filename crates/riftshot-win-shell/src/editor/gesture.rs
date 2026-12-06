@@ -205,7 +205,7 @@ impl WinEditorController {
                     y,
                     width: raw_w,
                     height: raw_h,
-                    block_size: (self.stroke_width.round() as u32).clamp(2, 32),
+                    block_size: riftshot_core::annotate::stroke_width_to_redaction_px(self.stroke_width),
                 }
             }
             WinEditorTool::MosaicBrush => AnnotationKind::MosaicBrush {
@@ -215,7 +215,7 @@ impl WinEditorController {
                     vec![start, end]
                 },
                 radius: self.stroke_width.max(8.0),
-                block_size: (self.stroke_width.round() as u32).clamp(2, 32),
+                block_size: riftshot_core::annotate::stroke_width_to_redaction_px(self.stroke_width),
             },
             WinEditorTool::BlurRect => {
                 if raw_w < 4.0 || raw_h < 4.0 {
@@ -226,7 +226,7 @@ impl WinEditorController {
                     y,
                     width: raw_w,
                     height: raw_h,
-                    radius: (self.stroke_width.round() as u32).clamp(1, 32),
+                    radius: riftshot_core::annotate::stroke_width_to_redaction_px(self.stroke_width),
                 }
             }
             WinEditorTool::BlurBrush => AnnotationKind::BlurBrush {
@@ -236,7 +236,7 @@ impl WinEditorController {
                     vec![start, end]
                 },
                 brush_radius: self.stroke_width.max(8.0),
-                blur_radius: (self.stroke_width.round() as u32).clamp(1, 32),
+                blur_radius: riftshot_core::annotate::stroke_width_to_redaction_px(self.stroke_width),
             },
             WinEditorTool::Spotlight => {
                 if raw_w < 4.0 || raw_h < 4.0 {

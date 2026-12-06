@@ -186,7 +186,7 @@ fn blur_rect_matches_truncated_window_average() {
             base.set_pixel(x, y, RgbaColor::new(v, 255 - v, (x * y) as u8, 200));
         }
     }
-    let expected = reference_box_blur(base.as_bytes(), 17, 13, 5);
+    let expected = reference_box_blur(base.as_bytes(), 17, 13, 8);
     let mut session = AnnotationSession::new(base, 50);
     session
         .add_item(AnnotationKind::BlurRect {
@@ -194,7 +194,7 @@ fn blur_rect_matches_truncated_window_average() {
             y: 0.0,
             width: 17.0,
             height: 13.0,
-            radius: 5,
+            radius: 8,
         })
         .expect("blur ok");
     assert_eq!(session.render_composited().as_bytes(), expected.as_slice());
@@ -209,7 +209,7 @@ fn blur_rect_matches_truncated_window_average() {
 /// * `radius` - Box blur kernel radius in pixels.
 ///
 /// # Returns
-/// * `Vec<u8>` - Two-pass blurred RGBA8 bytes.
+/// * `Vec<u8>` - Three-pass blurred RGBA8 bytes.
 ///
 /// # Errors / Exceptions
 /// * None.
@@ -221,7 +221,7 @@ fn blur_rect_matches_truncated_window_average() {
 fn reference_box_blur(pixels: &[u8], width: usize, height: usize, radius: i32) -> Vec<u8> {
     let mut cur = pixels.to_vec();
     let mut tmp = vec![0u8; cur.len()];
-    for _ in 0..2 {
+    for _ in 0..3 {
         for y in 0..height {
             for x in 0..width {
                 let lo = (x as i32 - radius).max(0) as usize;

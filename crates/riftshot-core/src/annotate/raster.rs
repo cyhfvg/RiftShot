@@ -184,25 +184,25 @@ pub(super) fn rasterize_kind(canvas: &mut RgbaImage, base: &RgbaImage, kind: &An
             height,
             block_size,
         } => {
-            super::mosaic::apply_mosaic_rect(canvas, *x, *y, *width, *height, (*block_size).max(2));
+            super::mosaic::apply_mosaic_rect(canvas, *x, *y, *width, *height, (*block_size).max(8));
         }
         AnnotationKind::MosaicBrush {
             points,
             radius,
             block_size,
-        } => super::mosaic::apply_mosaic_brush(canvas, points, *radius, (*block_size).max(2)),
+        } => super::mosaic::apply_mosaic_brush(canvas, points, *radius, (*block_size).max(8)),
         AnnotationKind::BlurRect {
             x,
             y,
             width,
             height,
             radius,
-        } => apply_blur_rect(canvas, *x, *y, *width, *height, (*radius).clamp(1, 64)),
+        } => apply_blur_rect(canvas, *x, *y, *width, *height, (*radius).clamp(8, 64)),
         AnnotationKind::BlurBrush {
             points,
             brush_radius,
             blur_radius,
-        } => apply_blur_brush(canvas, points, *brush_radius, (*blur_radius).clamp(1, 64)),
+        } => apply_blur_brush(canvas, points, *brush_radius, (*blur_radius).clamp(8, 64)),
         AnnotationKind::Spotlight {
             x,
             y,
