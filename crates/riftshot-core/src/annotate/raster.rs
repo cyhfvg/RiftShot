@@ -782,29 +782,39 @@ fn draw_spotlight(canvas: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, mask_c
     }
     let cw = canvas.width() as i32;
     let ch = canvas.height() as i32;
-    let hx0 = ((x - 0.5).ceil() as i32).clamp(0, cw);
-    let hx1 = ((x + w - 0.5).floor() as i32 + 1).clamp(hx0, cw);
-    let hy0 = ((y - 0.5).ceil() as i32).clamp(0, ch);
-    let hy1 = ((y + h - 0.5).floor() as i32 + 1).clamp(hy0, ch);
-
-    for py in 0..hy0 {
+    let Some((_, _, _, _, veil_color)) = regions.last() else {
+        return;
+    };
+    let veil = *veil_color;
+    if veil.a == 0 {
+        return;
+    }
+    let holes: Vec<(i32, i32, i32, i32)> = regions
+        .iter()
+        .map(|(x, y, w, h, _)| {
+            let hx0 = ((x - 0.5).ceil() as i32).clamp(0, cw);
+            let hx1 = ((x + w - 0.5).floor() as i32 + 1).clamp(hx0, cw);
+            let hy0 = ((y - 0.5).ceil() as i32).clamp(0, ch);
+            let hy1 = ((y + h - 0.5).floor() as i32 + 1).clamp(hy0, ch);
+            (hx0, hx1, hy0, hy1)
+        })
+        .collect();
+    for py in 0..ch {
         for px in 0..cw {
-            canvas.blend_pixel_coverage(px, py, mask_color, 1.0);
+            let inside = holes
+                .iter()
+                .any(|(hx0, hx1, hy0, hy1)| px >= *hx0 && px < *hx1 && py >= *hy0 && py < *hy1);
+            if !inside {
+                canvas.blend_pixel_coverage(px, py, veil, 1.0);
+            }
         }
     }
     for py in hy0..hy1 {
         for px in 0..hx0 {
             canvas.blend_pixel_coverage(px, py, mask_color, 1.0);
         }
-        for px in hx1..cw {
-            canvas.blend_pixel_coverage(px, py, mask_color, 1.0);
-        }
     }
-    for py in hy1..ch {
-        for px in 0..cw {
-            canvas.blend_pixel_coverage(px, py, mask_color, 1.0);
-        }
-    }
+    draw_spotlights_union(canvas, &spotlights);
 }
 
 /// Draws a mask veil: fills the region `(x, y, w, h)` itself with `mask_color`.

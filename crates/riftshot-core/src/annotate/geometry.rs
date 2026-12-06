@@ -629,13 +629,6 @@ pub(super) fn hit_test_kind(kind: &AnnotationKind, px: f32, py: f32, tol: f32) -
             height,
             ..
         }
-        | AnnotationKind::Spotlight {
-            x,
-            y,
-            width,
-            height,
-            ..
-        }
         | AnnotationKind::Mask {
             x,
             y,
@@ -644,6 +637,16 @@ pub(super) fn hit_test_kind(kind: &AnnotationKind, px: f32, py: f32, tol: f32) -
             ..
         } => {
             px >= *x - tol && px <= *x + *width + tol && py >= *y - tol && py <= *y + *height + tol
+        }
+        AnnotationKind::Spotlight {
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => {
+            let sd = sdf_rounded_rect(px, py, *x, *y, *width, *height, 0.0);
+            sd.abs() <= tol
         }
         AnnotationKind::MosaicBrush { points, radius, .. } => {
             polyline_distance(points, px, py) <= *radius + tol

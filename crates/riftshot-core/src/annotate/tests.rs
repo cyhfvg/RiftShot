@@ -393,7 +393,8 @@ fn spotlight_mask_render_and_hit_test() {
         })
         .expect("mask");
 
-    assert_eq!(session.hit_test(60.0, 35.0, 4.0), Some(spotlight_id));
+    assert_eq!(session.hit_test(60.0, 35.0, 4.0), None);
+    assert_eq!(session.hit_test(40.0, 35.0, 4.0), Some(spotlight_id));
     assert_eq!(session.hit_test(60.0, 65.0, 4.0), Some(mask_id));
     assert!(
         session.hit_test(5.0, 5.0, 4.0).is_none(),

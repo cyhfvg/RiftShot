@@ -5,7 +5,7 @@
 //! then draws only the annotations that intersect the rectangle.
 
 use super::geometry::{arrow_head_corners, step_visual_reach};
-use super::raster::rasterize_kind;
+use super::raster::{rasterize_items, rasterize_kind};
 use super::{AnnotationItem, AnnotationKind, Point2D};
 use crate::image_buf::RgbaImage;
 use crate::text_render::{glyph_ink_pad, measure_text};
@@ -77,9 +77,7 @@ impl CompositeFrame {
 /// ```
 pub(super) fn rebuild(frame: &mut CompositeFrame, base: &RgbaImage, items: &[AnnotationItem]) {
     frame.frame = base.clone();
-    for item in items {
-        rasterize_kind(&mut frame.frame, base, &item.kind);
-    }
+    rasterize_items(&mut frame.frame, base, items);
 }
 
 /// Restores `dirty` from `base` and redraws annotations that touch the grown rectangle.
@@ -114,6 +112,13 @@ pub(super) fn patch_frame(
     let grown = expand_damage(items, dirty, cw, ch);
     let clipped = clip_bounds(grown, cw, ch);
     copy_rect(&mut frame.frame, base, clipped);
+    if items
+        .iter()
+        .any(|item| matches!(item.kind, AnnotationKind::Spotlight { .. }))
+    {
+        rasterize_items(&mut frame.frame, base, items);
+        return clipped;
+    }
     for item in items {
         if intersects(damage_bounds(&item.kind, cw, ch), clipped) {
             rasterize_kind(&mut frame.frame, base, &item.kind);
