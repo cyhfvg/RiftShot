@@ -337,10 +337,7 @@ extension OverlayView {
             }
         default:
             if AppStateManager.shared.matchesShortcut("overlay_copy_color", event: event) {
-                let scale = displayScaleUnder(cursorPoint)
-                let pxX = Int((Double(cursorPoint.x) * scale).rounded())
-                let pxY = Int((Double(cursorPoint.y) * scale).rounded())
-                if let monitor = displayUnder(cursorPoint),
+                if let (monitor, pxX, pxY) = displayAndPixel(at: cursorPoint),
                    let c = pixelAt(image: monitor.image, x: pxX, y: pxY) {
                     let hex = String(format: "#%02X%02X%02X", c.r, c.g, c.b)
                     MacScreenCapture.copyTextToPasteboard(hex)

@@ -344,10 +344,10 @@ final class OverlayView: NSView {
         let lx = cardRect.minX
         let ly = cardRect.minY
 
-        let monitor = displayUnder(cursorPoint)
-        let scale = monitor?.geometry.scale_factor ?? displays.first?.geometry.scale_factor ?? 2.0
-        let pxX = max(0, min(Int(monitor?.image.width ?? 0) - 1, Int((Double(cursorPoint.x) * scale).rounded())))
-        let pxY = max(0, min(Int(monitor?.image.height ?? 0) - 1, Int((Double(cursorPoint.y) * scale).rounded())))
+        let sampled = displayAndPixel(at: cursorPoint)
+        let monitor = sampled?.0
+        let pxX = sampled?.1 ?? 0
+        let pxY = sampled?.2 ?? 0
 
         let cardPath = NSBezierPath(roundedRect: cardRect, xRadius: DesignRadius.md, yRadius: DesignRadius.md)
         DesignColors.canvas.setFill()
@@ -466,25 +466,57 @@ final class OverlayView: NSView {
         )
     }
 
-    /// Returns the display whose union-local rectangle contains `point`, or `nil` when no offset is registered.
+    /// Computes the flipped view-space rectangle occupied by `display` inside the union overlay.
     ///
     /// - Parameters:
-    ///   - point: Cursor location in union-local view coordinates.
-    /// - Returns: Matching `CapturedDisplay`, or `nil` outside every captured display.
+    ///   - display: Captured display entry.
+    /// - Returns: Flipped `NSRect` matching the drawn `CGImage` bounds, or `nil` if unregistered.
+    /// - Throws: Never.
+    /// - Example: `if let frame = flippedDisplayFrame(for: display) { ... }`
+    func flippedDisplayFrame(for display: CapturedDisplay) -> NSRect? {
+        guard let offset = displayOffsets[display.displayID] else { return nil }
+        return NSRect(
+            x: offset.x,
+            y: bounds.height - offset.y - display.appKitFrame.height,
+            width: display.appKitFrame.width,
+            height: display.appKitFrame.height
+        )
+    }
+
+    /// Returns the display whose flipped union-local rectangle contains `point`, falling back to the first display.
+    ///
+    /// - Parameters:
+    ///   - point: Cursor location in flipped union-local view coordinates.
+    /// - Returns: Matching `CapturedDisplay`, or the first display when outside all display rects.
     /// - Throws: Never.
     /// - Example: `let display = displayUnder(cursorPoint)`
     func displayUnder(_ point: NSPoint) -> CapturedDisplay? {
         for display in displays {
-            guard let offset = displayOffsets[display.displayID] else { continue }
-            let local = NSRect(
-                origin: NSPoint(x: offset.x, y: offset.y),
-                size: display.appKitFrame.size
-            )
-            if local.contains(point) {
+            if let local = flippedDisplayFrame(for: display), local.contains(point) {
                 return display
             }
         }
         return displays.first
+    }
+
+    /// Maps a flipped union-local view point to its owning display and clamped physical pixel coordinates.
+    ///
+    /// - Parameters:
+    ///   - point: Cursor location in flipped union-local view coordinates.
+    /// - Returns: Tuple `(display, pxX, pxY)` inside `display.image`, or `nil` when no display exists.
+    /// - Throws: Never.
+    /// - Example: `if let (monitor, pxX, pxY) = displayAndPixel(at: cursorPoint) { ... }`
+    func displayAndPixel(at point: NSPoint) -> (CapturedDisplay, Int, Int)? {
+        guard let monitor = displayUnder(point) else { return nil }
+        let frame = flippedDisplayFrame(for: monitor) ?? NSRect(origin: .zero, size: monitor.appKitFrame.size)
+        let scale = monitor.geometry.scale_factor
+        let localX = point.x - frame.minX
+        let localY = point.y - frame.minY
+        let maxW = max(0, Int(monitor.image.width) - 1)
+        let maxH = max(0, Int(monitor.image.height) - 1)
+        let pxX = max(0, min(maxW, Int((Double(localX) * scale).rounded(.down))))
+        let pxY = max(0, min(maxH, Int((Double(localY) * scale).rounded(.down))))
+        return (monitor, pxX, pxY)
     }
 
     /// Returns the scale factor of the display under `point`, falling back to the first captured display.
