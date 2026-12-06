@@ -3,28 +3,26 @@
 
 use std::ptr;
 
+use crate::modern_ui::win32::set_resize_cursor;
+use crate::screen::to_wide_null;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, VK_CONTROL, VK_ESCAPE, VK_LBUTTON,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DefWindowProcW, DestroyMenu, DestroyWindow, GetCursorPos,
-    GetWindowLongPtrW, GetWindowRect, HMENU, InvalidateRect as InvalidateRectWin, MF_CHECKED,
-    MF_POPUP, MF_SEPARATOR, MF_STRING, MonitorFromWindow, SetWindowPos, SWP_FRAMECHANGED,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, TPM_RETURNCMD, TrackPopupMenu, WM_CAPTURECHANGED,
-    WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP,
-    WM_SETCURSOR,
+    GetWindowLongPtrW, GetWindowRect, HMENU, KillTimer, MF_CHECKED, MF_POPUP, MF_SEPARATOR,
+    MF_STRING, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, TPM_RETURNCMD,
+    TrackPopupMenu, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
 };
-use crate::modern_ui::win32::set_resize_cursor;
-use crate::screen::to_wide_null;
-use crate::ui::border::BorderGrip;
 
 use super::paint;
 use super::state::{
-    DEFAULT_OPACITY, MAX_OPACITY, MIN_OPACITY, OPACITY_PRESETS, OPACITY_STEP_PCT, PIN_CLICK_THROUGH,
-    PIN_CLOSE, PIN_COPY, PIN_EDIT, PIN_FOLD, PIN_OPACITY_BASE, PIN_SAVE, PIN_SHADOW, PINS,
-    forget_pin, pin_is_click_through, pin_state_mut,
+    DEFAULT_OPACITY, MAX_OPACITY, MIN_OPACITY, OPACITY_PRESETS, OPACITY_STEP_PCT,
+    PIN_CLICK_THROUGH, PIN_CLOSE, PIN_COPY, PIN_EDIT, PIN_FOLD, PIN_OPACITY_BASE, PIN_SAVE,
+    PIN_SHADOW, PINS, forget_pin, pin_is_click_through,
 };
 use super::titlebar;
 
@@ -118,8 +116,7 @@ pub(super) unsafe extern "system" fn pin_wnd_proc(
         WM_KEYDOWN => {
             let vk = wparam as u16;
             // SAFETY: Reading synchronous modifier key state on the UI thread.
-            let ctrl =
-                unsafe { (GetKeyState(i32::from(VK_CONTROL)) as u16 & 0x8000) != 0 };
+            let ctrl = unsafe { (GetKeyState(i32::from(VK_CONTROL)) as u16 & 0x8000) != 0 };
             if vk == VK_ESCAPE {
                 // SAFETY: Closing this pin only.
                 unsafe { DestroyWindow(hwnd) };
@@ -284,8 +281,8 @@ pub(super) fn adjust_opacity(hwnd: HWND, step: i32) {
         let mut guard = slot.borrow_mut();
         let pin = guard.get_mut(&(hwnd as isize))?;
         let cur = alpha_to_pct(pin.opacity);
-        let next_pct = (i64::from(cur) + i64::from(step) * i64::from(OPACITY_STEP_PCT))
-            .clamp(15, 100) as u32;
+        let next_pct =
+            (i64::from(cur) + i64::from(step) * i64::from(OPACITY_STEP_PCT)).clamp(15, 100) as u32;
         let alpha = pct_to_alpha(next_pct);
         pin.opacity = alpha;
         Some((alpha, next_pct))
@@ -421,7 +418,15 @@ pub(super) fn toggle_fold(hwnd: HWND) {
         unsafe { GetWindowRect(hwnd, &mut frame) };
         // SAFETY: Resizing the pin into the capsule at the same top-left anchor.
         unsafe {
-            SetWindowPos(hwnd, ptr::null_mut(), frame.left, frame.top, w, h, SWP_NOZORDER);
+            SetWindowPos(
+                hwnd,
+                ptr::null_mut(),
+                frame.left,
+                frame.top,
+                w,
+                h,
+                SWP_NOZORDER,
+            );
         }
         titlebar::sync(hwnd);
         repaint_pin(hwnd);
@@ -489,7 +494,12 @@ pub(super) fn show_pin_menu(hwnd: HWND) {
         slot.borrow()
             .get(&(hwnd as isize))
             .map_or((false, DEFAULT_OPACITY, false, false), |p| {
-                (p.click_through, p.opacity, p.shadow, p.folded_rect.is_some())
+                (
+                    p.click_through,
+                    p.opacity,
+                    p.shadow,
+                    p.folded_rect.is_some(),
+                )
             })
     });
 
@@ -502,18 +512,8 @@ pub(super) fn show_pin_menu(hwnd: HWND) {
         crate::state::wtr("pin.click_through"),
         click_through,
     );
-    append_pin_item(
-        menu,
-        PIN_SHADOW,
-        super::state::wtr("pin.shadow"),
-        shadow,
-    );
-    append_pin_item(
-        menu,
-        PIN_FOLD,
-        super::state::wtr("pin.fold"),
-        folded,
-    );
+    append_pin_item(menu, PIN_SHADOW, crate::state::wtr("pin.shadow"), shadow);
+    append_pin_item(menu, PIN_FOLD, crate::state::wtr("pin.fold"), folded);
 
     // SAFETY: Attached submenu destroyed recursively by `DestroyMenu(menu)`.
     let opacity_menu = unsafe { CreatePopupMenu() };
@@ -663,9 +663,8 @@ pub(super) fn toggle_shadow(hwnd: HWND) {
 /// set_pin_opacity(hwnd, 204);
 /// ```
 pub(super) fn set_pin_opacity(hwnd: HWND, opacity: u8) {
-    let click_through = PINS.with(|slot| {
-        slot.borrow().get(&(hwnd as isize)).map(|p| p.click_through)
-    });
+    let click_through =
+        PINS.with(|slot| slot.borrow().get(&(hwnd as isize)).map(|p| p.click_through));
     if let Some(ct) = click_through {
         apply_pin_extended_style(hwnd, ct, opacity);
         show_opacity_badge(hwnd, alpha_to_pct(opacity));
@@ -695,8 +694,8 @@ pub(super) fn set_pin_opacity(hwnd: HWND, opacity: u8) {
 /// ```
 pub(super) fn apply_pin_extended_style(hwnd: HWND, click_through: bool, opacity: u8) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, LWA_ALPHA, SetLayeredWindowAttributes, SetWindowLongPtrW,
-        WS_EX_LAYERED, WS_EX_TRANSPARENT,
+        GWL_EXSTYLE, LWA_ALPHA, SetLayeredWindowAttributes, SetWindowLongPtrW, WS_EX_LAYERED,
+        WS_EX_TRANSPARENT,
     };
 
     // SAFETY: Reading the live extended style of this pin window.
@@ -821,7 +820,9 @@ pub(super) fn alpha_to_pct(alpha: u8) -> u32 {
 /// let alpha = pct_to_alpha(65);
 /// ```
 pub(super) fn pct_to_alpha(pct: u32) -> u8 {
-    ((f64::from(pct) / 100.0) * 255.0).round().clamp(f64::from(MIN_OPACITY), f64::from(MAX_OPACITY)) as u8
+    ((f64::from(pct) / 100.0) * 255.0)
+        .round()
+        .clamp(f64::from(MIN_OPACITY), f64::from(MAX_OPACITY)) as u8
 }
 
 #[cfg(test)]
@@ -882,7 +883,7 @@ mod tests {
     /// * None.
     ///
     /// # Returns
-/// * `()` - Asserts `0.2..=1.0` fit scale and `>= 1` window sizes.
+    /// * `()` - Asserts `0.2..=1.0` fit scale and `>= 1` window sizes.
     ///
     /// # Errors / Exceptions
     /// * Panics when a clamp boundary is crossed.

@@ -12,6 +12,7 @@ mod win32_paint;
 use riftshot_core::error::CoreResult;
 use riftshot_core::image_buf::RgbaImage;
 use riftshot_core::stitch::{StitchConfig, StitchPlan, StitchQueue};
+use riftshot_core::stitch_overlap::StitchOverlapMode;
 
 /// Portable controller wrapping [`StitchQueue`], [`StitchConfig`], and display labels for the Windows Stitcher window.
 #[derive(Debug, Default)]

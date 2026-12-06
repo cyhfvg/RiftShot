@@ -134,11 +134,7 @@ pub(super) fn paint_pin(hwnd: HWND) {
 /// ```ignore
 /// paint_pixels(hdc, hwnd, &pin);
 /// ```
-fn paint_pixels(
-    hdc: windows_sys::Win32::Graphics::Gdi::HDC,
-    hwnd: HWND,
-    pin: &PinState,
-) {
+fn paint_pixels(hdc: windows_sys::Win32::Graphics::Gdi::HDC, hwnd: HWND, pin: &PinState) {
     let mut client = RECT {
         left: 0,
         top: 0,
@@ -173,7 +169,11 @@ fn paint_pixels(
         );
     }
     let focused = pin.badge_pct.is_some();
-    let color = if focused { BORDER_FOCUSED } else { BORDER_UNFOCUSED };
+    let color = if focused {
+        BORDER_FOCUSED
+    } else {
+        BORDER_UNFOCUSED
+    };
     // SAFETY: `draw_stroked_rect` owns its pen/brush for the duration of the call.
     unsafe {
         draw_stroked_rect(
@@ -205,11 +205,7 @@ fn paint_pixels(
 /// ```ignore
 /// paint_shadow(hdc, hwnd, &pin);
 /// ```
-fn paint_shadow(
-    hdc: windows_sys::Win32::Graphics::Gdi::HDC,
-    hwnd: HWND,
-    pin: &PinState,
-) {
+fn paint_shadow(hdc: windows_sys::Win32::Graphics::Gdi::HDC, hwnd: HWND, pin: &PinState) {
     if !pin.shadow {
         return;
     }
@@ -241,13 +237,7 @@ fn paint_shadow(
             ),
         );
         // SAFETY: The rectangle is inflated by one pixel so the stroke hugs the capture edge.
-        windows_sys::Win32::Graphics::Gdi::Rectangle(
-            hdc,
-            -1,
-            -1,
-            w + 1,
-            h + 1,
-        );
+        windows_sys::Win32::Graphics::Gdi::Rectangle(hdc, -1, -1, w + 1, h + 1);
         windows_sys::Win32::Graphics::Gdi::SelectObject(hdc, old_pen);
         windows_sys::Win32::Graphics::Gdi::SelectObject(hdc, old_brush);
         windows_sys::Win32::Graphics::Gdi::DeleteObject(pen);
@@ -274,11 +264,7 @@ fn paint_shadow(
 /// ```ignore
 /// paint_badge(hdc, hwnd, &pin);
 /// ```
-fn paint_badge(
-    hdc: windows_sys::Win32::Graphics::Gdi::HDC,
-    hwnd: HWND,
-    pin: &PinState,
-) {
+fn paint_badge(hdc: windows_sys::Win32::Graphics::Gdi::HDC, hwnd: HWND, pin: &PinState) {
     let Some(pct) = pin.badge_pct else {
         return;
     };
@@ -300,12 +286,7 @@ fn paint_badge(
     let label = wtr("pin.opacity").to_string();
     let text = format!("{label} {pct}%");
     let wide = to_wide_null(&text);
-    let mut text_rc = RECT {
-        left: 0,
-        top: 0,
-        right: 0,
-        bottom: 0,
-    };
+    let mut size = windows_sys::Win32::Foundation::SIZE { cx: 0, cy: 0 };
     let font =
         create_ui_font_weighted(scale_for_dpi(11, dpi).max(10), UiFontWeight::Regular, false);
     // SAFETY: GDI text metrics measure the badge text with the live font.
@@ -324,7 +305,8 @@ fn paint_badge(
     let pill_y = pad;
     // SAFETY: The fill brush and font are selected, drawn, and deleted before return.
     unsafe {
-        let brush = windows_sys::Win32::Graphics::Gdi::CreateSolidBrush(rgb_to_colorref(BADGE_FILL));
+        let brush =
+            windows_sys::Win32::Graphics::Gdi::CreateSolidBrush(rgb_to_colorref(BADGE_FILL));
         let old_brush = windows_sys::Win32::Graphics::Gdi::SelectObject(hdc, brush);
         let old_pen = windows_sys::Win32::Graphics::Gdi::SelectObject(
             hdc,
@@ -430,17 +412,19 @@ fn capsule_geom(hwnd: HWND) -> CapsuleGeom {
             },
         );
     });
-    CAPSULE_GEOM
-        .with(|slot| slot.borrow().get(&(hwnd as isize)).copied().unwrap_or_else(|| {
-            CapsuleGeom {
+    CAPSULE_GEOM.with(|slot| {
+        slot.borrow()
+            .get(&(hwnd as isize))
+            .cloned()
+            .unwrap_or(CapsuleGeom {
                 width: w,
                 height: h,
                 dpi,
                 radius,
                 thumb,
                 caption,
-            }
-        }))
+            })
+    })
 }
 
 /// Paints the folded `140x28pt` capsule: parchment pill, Action Blue thumbnail strip, and name text.
@@ -463,11 +447,7 @@ fn capsule_geom(hwnd: HWND) -> CapsuleGeom {
 /// ```ignore
 /// paint_capsule(hdc, hwnd, &pin);
 /// ```
-fn paint_capsule(
-    hdc: windows_sys::Win32::Graphics::Gdi::HDC,
-    hwnd: HWND,
-    pin: &PinState,
-) {
+fn paint_capsule(hdc: windows_sys::Win32::Graphics::Gdi::HDC, hwnd: HWND, pin: &PinState) {
     let geom = capsule_geom(hwnd);
     let w = geom.width;
     let h = geom.height;
@@ -481,15 +461,7 @@ fn paint_capsule(
         );
         let old_brush = windows_sys::Win32::Graphics::Gdi::SelectObject(hdc, bg);
         let old_pen = windows_sys::Win32::Graphics::Gdi::SelectObject(hdc, border);
-        windows_sys::Win32::Graphics::Gdi::RoundRect(
-            hdc,
-            0,
-            0,
-            w,
-            h,
-            geom.radius,
-            geom.radius,
-        );
+        windows_sys::Win32::Graphics::Gdi::RoundRect(hdc, 0, 0, w, h, geom.radius, geom.radius);
         windows_sys::Win32::Graphics::Gdi::SelectObject(hdc, old_brush);
         windows_sys::Win32::Graphics::Gdi::SelectObject(hdc, old_pen);
         if !bg.is_null() {
@@ -526,8 +498,11 @@ fn paint_capsule(
 
         // Name strip: localized window title beside the thumbnail.
         let wide = to_wide_null(wtr("pin.window_title"));
-        let font =
-            create_ui_font_weighted(scale_for_dpi(12, geom.dpi).max(11), UiFontWeight::Regular, false);
+        let font = create_ui_font_weighted(
+            scale_for_dpi(12, geom.dpi).max(11),
+            UiFontWeight::Regular,
+            false,
+        );
         if !font.is_null() {
             let old = windows_sys::Win32::Graphics::Gdi::SelectObject(hdc, font);
             windows_sys::Win32::Graphics::Gdi::SetBkMode(
@@ -677,4 +652,3 @@ pub(super) fn initial_pin_origin(win_w: i32, win_h: i32, existing_count: usize) 
     }
     (80 + cascade, 80 + cascade)
 }
-

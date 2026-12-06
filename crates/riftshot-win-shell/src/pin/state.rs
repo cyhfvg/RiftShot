@@ -109,7 +109,8 @@ pub fn show_pin_window(image: RgbaImage) {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CS_DBLCLKS, CreateWindowExW, IDC_ARROW, LoadCursorW, RegisterClassW, SW_SHOW,
-        SetForegroundWindow, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE, WNDCLASSW,
+        SetForegroundWindow, ShowWindow, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        WS_VISIBLE,
     };
 
     if image.width() == 0 || image.height() == 0 {
@@ -364,8 +365,9 @@ pub(super) fn copy_pin(hwnd: HWND) {
         return;
     };
     let quality = quality_now(current_copy_quality());
-    // SAFETY: `hwnd` is the live pin window.
-    if let Err(err) = unsafe { crate::screen::win32::copy_image_to_clipboard(hwnd, &image, quality) } {
+    // SAFETY: `hwnd` is the live pin window owning the clipboard operation.
+    let copy_err = unsafe { crate::screen::win32::copy_image_to_clipboard(hwnd, &image, quality) };
+    if let Err(err) = copy_err {
         // SAFETY: `hwnd` is live.
         unsafe { show_error_box(hwnd, &err.to_string()) };
     }
@@ -392,9 +394,9 @@ pub(super) fn save_pin(hwnd: HWND) {
     };
     let quality = quality_now(current_save_quality());
     // SAFETY: `hwnd` owns the save dialog.
-    if let Err(err) = unsafe {
-        crate::screen::win32::save_image_dialog(hwnd, &image, "RiftShot.png", quality)
-    } {
+    let save_err =
+        unsafe { crate::screen::win32::save_image_dialog(hwnd, &image, "RiftShot.png", quality) };
+    if let Err(err) = save_err {
         // SAFETY: `hwnd` is live.
         unsafe { show_error_box(hwnd, &err.to_string()) };
     }
