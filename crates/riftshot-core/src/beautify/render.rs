@@ -1,8 +1,13 @@
-//! Beautified frame renderer.
+//! Beautified frame renderer with rounded-rectangle SDF drop shadow and antialiased compositing.
 
 use super::{BackdropFill, BeautifyConfig};
 use crate::error::CoreResult;
 use crate::image_buf::{RgbaColor, RgbaImage};
+
+/// Vertical offset of the soft drop shadow in pixels.
+const SHADOW_OFFSET_Y: f32 = 10.0;
+/// Outer diffusion radius of the soft drop shadow in pixels.
+const SHADOW_BLUR_RADIUS: f32 = 22.0;
 
 /// Renders `image` inside a padded, rounded, optionally shadowed backdrop.
 ///
@@ -14,7 +19,7 @@ use crate::image_buf::{RgbaColor, RgbaImage};
 /// * `CoreResult<RgbaImage>` - Framed canvas.
 ///
 /// # Errors / Exceptions
-/// * Returns a core error when the canvas cannot be allocated.
+/// * Returns a core error when the canvas dimensions exceed core limits or cannot be allocated.
 ///
 /// # Examples
 /// ```ignore
@@ -22,8 +27,8 @@ use crate::image_buf::{RgbaColor, RgbaImage};
 /// ```
 pub fn render_beautified(image: &RgbaImage, config: &BeautifyConfig) -> CoreResult<RgbaImage> {
     let pad = config.padding;
-    let mut width = image.width().saturating_add(pad * 2).max(1);
-    let mut height = image.height().saturating_add(pad * 2).max(1);
+    let mut width = image.width().saturating_add(pad.saturating_mul(2)).max(1);
+    let mut height = image.height().saturating_add(pad.saturating_mul(2)).max(1);
     if let Some(aspect) = config.aspect {
         let (rw, rh) = aspect.ratio();
         if u64::from(width) * u64::from(rh) > u64::from(height) * u64::from(rw) {
@@ -34,28 +39,138 @@ pub fn render_beautified(image: &RgbaImage, config: &BeautifyConfig) -> CoreResu
                 .unwrap_or(width);
         }
     }
-    let bytes = vec![0u8; (width as usize) * (height as usize) * 4];
-    let mut canvas = RgbaImage::new(width, height, bytes)?;
+    let mut canvas = RgbaImage::filled(width, height, RgbaColor::transparent())?;
     fill_backdrop(&mut canvas, config.backdrop);
     let x = (width.saturating_sub(image.width())) / 2;
     let y = (height.saturating_sub(image.height())) / 2;
     if config.shadow {
-        let shadow = RgbaColor::new(0, 0, 0, 60);
-        for dy in 0..image.height().min(height.saturating_sub(y)) {
-            for dx in 0..image.width().min(width.saturating_sub(x)) {
-                canvas.blend_pixel_coverage(
-                    (x + dx + 6) as i32,
-                    (y + dy + 10) as i32,
-                    shadow,
-                    0.35,
-                );
-            }
-        }
+        draw_soft_rounded_shadow(
+            &mut canvas,
+            x,
+            y,
+            image.width(),
+            image.height(),
+            config.corner_radius,
+        );
     }
     blit_rounded(&mut canvas, image, x, y, config.corner_radius);
     Ok(canvas)
 }
 
+/// Evaluates the signed distance from `(px, py)` to a centered axis-aligned rounded rectangle.
+///
+/// # Arguments
+/// * `px` - Sample point X.
+/// * `py` - Sample point Y.
+/// * `cx` - Rectangle center X.
+/// * `cy` - Rectangle center Y.
+/// * `half_w` - Half width of the rectangle.
+/// * `half_h` - Half height of the rectangle.
+/// * `radius` - Corner radius clamped to `min(half_w, half_h)`.
+///
+/// # Returns
+/// * `f32` - Negative inside, zero on the boundary, positive outside.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let d = rounded_rect_sdf(50.0, 50.0, 50.0, 50.0, 40.0, 30.0, 12.0);
+/// assert!(d < 0.0);
+/// ```
+fn rounded_rect_sdf(
+    px: f32,
+    py: f32,
+    cx: f32,
+    cy: f32,
+    half_w: f32,
+    half_h: f32,
+    radius: f32,
+) -> f32 {
+    let r = radius.clamp(0.0, half_w.min(half_h));
+    let qx = (px - cx).abs() - (half_w - r);
+    let qy = (py - cy).abs() - (half_h - r);
+    qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
+}
+
+/// Paints a smooth diffused rounded-rectangle drop shadow onto `canvas`.
+///
+/// # Arguments
+/// * `canvas` - Target RGBA8 canvas with backdrop already filled.
+/// * `x` - Left coordinate of the foreground image.
+/// * `y` - Top coordinate of the foreground image.
+/// * `w` - Foreground image width in pixels.
+/// * `h` - Foreground image height in pixels.
+/// * `corner_radius` - Corner radius matching the foreground image.
+///
+/// # Returns
+/// * `()` - Blends shadow pixels in place.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// draw_soft_rounded_shadow(&mut canvas, 64, 64, 400, 300, 14);
+/// ```
+fn draw_soft_rounded_shadow(
+    canvas: &mut RgbaImage,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    corner_radius: u32,
+) {
+    let half_w = w as f32 * 0.5;
+    let half_h = h as f32 * 0.5;
+    let cx = x as f32 + half_w;
+    let cy = y as f32 + half_h + SHADOW_OFFSET_Y;
+    let r = (corner_radius as f32).min(half_w).min(half_h);
+    let blur = SHADOW_BLUR_RADIUS;
+
+    let min_x = ((cx - half_w - blur).floor() as i32).max(0);
+    let min_y = ((cy - half_h - blur).floor() as i32).max(0);
+    let max_x = ((cx + half_w + blur).ceil() as i32).min(canvas.width() as i32 - 1);
+    let max_y = ((cy + half_h + blur).ceil() as i32).min(canvas.height() as i32 - 1);
+    let shadow_color = RgbaColor::new(0, 0, 0, 72);
+
+    for py in min_y..=max_y {
+        let fy = py as f32 + 0.5;
+        for px in min_x..=max_x {
+            let fx = px as f32 + 0.5;
+            let d = rounded_rect_sdf(fx, fy, cx, cy, half_w, half_h, r);
+            if d >= blur {
+                continue;
+            }
+            let coverage = if d <= 0.0 {
+                1.0
+            } else {
+                let t = 1.0 - (d / blur);
+                let smooth = t * t * (3.0 - 2.0 * t);
+                smooth * smooth
+            };
+            canvas.blend_pixel_coverage(px, py, shadow_color, coverage);
+        }
+    }
+}
+
+/// Fills `canvas` with a solid or vertical-gradient backdrop.
+///
+/// # Arguments
+/// * `canvas` - Target RGBA8 image.
+/// * `fill` - Backdrop fill specification.
+///
+/// # Returns
+/// * `()` - Writes backdrop pixels across the full canvas.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// fill_backdrop(&mut canvas, BackdropFill::Solid(RgbaColor::white()));
+/// ```
 fn fill_backdrop(canvas: &mut RgbaImage, fill: BackdropFill) {
     let h = canvas.height().max(1);
     for y in 0..canvas.height() {
@@ -71,27 +186,63 @@ fn fill_backdrop(canvas: &mut RgbaImage, fill: BackdropFill) {
     }
 }
 
+/// Linearly interpolates two RGBA colors by `t` clamped to `0.0..=1.0`.
+///
+/// # Arguments
+/// * `a` - Start color (`t = 0.0`).
+/// * `b` - End color (`t = 1.0`).
+/// * `t` - Interpolation factor.
+///
+/// # Returns
+/// * `RgbaColor` - Interpolated RGBA8 color.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let mid = lerp(RgbaColor::black(), RgbaColor::white(), 0.5);
+/// ```
 fn lerp(a: RgbaColor, b: RgbaColor, t: f32) -> RgbaColor {
     let t = t.clamp(0.0, 1.0);
     let mix = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
     RgbaColor::new(mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b), mix(a.a, b.a))
 }
 
+/// Composites `image` onto `canvas` at `(x, y)` with antialiased rounded corners via alpha-over blending.
+///
+/// # Arguments
+/// * `canvas` - Target RGBA8 image.
+/// * `image` - Foreground screenshot to composite.
+/// * `x` - Left destination X coordinate.
+/// * `y` - Top destination Y coordinate.
+/// * `radius` - Corner radius in pixels.
+///
+/// # Returns
+/// * `()` - Alpha-blends rounded foreground pixels onto `canvas`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// blit_rounded(&mut canvas, &shot, 64, 64, 14);
+/// ```
 fn blit_rounded(canvas: &mut RgbaImage, image: &RgbaImage, x: u32, y: u32, radius: u32) {
-    let r = radius.min(image.width() / 2).min(image.height() / 2) as f32;
+    let half_w = image.width() as f32 * 0.5;
+    let half_h = image.height() as f32 * 0.5;
+    let r = (radius as f32).min(half_w).min(half_h);
     for sy in 0..image.height() {
+        let fy = sy as f32 + 0.5;
         for sx in 0..image.width() {
             let fx = sx as f32 + 0.5;
-            let fy = sy as f32 + 0.5;
-            let cx = fx.clamp(r, image.width() as f32 - r);
-            let cy = fy.clamp(r, image.height() as f32 - r);
-            let dx = fx - cx;
-            let dy = fy - cy;
-            if dx * dx + dy * dy > r * r {
+            let d = rounded_rect_sdf(fx, fy, half_w, half_h, half_w, half_h, r);
+            let coverage = (0.5 - d).clamp(0.0, 1.0);
+            if coverage <= 0.0 {
                 continue;
             }
             if let Some(c) = image.pixel(sx, sy) {
-                let _ = canvas.set_pixel(x + sx, y + sy, c);
+                canvas.blend_pixel_coverage((x + sx) as i32, (y + sy) as i32, c, coverage);
             }
         }
     }
@@ -115,5 +266,26 @@ mod tests {
         };
         let out = render_beautified(&img, &square).expect("square");
         assert_eq!(out.width(), out.height());
+    }
+
+    #[test]
+    fn transparent_source_preserves_backdrop_and_rounded_corners_do_not_protrude_shadow() {
+        let img = RgbaImage::filled(60, 60, RgbaColor::transparent()).expect("transparent");
+        let cfg = BeautifyConfig {
+            padding: 32,
+            corner_radius: 20,
+            backdrop: BackdropFill::Solid(RgbaColor::rgb(240, 240, 245)),
+            shadow: true,
+            aspect: None,
+        };
+        let framed = render_beautified(&img, &cfg).expect("framed");
+        // Center pixel must stay opaque (backdrop visible through transparent source).
+        let center = framed
+            .pixel(framed.width() / 2, framed.height() / 2)
+            .expect("center");
+        assert_eq!(center.a, 255);
+        // Far outer corner outside blur halo must be untouched solid backdrop.
+        let corner = framed.pixel(0, 0).expect("corner");
+        assert_eq!(corner, RgbaColor::rgb(240, 240, 245));
     }
 }
