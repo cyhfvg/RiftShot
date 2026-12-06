@@ -3,6 +3,8 @@
 #[cfg(windows)]
 mod canvas_zoom;
 mod gesture;
+#[cfg(windows)]
+mod inline_text;
 mod selection;
 #[cfg(test)]
 mod tests;

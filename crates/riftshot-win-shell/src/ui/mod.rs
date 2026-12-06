@@ -5,7 +5,6 @@ pub mod border;
 pub mod gdi;
 mod layouts;
 #[cfg(windows)]
-mod text_prompt;
 #[cfg(windows)]
 mod text_raster;
 mod viewport;

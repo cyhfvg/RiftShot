@@ -1,6 +1,5 @@
 //! Native Win32 GDI drawing primitives, color chooser, system-font CJK text rasterizer, and message dialogs.
 
-pub use super::text_prompt::prompt_text_dialog;
 pub use super::text_raster::rasterize_text_gdi;
 
 use std::cell::RefCell;

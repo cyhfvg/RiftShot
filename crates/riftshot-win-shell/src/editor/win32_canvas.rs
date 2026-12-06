@@ -7,7 +7,7 @@ use riftshot_core::annotate::Point2D;
 use riftshot_core::image_buf::RgbaColor;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT, ScreenToClient,
+    BeginPaint, EndPaint, HDC, InvalidateRect, PAINTSTRUCT, ScreenToClient,
 };
 use windows_sys::Win32::UI::Controls::SetScrollInfo;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -16,15 +16,16 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, GetClientRect, GetScrollInfo, SB_HORZ, SB_LINEDOWN, SB_LINELEFT, SB_LINERIGHT,
     SB_LINEUP, SB_PAGEDOWN, SB_PAGELEFT, SB_PAGERIGHT, SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK,
-    SB_VERT, SCROLLINFO, SIF_ALL, SIF_POS, WM_ERASEBKGND, WM_HSCROLL, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
-    WM_SYSKEYDOWN, WM_VSCROLL,
+    SB_VERT, SCROLLINFO, SIF_ALL, SIF_POS, WM_CTLCOLOREDIT, WM_ERASEBKGND, WM_HSCROLL, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_PAINT, WM_SYSKEYDOWN, WM_VSCROLL,
 };
 
 use super::WinEditorTool;
 use super::canvas_zoom::{
     CanvasZoomCommand, apply_canvas_zoom, begin_canvas_pan, drag_canvas_pan, end_canvas_pan,
 };
+use super::inline_text;
 use super::win32::{EDITOR, font_family_index_for, font_size_index_for, show_error_box};
 use super::win32_actions::{handle_editor_keydown, refresh_editor_canvas, set_editor_status};
 use super::win32_canvas_paint::{
@@ -34,7 +35,6 @@ use super::win32_canvas_paint::{
 use super::win32_geom::sync_canvas_scrollbars;
 use crate::modern_ui::win32::{WM_MOUSELEAVE_MSG, track_mouse_leave};
 use crate::state::{wtr, wtr_args};
-use crate::ui::gdi::{prompt_text_dialog, rasterize_text_gdi};
 use crate::ui::{CanvasProjection, CanvasViewport, scale_for_dpi};
 
 /// Computes the active [`CanvasViewport`] for `canvas_hwnd` belonging to the single Editor window.
@@ -254,7 +254,18 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             let _ = end_canvas_pan(editor_hwnd);
             0
         }
+        WM_CTLCOLOREDIT => {
+            if inline_text::is_active() {
+                return inline_text::on_ctl_coloredit(wparam as HDC);
+            }
+            // SAFETY: Default Win32 handling for controls that are not the inline editor.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
         WM_LBUTTONDOWN => {
+            if inline_text::is_active() {
+                inline_text::finish(true);
+                return 0;
+            }
             // SAFETY: `GetKeyState` has no preconditions.
             let space_down = unsafe { (GetKeyState(i32::from(VK_SPACE)) as u16 & 0x8000) != 0 };
             if space_down {
@@ -276,12 +287,13 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     status: String,
                     toolbar_dirty: bool,
                 },
-                PromptText {
+                StartInlineText {
+                    anchor: Point2D,
+                    tail_anchor: Option<Point2D>,
                     font_family: Option<String>,
                     font_size: f32,
                     color: RgbaColor,
                     dpi: u32,
-                    tail_anchor: Option<Point2D>,
                 },
             }
 
@@ -355,16 +367,17 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         if !near_image {
                             return DownAction::None;
                         }
-                        DownAction::PromptText {
-                            font_family: ed.workspace.font_family().map(str::to_string),
-                            font_size: ed.workspace.font_size(),
-                            color: ed.workspace.color(),
-                            dpi: ed.dpi,
+                        DownAction::StartInlineText {
+                            anchor: clamped_pt,
                             tail_anchor: if tool == WinEditorTool::Callout {
                                 Some(clamped_pt)
                             } else {
                                 None
                             },
+                            font_family: ed.workspace.font_family().map(str::to_string),
+                            font_size: ed.workspace.font_size(),
+                            color: ed.workspace.color(),
+                            dpi: ed.dpi,
                         }
                     }
                     _ => {
@@ -412,52 +425,27 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     }
                     set_editor_status(editor_hwnd, status);
                 }
-                DownAction::PromptText {
+                DownAction::StartInlineText {
+                    anchor,
+                    tail_anchor,
                     font_family,
                     font_size,
                     color,
                     dpi,
-                    tail_anchor,
                 } => {
-                    // SAFETY: `editor_hwnd` is the live parent editor window; no `RefCell` borrow held.
-                    if let Some(entered) = unsafe { prompt_text_dialog(editor_hwnd, dpi) } {
-                        let bmp =
-                            rasterize_text_gdi(&entered, font_family.as_deref(), font_size, color);
-                        let commit_res = EDITOR.with(|slot| {
-                            let mut guard = slot.borrow_mut();
-                            let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
-                            let tab = ed.workspace.active_tab_mut()?;
-                            let (iw, ih) = tab.ctrl.image_dimensions();
-                            let anchor = match tail_anchor {
-                                Some(tip) => tip,
-                                None => Point2D::new(
-                                    ix.clamp(0.0, (iw as f32 - 1.0).max(0.0)),
-                                    iy.clamp(0.0, (ih as f32 - 1.0).max(0.0)),
-                                ),
-                            };
-                            let res = tab.ctrl.commit_stroke(&[anchor], Some(entered), bmp);
-                            let next_step = tab.ctrl.next_step_number();
-                            Some((res, next_step))
-                        });
-                        if let Some((res, next_step)) = commit_res {
-                            match res {
-                                Ok(Some(id)) => refresh_editor_canvas(
-                                    editor_hwnd,
-                                    Some(wtr_args(
-                                        "editor.status.added",
-                                        &[
-                                            ("id", &id.to_string()),
-                                            ("next", &next_step.to_string()),
-                                        ],
-                                    )),
-                                ),
-                                Ok(None) => {}
-                                Err(err) => {
-                                    // SAFETY: `editor_hwnd` is live.
-                                    unsafe { show_error_box(editor_hwnd, &err.to_string()) };
-                                }
-                            }
-                        }
+                    if !inline_text::start(
+                        hwnd,
+                        &vp,
+                        inline_text::InlineTextSpec {
+                            anchor,
+                            tail_anchor,
+                            font_family,
+                            font_size,
+                            color,
+                            dpi,
+                        },
+                    ) {
+                        tracing::warn!("unable to mount the inline text editor overlay");
                     }
                 }
                 DownAction::None => {}
