@@ -21,7 +21,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, ES_AUTOVSCROLL, ES_MULTILINE,
     ES_WANTRETURN, GWLP_WNDPROC, GetClientRect, SetWindowLongPtrW, WS_CHILD, WS_TABSTOP,
-    WS_VISIBLE, WS_VSCROLL,
+    WS_VISIBLE,
 };
 
 use super::win32::{EDITOR, show_error_box};
@@ -221,7 +221,6 @@ pub(crate) fn start(canvas_hwnd: HWND, vp: &CanvasViewport, spec: InlineTextSpec
             WS_CHILD
                 | WS_VISIBLE
                 | WS_TABSTOP
-                | WS_VSCROLL
                 | (ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN) as u32,
             rect.x,
             rect.y,
@@ -240,11 +239,9 @@ pub(crate) fn start(canvas_hwnd: HWND, vp: &CanvasViewport, spec: InlineTextSpec
     let monospace = font_family.as_deref().is_some_and(|face| {
         face.eq_ignore_ascii_case("Consolas") || face.eq_ignore_ascii_case("Courier New")
     });
-    let font = create_ui_font_weighted(
-        scale_for_dpi(font_size.max(8.0) as i32, dpi),
-        UiFontWeight::Regular,
-        monospace,
-    );
+    let zoom = (vp.zoom_millis as f32 / 1000.0).max(0.1);
+    let display_px = (font_size * zoom).round().max(9.0) as i32;
+    let font = create_ui_font_weighted(display_px, UiFontWeight::Regular, monospace);
     // SAFETY: Applying a crisp ClearType font to the live `EDIT` control.
     unsafe { apply_control_font(edit_hwnd, font) };
 
