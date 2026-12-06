@@ -799,7 +799,6 @@ public final class SettingsWindowController: NSWindowController {
     /// - Example: Wired to `languageDropdown.onSelect`.
     private func languageSelected(code: String) {
         draftSnapshot.settings.language = code
-        try? AppStateManager.shared.setLanguage(code)
         refreshLabelsOnly()
     }
 

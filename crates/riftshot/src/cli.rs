@@ -174,6 +174,15 @@ pub enum Commands {
         /// Set preferred file save quality (`compressed` or `original`).
         #[arg(long)]
         set_save_quality: Option<String>,
+        /// Set the pre-freeze countdown seconds.
+        #[arg(long)]
+        set_delay: Option<u32>,
+        /// Set the quick-save directory.
+        #[arg(long)]
+        set_save_dir: Option<String>,
+        /// Set the filename template.
+        #[arg(long)]
+        set_filename_template: Option<String>,
         /// Bind a shortcut action (`<action>=<combo>`, e.g. `capture_area=Ctrl+Shift+A`).
         #[arg(long)]
         set_shortcut: Vec<String>,
@@ -368,6 +377,9 @@ pub fn execute(cli: Cli) -> Result<()> {
             set_language,
             set_copy_quality,
             set_save_quality,
+            set_delay,
+            set_save_dir,
+            set_filename_template,
             set_shortcut,
             reset,
         }) => {
@@ -394,6 +406,18 @@ pub fn execute(cli: Cli) -> Result<()> {
             if let Some(save_q) = set_save_quality {
                 cfg.save_quality = OutputQuality::parse_str(&save_q)
                     .with_context(|| format!("invalid --set-save-quality '{save_q}'"))?;
+                mutated = true;
+            }
+            if let Some(delay) = set_delay {
+                cfg.capture_delay_secs = delay;
+                mutated = true;
+            }
+            if let Some(dir) = set_save_dir {
+                cfg.save_directory = dir;
+                mutated = true;
+            }
+            if let Some(template) = set_filename_template {
+                cfg.filename_template = template;
                 mutated = true;
             }
             for assignment in &set_shortcut {

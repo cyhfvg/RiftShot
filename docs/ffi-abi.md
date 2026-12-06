@@ -71,7 +71,7 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 - `RiftShotResult riftshot_session_resize(RiftShotSessionHandle *handle, uint64_t id, const char *handle_json, float dx, float dy)`
 - `RiftShotResult riftshot_session_reorder(RiftShotSessionHandle *handle, uint64_t id, const char *op_json)`
 - `RiftShotResult riftshot_session_hit_test(const RiftShotSessionHandle *handle, float x, float y, float tolerance)`
-- `RiftShotResult riftshot_session_annotation_bounds(const RiftShotSessionHandle *handle, uint64_t id)` — Returns padded pixel bounds `{"x": i32, "y": i32, "w": i32, "h": i32}` (or `AnnotationNotFound` if `id` does not exist).
+- `RiftShotResult riftshot_session_selection_outline(const RiftShotSessionHandle *handle, uint64_t id)` — Returns padded pixel bounds `{"x": i32, "y": i32, "w": i32, "h": i32}` (or `AnnotationNotFound` if `id` does not exist).
 - `RiftShotResult riftshot_session_snapshot_json(const RiftShotSessionHandle *handle)`
 - `RiftShotResult riftshot_session_undo(RiftShotSessionHandle *handle)`
 - `RiftShotResult riftshot_session_redo(RiftShotSessionHandle *handle)`

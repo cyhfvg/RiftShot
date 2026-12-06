@@ -86,4 +86,4 @@ debug = false
 lto = "thin"
 codegen-units = 1
 panic = "abort"
-strip = "none"
+strip = "symbols"

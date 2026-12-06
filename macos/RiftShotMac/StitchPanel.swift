@@ -776,7 +776,18 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by Capture+ button.
-    private func requestCapture() { onRequestCapture() }
+    private func requestCapture() {
+        let wasVisible = window?.isVisible ?? false
+        window?.orderOut(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            self?.onRequestCapture()
+            if wasVisible {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    self?.window?.makeKeyAndOrderFront(nil)
+                }
+            }
+        }
+    }
 
     /// Imports external PNG/JPEG/WebP files into the stitch queue via `NSOpenPanel`.
     ///
