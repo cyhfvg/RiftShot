@@ -231,7 +231,114 @@ fn row_mean_diff(first: &RgbaImage, y1: usize, second: &RgbaImage, y2: usize) ->
     }
 }
 
+/// Number of horizontal buckets per row in the 1D coarse-filter signature.
+const SIG_BUCKETS: usize = 8;
+/// Maximum number of coarse candidates passed to full pixel verification.
+const COARSE_TOP_K: usize = 8;
+
+/// Compact 1D per-row RGB signature used to shortlist overlap candidates in microseconds.
+type RowSignature = [u16; SIG_BUCKETS * 3];
+
+/// Computes compact 1D horizontal bucket RGB signatures for every row in `image`.
+///
+/// # Arguments
+/// * `image` - Source RGBA8 image.
+///
+/// # Returns
+/// * `Vec<RowSignature>` - One 24-channel bucket mean signature per image row.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let sigs = compute_row_signatures(&img);
+/// ```
+fn compute_row_signatures(image: &RgbaImage) -> Vec<RowSignature> {
+    let width = image.width() as usize;
+    let height = image.height() as usize;
+    let bytes = image.as_bytes();
+    let mut sigs = vec![[0u16; SIG_BUCKETS * 3]; height];
+    if width == 0 {
+        return sigs;
+    }
+    let step = (width / 256).max(1);
+    for (y, sig) in sigs.iter_mut().enumerate() {
+        let row_off = y * width * 4;
+        let mut sums = [0u32; SIG_BUCKETS * 3];
+        let mut counts = [0u32; SIG_BUCKETS];
+        let mut x = 0usize;
+        while x < width {
+            let bucket = (x * SIG_BUCKETS) / width;
+            let p = row_off + x * 4;
+            let base = bucket * 3;
+            sums[base] += u32::from(bytes[p]);
+            sums[base + 1] += u32::from(bytes[p + 1]);
+            sums[base + 2] += u32::from(bytes[p + 2]);
+            counts[bucket] += 1;
+            x += step;
+        }
+        for (b, &cnt) in counts.iter().enumerate() {
+            let c = cnt.max(1);
+            let base = b * 3;
+            sig[base] = (sums[base] / c) as u16;
+            sig[base + 1] = (sums[base + 1] / c) as u16;
+            sig[base + 2] = (sums[base + 2] / c) as u16;
+        }
+    }
+    sigs
+}
+
+/// Evaluates coarse 1D signature L1 distance for a candidate overlap using up to 32 sampled rows.
+///
+/// # Arguments
+/// * `sig_a` - Row signatures of the upper image.
+/// * `sig_b` - Row signatures of the lower image.
+/// * `top_start` - First row index in `sig_a`.
+/// * `bottom_start` - First row index in `sig_b`.
+/// * `rows` - Overlap height in rows.
+///
+/// # Returns
+/// * `f32` - Mean absolute channel difference across sampled row signatures.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let d = coarse_signature_diff(&sa, &sb, 100, 0, 50);
+/// ```
+fn coarse_signature_diff(
+    sig_a: &[RowSignature],
+    sig_b: &[RowSignature],
+    top_start: usize,
+    bottom_start: usize,
+    rows: usize,
+) -> f32 {
+    let row_step = (rows / 32).max(1);
+    let mut sum = 0u64;
+    let mut count = 0u64;
+    let mut r = 0usize;
+    while r < rows {
+        let a = &sig_a[top_start + r];
+        let b = &sig_b[bottom_start + r];
+        for k in 0..(SIG_BUCKETS * 3) {
+            sum += u64::from(a[k].abs_diff(b[k]));
+        }
+        count += (SIG_BUCKETS * 3) as u64;
+        r += row_step;
+    }
+    if count == 0 {
+        255.0
+    } else {
+        sum as f32 / count as f32
+    }
+}
+
 /// Searches for the best textured vertical overlap between sub-windows of `first` and `second`.
+///
+/// Uses a two-stage pipeline: 1D row-signature coarse screening shortlists the top candidates in
+/// microseconds, followed by strided full-resolution RGB verification on the shortlist.
 ///
 /// # Arguments
 /// * `first` - Upper image.
@@ -278,11 +385,12 @@ fn match_window(
         prefix_energy[idx + 1] = prefix_energy[idx] + f64::from(e);
     }
 
-    let step_x = (width / 256).max(1);
-    let a_bytes = first.as_bytes();
-    let b_bytes = second.as_bytes();
-    let mut best: Option<OverlapSeam> = None;
+    let sig_a = compute_row_signatures(first);
+    let sig_b = compute_row_signatures(second);
+    let bottom_start = second_range.0 as usize;
 
+    // Stage 1: shortlist top coarse candidates using 1D row signatures.
+    let mut candidates: Vec<(u32, f32)> = Vec::with_capacity(COARSE_TOP_K + 1);
     for overlap in start..=max_overlap {
         let rows = overlap as usize;
         let top_start = first_range.1 as usize - rows;
@@ -291,10 +399,37 @@ fn match_window(
         if band_energy < f64::from(MIN_BAND_ENERGY) {
             continue;
         }
-        let bottom_start = second_range.0 as usize;
+        let coarse = coarse_signature_diff(&sig_a, &sig_b, top_start, bottom_start, rows);
+        if coarse > MAX_MEAN_DIFF * 2.5 {
+            continue;
+        }
+        candidates.push((overlap, coarse));
+    }
+    candidates.sort_by(|a, b| {
+        let a_hi = a.1 <= HIGH_CONFIDENCE_DIFF;
+        let b_hi = b.1 <= HIGH_CONFIDENCE_DIFF;
+        if a_hi && b_hi {
+            b.0.cmp(&a.0)
+        } else {
+            a.1.total_cmp(&b.1)
+        }
+    });
+    candidates.truncate(COARSE_TOP_K);
+
+    // Stage 2: precise strided pixel verification on shortlisted candidates.
+    let step_x = (width / 256).max(1);
+    let a_bytes = first.as_bytes();
+    let b_bytes = second.as_bytes();
+    let mut best: Option<OverlapSeam> = None;
+
+    for (overlap, _) in candidates {
+        let rows = overlap as usize;
+        let top_start = first_range.1 as usize - rows;
+        let row_step = (rows / 128).max(1);
         let mut sum = 0u64;
         let mut count = 0u64;
-        for row in 0..rows {
+        let mut row = 0usize;
+        while row < rows {
             let top_off = (top_start + row) * width * 4;
             let bottom_off = (bottom_start + row) * width * 4;
             let mut x = 0usize;
@@ -307,6 +442,7 @@ fn match_window(
                 count += 3;
                 x += step_x;
             }
+            row += row_step;
         }
         if count == 0 {
             continue;

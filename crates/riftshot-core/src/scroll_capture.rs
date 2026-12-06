@@ -1,4 +1,4 @@
-//! Scroll capture session that appends frames by trimming detected overlap.
+//! Scroll capture session that stores incremental trimmed strips without retaining redundant frames.
 
 use crate::error::{CoreError, CoreResult};
 use crate::image_buf::RgbaImage;
@@ -14,122 +14,262 @@ pub enum ScrollFrameStatus {
         /// Shared rows trimmed from the top.
         overlap_rows: u32,
     },
-    /// Frame was identical to the previous capture.
+    /// Frame was identical to the previous capture or the row cap was reached.
     Duplicate,
 }
 
-/// Accumulates scroll frames into one tall image.
+/// Accumulates scroll frames into one tall image using incremental row strips.
+///
+/// Only the newest full frame is retained for overlap matching; earlier frames are stored solely
+/// as their non-overlapping RGBA row strips so `render()` performs a single linear copy without
+/// re-running overlap detection.
 #[derive(Debug, Clone, Default)]
 pub struct ScrollStitchSession {
-    frames: Vec<RgbaImage>,
+    width: u32,
+    total_rows: u32,
+    frame_count: usize,
+    strips: Vec<Vec<u8>>,
+    last_frame: Option<RgbaImage>,
     max_rows: u32,
 }
 
 impl ScrollStitchSession {
     /// Creates an empty session capped at `max_rows` output rows (`0` means unlimited).
+    ///
+    /// # Arguments
+    /// * `max_rows` - Maximum output height in rows (`0` disables the cap).
+    ///
+    /// # Returns
+    /// * `ScrollStitchSession` - Empty scroll-stitching session.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::scroll_capture::ScrollStitchSession;
+    ///
+    /// let session = ScrollStitchSession::new(0);
+    /// assert_eq!(session.frame_count(), 0);
+    /// ```
     #[must_use]
     pub const fn new(max_rows: u32) -> Self {
         Self {
-            frames: Vec::new(),
+            width: 0,
+            total_rows: 0,
+            frame_count: 0,
+            strips: Vec::new(),
+            last_frame: None,
             max_rows,
         }
     }
 
-    /// Number of accepted frames.
-    #[must_use]
-    pub fn frame_count(&self) -> usize {
-        self.frames.len()
-    }
-
-    /// Discards every accepted frame.
-    pub fn clear(&mut self) {
-        self.frames.clear();
-    }
-
-    /// Appends `frame`, trimming rows shared with the previous capture.
+    /// Returns the number of accepted frames.
     ///
     /// # Arguments
-    /// * `frame` - New scroll frame.
+    /// * `&self` - Session reference.
     ///
     /// # Returns
-    /// * `ScrollFrameStatus` - Appended row counts or duplicate detection.
+    /// * `usize` - Accepted frame count.
     ///
     /// # Errors / Exceptions
     /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::scroll_capture::ScrollStitchSession;
+    ///
+    /// assert_eq!(ScrollStitchSession::new(0).frame_count(), 0);
+    /// ```
+    #[must_use]
+    pub fn frame_count(&self) -> usize {
+        self.frame_count
+    }
+
+    /// Discards every accepted frame and resets output dimensions.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable session reference.
+    ///
+    /// # Returns
+    /// * `()` - Clears all accumulated strips.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::scroll_capture::ScrollStitchSession;
+    ///
+    /// let mut session = ScrollStitchSession::new(0);
+    /// session.clear();
+    /// assert_eq!(session.frame_count(), 0);
+    /// ```
+    pub fn clear(&mut self) {
+        self.width = 0;
+        self.total_rows = 0;
+        self.frame_count = 0;
+        self.strips.clear();
+        self.last_frame = None;
+    }
+
+    /// Appends `frame`, trimming rows shared with the previous capture and storing only new rows.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable session reference.
+    /// * `frame` - New scroll frame.
+    ///
+    /// # Returns
+    /// * `ScrollFrameStatus` - Appended row counts or duplicate/limit detection.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_core::scroll_capture::{ScrollFrameStatus, ScrollStitchSession};
+    ///
+    /// let mut session = ScrollStitchSession::new(0);
+    /// let img = RgbaImage::filled(4, 6, RgbaColor::white()).unwrap();
+    /// assert!(matches!(session.push_frame(img), ScrollFrameStatus::Appended { .. }));
+    /// ```
     pub fn push_frame(&mut self, frame: RgbaImage) -> ScrollFrameStatus {
-        if let Some(previous) = self.frames.last() {
-            if previous.width() == frame.width()
-                && previous.height() == frame.height()
-                && previous.as_bytes() == frame.as_bytes()
-            {
+        if self.max_rows > 0 && self.total_rows >= self.max_rows {
+            return ScrollFrameStatus::Duplicate;
+        }
+        let row_bytes = frame.width() as usize * 4;
+        if let Some(previous) = self.last_frame.as_ref() {
+            if previous.width() != frame.width() {
                 return ScrollFrameStatus::Duplicate;
             }
-            let seam = detect_pair_overlap(previous, &frame, 8);
-            if let Some(seam) = seam {
-                let viewport_h = frame
-                    .height()
-                    .saturating_sub(seam.top_static_px.saturating_add(seam.bottom_static_px));
-                if seam.overlap_px + 1 >= viewport_h {
-                    return ScrollFrameStatus::Duplicate;
-                }
-                let new_rows = viewport_h.saturating_sub(seam.overlap_px);
-                self.frames.push(frame);
-                return ScrollFrameStatus::Appended {
-                    new_rows,
-                    overlap_rows: seam.overlap_px,
-                };
+            if previous.height() == frame.height() && previous.as_bytes() == frame.as_bytes() {
+                return ScrollFrameStatus::Duplicate;
             }
+            let (skip_top, trim_prev_bottom, overlap_rows) =
+                match detect_pair_overlap(previous, &frame, 8) {
+                    Some(seam) => {
+                        let viewport_h = frame.height().saturating_sub(
+                            seam.top_static_px.saturating_add(seam.bottom_static_px),
+                        );
+                        if seam.overlap_px + 1 >= viewport_h {
+                            return ScrollFrameStatus::Duplicate;
+                        }
+                        (
+                            seam.top_static_px.saturating_add(seam.overlap_px),
+                            seam.bottom_static_px,
+                            seam.overlap_px,
+                        )
+                    }
+                    None => (0, 0, 0),
+                };
+
+            if trim_prev_bottom > 0 {
+                self.trim_tail_rows(trim_prev_bottom, row_bytes);
+            }
+            let skip = skip_top.min(frame.height());
+            let mut new_rows = frame.height().saturating_sub(skip);
+            if self.max_rows > 0 {
+                let remaining = self.max_rows.saturating_sub(self.total_rows);
+                new_rows = new_rows.min(remaining);
+            }
+            if new_rows == 0 {
+                return ScrollFrameStatus::Duplicate;
+            }
+            let start = skip as usize * row_bytes;
+            let end = start + new_rows as usize * row_bytes;
+            self.strips.push(frame.as_bytes()[start..end].to_vec());
+            self.total_rows = self.total_rows.saturating_add(new_rows);
+            self.frame_count += 1;
+            self.last_frame = Some(frame);
+            return ScrollFrameStatus::Appended {
+                new_rows,
+                overlap_rows,
+            };
         }
-        let new_rows = frame.height();
-        self.frames.push(frame);
+
+        let new_rows = if self.max_rows > 0 {
+            frame.height().min(self.max_rows)
+        } else {
+            frame.height()
+        };
+        let end = new_rows as usize * row_bytes;
+        self.width = frame.width();
+        self.total_rows = new_rows;
+        self.frame_count = 1;
+        self.strips.push(frame.as_bytes()[..end].to_vec());
+        self.last_frame = Some(frame);
         ScrollFrameStatus::Appended {
             new_rows,
             overlap_rows: 0,
         }
     }
-}
 
-impl ScrollStitchSession {
-    /// Renders all accepted frames stitched vertically into one image.
+    /// Removes up to `rows` rows from the tail of stored strips (used to strip sticky footers).
     ///
     /// # Arguments
-    /// * None.
+    /// * `&mut self` - Mutable session reference.
+    /// * `rows` - Number of trailing rows to remove.
+    /// * `row_bytes` - Byte stride per row (`width * 4`).
     ///
     /// # Returns
-    /// * `CoreResult<RgbaImage>` - Stitched image.
+    /// * `()` - Updates `strips` and `total_rows` in place.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// session.trim_tail_rows(16, width * 4);
+    /// ```
+    fn trim_tail_rows(&mut self, rows: u32, row_bytes: usize) {
+        let mut to_remove = rows.min(self.total_rows) as usize * row_bytes;
+        while to_remove > 0 {
+            let Some(last) = self.strips.last_mut() else {
+                break;
+            };
+            if last.len() <= to_remove {
+                to_remove -= last.len();
+                self.strips.pop();
+            } else {
+                last.truncate(last.len() - to_remove);
+                to_remove = 0;
+            }
+        }
+        let removed_rows = rows.min(self.total_rows);
+        self.total_rows = self.total_rows.saturating_sub(removed_rows);
+    }
+
+    /// Renders all accepted frames stitched vertically into one image in a single linear copy.
+    ///
+    /// # Arguments
+    /// * `&self` - Session reference.
+    ///
+    /// # Returns
+    /// * `CoreResult<RgbaImage>` - Stitched RGBA8 image.
     ///
     /// # Errors / Exceptions
     /// * Returns [`CoreError::EmptyStitchInput`] when no frame was accepted.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_core::scroll_capture::ScrollStitchSession;
+    ///
+    /// let mut session = ScrollStitchSession::new(0);
+    /// session.push_frame(RgbaImage::filled(4, 6, RgbaColor::white()).unwrap());
+    /// assert_eq!(session.render().unwrap().height(), 6);
+    /// ```
     pub fn render(&self) -> CoreResult<RgbaImage> {
-        let Some(first) = self.frames.first() else {
+        if self.strips.is_empty() || self.width == 0 || self.total_rows == 0 {
             return Err(CoreError::EmptyStitchInput);
-        };
-        let width = first.width() as usize;
-        let mut rows: Vec<u8> = Vec::new();
-        let row_bytes = width * 4;
-        for (index, frame) in self.frames.iter().enumerate() {
-            let skip = if index == 0 {
-                0
-            } else {
-                match detect_pair_overlap(&self.frames[index - 1], frame, 8) {
-                    Some(seam) => {
-                        if seam.bottom_static_px > 0 {
-                            let trim = (seam.bottom_static_px as usize * row_bytes).min(rows.len());
-                            rows.truncate(rows.len() - trim);
-                        }
-                        seam.top_static_px.saturating_add(seam.overlap_px)
-                    }
-                    None => 0,
-                }
-            };
-            let start = (skip as usize * row_bytes).min(frame.as_bytes().len());
-            rows.extend_from_slice(&frame.as_bytes()[start..]);
         }
-        if self.max_rows > 0 {
-            rows.truncate(self.max_rows as usize * width * 4);
+        let total_bytes: usize = self.strips.iter().map(Vec::len).sum();
+        let mut out = Vec::with_capacity(total_bytes);
+        for strip in &self.strips {
+            out.extend_from_slice(strip);
         }
-        let height = rows.len() / (width * 4);
-        RgbaImage::new(width as u32, height as u32, rows)
+        RgbaImage::new(self.width, self.total_rows, out)
     }
 }
 
@@ -149,6 +289,25 @@ mod tests {
         ));
         assert_eq!(session.push_frame(second), ScrollFrameStatus::Duplicate);
         let out = session.render().expect("render");
-        assert_eq!(out.width(), 4);
+        assert_eq!((out.width(), out.height()), (4, 6));
+    }
+
+    #[test]
+    fn enforces_max_rows_cap_during_push_without_unbounded_growth() {
+        let mut session = ScrollStitchSession::new(10);
+        let first = RgbaImage::filled(4, 6, RgbaColor::rgb(10, 20, 30)).expect("first");
+        let second = RgbaImage::filled(4, 6, RgbaColor::rgb(200, 100, 50)).expect("second");
+        let third = RgbaImage::filled(4, 6, RgbaColor::rgb(50, 200, 100)).expect("third");
+        assert!(matches!(
+            session.push_frame(first),
+            ScrollFrameStatus::Appended { new_rows: 6, .. }
+        ));
+        assert!(matches!(
+            session.push_frame(second),
+            ScrollFrameStatus::Appended { new_rows: 4, .. }
+        ));
+        assert_eq!(session.push_frame(third), ScrollFrameStatus::Duplicate);
+        let out = session.render().expect("render");
+        assert_eq!(out.height(), 10);
     }
 }
