@@ -64,6 +64,7 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     private var updateController: UpdateWindowController?
     private var hotKeyRefs: [EventHotKeyRef] = []
     private var eventHandlerRef: EventHandlerRef?
+    private var saveToastWindow: NSWindow?
 
     /// Enforces single-instance GUI startup, configures icons & main menu, loads persisted settings (`"en"` default),
     /// builds the menu bar, registers global hotkeys, and observes standalone window lifecycle for Dock visibility.
@@ -1092,8 +1093,12 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
                             ptr, image.rgba.count, image.width, image.height, dir, template, original
                         )
                         do {
-                            _ = try CoreBridge.consumeResult(result)
+                            let data = try CoreBridge.consumeResult(result)
+                            let path = String(data: data, encoding: .utf8) ?? ""
                             HistoryStore.recordIfEnabled(image)
+                            if !path.isEmpty {
+                                self.showSaveToast(path: path)
+                            }
                         } catch {
                             NSAlert(error: error).runModal()
                         }
@@ -1408,6 +1413,73 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     /// - Example: Wired to Quit menu item.
     @objc private func quitApp() {
         NSApp.terminate(nil)
+    }
+
+    /// Shows a transient non-blocking toast with the saved path and a Finder reveal action.
+    ///
+    /// - Parameters:
+    ///   - path: Absolute path of the file just written.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `showSaveToast(path: "/Users/me/Pictures/RiftShot/a.png")`
+    private func showSaveToast(path: String) {
+        saveToastWindow?.close()
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 72),
+            styleMask: [.nonactivatingPanel, .borderless],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isFloatingPanel = true
+        panel.level = .floating
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+
+        let card = NSView(frame: panel.contentView?.bounds ?? .zero)
+        card.wantsLayer = true
+        card.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        card.layer?.cornerRadius = 12
+        card.autoresizingMask = [.width, .height]
+
+        let title = NSTextField(labelWithString: URL(fileURLWithPath: path).lastPathComponent)
+        title.frame = NSRect(x: 16, y: 38, width: 288, height: 20)
+        title.font = .systemFont(ofSize: 13, weight: .semibold)
+        let subtitle = NSTextField(labelWithString: URL(fileURLWithPath: path).deletingLastPathComponent().path)
+        subtitle.frame = NSRect(x: 16, y: 18, width: 220, height: 16)
+        subtitle.font = .systemFont(ofSize: 11)
+        subtitle.textColor = .secondaryLabelColor
+        subtitle.lineBreakMode = .byTruncatingMiddle
+        let reveal = NSButton(title: L.tr("editor.status.reveal"), target: self, action: #selector(revealSavedFile(_:)))
+        reveal.frame = NSRect(x: 240, y: 14, width: 68, height: 24)
+        reveal.bezelStyle = .inline
+        reveal.identifier = NSUserInterfaceItemIdentifier(path)
+        card.addSubview(title)
+        card.addSubview(subtitle)
+        card.addSubview(reveal)
+        panel.contentView = card
+
+        if let screen = NSScreen.main {
+            let frame = screen.visibleFrame
+            panel.setFrameOrigin(NSPoint(x: frame.maxX - 340, y: frame.maxY - 100))
+        }
+        panel.orderFrontRegardless()
+        saveToastWindow = panel
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak panel] in
+            panel?.close()
+        }
+    }
+
+    /// Reveals the file referenced by the clicked toast button in Finder.
+    ///
+    /// - Parameters:
+    ///   - sender: Toast reveal button.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to the toast button.
+    @objc private func revealSavedFile(_ sender: NSButton) {
+        guard let path = sender.identifier?.rawValue else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+        saveToastWindow?.close()
     }
 }
 

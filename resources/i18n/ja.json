@@ -17,6 +17,7 @@
     "editor.unsaved.title": "未保存の注釈を破棄しますか？",
     "editor.unsaved.message": "このタブには保存されていない編集があります。",
     "editor.unsaved.discard": "破棄",
+    "editor.status.reveal": "Finder で表示",
     "menu.history_open_folder": "履歴フォルダを開く",
     "menu.history_clear": "履歴を消去",
     "menu.history_enabled": "ローカル履歴を残す",

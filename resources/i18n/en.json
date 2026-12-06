@@ -17,6 +17,7 @@
     "editor.unsaved.title": "Discard unsaved annotations?",
     "editor.unsaved.message": "This tab has edits that were not saved.",
     "editor.unsaved.discard": "Discard",
+    "editor.status.reveal": "Show in Finder",
     "menu.history_open_folder": "Open History Folder",
     "menu.history_clear": "Clear History",
     "menu.history_enabled": "Keep Local History",
