@@ -20,6 +20,7 @@ public enum EditorTool: String, CaseIterable, Sendable {
     case blurBrush
     case spotlight
     case mask
+    case callout
     case crop
 
     /// Returns the `i18n` translation key for this tool's button label.
@@ -47,6 +48,7 @@ public enum EditorTool: String, CaseIterable, Sendable {
         case .blurBrush: return "editor.tool.blur_brush"
         case .spotlight: return "editor.tool.spotlight"
         case .mask: return "editor.tool.mask"
+        case .callout: return "editor.tool.callout"
         case .crop: return "editor.tool.crop"
         }
     }
@@ -1090,6 +1092,36 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                     fontSize: fontSize,
                     color: activeColor
                 )
+            case .callout:
+                guard width >= 24 && height >= 12 else { return }
+                // Drag starts at the target control (tail tip) and ends where the
+                // bubble body should appear; the bubble anchors at the drag end.
+                guard let prompt = EditorTextPromptPanel.runModal(
+                    installedFontFamilies: installedFontFamilies,
+                    initialFontFamily: activeFontFamily,
+                    initialFontSize: fontSize,
+                    textColor: activeColor
+                ) else { return }
+                syncToolbarAfterTextPrompt(fontFamily: prompt.fontFamily, fontSize: prompt.fontSize)
+                if activeTool == .callout {
+                    jsonPayload = try buildCalloutAnnotationJSON(
+                        x: minX, y: minY,
+                        text: prompt.text,
+                        fontFamily: activeFontFamily,
+                        fontSize: fontSize,
+                        color: activeColor,
+                        tailTip: first
+                    )
+                } else {
+                    jsonPayload = try buildTextAnnotationJSON(
+                        x: Float(first.x),
+                        y: Float(first.y),
+                        text: prompt.text,
+                        fontFamily: activeFontFamily,
+                        fontSize: fontSize,
+                        color: activeColor
+                    )
+                }
             case .mosaicRect:
                 guard width >= 4 && height >= 4 else { return }
                 jsonPayload = try encodeDict([
@@ -1203,6 +1235,60 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         }
         return try encodeDict(dict)
     }
+
+    /// Builds the JSON payload for a `Callout` speech-bubble annotation.
+    ///
+    /// - Parameters:
+    ///   - x: Bubble body anchor X in pixels.
+    ///   - y: Bubble body anchor Y in pixels.
+    ///   - text: UTF-8 bubble text.
+    ///   - fontFamily: Optional macOS font family name.
+    ///   - fontSize: Character size in pixels.
+    ///   - color: Foreground `NSColor`.
+    ///   - tailTip: Apex point the bubble tail points at.
+    /// - Returns: Serialized JSON string ready for `riftshot_session_add_json`.
+    /// - Throws: `CoreBridgeError` if JSON serialization fails.
+    /// - Example: `try buildCalloutAnnotationJSON(x: 20, y: 20, text: "Hi", fontFamily: nil, fontSize: 24, color: .red, tailTip: CGPoint(x: 5, y: 5))`
+    private func buildCalloutAnnotationJSON(
+        x: Float,
+        y: Float,
+        text: String,
+        fontFamily: String?,
+        fontSize: Float,
+        color: NSColor,
+        tailTip: CGPoint
+    ) throws -> String {
+        let dtoColor = RgbaColorDTO.from(nsColor: color)
+        var dict: [String: Any] = [
+            "type": "callout",
+            "x": x,
+            "y": y,
+            "text": text,
+            "font_size": fontSize,
+            "text_color": colorDict(dtoColor),
+            "padding": Float(6),
+            "corner_radius": Float(8),
+            "style": "light_card",
+            "tail_tip": ["x": Float(tailTip.x), "y": Float(tailTip.y)],
+        ]
+        if let fam = fontFamily, !fam.isEmpty {
+            dict["font_family"] = fam
+        }
+        if let bmp = MacScreenCapture.rasterizeNativeText(
+            text,
+            fontFamily: fontFamily,
+            fontSize: CGFloat(fontSize),
+            color: color
+        ) {
+            dict["raster_bitmap"] = [
+                "width": bmp.width,
+                "height": bmp.height,
+                "rgba": bmp.rgba.base64EncodedString(),
+            ]
+        }
+        return try encodeDict(dict)
+    }
+
 
     /// Performs top-most hit testing via `riftshot-core` when clicking in Select mode and syncs Text style controls.
     ///

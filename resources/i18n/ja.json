@@ -6,7 +6,6 @@
     "app.name": "RiftShot",
     "app.slogan": "軽快でネイティブなスクリーンショット・注釈・画像結合ツール。",
     "app.tray_tooltip": "RiftShot（{capture} 範囲キャプチャ | {stitch} 結合キャプチャ）",
-
     "menu.capture_area": "範囲をキャプチャ ({shortcut})",
     "menu.capture_stitch": "キャプチャして結合に追加 ({shortcut})",
     "menu.capture_delayed": "遅延キャプチャ ({seconds}秒)",
@@ -53,13 +52,11 @@
     "menu.open_editor_window": "エディタウィンドウを表示",
     "menu.pin_unlock_all": "すべてのピン留めのクリック透過を解除",
     "menu.pin_close_all": "すべてのピン留めを閉じる ({count})",
-
     "about.window_title": "RiftShot について",
     "about.version_label": "バージョン",
     "about.author_label": "作者",
     "about.repo_label": "リポジトリ",
     "about.close": "閉じる",
-
     "overlay.edit": "編集",
     "overlay.copy": "コピー",
     "overlay.stitch_add": "結合+",
@@ -72,7 +69,6 @@
     "pin.opacity": "不透明度",
     "overlay.cancel": "キャンセル",
     "overlay.copied_color": "{hex} をコピーしました",
-
     "editor.window_title": "RiftShot エディタ — {width} × {height} px",
     "editor.window_title_tabs": "RiftShot エディタ — {title} ({width} × {height} px) [{index}/{total}]",
     "editor.tab_capture": "キャプチャ #{index}",
@@ -94,6 +90,7 @@
     "editor.tool.blur_brush": "ぼかし筆",
     "editor.tool.spotlight": "スポットライト",
     "editor.tool.mask": "マスク",
+    "editor.tool.callout": "吹き出し",
     "editor.tool.crop": "切り抜き",
     "editor.color": "色",
     "editor.stroke_size": "太さ",
@@ -147,7 +144,6 @@
     "editor.text_prompt.placeholder": "テキストを入力...",
     "editor.text_prompt.add": "追加",
     "editor.text_prompt.cancel": "キャンセル",
-
     "stitch.window_title": "RiftShot 画像結合パネル",
     "stitch.queue_title": "画像キュー（ドラッグまたは上下で並び替え）",
     "stitch.capture_item": "キャプチャ #{index}",
@@ -194,7 +190,6 @@
     "stitch.zoom.fit_pct": "全体 ({pct}%)",
     "stitch.zoom.pct": "{pct}%",
     "stitch.zoom.hint": "拡大縮小プレビュー（出力時は元の画質を維持）",
-
     "settings.window_title": "RiftShot 設定とショートカット",
     "settings.section.general": "一般",
     "settings.language_label": "表示言語",
@@ -231,7 +226,6 @@
     "settings.err.duplicate": "ショートカット {combo} は既に「{action}」に割り当てられています。",
     "settings.err.reserved": "{combo} キーは確定・キャンセル用に予約されています。",
     "settings.saved_ok": "設定を保存して適用しました。",
-
     "dialog.save_title": "画像を保存",
     "dialog.format_label": "形式:",
     "dialog.format_webp_lossless": "WebP（ロスレス）",
@@ -243,17 +237,14 @@
     "dialog.open_stitch_title": "結合する画像を読み込む",
     "dialog.open_editor_title": "画像をエディタで開く",
     "dialog.error_title": "RiftShot エラー",
-
     "hotkey.conflict_title": "グローバルショートカットの競合",
     "hotkey.conflict_body": "ショートカットを登録できませんでした: {shortcuts}。「設定とショートカット」から変更できます。",
-
     "perm.granted_title": "画面収録の権限が許可されています",
     "perm.granted_body": "RiftShot は ScreenCaptureKit による画面キャプチャが許可されています。",
     "perm.required_title": "画面収録の権限が必要です",
     "perm.open_settings": "システム設定を開く",
     "perm.guide_bundle": "画面をキャプチャするには画面収録の権限が必要です。\n\n1.「システム設定 → プライバシーとセキュリティ → 画面収録」を開きます。\n2. RiftShot を有効にします（再ビルドした場合は「-」で削除して再追加してください）。\n3. RiftShot を再起動します。",
     "perm.guide_cli": "RiftShot はターミナル{host}から単一バイナリとして起動されました:\n{path}\n\nmacOS では単体バイナリの画面収録権限は親ターミナルアプリに帰属します。\n\n1.「システム設定 → プライバシーとセキュリティ → 画面収録」でターミナル{host}を有効にし、再起動してください。\n2. または .app バンドルとして起動してください:\n   ./scripts/build_macos_app.sh && open dist/RiftShot.app",
-
     "menu.check_updates": "アップデートを確認...",
     "update.window_title": "ソフトウェアアップデート",
     "update.current_version": "現在のバージョン: v{version}",

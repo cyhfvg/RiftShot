@@ -6,7 +6,6 @@
     "app.name": "RiftShot",
     "app.slogan": "轻快原生的跨平台截图、标注与长图拼接工具。",
     "app.tray_tooltip": "RiftShot（{capture} 区域截图 | {stitch} 截图拼接）",
-
     "menu.capture_area": "区域截图 ({shortcut})",
     "menu.capture_stitch": "截图并加入长图拼接 ({shortcut})",
     "menu.capture_delayed": "延时截图 ({seconds} 秒)",
@@ -53,13 +52,11 @@
     "menu.open_editor_window": "显示编辑器窗口",
     "menu.pin_unlock_all": "取消所有贴图穿透",
     "menu.pin_close_all": "关闭全部贴图 ({count})",
-
     "about.window_title": "关于 RiftShot",
     "about.version_label": "版本",
     "about.author_label": "作者",
     "about.repo_label": "仓库",
     "about.close": "关闭",
-
     "overlay.edit": "编辑",
     "overlay.copy": "复制",
     "overlay.stitch_add": "拼接+",
@@ -72,7 +69,6 @@
     "pin.opacity": "透明度",
     "overlay.cancel": "取消",
     "overlay.copied_color": "已复制 {hex}",
-
     "editor.window_title": "RiftShot 标注编辑 — {width} × {height} px",
     "editor.window_title_tabs": "RiftShot 标注编辑 — {title} ({width} × {height} px) [{index}/{total}]",
     "editor.tab_capture": "截图 #{index}",
@@ -94,6 +90,7 @@
     "editor.tool.blur_brush": "模糊刷",
     "editor.tool.spotlight": "聚光",
     "editor.tool.mask": "遮罩",
+    "editor.tool.callout": "气泡",
     "editor.tool.crop": "裁剪",
     "editor.color": "颜色",
     "editor.stroke_size": "线宽",
@@ -147,7 +144,6 @@
     "editor.text_prompt.placeholder": "输入文字内容...",
     "editor.text_prompt.add": "添加",
     "editor.text_prompt.cancel": "取消",
-
     "stitch.window_title": "RiftShot 多图拼接器",
     "stitch.queue_title": "图片队列（可拖拽排序或使用上移/下移）",
     "stitch.capture_item": "截图 #{index}",
@@ -194,7 +190,6 @@
     "stitch.zoom.fit_pct": "缩略 ({pct}%)",
     "stitch.zoom.pct": "{pct}%",
     "stitch.zoom.hint": "缩略预览支持缩放（导出保持原图画质）",
-
     "settings.window_title": "RiftShot 设置与快捷键",
     "settings.section.general": "常规设置",
     "settings.language_label": "界面语言",
@@ -231,7 +226,6 @@
     "settings.err.duplicate": "快捷键 {combo} 已被分配给「{action}」。",
     "settings.err.reserved": "按键 {combo} 已保留用于确认或取消选区。",
     "settings.saved_ok": "设置已保存并立即生效。",
-
     "dialog.save_title": "保存图片",
     "dialog.format_label": "格式：",
     "dialog.format_webp_lossless": "WebP（无损）",
@@ -243,17 +237,14 @@
     "dialog.open_stitch_title": "导入待拼接图片",
     "dialog.open_editor_title": "在编辑器中打开图片",
     "dialog.error_title": "RiftShot 错误",
-
     "hotkey.conflict_title": "全局快捷键冲突",
     "hotkey.conflict_body": "无法注册全局快捷键：{shortcuts}。可在「设置与快捷键」中修改绑定。",
-
     "perm.granted_title": "已获得屏幕录制权限",
     "perm.granted_body": "RiftShot 已获授权通过 ScreenCaptureKit 捕获显示器画面。",
     "perm.required_title": "需要屏幕录制权限",
     "perm.open_settings": "打开系统设置",
     "perm.guide_bundle": "RiftShot 需要屏幕录制权限才能截取屏幕画面。\n\n1. 打开「系统设置 → 隐私与安全性 → 录屏与系统录音」。\n2. 启用 RiftShot（若重新编译打包，请先用“-”移除旧条目再重新添加 RiftShot.app）。\n3. 退出并重新打开 RiftShot。",
     "perm.guide_cli": "RiftShot 当前由终端以单文件二进制启动{host}：\n{path}\n\n在 macOS 中，裸二进制的屏幕录制权限归属于父级终端应用。\n\n1. 在「系统设置 → 隐私与安全性 → 录屏与系统录音」中启用当前终端应用{host}并重启终端。\n2. 或打包并启动独立 App：\n   ./scripts/build_macos_app.sh && open dist/RiftShot.app",
-
     "menu.check_updates": "检查更新...",
     "update.window_title": "检查更新",
     "update.current_version": "当前版本：v{version}",

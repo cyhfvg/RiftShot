@@ -6,7 +6,6 @@
     "app.name": "RiftShot",
     "app.slogan": "Capture, annotate, and stitch screenshots with native speed.",
     "app.tray_tooltip": "RiftShot ({capture} Capture | {stitch} Stitch)",
-
     "menu.capture_area": "Capture Area ({shortcut})",
     "menu.capture_stitch": "Capture & Add to Stitcher ({shortcut})",
     "menu.capture_delayed": "Delayed Capture ({seconds}s)",
@@ -53,13 +52,11 @@
     "menu.open_editor_window": "Show Editor Window",
     "menu.pin_unlock_all": "Unlock Click-Through Pins",
     "menu.pin_close_all": "Close All Pins ({count})",
-
     "about.window_title": "About RiftShot",
     "about.version_label": "Version",
     "about.author_label": "Author",
     "about.repo_label": "Repository",
     "about.close": "Close",
-
     "overlay.edit": "Edit",
     "overlay.copy": "Copy",
     "overlay.stitch_add": "Stitch+",
@@ -72,7 +69,6 @@
     "pin.fold": "Fold to Capsule",
     "pin.opacity": "Opacity",
     "overlay.copied_color": "Copied {hex}",
-
     "editor.window_title": "RiftShot Editor — {width} × {height} px",
     "editor.window_title_tabs": "RiftShot Editor — {title} ({width} × {height} px) [{index}/{total}]",
     "editor.tab_capture": "Capture #{index}",
@@ -94,6 +90,7 @@
     "editor.tool.blur_brush": "B-Brush",
     "editor.tool.spotlight": "Spotlight",
     "editor.tool.mask": "Mask",
+    "editor.tool.callout": "Callout",
     "editor.tool.crop": "Crop",
     "editor.color": "Color",
     "editor.stroke_size": "Stroke",
@@ -147,7 +144,6 @@
     "editor.text_prompt.placeholder": "Annotation text...",
     "editor.text_prompt.add": "Add",
     "editor.text_prompt.cancel": "Cancel",
-
     "stitch.window_title": "RiftShot Multi-Image Stitcher",
     "stitch.queue_title": "Image Queue (drag rows or use Up/Down)",
     "stitch.capture_item": "Capture #{index}",
@@ -194,7 +190,6 @@
     "stitch.zoom.fit_pct": "Fit ({pct}%)",
     "stitch.zoom.pct": "{pct}%",
     "stitch.zoom.hint": "Zoom preview (full quality on export)",
-
     "settings.window_title": "RiftShot Settings & Shortcuts",
     "settings.section.general": "General",
     "settings.language_label": "Interface Language",
@@ -231,7 +226,6 @@
     "settings.err.duplicate": "Shortcut {combo} is already assigned to \"{action}\".",
     "settings.err.reserved": "Key {combo} is reserved for confirming or cancelling selection.",
     "settings.saved_ok": "Settings applied and saved.",
-
     "dialog.save_title": "Save Screenshot",
     "dialog.format_label": "Format:",
     "dialog.format_webp_lossless": "WebP (Lossless)",
@@ -243,17 +237,14 @@
     "dialog.open_stitch_title": "Import Images for Stitching",
     "dialog.open_editor_title": "Open Image in Editor",
     "dialog.error_title": "RiftShot Error",
-
     "hotkey.conflict_title": "Global Hotkey Conflict",
     "hotkey.conflict_body": "Could not register shortcut(s): {shortcuts}. You can change shortcuts in Settings & Shortcuts.",
-
     "perm.granted_title": "Screen Recording Permission Granted",
     "perm.granted_body": "RiftShot is authorized to capture your displays via ScreenCaptureKit.",
     "perm.required_title": "Screen Recording Permission Required",
     "perm.open_settings": "Open System Settings",
     "perm.guide_bundle": "RiftShot requires Screen Recording access to capture your displays.\n\n1. Open System Settings → Privacy & Security → Screen Recording.\n2. Enable RiftShot (if rebuilt, remove old entry with '-' and re-add RiftShot.app).\n3. Quit and reopen RiftShot.",
     "perm.guide_cli": "RiftShot was launched as a CLI binary from a terminal{host}:\n{path}\n\nOn macOS, Screen Recording permission for bare binaries belongs to the parent terminal app.\n\n1. Enable your terminal app{host} in System Settings → Privacy & Security → Screen Recording, then restart the terminal.\n2. Or launch the packaged app bundle:\n   ./scripts/build_macos_app.sh && open dist/RiftShot.app",
-
     "menu.check_updates": "Check for Updates...",
     "update.window_title": "Software Update",
     "update.current_version": "Current Version: v{version}",
