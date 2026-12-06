@@ -6,6 +6,7 @@ use std::io::Cursor;
 
 use image_webp::{ColorType, WebPDecoder, WebPEncoder};
 
+use super::validate_decode_dimensions;
 use crate::error::{CoreError, CoreResult};
 use crate::image_buf::RgbaImage;
 
@@ -34,12 +35,14 @@ pub(super) fn decode_webp(bytes: &[u8]) -> CoreResult<RgbaImage> {
     let mut decoder =
         WebPDecoder::new(Cursor::new(bytes)).map_err(|err| webp_err(&err.to_string()))?;
     let (width, height) = decoder.dimensions();
-    let mut pixels = vec![
-        0u8;
-        decoder
-            .output_buffer_size()
-            .ok_or_else(|| webp_err("webp size overflow"))?
-    ];
+    let max_rgba = validate_decode_dimensions(width, height)?;
+    let out_len = decoder
+        .output_buffer_size()
+        .ok_or_else(|| webp_err("webp size overflow"))?;
+    if out_len > max_rgba {
+        return Err(CoreError::InvalidDimensions { width, height });
+    }
+    let mut pixels = vec![0u8; out_len];
     decoder
         .read_image(&mut pixels)
         .map_err(|err| webp_err(&err.to_string()))?;

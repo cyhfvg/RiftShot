@@ -5,7 +5,9 @@
 
 use jpeg_encoder::{ColorType, Encoder};
 use zune_jpeg::JpegDecoder;
+use zune_jpeg::zune_core::options::DecoderOptions;
 
+use super::{MAX_DECODE_DIMENSION, validate_decode_dimensions};
 use crate::error::{CoreError, CoreResult};
 use crate::image_buf::RgbaImage;
 use crate::image_transform::{flip_horizontal, rotate_clockwise};
@@ -33,11 +35,18 @@ use crate::image_transform::{flip_horizontal, rotate_clockwise};
 /// ```
 pub(super) fn decode_jpeg(bytes: &[u8]) -> CoreResult<RgbaImage> {
     let orientation = exif_orientation(bytes).unwrap_or(1);
-    let mut decoder = JpegDecoder::new(bytes);
-    let pixels = decoder.decode().map_err(|err| jpeg_err(&err.to_string()))?;
+    let options = DecoderOptions::default()
+        .set_max_width(MAX_DECODE_DIMENSION as usize)
+        .set_max_height(MAX_DECODE_DIMENSION as usize);
+    let mut decoder = JpegDecoder::new_with_options(bytes, options);
+    decoder
+        .decode_headers()
+        .map_err(|err| jpeg_err(&err.to_string()))?;
     let info = decoder
         .info()
         .ok_or_else(|| jpeg_err("missing JPEG info"))?;
+    validate_decode_dimensions(u32::from(info.width), u32::from(info.height))?;
+    let pixels = decoder.decode().map_err(|err| jpeg_err(&err.to_string()))?;
     let rgba = expand_to_rgba(&pixels, info.width as usize, info.height as usize)?;
     let image = RgbaImage::new(u32::from(info.width), u32::from(info.height), rgba)
         .map_err(|err| jpeg_err(&err.to_string()))?;
@@ -201,6 +210,24 @@ mod tests {
         jpeg.splice(2..2, app1);
         let decoded = decode_jpeg(&jpeg).expect("decode");
         assert_eq!((decoded.width(), decoded.height()), (2, 4));
+    }
+
+    #[test]
+    fn oversized_jpeg_header_is_rejected_before_allocating_pixels() {
+        assert!(validate_decode_dimensions(32_768, 32_768).is_err());
+        assert!(validate_decode_dimensions(16_384, 16_384).is_err());
+        // Minimal SOI + SOF0 header claiming 32768x32768 1-component grayscale image.
+        let bomb: &[u8] = &[
+            0xFF, 0xD8, // SOI
+            0xFF, 0xC0, 0x00, 0x0B, // SOF0, length 11
+            0x08, // 8-bit precision
+            0x80, 0x00, // height = 32768
+            0x80, 0x00, // width = 32768
+            0x01, // 1 component
+            0x01, 0x11, 0x00, // component spec
+            0xFF, 0xD9, // EOI
+        ];
+        assert!(decode_jpeg(bomb).is_err());
     }
 
     fn exif_app1(orientation: u16) -> Vec<u8> {

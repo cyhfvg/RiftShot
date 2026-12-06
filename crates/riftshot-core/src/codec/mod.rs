@@ -10,7 +10,40 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, CoreResult};
-use crate::image_buf::RgbaImage;
+use crate::image_buf::{RgbaImage, checked_rgba_len};
+use crate::stitch::{DEFAULT_STITCH_MAX_BYTES, DEFAULT_STITCH_MAX_DIMENSION};
+
+/// Maximum single-axis dimension accepted when decoding untrusted raster files (`16_384` px).
+pub(crate) const MAX_DECODE_DIMENSION: u32 = DEFAULT_STITCH_MAX_DIMENSION;
+/// Maximum decoded RGBA8 byte footprint accepted (`256 MiB`).
+pub(crate) const MAX_DECODE_BYTES: u64 = DEFAULT_STITCH_MAX_BYTES;
+
+/// Validates image header dimensions before allocating full decoded pixel buffers.
+///
+/// # Arguments
+/// * `width` - Decoded image width from file headers.
+/// * `height` - Decoded image height from file headers.
+///
+/// # Returns
+/// * `CoreResult<usize>` - Validated RGBA8 byte length (`width * height * 4`).
+///
+/// # Errors / Exceptions
+/// * Returns [`CoreError::InvalidDimensions`] when `width` or `height` is zero, exceeds [`MAX_DECODE_DIMENSION`], or requires more than [`MAX_DECODE_BYTES`].
+///
+/// # Examples
+/// ```ignore
+/// let len = validate_decode_dimensions(1920, 1080)?;
+/// ```
+pub(crate) fn validate_decode_dimensions(width: u32, height: u32) -> CoreResult<usize> {
+    if width == 0 || height == 0 || width > MAX_DECODE_DIMENSION || height > MAX_DECODE_DIMENSION {
+        return Err(CoreError::InvalidDimensions { width, height });
+    }
+    let byte_len = checked_rgba_len(width, height)?;
+    if byte_len as u64 > MAX_DECODE_BYTES {
+        return Err(CoreError::InvalidDimensions { width, height });
+    }
+    Ok(byte_len)
+}
 
 /// Supported output and input raster image formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
