@@ -9,9 +9,9 @@ use riftshot_core::annotate::{DragPatch, Point2D, SelectionOutline, eraser_nib_d
 use riftshot_core::image_buf::RgbaColor;
 use windows_sys::Win32::Foundation::{POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreatePen, DIB_RGB_COLORS, DeleteObject, GetStockObject,
-    HALFTONE, HDC, LineTo, MoveToEx, NULL_BRUSH, PS_DASH, Polyline, Rectangle, SRCCOPY,
-    SelectObject, SetBkMode, SetStretchBltMode, StretchDIBits, TRANSPARENT,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreatePen, DIB_RGB_COLORS, DeleteObject, Ellipse,
+    GetStockObject, HALFTONE, HDC, LineTo, MoveToEx, NULL_BRUSH, PS_DASH, Polyline, Rectangle,
+    RoundRect, SRCCOPY, SelectObject, SetBkMode, SetStretchBltMode, StretchDIBits, TRANSPARENT,
 };
 
 use super::WinEditorTool;
@@ -218,6 +218,25 @@ pub(super) unsafe fn paint_editor_canvas(
                         let (x1, y1) = s.vp.image_to_screen(last.x, last.y);
                         MoveToEx(mem_dc, x0, y0, ptr::null_mut());
                         LineTo(mem_dc, x1, y1);
+                    }
+                    WinEditorTool::Ellipse => {
+                        let (x0, y0) = s.vp.image_to_screen(first.x, first.y);
+                        let (x1, y1) = s.vp.image_to_screen(last.x, last.y);
+                        Ellipse(mem_dc, x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1));
+                    }
+                    WinEditorTool::RoundedRect => {
+                        let (x0, y0) = s.vp.image_to_screen(first.x, first.y);
+                        let (x1, y1) = s.vp.image_to_screen(last.x, last.y);
+                        let radius = scale_for_dpi(6, s.dpi);
+                        RoundRect(
+                            mem_dc,
+                            x0.min(x1),
+                            y0.min(y1),
+                            x0.max(x1),
+                            y0.max(y1),
+                            radius,
+                            radius,
+                        );
                     }
                     _ => {
                         let (x0, y0) = s.vp.image_to_screen(first.x, first.y);

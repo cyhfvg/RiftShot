@@ -827,17 +827,47 @@ final class EditorCanvasView: NSView, NSDraggingSource {
                     for p in strokePoints.dropFirst() {
                         path.line(to: NSPoint(x: p.x + pad, y: p.y + pad))
                     }
-                case .line, .arrow:
+                case .line:
                     path.move(to: p0)
                     path.line(to: p1)
-                default:
-                    let r = NSRect(
-                        x: min(p0.x, p1.x),
-                        y: min(p0.y, p1.y),
-                        width: abs(p1.x - p0.x),
-                        height: abs(p1.y - p0.y)
-                    )
+                case .arrow:
+                    let dx = p1.x - p0.x
+                    let dy = p1.y - p0.y
+                    let len = hypot(dx, dy)
+                    if len > 0.01 {
+                        let ux = dx / len
+                        let uy = dy / len
+                        let head = min(14.0, len * 0.4)
+                        let base = NSPoint(x: p1.x - ux * head, y: p1.y - uy * head)
+                        path.move(to: p0)
+                        path.line(to: p1)
+                        path.move(to: p1)
+                        path.line(to: NSPoint(x: base.x - uy * head * 0.35, y: base.y + ux * head * 0.35))
+                        path.move(to: p1)
+                        path.line(to: NSPoint(x: base.x + uy * head * 0.35, y: base.y - ux * head * 0.35))
+                    }
+                case .ellipse:
+                    path.appendOval(in: rect(p0, p1))
+                case .roundedRect:
+                    path.appendRoundedRect(rect(p0, p1), xRadius: 6, yRadius: 6)
+                case .mosaicRect:
+                    let r = rect(p0, p1)
                     path.appendRect(r)
+                    let step = max(8, eraserNibDiameter * 0.5)
+                    var gx = r.minX + step
+                    while gx < r.maxX {
+                        path.move(to: NSPoint(x: gx, y: r.minY))
+                        path.line(to: NSPoint(x: gx, y: r.maxY))
+                        gx += step
+                    }
+                    var gy = r.minY + step
+                    while gy < r.maxY {
+                        path.move(to: NSPoint(x: r.minX, y: gy))
+                        path.line(to: NSPoint(x: r.maxX, y: gy))
+                        gy += step
+                    }
+                default:
+                    path.appendRect(rect(p0, p1))
                 }
                 path.stroke()
             }
@@ -851,6 +881,23 @@ final class EditorCanvasView: NSView, NSDraggingSource {
                 invMag: invMag
             )
         }
+    }
+
+    /// Returns the normalized rectangle between two points.
+    ///
+    /// - Parameters:
+    ///   - a: First point.
+    ///   - b: Second point.
+    /// - Returns: Positive-width, positive-height `NSRect`.
+    /// - Throws: Never.
+    /// - Example: `let r = rect(p0, p1)`
+    private func rect(_ a: NSPoint, _ b: NSPoint) -> NSRect {
+        NSRect(
+            x: min(a.x, b.x),
+            y: min(a.y, b.y),
+            width: abs(b.x - a.x),
+            height: abs(b.y - a.y)
+        )
     }
 
     /// Draws a faded black dashed selection indicator at `1pt` screen thickness.
@@ -1255,10 +1302,26 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         case .highlighter, .mosaicBrush, .blurBrush, .pen, .eraser:
             strokePoints.append(pt)
         default:
+            var constrained = pt
+            if event.modifierFlags.contains(.shift), let first = strokePoints.first {
+                let dx = constrained.x - first.x
+                let dy = constrained.y - first.y
+                if activeTool == .line || activeTool == .arrow {
+                    let snapped = (atan2(dy, dx) / (.pi / 4.0)).rounded() * (.pi / 4.0)
+                    let len = hypot(dx, dy)
+                    constrained = CGPoint(x: first.x + cos(snapped) * len, y: first.y + sin(snapped) * len)
+                } else {
+                    let side = max(abs(dx), abs(dy))
+                    constrained = CGPoint(
+                        x: first.x + (dx < 0 ? -side : side),
+                        y: first.y + (dy < 0 ? -side : side)
+                    )
+                }
+            }
             if strokePoints.count >= 2 {
-                strokePoints[1] = pt
+                strokePoints[1] = constrained
             } else {
-                strokePoints.append(pt)
+                strokePoints.append(constrained)
             }
         }
         needsDisplay = true
