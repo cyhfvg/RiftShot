@@ -314,3 +314,57 @@ fn ffi_null_and_invalid_utf8_use_documented_codes() {
     // SAFETY: Returned by `riftshot-core`.
     unsafe { riftshot_free_result(utf8_res) };
 }
+
+#[test]
+fn ffi_crop_virtual_desktop_spans_monitors() {
+    let left = RgbaImage::filled(100, 50, RgbaColor::rgb(255, 0, 0)).expect("left");
+    let right = RgbaImage::filled(100, 50, RgbaColor::rgb(0, 255, 0)).expect("right");
+    let left_slice = RiftShotRgbaSlice {
+        data: left.as_bytes().as_ptr(),
+        len: left.as_bytes().len(),
+        width: left.width(),
+        height: left.height(),
+    };
+    let right_slice = RiftShotRgbaSlice {
+        data: right.as_bytes().as_ptr(),
+        len: right.as_bytes().len(),
+        width: right.width(),
+        height: right.height(),
+    };
+    let monitors = [
+        RiftShotMonitorFrame {
+            image: left_slice,
+            origin_x: 0.0,
+            origin_y: 0.0,
+            width: 100.0,
+            height: 50.0,
+            scale_factor: 2.0,
+        },
+        RiftShotMonitorFrame {
+            image: right_slice,
+            origin_x: 100.0,
+            origin_y: 0.0,
+            width: 100.0,
+            height: 50.0,
+            scale_factor: 2.0,
+        },
+    ];
+    let sel = CString::new(r#"{"x":50,"y":10,"width":100,"height":20}"#).expect("sel");
+
+    // SAFETY: Both monitor slices borrow valid live `RgbaImage` buffers for the call duration,
+    // and `monitors` is a valid contiguous array of `RiftShotMonitorFrame` entries.
+    let cropped =
+        unsafe { riftshot_crop_virtual_desktop(sel.as_ptr(), monitors.as_ptr(), monitors.len()) };
+    assert_eq!(cropped.code, FfiErrorCode::Ok.as_i32());
+    assert_eq!((cropped.width, cropped.height), (200, 40));
+    assert_eq!(cropped.rgba.len, 200 * 40 * 4);
+    // Left half of the crop is red, right half is green.
+    // SAFETY: `cropped.rgba` was allocated by `riftshot-core` and is valid for its length.
+    let bytes = unsafe { std::slice::from_raw_parts(cropped.rgba.data, cropped.rgba.len) };
+    assert_eq!(bytes[0], 255);
+    assert_eq!(bytes[3], 255);
+    assert_eq!(bytes[100 * 4], 0);
+    assert_eq!(bytes[100 * 4 + 1], 255);
+    // SAFETY: Allocated by `riftshot-core` and freed once here.
+    unsafe { riftshot_free_image_result(cropped) };
+}

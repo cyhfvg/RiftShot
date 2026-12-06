@@ -13,6 +13,11 @@ use riftshot_core::codec::{
 use riftshot_core::i18n::{available_locales, builtin_catalog};
 use riftshot_core::image_buf::{RgbaColor, RgbaImage};
 use riftshot_core::settings::{AboutMetadata, AppSettings, KeyCombo, PlatformKind, ShortcutAction};
+use riftshot_core::stitch::{
+    DEFAULT_STITCH_MAX_BYTES, DEFAULT_STITCH_MAX_DIMENSION, DEFAULT_STITCH_MAX_PIXELS,
+    ResizeStrategy, StitchAlignment, StitchConfig, StitchDirection, StitchMemoryLimits,
+    stitch_owned_images,
+};
 use riftshot_core::stitch_overlap::StitchOverlapMode;
 use serde::Serialize;
 

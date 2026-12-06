@@ -13,6 +13,7 @@ mod stitch_settings;
 #[cfg(test)]
 mod tests;
 mod update_ffi;
+mod virtual_desktop;
 
 pub use beautify::*;
 pub use history::*;
@@ -21,6 +22,7 @@ pub use session::*;
 pub use session_ops::*;
 pub use stitch_settings::*;
 pub use update_ffi::*;
+pub use virtual_desktop::*;
 
 use std::ffi::{CStr, CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
