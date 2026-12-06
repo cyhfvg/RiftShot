@@ -2,6 +2,7 @@
 
 use crate::capture_math::ResizeHandle;
 use crate::error::{CoreError, CoreResult};
+use crate::image_buf::RgbaImage;
 use crate::text_render::{dist_point_to_segment, glyph_ink_pad, measure_text};
 
 use super::raster::sdf_rounded_rect;
@@ -435,20 +436,19 @@ pub(super) fn resize_kind(kind: &mut AnnotationKind, handle: ResizeHandle, dx: f
             ..
         } => apply_box(x, y, width, height),
         AnnotationKind::Line { start, end, .. } | AnnotationKind::Arrow { start, end, .. } => {
-            match handle {
-                ResizeHandle::TopLeft | ResizeHandle::Left | ResizeHandle::Top => {
-                    start.x += dx;
-                    start.y += dy;
-                }
-                ResizeHandle::BottomRight
-                | ResizeHandle::Right
-                | ResizeHandle::Bottom
-                | ResizeHandle::TopRight
-                | ResizeHandle::BottomLeft => {
-                    end.x += dx;
-                    end.y += dy;
-                }
-                ResizeHandle::Move | ResizeHandle::None => {}
+            let move_start = match handle {
+                ResizeHandle::TopLeft | ResizeHandle::Left | ResizeHandle::BottomLeft => true,
+                ResizeHandle::TopRight | ResizeHandle::Right | ResizeHandle::BottomRight => false,
+                ResizeHandle::Top => start.y < end.y,
+                ResizeHandle::Bottom => start.y > end.y,
+                ResizeHandle::Move | ResizeHandle::None => return,
+            };
+            if move_start {
+                start.x += dx;
+                start.y += dy;
+            } else {
+                end.x += dx;
+                end.y += dy;
             }
         }
         AnnotationKind::StepNumber {
@@ -466,8 +466,19 @@ pub(super) fn resize_kind(kind: &mut AnnotationKind, handle: ResizeHandle, dx: f
             ..
         } => {
             let next = (*font_size + dy * 0.5).clamp(8.0, 144.0);
-            if (next - *font_size).abs() > 0.01 {
-                *raster_bitmap = None;
+            let ratio = next / (*font_size).max(0.01);
+            if let Some(bmp) = raster_bitmap
+                && (ratio - 1.0).abs() > 0.01
+            {
+                let new_w = ((bmp.width as f32) * ratio).round().max(1.0) as u32;
+                let new_h = ((bmp.height as f32) * ratio).round().max(1.0) as u32;
+                if let Ok(image) = RgbaImage::new(bmp.width, bmp.height, bmp.rgba.to_vec())
+                    && let Ok(resized) = image.resize_bilinear(new_w, new_h)
+                {
+                    bmp.width = resized.width();
+                    bmp.height = resized.height();
+                    bmp.rgba = std::sync::Arc::from(resized.as_bytes());
+                }
             }
             *font_size = next;
         }

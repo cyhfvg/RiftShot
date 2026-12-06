@@ -529,7 +529,7 @@ fn eraser_reveals_underlying_redaction() {
 }
 
 #[test]
-fn resizing_raster_text_drops_the_stale_bitmap() {
+fn resizing_raster_text_scales_the_bitmap() {
     let base = RgbaImage::filled(80, 80, RgbaColor::white()).expect("valid");
     let mut session = AnnotationSession::new(base, 50);
     let id = session
@@ -565,7 +565,9 @@ fn resizing_raster_text_drops_the_stale_bitmap() {
             ..
         } => {
             assert!(*font_size > 16.0);
-            assert!(raster_bitmap.is_none());
+            let bmp = raster_bitmap.as_ref().expect("bitmap kept");
+            assert!(bmp.width > 8);
+            assert!(bmp.height > 8);
         }
         other => panic!("expected text, got {other:?}"),
     }
