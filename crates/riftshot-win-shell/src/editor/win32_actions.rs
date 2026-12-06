@@ -839,21 +839,7 @@ pub(super) fn execute_editor_target_inner(
 /// execute_copy_action(hwnd, true, false);
 /// ```
 pub(super) fn execute_copy_action(hwnd: HWND, from_shortcut: bool, allow_alt_override: bool) {
-    let duplicated = if from_shortcut {
-        EDITOR.with(|slot| {
-            slot.borrow_mut()
-                .as_mut()
-                .filter(|e| e.hwnd == hwnd)
-                .and_then(|ed| ed.workspace.active_tab_mut())
-                .and_then(|tab| super::selection::duplicate_selected(&mut tab.ctrl).ok())
-                .unwrap_or(0)
-        })
-    } else {
-        0
-    };
-    if duplicated > 0 {
-        refresh_editor_canvas(hwnd, None);
-    }
+    let _ = from_shortcut;
     let img = EDITOR.with(|slot| {
         slot.borrow()
             .as_ref()

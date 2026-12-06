@@ -158,48 +158,6 @@ pub(super) fn select_extending(
     Some(hit)
 }
 
-/// Duplicates all selected annotations offset by `(16, 16)` when at least two annotations are selected.
-///
-/// # Arguments
-/// * `editor` - Mutable editor controller.
-///
-/// # Returns
-/// * `CoreResult<usize>` - Number of duplicated annotations (`0` when fewer than 2 are selected).
-///
-/// # Errors / Exceptions
-/// * Returns [`riftshot_core::error::CoreError::AnnotationNotFound`] if any selected ID is missing.
-///
-/// # Examples
-/// ```ignore
-/// let count = duplicate_selected(&mut ctrl)?;
-/// ```
-#[cfg(windows)]
-pub(super) fn duplicate_selected(editor: &mut WinEditorController) -> CoreResult<usize> {
-    let ids = selected_ids(editor);
-    if ids.len() < 2 {
-        return Ok(0);
-    }
-    editor.session.begin_gesture();
-    let mut created = Vec::with_capacity(ids.len());
-    let mut first_err = None;
-    for id in &ids {
-        match riftshot_core::annotate::duplicate_item(&mut editor.session, *id, 16.0, 16.0) {
-            Ok(copy_id) => created.push(copy_id),
-            Err(err) => {
-                first_err = Some(err);
-                break;
-            }
-        }
-    }
-    editor.session.end_gesture();
-    if let Some(err) = first_err {
-        return Err(err);
-    }
-    editor.selected_id = created.first().copied();
-    editor.extra_ids = created.into_iter().skip(1).collect();
-    Ok(ids.len())
-}
-
 /// Collects all currently selected annotation IDs (primary anchor followed by shift-selected extras).
 ///
 /// # Arguments

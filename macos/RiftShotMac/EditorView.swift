@@ -1859,10 +1859,6 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// - Throws: Never.
     /// - Example: Wired to `canvasView.onCopyShortcut`.
     private func handleCopyShortcut() {
-        if let tab = activeTab, tab.selectedAnnotationID != nil, !tab.extraSelectedIDs.isEmpty {
-            duplicateMultiSelection(tab: tab)
-            refreshRenderedImage()
-        }
         copyComposited(allowOptionOverride: false)
     }
 
