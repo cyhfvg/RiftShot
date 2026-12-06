@@ -95,11 +95,143 @@ public final class ScrollStitchSessionBridge {
     }
 }
 
+/// Thread-safe cooperative stop signal shared between the scroll-capture HUD and async worker.
+private final class ScrollStopFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stopped = false
+
+    /// Marks the scroll session as stopped by the user.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `flag.stop()`
+    func stop() {
+        lock.lock()
+        stopped = true
+        lock.unlock()
+    }
+
+    /// Returns whether early completion has been requested.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `true` if the user pressed `Esc` or clicked the HUD finish pill.
+    /// - Throws: Never.
+    /// - Example: `if flag.isStopped { break }`
+    var isStopped: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stopped
+    }
+}
+
+/// Capture-excluded floating status pill shown during macOS auto-scrolling capture.
+@MainActor
+private final class ScrollCaptureHUD {
+    private let window: NSWindow
+    private let label: NSTextField
+    private let stopButton: AppleActionButton
+    private var globalKeyMonitor: Any?
+    private var localKeyMonitor: Any?
+
+    /// Creates and displays the floating HUD pill anchored near the top-center of the primary screen.
+    ///
+    /// - Parameters:
+    ///   - onStop: Callback invoked when the user presses `Esc` or clicks the Finish button.
+    /// - Returns: Presented `ScrollCaptureHUD`.
+    /// - Throws: Never.
+    /// - Example: `let hud = ScrollCaptureHUD { stopFlag.stop() }`
+    init(onStop: @escaping @Sendable () -> Void) {
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 40),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        win.isOpaque = false
+        win.backgroundColor = .clear
+        win.level = .floating
+        win.hasShadow = true
+        win.sharingType = .none
+        win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 40))
+        container.wantsLayer = true
+        container.layer?.backgroundColor = DesignColors.surfaceBlack.withAlphaComponent(0.86).cgColor
+        container.layer?.cornerRadius = 20
+
+        let lbl = NSTextField(labelWithString: "\(L.tr("menu.scroll_capture")): 1")
+        lbl.textColor = .white
+        lbl.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        lbl.translatesAutoresizingMaskIntoConstraints = false
+
+        let btn = AppleActionButton(style: .primary, size: .compact)
+        btn.title = "\(L.tr("overlay.edit")) (Esc)"
+        btn.onPress = { onStop() }
+        btn.translatesAutoresizingMaskIntoConstraints = false
+
+        container.addSubview(lbl)
+        container.addSubview(btn)
+        NSLayoutConstraint.activate([
+            lbl.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
+            lbl.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            btn.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -10),
+            btn.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+        ])
+        win.contentView = container
+        if let screen = NSScreen.main ?? NSScreen.screens.first {
+            let f = screen.visibleFrame
+            win.setFrameOrigin(NSPoint(x: f.midX - 160, y: f.maxY - 64))
+        }
+        win.orderFrontRegardless()
+
+        self.window = win
+        self.label = lbl
+        self.stopButton = btn
+
+        self.globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { ev in
+            if ev.keyCode == 53 { onStop() }
+        }
+        self.localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { ev in
+            if ev.keyCode == 53 {
+                onStop()
+                return nil
+            }
+            return ev
+        }
+    }
+
+    /// Updates the displayed frame counter on the floating HUD pill.
+    ///
+    /// - Parameters:
+    ///   - frames: Number of frames accumulated so far.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `hud.update(frames: 5)`
+    func update(frames: Int) {
+        label.stringValue = "\(L.tr("menu.scroll_capture")): \(frames)"
+    }
+
+    /// Removes key monitors and closes the HUD window.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `hud.close()`
+    func close() {
+        if let m = globalKeyMonitor { NSEvent.removeMonitor(m) }
+        if let m = localKeyMonitor { NSEvent.removeMonitor(m) }
+        globalKeyMonitor = nil
+        localKeyMonitor = nil
+        window.orderOut(nil)
+    }
+}
+
 /// Auto-scrolling long-screenshot workflow for the macOS shell.
 ///
 /// The user selects a region once; the shell then scrolls that region with synthetic wheel
-/// events, recaptures each step from the frozen display images, and feeds the frames into
-/// `riftshot_core::scroll_capture::ScrollStitchSession` until the content stops moving.
+/// events, captures live display frames via `ScreenCaptureKit`, and feeds them into
+/// `riftshot_core::scroll_capture::ScrollStitchSession` until the content stops moving or `Esc` is pressed.
 public enum ScrollCapture {
     /// Number of wheel notches injected per scroll step (mirrors the Windows shell).
     private static let scrollNotches = 3
@@ -131,15 +263,24 @@ public enum ScrollCapture {
                     defaultAction: .edit,
                     pickMode: .region,
                     onComplete: { _, _, region in
+                        guard let region else { return }
+                        let stopFlag = ScrollStopFlag()
+                        let hud = ScrollCaptureHUD { stopFlag.stop() }
                         Task.detached(priority: .userInitiated) {
-                            guard let region,
-                                  let stitched = await Self.runScrollLoop(
+                            let stitched = await Self.runScrollLoop(
                                 displays: displays,
-                                region: region
-                            ) else {
-                                return
+                                region: region,
+                                stopFlag: stopFlag,
+                                onFrameCount: { count in
+                                    Task { @MainActor in hud.update(frames: count) }
+                                }
+                            )
+                            await MainActor.run {
+                                hud.close()
+                                if let stitched {
+                                    onOpenEditor(stitched)
+                                }
                             }
-                            await MainActor.run { onOpenEditor(stitched) }
                         }
                     },
                     onCancel: { }
@@ -159,7 +300,9 @@ public enum ScrollCapture {
     /// - Example: Called from the overlay completion callback on a detached async task.
     private static func runScrollLoop(
         displays: [CapturedDisplay],
-        region: LogicalRectDTO
+        region: LogicalRectDTO,
+        stopFlag: ScrollStopFlag,
+        onFrameCount: @escaping @Sendable (Int) -> Void
     ) async -> CoreImageData? {
         guard
             let display = displays.first(where: { d in
@@ -177,6 +320,7 @@ public enum ScrollCapture {
         do {
             session = try ScrollStitchSessionBridge()
             let _ = try session.pushFrame(image: first)
+            onFrameCount(1)
         } catch {
             return nil
         }
@@ -190,8 +334,14 @@ public enum ScrollCapture {
         var consecutiveDuplicates = 0
 
         for _ in 0..<maxFrames {
+            if stopFlag.isStopped {
+                break
+            }
             postScrollWheel(at: wheelLocation)
             try? await Task.sleep(nanoseconds: settleNanos)
+            if stopFlag.isStopped {
+                break
+            }
             guard let liveDisplay = try? await MacScreenCapture.captureDisplayLive(matching: display),
                   let frame = cropRegion(display: liveDisplay, region: region)
             else {
@@ -199,6 +349,7 @@ public enum ScrollCapture {
             }
             do {
                 let status = try session.pushFrame(image: frame)
+                onFrameCount(Int(session.frameCount))
                 switch status {
                 case .duplicate:
                     consecutiveDuplicates += 1

@@ -98,7 +98,10 @@ pub fn start_scroll_capture() -> Result<()> {
         GetAsyncKeyState, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_WHEEL, MOUSEINPUT, SendInput,
         VK_ESCAPE,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, SetCursorPos};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, PostMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+        SM_YVIRTUALSCREEN, SetCursorPos,
+    };
 
     use crate::overlay::WinOverlayAction;
     use crate::overlay::win32::run_selection_overlay;
@@ -130,10 +133,21 @@ pub fn start_scroll_capture() -> Result<()> {
         width,
         height,
     } = region;
-    let left = x.round() as i32;
-    let top = y.round() as i32;
-    let px_width = width.round().max(1.0) as u32;
-    let px_height = height.round().max(1.0) as u32;
+    // SAFETY: Querying virtual-desktop physical bounds to clamp mixed-DPI scroll regions safely.
+    let (vx, vy, vw, vh) = unsafe {
+        (
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1),
+            GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1),
+        )
+    };
+    let left = (x.round() as i32).clamp(vx, vx.saturating_add(vw - 1));
+    let top = (y.round() as i32).clamp(vy, vy.saturating_add(vh - 1));
+    let max_w = vx.saturating_add(vw).saturating_sub(left).max(1) as u32;
+    let max_h = vy.saturating_add(vh).saturating_sub(top).max(1) as u32;
+    let px_width = (width.round().max(1.0) as u32).min(max_w);
+    let px_height = (height.round().max(1.0) as u32).min(max_h);
     let center_x = left + i32::try_from(px_width / 2).unwrap_or(0);
     let center_y = top + i32::try_from(px_height / 2).unwrap_or(0);
 
