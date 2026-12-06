@@ -243,6 +243,9 @@ private final class PinWindow: NSWindow {
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         alphaValue = 1.0
+        content.wantsLayer = true
+        content.layer?.borderWidth = 1
+        content.layer?.borderColor = DesignColors.primary.withAlphaComponent(0.55).cgColor
         refreshLocalizedTitle()
     }
 
@@ -476,6 +479,11 @@ private final class PinWindow: NSWindow {
     /// - Throws: Never.
     /// - Example: Delivered automatically by AppKit.
     override func scrollWheel(with event: NSEvent) {
+        if event.modifierFlags.contains(.command) {
+            let delta: CGFloat = event.scrollingDeltaY > 0 ? 0.05 : -0.05
+            pinOpacity = min(1.0, max(0.15, opacity + delta))
+            return
+        }
         guard abs(event.scrollingDeltaY) > 0.01 else { return }
         let factor: CGFloat = event.scrollingDeltaY > 0 ? 1.1 : 1.0 / 1.1
         let next = min(max(scale * factor, 0.2), 4.0)
