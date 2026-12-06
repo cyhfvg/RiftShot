@@ -700,6 +700,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         canvasView.onDoubleClick = { [weak self] in
             self?.editSelectedText()
         }
+        canvasView.onMarqueeSelect = { [weak self] rect in
+            self?.selectAnnotations(in: rect)
+        }
         canvasView.onUndoShortcut = { [weak self] in self?.performUndo() }
         canvasView.onRedoShortcut = { [weak self] in self?.performRedo() }
         canvasView.onDeleteShortcut = { [weak self] in self?.deleteSelected() }
@@ -1538,6 +1541,63 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         } catch {
             NSAlert(error: error).runModal()
         }
+    }
+
+    /// Selects every annotation whose geometry intersects the marquee rectangle.
+    ///
+    /// - Parameters:
+    ///   - rect: Marquee rectangle in image coordinates.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called after a Select-tool rubber-band drag.
+    private func selectAnnotations(in rect: NSRect) {
+        guard let tab = activeTab,
+              let data = try? tab.session.snapshotJSON(),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let items = root["items"] as? [[String: Any]]
+        else { return }
+        var selected: [UInt64] = []
+        for item in items {
+            guard let id = (item["id"] as? NSNumber)?.uint64Value,
+                  let kind = item["kind"] as? [String: Any],
+                  let type = kind["type"] as? String
+            else { continue }
+            let frame: NSRect? = switch type {
+            case "rect", "ellipse", "mosaic_rect", "blur_rect", "spotlight", "mask":
+                if let x = (kind["x"] as? NSNumber)?.floatValue,
+                   let y = (kind["y"] as? NSNumber)?.floatValue,
+                   let w = (kind["width"] as? NSNumber)?.floatValue,
+                   let h = (kind["height"] as? NSNumber)?.floatValue
+                { NSRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(w), height: CGFloat(h)) } else { nil }
+            case "line", "arrow":
+                if let s = kind["start"] as? [String: Any], let e = kind["end"] as? [String: Any],
+                   let x0 = (s["x"] as? NSNumber)?.floatValue,
+                   let y0 = (s["y"] as? NSNumber)?.floatValue,
+                   let x1 = (e["x"] as? NSNumber)?.floatValue,
+                   let y1 = (e["y"] as? NSNumber)?.floatValue
+                {
+                    NSRect(x: CGFloat(min(x0, x1)), y: CGFloat(min(y0, y1)),
+                           width: CGFloat(abs(x1 - x0)), height: CGFloat(abs(y1 - y0)))
+                } else { nil }
+            case "step_number":
+                if let c = kind["center"] as? [String: Any],
+                   let x = (c["x"] as? NSNumber)?.floatValue,
+                   let y = (c["y"] as? NSNumber)?.floatValue
+                { NSRect(x: CGFloat(x), y: CGFloat(y), width: 1, height: 1) } else { nil }
+            case "text":
+                if let x = (kind["x"] as? NSNumber)?.floatValue,
+                   let y = (kind["y"] as? NSNumber)?.floatValue
+                { NSRect(x: CGFloat(x), y: CGFloat(y), width: 20, height: 20) } else { nil }
+            default: nil
+            }
+            if let frame, frame.intersects(rect) {
+                selected.append(id)
+            }
+        }
+        if selected.isEmpty { return }
+        tab.selectedAnnotationID = selected[0]
+        tab.extraSelectedIDs = Array(selected.dropFirst())
+        syncCanvasSelection(tab: tab)
     }
     private func beginSelectionDrag() {
         guard let tab = activeTab else { return }

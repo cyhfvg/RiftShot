@@ -566,6 +566,7 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     var onEndSelectionDrag: (() -> Void)?
     var onResizeSelected: ((String, CGFloat, CGFloat) -> Void)?
     var onDoubleClick: (() -> Void)?
+    var onMarqueeSelect: ((NSRect) -> Void)?
     var onExportDragFile: (() -> URL?)?
     var onUndoShortcut: (() -> Void)?
     var onRedoShortcut: (() -> Void)?
@@ -588,6 +589,8 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     private var lastSelectDragPt: CGPoint = .zero
     private var resizingHandle: String?
     private var lastResizeDragPt: CGPoint = .zero
+    private var marqueeStart: CGPoint?
+    private var marqueeRect: NSRect?
     private var fileDragArmed = false
     private var fileDragOrigin: CGPoint = .zero
     private var hoverTrackingArea: NSTrackingArea?
@@ -805,6 +808,12 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         }
 
         let invMag = 1.0 / max(enclosingScrollView?.magnification ?? 1.0, 0.1)
+        if let marquee = marqueeRect {
+            DesignColors.primary.setStroke()
+            let path = NSBezierPath(rect: marquee.offsetBy(dx: Self.pedestalPadding, dy: Self.pedestalPadding))
+            path.lineWidth = 1.5 * invMag
+            path.stroke()
+        }
 
         if activeTool == .select, !selectedOutlines.isEmpty {
             drawSelectionHighlight(in: ctx, invMag: invMag)
@@ -1188,10 +1197,14 @@ final class EditorCanvasView: NSView, NSDraggingSource {
             }
             draggingSelection = onSelectHitTest?(rawPt) ?? false
             lastSelectDragPt = rawPt
-            fileDragArmed = !draggingSelection
-            fileDragOrigin = rawPt
             if draggingSelection {
                 onBeginSelectionDrag?()
+            } else if event.modifierFlags.contains(.option) {
+                fileDragArmed = true
+                fileDragOrigin = rawPt
+            } else {
+                marqueeStart = rawPt
+                marqueeRect = nil
             }
             if event.clickCount == 2 {
                 onDoubleClick?()
@@ -1290,6 +1303,9 @@ final class EditorCanvasView: NSView, NSDraggingSource {
                     fileDragArmed = false
                     beginFileDrag(with: event)
                 }
+            } else if let start = marqueeStart {
+                marqueeRect = rect(start, pt)
+                needsDisplay = true
             }
             return
         }
@@ -1373,7 +1389,11 @@ final class EditorCanvasView: NSView, NSDraggingSource {
                 resizingHandle = nil
             } else if draggingSelection {
                 onEndSelectionDrag?()
+            } else if let marquee = marqueeRect {
+                onMarqueeSelect?(marquee)
             }
+            marqueeStart = nil
+            marqueeRect = nil
             draggingSelection = false
             return
         }
