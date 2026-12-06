@@ -269,7 +269,7 @@ pub mod win32 {
     /// ```ignore
     /// let nid = build_notify_icon_data(hwnd);
     /// ```
-    fn build_notify_icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
+    pub(super) fn build_notify_icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
         // SAFETY: `NOTIFYICONDATAW` is a plain C struct valid when zero-initialized.
         let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
         nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
@@ -333,7 +333,7 @@ pub mod win32 {
     /// ```ignore
     /// rebind_global_hotkeys(hwnd, true);
     /// ```
-    fn rebind_global_hotkeys(hwnd: HWND, report_conflicts: bool) {
+    pub(super) fn rebind_global_hotkeys(hwnd: HWND, report_conflicts: bool) {
         if hwnd.is_null() {
             return;
         }

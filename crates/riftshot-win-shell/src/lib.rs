@@ -47,6 +47,9 @@ use anyhow::Result;
 pub fn run_windows_shell() -> Result<()> {
     #[cfg(windows)]
     {
+        if !acquire_single_instance() {
+            return Ok(());
+        }
         tray::win32::run_tray_event_loop()
     }
     #[cfg(not(windows))]
@@ -55,4 +58,19 @@ pub fn run_windows_shell() -> Result<()> {
             "riftshot-win-shell native UI is only supported on Windows targets"
         ))
     }
+}
+
+#[cfg(windows)]
+fn acquire_single_instance() -> bool {
+    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+
+    let name: Vec<u16> = "Local\\RiftShot-Singleton\0".encode_utf16().collect();
+    // SAFETY: The name is NUL-terminated and the returned handle stays alive for the process.
+    let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+    if handle.is_null() {
+        return true;
+    }
+    // SAFETY: `GetLastError` has no preconditions.
+    unsafe { GetLastError() != ERROR_ALREADY_EXISTS }
 }

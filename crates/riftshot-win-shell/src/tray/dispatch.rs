@@ -7,9 +7,11 @@ use riftshot_core::image_buf::RgbaImage;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, PostQuitMessage, WM_COMMAND, WM_DESTROY, WM_HOTKEY,
-    WM_LBUTTONUP, WM_RBUTTONUP,
+    DefWindowProcW, DestroyWindow, PostQuitMessage, RegisterWindowMessageW, WM_COMMAND,
+    WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP,
 };
+use windows_sys::Win32::UI::Shell::{NIM_ADD, Shell_NotifyIconW};
+use crate::screen::to_wide_null;
 
 use super::TrayCommand;
 use super::win32::{ID_LANG_BASE, WM_TRAY_ICON, notify_settings_updated, tray_owner_hwnd};
@@ -330,6 +332,18 @@ pub(super) unsafe extern "system" fn tray_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    static TASKBAR_CREATED: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
+        let name = to_wide_null("TaskbarCreated");
+        // SAFETY: `name` is a valid NUL-terminated UTF-16 string.
+        unsafe { RegisterWindowMessageW(name.as_ptr()) }
+    });
+    if msg == *TASKBAR_CREATED {
+        let nid = super::win32::build_notify_icon_data(hwnd);
+        // SAFETY: `nid` has a valid size and window handle.
+        unsafe { Shell_NotifyIconW(NIM_ADD, &nid) };
+        super::win32::rebind_global_hotkeys(hwnd, false);
+        return 0;
+    }
     match msg {
         WM_HOTKEY => {
             if wparam == 1 {
