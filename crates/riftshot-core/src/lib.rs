@@ -21,6 +21,7 @@ pub mod image_transform;
 pub mod save_name;
 pub mod settings;
 pub mod stitch;
+pub mod stitch_overlap;
 pub mod text_render;
 pub mod update;
 
@@ -63,6 +64,7 @@ pub use stitch::{
     ResizeStrategy, StitchAlignment, StitchConfig, StitchDirection, StitchMemoryLimits,
     StitchPlacement, StitchPlan, StitchQueue, plan_stitch, stitch_images,
 };
+pub use stitch_overlap::{OverlapSeam, StitchOverlapMode, detect_pair_overlap};
 pub use update::{
     DEFAULT_LATEST_RELEASE_API_URL, DEFAULT_RELEASES_PAGE_URL, MAX_ASSET_BYTES, MAX_JSON_BYTES,
     ReleaseAsset, SHA256SUMS_ASSET_NAME, SemVer, Sha256, UpdateCheckResult, UpdateTarget,
