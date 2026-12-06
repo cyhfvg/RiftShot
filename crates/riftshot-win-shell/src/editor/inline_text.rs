@@ -419,14 +419,15 @@ pub(crate) fn finish(accept: bool) {
             let ed = guard.as_mut().filter(|e| !e.hwnd.is_null())?;
             let tab = ed.workspace.active_tab_mut()?;
             let (iw, ih) = tab.ctrl.image_dimensions();
-            let anchor = match st.tail_anchor {
-                Some(tip) => tip,
-                None => Point2D::new(
-                    st.anchor.x.clamp(0.0, (iw as f32 - 1.0).max(0.0)),
-                    st.anchor.y.clamp(0.0, (ih as f32 - 1.0).max(0.0)),
-                ),
+            let bubble = Point2D::new(
+                st.anchor.x.clamp(0.0, (iw as f32 - 1.0).max(0.0)),
+                st.anchor.y.clamp(0.0, (ih as f32 - 1.0).max(0.0)),
+            );
+            let res = if let Some(tip) = st.tail_anchor {
+                tab.ctrl.commit_stroke(&[tip, bubble], Some(text), bmp)
+            } else {
+                tab.ctrl.commit_stroke(&[bubble], Some(text), bmp)
             };
-            let res = tab.ctrl.commit_stroke(&[anchor], Some(text), bmp);
             let next_step = tab.ctrl.next_step_number();
             Some((res, next_step))
         });

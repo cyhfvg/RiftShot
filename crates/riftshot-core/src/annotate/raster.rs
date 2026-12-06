@@ -256,7 +256,12 @@ pub(super) fn rasterize_kind(canvas: &mut RgbaImage, base: &RgbaImage, kind: &An
                 LineStyle::Solid,
             );
             if let Some((a, b)) = compute_callout_tail_base(
-                (*x, *y, tw + *padding * 2.0, th + *padding * 2.0),
+                (
+                    *x - *padding,
+                    *y - *padding,
+                    tw + *padding * 2.0,
+                    th + *padding * 2.0,
+                ),
                 *corner_radius,
                 *tail_tip,
                 16.0,

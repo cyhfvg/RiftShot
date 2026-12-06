@@ -174,33 +174,72 @@ pub fn fill_callout_tail(
     tip: Point2D,
     color: RgbaColor,
 ) {
+    let len0 = (b.x - a.x).hypot(b.y - a.y);
+    let len1 = (tip.x - b.x).hypot(tip.y - b.y);
+    let len2 = (a.x - tip.x).hypot(a.y - tip.y);
+    let area2 = (b.x - a.x) * (tip.y - a.y) - (b.y - a.y) * (tip.x - a.x);
+    if len0 < 1e-3 || len1 < 1e-3 || len2 < 1e-3 || area2.abs() < 1e-3 {
+        return;
+    }
+    let orient = area2.signum();
     let (x0, y0) = (
-        a.x.min(b.x).min(tip.x).floor() as i32,
-        a.y.min(b.y).min(tip.y).floor() as i32,
+        (a.x.min(b.x).min(tip.x).floor() as i32) - 1,
+        (a.y.min(b.y).min(tip.y).floor() as i32) - 1,
     );
     let (x1, y1) = (
         (a.x.max(b.x).max(tip.x).ceil() as i32) + 1,
         (a.y.max(b.y).max(tip.y).ceil() as i32) + 1,
     );
     let (aw, ah) = (canvas.width(), canvas.height());
-    for py in y0..y1 {
-        for px in x0..x1 {
+    for py in y0..=y1 {
+        for px in x0..=x1 {
             if px < 0 || py < 0 || (px as i64) >= (aw as i64) || (py as i64) >= (ah as i64) {
                 continue;
             }
             let p = Point2D::new(px as f32 + 0.5, py as f32 + 0.5);
-            let e0 = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
-            let e1 = (tip.x - b.x) * (p.y - b.y) - (tip.y - b.y) * (p.x - b.x);
-            let e2 = (a.x - tip.x) * (p.y - tip.y) - (a.y - tip.y) * (p.x - tip.x);
-            let (d0, d1, d2) = (e0, e1, e2);
-            let inside =
-                (d0 >= 0.0 && d1 >= 0.0 && d2 >= 0.0) || (d0 <= 0.0 && d1 <= 0.0 && d2 <= 0.0);
-            if !inside {
+            let d0 = orient * ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / len0;
+            let d1 = orient * ((tip.x - b.x) * (p.y - b.y) - (tip.y - b.y) * (p.x - b.x)) / len1;
+            let d2 =
+                orient * ((a.x - tip.x) * (p.y - tip.y) - (a.y - tip.y) * (p.x - tip.x)) / len2;
+            let min_d = d0.min(d1).min(d2);
+            if min_d <= -0.5 {
                 continue;
             }
-            // 1x1-pixel-wide edge fade for anti-aliasing.
-            let fade = 1.0f32 - (e0.abs().min(e1.abs()).min(e2.abs())).min(1.0);
-            canvas.blend_pixel_coverage(px, py, color, fade);
+            let coverage = (min_d + 0.5).clamp(0.0, 1.0);
+            canvas.blend_pixel_coverage(px, py, color, coverage);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::annotate::{AnnotationKind, render_annotations};
+
+    #[test]
+    fn tail_interior_is_fully_opaque_and_joins_padded_bubble() {
+        let canvas = RgbaImage::filled(200, 160, RgbaColor::white()).expect("canvas");
+        let fill = RgbaColor::new(255, 59, 48, 255);
+        let items = vec![crate::annotate::AnnotationItem {
+            id: 1,
+            kind: AnnotationKind::Callout {
+                x: 110.0,
+                y: 70.0,
+                text: "Note".to_string(),
+                font_family: None,
+                font_size: 20.0,
+                text_color: RgbaColor::white(),
+                background_color: Some(fill),
+                padding: 10.0,
+                corner_radius: 8.0,
+                style: TextBoxStyle::SolidPill,
+                tail_tip: Point2D::new(40.0, 80.0),
+                raster_bitmap: None,
+            },
+        }];
+        let rendered = render_annotations(&canvas, &items).expect("render");
+        // Sample inside the tail triangle between x=40 (tip) and x=100 (padded bubble left edge).
+        let px = rendered.pixel(80, 80).expect("tail pixel");
+        assert_eq!(px, fill, "callout tail interior must be fully opaque");
     }
 }

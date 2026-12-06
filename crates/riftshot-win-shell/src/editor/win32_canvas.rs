@@ -363,17 +363,13 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                             }
                         }
                     }
-                    WinEditorTool::Text | WinEditorTool::Callout => {
+                    WinEditorTool::Text => {
                         if !near_image {
                             return DownAction::None;
                         }
                         DownAction::StartInlineText {
                             anchor: clamped_pt,
-                            tail_anchor: if tool == WinEditorTool::Callout {
-                                Some(clamped_pt)
-                            } else {
-                                None
-                            },
+                            tail_anchor: None,
                             font_family: ed.workspace.font_family().map(str::to_string),
                             font_size: ed.workspace.font_size(),
                             color: ed.workspace.color(),
@@ -684,13 +680,52 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 } else {
                     pts.push(clamped_end);
                 }
+                if active_tool == WinEditorTool::Callout {
+                    let tail_start = pts[0];
+                    let dist = (clamped_end.x - tail_start.x).hypot(clamped_end.y - tail_start.y);
+                    let font_size = ed.workspace.font_size();
+                    let bubble_anchor = if dist >= 6.0 { clamped_end } else { tail_start };
+                    let tail_tip = if dist >= 6.0 {
+                        tail_start
+                    } else {
+                        Point2D::new(
+                            (tail_start.x - 24.0).max(0.0),
+                            (tail_start.y + font_size + 26.0).min((ih as f32 - 1.0).max(0.0)),
+                        )
+                    };
+                    let font_family = ed.workspace.font_family().map(str::to_string);
+                    let color = ed.workspace.color();
+                    let dpi = ed.dpi;
+                    return Some((
+                        Ok(None),
+                        0,
+                        false,
+                        Some((bubble_anchor, tail_tip, font_family, font_size, color, dpi)),
+                    ));
+                }
                 let res = tab.ctrl.commit_stroke(&pts, None, None);
                 let next_step = tab.ctrl.next_step_number();
-                Some((res, next_step, active_tool == WinEditorTool::Crop))
+                Some((res, next_step, active_tool == WinEditorTool::Crop, None))
             });
 
             match commit {
-                Some((Ok(Some(id)), next_step, _)) => {
+                Some((_, _, _, Some((anchor, tail_tip, font_family, font_size, color, dpi)))) => {
+                    if !inline_text::start(
+                        hwnd,
+                        &vp,
+                        inline_text::InlineTextSpec {
+                            anchor,
+                            tail_anchor: Some(tail_tip),
+                            font_family,
+                            font_size,
+                            color,
+                            dpi,
+                        },
+                    ) {
+                        tracing::warn!("unable to mount the inline callout editor overlay");
+                    }
+                }
+                Some((Ok(Some(id)), next_step, _, None)) => {
                     refresh_editor_canvas(
                         editor_hwnd,
                         Some(wtr_args(
@@ -699,16 +734,16 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         )),
                     );
                 }
-                Some((Ok(None), _, true)) => {
+                Some((Ok(None), _, true, None)) => {
                     super::win32::update_editor_window_title(editor_hwnd);
                     sync_canvas_scrollbars(editor_hwnd);
                     refresh_editor_canvas(editor_hwnd, None);
                 }
-                Some((Ok(None), _, false)) => {
+                Some((Ok(None), _, false, None)) => {
                     // SAFETY: Clear any ephemeral preview strokes.
                     unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
                 }
-                Some((Err(err), _, _)) => {
+                Some((Err(err), _, _, None)) => {
                     // SAFETY: `editor_hwnd` is live.
                     unsafe { show_error_box(editor_hwnd, &err.to_string()) };
                 }

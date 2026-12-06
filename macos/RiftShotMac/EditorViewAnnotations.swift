@@ -169,11 +169,15 @@ extension EditorWindowController {
                 )
                 return
             case .callout:
-                guard width >= 24 && height >= 12 else { return }
                 // Drag starts at the target control (tail tip) and ends where the
-                // bubble body should appear; the bubble anchors at the drag end.
+                // bubble body should appear; a plain click defaults the tail below-left.
+                let dragDist = hypot(last.x - first.x, last.y - first.y)
+                let bubbleAnchor = dragDist >= 6.0 ? last : first
+                let tailTip = dragDist >= 6.0
+                    ? first
+                    : CGPoint(x: max(0, first.x - 24), y: first.y + CGFloat(fontSize) + 26)
                 presentInlineTextEditor(
-                    anchor: first,
+                    anchor: bubbleAnchor,
                     width: max(160, CGFloat(width)),
                     height: max(24, CGFloat(height)),
                     style: .lightCard,
@@ -182,12 +186,13 @@ extension EditorWindowController {
                               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         else { return }
                         let json = try self.buildCalloutAnnotationJSON(
-                            x: minX, y: minY,
+                            x: Float(bubbleAnchor.x),
+                            y: Float(bubbleAnchor.y),
                             text: text,
                             fontFamily: family,
                             fontSize: size,
                             color: self.activeColor,
-                            tailTip: first,
+                            tailTip: tailTip,
                             style: self.activeCalloutStyle
                         )
                         try self.commitNewAnnotationJSON(json, in: tab)

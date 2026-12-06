@@ -187,8 +187,8 @@ impl WinEditorController {
                 font_size: self.font_size,
             },
             WinEditorTool::Callout => AnnotationKind::Callout {
-                x,
-                y,
+                x: end.x,
+                y: end.y,
                 text: text.unwrap_or_else(|| crate::state::wtr("editor.default_note").to_string()),
                 font_family: self.font_family.clone(),
                 font_size: self.font_size,
