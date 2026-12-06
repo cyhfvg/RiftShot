@@ -70,16 +70,20 @@ extension RiftShotAppDelegate {
         startCapture(defaultAction: .edit, pickMode: .control)
     }
 
-    /// Re-captures the last committed selection rectangle without a fresh selection step.
+    /// Re-captures the last committed selection rectangle silently without showing the selection overlay.
+    ///
+    /// Falls back to an interactive rectangular capture when no previous region has been recorded yet.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by the repeat-region global hotkey.
     @objc func repeatLastRegionCapture() {
-        let last = AppStateManager.shared.snapshot.settings.last_region
-        guard last != nil else { return }
-        startCapture(defaultAction: .edit, presetRegion: last)
+        if let last = AppStateManager.shared.snapshot.settings.last_region {
+            captureRegionImmediately(last, action: .edit)
+        } else {
+            startCapture(defaultAction: .edit)
+        }
     }
 
     /// Begins the auto-scrolling long-screenshot workflow on the selected region.
@@ -94,25 +98,65 @@ extension RiftShotAppDelegate {
         }
     }
 
-    /// Captures the last region (or a fresh selection when none) straight into a pin window.
+    /// Captures the last region silently into a pin window, or starts an interactive pin selection when none exists.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by the quick-pin global hotkey.
     @objc func quickPinCapture() {
-        let last = AppStateManager.shared.snapshot.settings.last_region
-        startCapture(defaultAction: .pin, presetRegion: last)
+        if let last = AppStateManager.shared.snapshot.settings.last_region {
+            captureRegionImmediately(last, action: .pin)
+        } else {
+            startCapture(defaultAction: .pin)
+        }
     }
 
-    /// Pins the current pasteboard image without any capture step.
+    /// Silently captures all displays and crops `region` directly into `action`, falling back to interactive selection if out of bounds.
+    ///
+    /// - Parameters:
+    ///   - region: Previously committed virtual-desktop selection rectangle.
+    ///   - action: Target confirm action (`.edit`, `.pin`, etc.).
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `captureRegionImmediately(last, action: .edit)`
+    func captureRegionImmediately(_ region: LogicalRectDTO, action: OverlayConfirmAction) {
+        CaptureDelayController.shared.cancel()
+        overlayController?.dismissAll()
+        overlayController = nil
+        captureGeneration &+= 1
+        let generation = captureGeneration
+
+        MacScreenCapture.captureAllDisplays { [weak self] result in
+            guard let self, self.captureGeneration == generation else { return }
+            switch result {
+            case .failure(let err):
+                if case MacCaptureError.permissionDenied = err {
+                    MacScreenCapture.presentPermissionGuide()
+                } else {
+                    NSAlert(error: err).runModal()
+                }
+            case .success(let displays):
+                if let cropped = try? VirtualDesktopCrop.crop(displays: displays, selection: region) {
+                    self.handleCapturedImage(cropped, action: action, region: region)
+                } else {
+                    self.startCapture(defaultAction: action)
+                }
+            }
+        }
+    }
+
+    /// Pins the current pasteboard image without any capture step, beeping when the clipboard has no image.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by the paste-clipboard-pin global hotkey.
     @objc func pasteClipboardPin() {
-        guard let image = clipboardImage() else { return }
+        guard let image = clipboardImage() else {
+            NSSound.beep()
+            return
+        }
         handleCapturedImage(image, action: .pin, region: nil)
     }
 
