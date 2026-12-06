@@ -565,19 +565,24 @@ pub(super) unsafe fn paint_modern_stitcher(
         draw_left_label(
             dc,
             g.lbl_overlap,
-            wtr("stitch.param.overlap"),
+            wtr("stitch.smart_overlap"),
             rt.ui_font,
             DesignTokens::INK_MUTED_80,
         );
         let overlap_label = match rt.ctrl.overlap_mode() {
             riftshot_core::stitch_overlap::StitchOverlapMode::Off => {
-                wtr("stitch.param.overlap_off")
+                wtr("stitch.param.overlap_off").to_string()
             }
             riftshot_core::stitch_overlap::StitchOverlapMode::Auto => {
-                wtr("stitch.param.overlap_auto")
+                let rows = rt.ctrl.last_trim_rows();
+                if rows == 0 {
+                    wtr("stitch.param.overlap_auto").to_string()
+                } else {
+                    wtr_args("stitch.seam_matched_fmt", &[("rows", &rows.to_string())])
+                }
             }
         };
-        draw_centered_label(dc, g.btn_overlap, overlap_label, rt.ui_font, ov_fg);
+        draw_centered_label(dc, g.btn_overlap, &overlap_label, rt.ui_font, ov_fg);
 
         let sum_col = if rt.summary_is_error {
             DesignTokens::ON_DARK

@@ -493,7 +493,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         gapLabel.attributedStringValue = DesignTextStyle.navLink.attributed(L.tr("stitch.param.gap"), color: DesignColors.inkMuted48)
         padLabel.attributedStringValue = DesignTextStyle.navLink.attributed(L.tr("stitch.param.padding"), color: DesignColors.inkMuted48)
         bgLabel.attributedStringValue = DesignTextStyle.navLink.attributed(L.tr("stitch.param.background"), color: DesignColors.inkMuted48)
-        overlapLabel.attributedStringValue = DesignTextStyle.navLink.attributed(L.tr("stitch.param.overlap"), color: DesignColors.inkMuted48)
+        overlapLabel.attributedStringValue = DesignTextStyle.navLink.attributed(L.tr("stitch.smart_overlap"), color: DesignColors.inkMuted48)
 
         repopulateDropdown(overlapDropdown, options: [
             AppleDropdownOption(title: L.tr("stitch.param.overlap_off"), value: "off"),

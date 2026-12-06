@@ -11,8 +11,11 @@ mod win32_paint;
 
 use riftshot_core::error::CoreResult;
 use riftshot_core::image_buf::RgbaImage;
+use std::cell::Cell;
+
 use riftshot_core::stitch::{StitchConfig, StitchPlan, StitchQueue, stitch_owned_images};
 use riftshot_core::stitch_overlap::StitchOverlapMode;
+use riftshot_core::stitch_overlap::trim_overlaps;
 
 /// Portable controller wrapping [`StitchQueue`], [`StitchConfig`], and display labels for the Windows Stitcher window.
 #[derive(Debug, Default)]
@@ -21,6 +24,7 @@ pub struct WinStitchController {
     labels: Vec<String>,
     config: StitchConfig,
     overlap_mode: StitchOverlapMode,
+    last_trim_rows: Cell<u32>,
 }
 
 impl WinStitchController {
@@ -458,11 +462,51 @@ impl WinStitchController {
     /// assert_eq!(out.height(), 25);
     /// ```
     pub fn render(&self) -> CoreResult<RgbaImage> {
-        let config = StitchConfig {
-            overlap_mode: self.overlap_mode,
-            ..self.config
-        };
-        stitch_owned_images(self.queue.images().to_vec(), &config)
+        match self.overlap_mode {
+            StitchOverlapMode::Off => {
+                self.last_trim_rows.set(0);
+                let config = StitchConfig {
+                    overlap_mode: StitchOverlapMode::Off,
+                    ..self.config
+                };
+                stitch_owned_images(self.queue.images().to_vec(), &config)
+            }
+            StitchOverlapMode::Auto => {
+                let mut images = self.queue.images().to_vec();
+                let trimmed = trim_overlaps(&mut images);
+                self.last_trim_rows
+                    .set(u32::try_from(trimmed).unwrap_or(u32::MAX));
+                let config = StitchConfig {
+                    overlap_mode: StitchOverlapMode::Off,
+                    ..self.config
+                };
+                let refs: Vec<&RgbaImage> = images.iter().collect();
+                riftshot_core::stitch::stitch_images(&refs, &config)
+            }
+        }
+    }
+
+    /// Returns how many duplicated rows the last [`Self::render`] trimmed.
+    ///
+    /// # Arguments
+    /// * None.
+    ///
+    /// # Returns
+    /// * `u32` - Row count removed by the last auto overlap pass (`0` when overlap is off).
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::stitcher::WinStitchController;
+    ///
+    /// let ctrl = WinStitchController::new();
+    /// assert_eq!(ctrl.last_trim_rows(), 0);
+    /// ```
+    #[must_use]
+    pub fn last_trim_rows(&self) -> u32 {
+        self.last_trim_rows.get()
     }
 
     /// Returns the active overlap-trimming policy.
