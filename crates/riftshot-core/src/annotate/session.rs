@@ -796,7 +796,6 @@ fn restyle_kind(
         }
         AnnotationKind::Text { text_color, .. } => {
             *text_color = color;
-        }
         _ => {}
     kind
 }
