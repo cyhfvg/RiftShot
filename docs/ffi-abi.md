@@ -276,3 +276,17 @@ Supported `"type"` variants:
   "target_triple": "aarch64-apple-darwin"
 }
 ```
+
+
+---
+
+## Additional Exported C ABI Symbols (History & Session Handle Helpers)
+
+The following four C ABI exports in [`crates/riftshot-core/include/riftshot_core.h`](../crates/riftshot-core/include/riftshot_core.h) complete the **64-symbol** core ABI surface:
+
+| Symbol | Purpose | Memory Rule |
+| :--- | :--- | :--- |
+| `riftshot_history_dir_utf8()` | Returns the resolved local screenshot history directory path as UTF-8 bytes. | Free returned `RiftShotByteResult` with `riftshot_free_result`. |
+| `riftshot_history_clear()` | Deletes all saved PNG entries inside the local history directory and returns the removed count as JSON. | Free returned `RiftShotByteResult` with `riftshot_free_result`. |
+| `riftshot_session_hit_test_handle(handle, id, x, y, scale, out_handle)` | Hit-tests resize handles (corners, edges, line endpoints, and callout tail tip) of annotation `id` in image space. | Writes `RIFTSHOT_HANDLE_*` integer code into `out_handle`; no heap allocation. |
+| `riftshot_session_update_coalesced_json(handle, id, kind_json)` | Updates annotation `id` in place while coalescing consecutive mutations inside an open `begin_gesture` / `end_gesture` undo group. | Returns status code (`0` on success); no heap allocation. |
