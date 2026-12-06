@@ -71,7 +71,8 @@ pub fn is_enabled() -> bool {
 #[cfg(windows)]
 pub fn set_enabled(enabled: bool) -> Result<()> {
     if enabled {
-        let command = launch_command().ok_or_else(|| anyhow!("unable to resolve executable path"))?;
+        let command =
+            launch_command().ok_or_else(|| anyhow!("unable to resolve executable path"))?;
         write_value(&command)
     } else {
         delete_value()
@@ -259,7 +260,11 @@ fn open_run_key(access: u32) -> Option<HKEY> {
             &raw mut key,
         )
     };
-    if status == ERROR_SUCCESS { Some(key) } else { None }
+    if status == ERROR_SUCCESS {
+        Some(key)
+    } else {
+        None
+    }
 }
 
 /// Converts a Rust string into a NUL-terminated UTF-16 buffer.
