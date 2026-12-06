@@ -987,6 +987,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                     "end": ["x": Float(last.x), "y": Float(last.y)],
                     "color": colorDict(color),
                     "stroke_width": strokeSize,
+                    "line_style": activeLineStyle,
                 ])
             case .arrow:
                 jsonPayload = try encodeDict([
@@ -997,6 +998,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
                     "stroke_width": strokeSize,
                     "head_length": max(14, strokeSize * 5.0),
                     "head_width": max(10, strokeSize * 3.6),
+                    "line_style": activeLineStyle,
                 ])
             case .pen:
                 let pts = points.map { ["x": Float($0.x), "y": Float($0.y)] }

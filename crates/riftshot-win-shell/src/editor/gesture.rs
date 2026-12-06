@@ -134,6 +134,7 @@ impl WinEditorController {
                     end,
                     color: self.color,
                     stroke_width: self.stroke_width,
+                    line_style: self.line_style,
                 }
             }
             WinEditorTool::Arrow => {
@@ -147,6 +148,7 @@ impl WinEditorController {
                     stroke_width: self.stroke_width,
                     head_length: (self.stroke_width * 5.0).max(14.0),
                     head_width: (self.stroke_width * 3.6).max(10.0),
+                    line_style: self.line_style,
                 }
             }
             WinEditorTool::Pen => AnnotationKind::Pen {

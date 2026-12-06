@@ -273,11 +273,13 @@ fn transform_kind_cw(kind: &AnnotationKind, width: u32, height: u32) -> CoreResu
             end,
             color,
             stroke_width,
+            line_style,
         } => AnnotationKind::Line {
             start: rotate_pt(start, height),
             end: rotate_pt(end, height),
             color,
             stroke_width,
+            line_style,
         },
         AnnotationKind::Arrow {
             start,
@@ -286,6 +288,7 @@ fn transform_kind_cw(kind: &AnnotationKind, width: u32, height: u32) -> CoreResu
             stroke_width,
             head_length,
             head_width,
+            line_style,
         } => AnnotationKind::Arrow {
             start: rotate_pt(start, height),
             end: rotate_pt(end, height),
@@ -293,6 +296,7 @@ fn transform_kind_cw(kind: &AnnotationKind, width: u32, height: u32) -> CoreResu
             stroke_width,
             head_length,
             head_width,
+            line_style,
         },
         AnnotationKind::Pen {
             ref points,
@@ -500,11 +504,13 @@ fn transform_kind_flip_h(kind: &AnnotationKind, width: u32) -> CoreResult<Annota
             end,
             color,
             stroke_width,
+            line_style,
         } => AnnotationKind::Line {
             start: flip_pt(start, width),
             end: flip_pt(end, width),
             color,
             stroke_width,
+            line_style,
         },
         AnnotationKind::Arrow {
             start,
@@ -513,6 +519,7 @@ fn transform_kind_flip_h(kind: &AnnotationKind, width: u32) -> CoreResult<Annota
             stroke_width,
             head_length,
             head_width,
+            line_style,
         } => AnnotationKind::Arrow {
             start: flip_pt(start, width),
             end: flip_pt(end, width),
@@ -520,6 +527,7 @@ fn transform_kind_flip_h(kind: &AnnotationKind, width: u32) -> CoreResult<Annota
             stroke_width,
             head_length,
             head_width,
+            line_style,
         },
         AnnotationKind::Pen {
             ref points,
@@ -675,6 +683,7 @@ fn transform_kind_flip_h(kind: &AnnotationKind, width: u32) -> CoreResult<Annota
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::annotate::LineStyle;
     use crate::image_buf::RgbaColor;
 
     #[test]
@@ -686,6 +695,7 @@ mod tests {
                 end: Point2D::new(3.0, 0.0),
                 color: RgbaColor::rgb(255, 0, 0),
                 stroke_width: 2.0,
+                line_style: LineStyle::Solid,
             })
             .unwrap();
         session.rotate_cw().unwrap();

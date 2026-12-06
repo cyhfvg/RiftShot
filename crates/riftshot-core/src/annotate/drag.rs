@@ -402,6 +402,7 @@ mod tests {
                 end: Point2D::new(92.0, 68.0),
                 color: RgbaColor::rgb(20, 140, 60),
                 stroke_width: 3.0,
+                line_style: LineStyle::Solid,
                 head_length: 12.0,
                 head_width: 10.0,
             })

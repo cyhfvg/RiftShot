@@ -6,7 +6,8 @@ use std::ffi::CString;
 use std::ptr;
 
 use riftshot_core::annotate::{
-    AnnotationKind, AnnotationSession, DEFAULT_MAX_HISTORY, LayerOrderOp, Point2D, RasterTextBitmap,
+    AnnotationKind, AnnotationSession, DEFAULT_MAX_HISTORY, LayerOrderOp, LineStyle, Point2D,
+    RasterTextBitmap,
 };
 use riftshot_core::capture_math::{
     DisplayGeometry, LogicalRect, ResizeHandle, crop_display_rgba, nudge_logical_rect,
@@ -126,6 +127,7 @@ fn annotation_brushes_raster_text_resize_and_z_order_work() {
             end: Point2D::new(100.0, 10.0),
             color: RgbaColor::rgb(0, 180, 0),
             stroke_width: 3.0,
+            line_style: LineStyle::Solid,
         })
         .expect("line");
     let cjk_bmp = RgbaImage::filled(16, 16, RgbaColor::rgb(255, 0, 128)).expect("valid");

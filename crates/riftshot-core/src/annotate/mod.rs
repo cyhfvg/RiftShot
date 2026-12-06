@@ -245,6 +245,9 @@ pub enum AnnotationKind {
         color: RgbaColor,
         /// Stroke width in pixels.
         stroke_width: f32,
+        /// Dash pattern for the segment (`solid` by default).
+        #[serde(default)]
+        line_style: LineStyle,
     },
 
     /// Directional arrow pointing from `start` to `end`.
@@ -263,6 +266,9 @@ pub enum AnnotationKind {
         /// Arrowhead base width perpendicular to the shaft in pixels.
         #[serde(default = "default_arrow_head_width")]
         head_width: f32,
+        /// Dash pattern for the shaft (`solid` by default).
+        #[serde(default)]
+        line_style: LineStyle,
     },
 
     /// Freehand pen stroke drawn with a solid round cap and join.

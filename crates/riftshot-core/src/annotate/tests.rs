@@ -298,6 +298,7 @@ fn all_primitives_render_and_hit_test() {
             end: Point2D::new(90.0, 80.0),
             color: RgbaColor::rgb(0, 0, 255),
             stroke_width: 3.0,
+            line_style: LineStyle::Solid,
             head_length: 14.0,
             head_width: 10.0,
         })
@@ -705,6 +706,7 @@ fn deleting_or_replacing_spotlight_clears_full_canvas_veil() {
             end: Point2D::new(64.0, 48.0),
             color: RgbaColor::black(),
             stroke_width: 3.0,
+            line_style: LineStyle::Solid,
         })
         .expect("line");
     assert_eq!(

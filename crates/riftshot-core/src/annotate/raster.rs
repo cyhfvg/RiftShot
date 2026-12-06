@@ -74,7 +74,8 @@ pub(super) fn rasterize_kind(canvas: &mut RgbaImage, base: &RgbaImage, kind: &An
             end,
             color,
             stroke_width,
-        } => draw_segment(canvas, *start, *end, *color, *stroke_width),
+            line_style,
+        } => draw_segment(canvas, *start, *end, *color, *stroke_width, *line_style),
         AnnotationKind::Arrow {
             start,
             end,
@@ -82,6 +83,7 @@ pub(super) fn rasterize_kind(canvas: &mut RgbaImage, base: &RgbaImage, kind: &An
             stroke_width,
             head_length,
             head_width,
+            line_style,
         } => draw_arrow(
             canvas,
             *start,
@@ -90,6 +92,7 @@ pub(super) fn rasterize_kind(canvas: &mut RgbaImage, base: &RgbaImage, kind: &An
             *stroke_width,
             *head_length,
             *head_width,
+            *line_style,
         ),
         AnnotationKind::Highlighter {
             points,
@@ -478,6 +481,7 @@ fn draw_segment(
     end: Point2D,
     color: RgbaColor,
     stroke_width: f32,
+    line_style: LineStyle,
 ) {
     let radius = stroke_width * 0.5;
     let pad = radius + 2.0;
@@ -485,13 +489,24 @@ fn draw_segment(
     let max_x = ((start.x.max(end.x) + pad).ceil() as i32).min(canvas.width() as i32 - 1);
     let min_y = ((start.y.min(end.y) - pad).floor() as i32).max(0);
     let max_y = ((start.y.max(end.y) + pad).ceil() as i32).min(canvas.height() as i32 - 1);
+    let dx = end.x - start.x;
+    let dy = end.y - start.y;
+    let len = (dx * dx + dy * dy).sqrt();
 
     for py in min_y..=max_y {
         let fy = py as f32 + 0.5;
         for px in min_x..=max_x {
             let fx = px as f32 + 0.5;
             let d = dist_point_to_segment(fx, fy, start.x, start.y, end.x, end.y) - radius;
-            let cov = (0.5 - d).clamp(0.0, 1.0);
+            let mut cov = (0.5 - d).clamp(0.0, 1.0);
+            if cov > 0.0 && line_style == LineStyle::Dashed {
+                let gauge = if len > 0.0 {
+                    (((fx - start.x) * dx + (fy - start.y) * dy) / len).clamp(0.0, len)
+                } else {
+                    0.0
+                };
+                cov *= dash_pattern(gauge, len, stroke_width);
+            }
             if cov > 0.0 {
                 canvas.blend_pixel_coverage(px, py, color, cov);
             }
@@ -520,6 +535,7 @@ fn draw_segment(
 /// ```ignore
 /// draw_arrow(&mut img, Point2D::new(0.0, 0.0), Point2D::new(50.0, 50.0), RgbaColor::rgb(255, 0, 0), 3.0, 16.0, 12.0);
 /// ```
+#[allow(clippy::too_many_arguments)]
 fn draw_arrow(
     canvas: &mut RgbaImage,
     start: Point2D,
@@ -528,12 +544,15 @@ fn draw_arrow(
     stroke_width: f32,
     head_length: f32,
     head_width: f32,
+    line_style: LineStyle,
 ) {
-    let Some((left, right, actual_head_len)) =
-        arrow_head_corners(start, end, head_length, head_width)
-    else {
-        draw_segment(canvas, start, end, color, stroke_width);
-        return;
+    let (left, right, actual_head_len) = match arrow_head_corners(start, end, head_length, head_width)
+    {
+        Some(corners) => corners,
+        None => {
+            draw_segment(canvas, start, end, color, stroke_width, line_style);
+            return;
+        }
     };
     let dx = end.x - start.x;
     let dy = end.y - start.y;
@@ -564,7 +583,11 @@ fn draw_arrow(
                 dist_point_to_segment(fx, fy, start.x, start.y, shaft_end.x, shaft_end.y) - radius;
             let d_tri = sdf_triangle(fx, fy, end, left, right);
             let sd = d_shaft.min(d_tri);
-            let cov = (0.5 - sd).clamp(0.0, 1.0);
+            let mut cov = (0.5 - sd).clamp(0.0, 1.0);
+            if cov > 0.0 && d_shaft < d_tri && line_style == LineStyle::Dashed {
+                let gauge = (((fx - start.x) * dx + (fy - start.y) * dy) / len).clamp(0.0, len);
+                cov *= dash_pattern(gauge, len, stroke_width);
+            }
             if cov > 0.0 {
                 canvas.blend_pixel_coverage(px, py, color, cov);
             }
