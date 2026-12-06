@@ -304,6 +304,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         toolBar.spacing = 4
         toolBar.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 4, right: 12)
         toolBar.translatesAutoresizingMaskIntoConstraints = false
+        toolBar.setContentHuggingPriority(.required, for: .horizontal)
 
         for tool in EditorTool.allCases {
             let btn = AppleActionButton(
@@ -321,8 +322,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         toolScroll.translatesAutoresizingMaskIntoConstraints = false
         toolScroll.drawsBackground = false
         toolScroll.borderType = .noBorder
-        toolScroll.hasHorizontalScroller = false
+        toolScroll.hasHorizontalScroller = true
         toolScroll.hasVerticalScroller = false
+        toolScroll.autohidesScrollers = true
         toolScroll.documentView = toolBar
 
         let styleBar = NSStackView()
