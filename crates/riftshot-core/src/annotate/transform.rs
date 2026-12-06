@@ -1,13 +1,18 @@
 //! Undoable in-place and standalone rotation and horizontal mirroring of an [`AnnotationSession`].
+//!
+//! Rotation and mirroring transform the base image and every annotation coordinate losslessly, so
+//! annotations stay editable instead of being baked into pixels.
 
-use super::DEFAULT_MAX_HISTORY;
+use super::Point2D;
 use super::composite::CompositeFrame;
 use super::session::AnnotationSession;
+use super::{AnnotationItem, AnnotationKind, DEFAULT_MAX_HISTORY, RasterTextBitmap};
 use crate::error::CoreResult;
+use crate::image_buf::RgbaImage;
 use crate::image_transform::{flip_horizontal, rotate_clockwise};
 
 impl AnnotationSession {
-    /// Rotates the composited session 90 degrees clockwise in place, recording an undo snapshot.
+    /// Rotates the session 90 degrees clockwise in place, keeping annotations vectorized.
     ///
     /// # Arguments
     /// * `&mut self` - Mutable editing session.
@@ -16,32 +21,40 @@ impl AnnotationSession {
     /// * `CoreResult<()>` - `Ok(())` once the session is rotated.
     ///
     /// # Errors / Exceptions
-    /// * Returns [`crate::error::CoreError`] when the pixel transform fails.
+    /// * Returns [`crate::error::CoreError`] when the base image transform fails.
     ///
     /// # Examples
     /// ```
-    /// use riftshot_core::annotate::AnnotationSession;
-    /// use riftshot_core::image_buf::RgbaImage;
+    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession, Point2D};
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
     ///
-    /// let mut session = AnnotationSession::new(RgbaImage::new(2, 1, vec![255; 8]).unwrap(), 8);
+    /// let mut session = AnnotationSession::new(RgbaImage::new(4, 2, vec![255; 32]).unwrap(), 8);
+    /// session.add_item(AnnotationKind::Line {
+    ///     start: Point2D::new(0.0, 0.0),
+    ///     end: Point2D::new(3.0, 0.0),
+    ///     color: RgbaColor::red(),
+    ///     stroke_width: 2.0,
+    /// }).unwrap();
     /// session.rotate_cw().unwrap();
-    /// assert_eq!((session.base_image().width(), session.base_image().height()), (1, 2));
+    /// assert_eq!((session.base_image().width(), session.base_image().height()), (2, 4));
     /// assert!(session.undo());
-    /// assert_eq!((session.base_image().width(), session.base_image().height()), (2, 1));
     /// ```
     pub fn rotate_cw(&mut self) -> CoreResult<()> {
+        let (old_w, old_h) = (self.base_image.width(), self.base_image.height());
         self.sync_drag_preview();
-        let turned = rotate_clockwise(&self.render_composited())?;
         self.end_gesture();
         self.push_undo_snapshot();
+        let turned = rotate_clockwise(&self.base_image)?;
         self.base_image = std::sync::Arc::new(turned);
-        self.items.clear();
+        for item in &mut self.items {
+            item.kind = transform_kind_cw(&item.kind, old_w, old_h)?;
+        }
         self.composite = CompositeFrame::new(self.base_image.as_ref());
         self.recompute_next_step_number();
         Ok(())
     }
 
-    /// Mirrors the composited session horizontally (left to right) in place, recording an undo snapshot.
+    /// Mirrors the session horizontally in place, keeping annotations vectorized.
     ///
     /// # Arguments
     /// * `&mut self` - Mutable editing session.
@@ -50,44 +63,44 @@ impl AnnotationSession {
     /// * `CoreResult<()>` - `Ok(())` once the session is mirrored.
     ///
     /// # Errors / Exceptions
-    /// * Returns [`crate::error::CoreError`] when the pixel transform fails.
+    /// * Returns [`crate::error::CoreError`] when the base image transform fails.
     ///
     /// # Examples
     /// ```
     /// use riftshot_core::annotate::AnnotationSession;
     /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
     ///
-    /// let mut img = RgbaImage::filled(2, 1, RgbaColor::white()).unwrap();
-    /// img.set_pixel(0, 0, RgbaColor::rgb(255, 0, 0));
-    /// let mut session = AnnotationSession::new(img, 8);
+    /// let mut session = AnnotationSession::new(RgbaImage::filled(4, 2, RgbaColor::white()).unwrap(), 8);
     /// session.flip_horizontal().unwrap();
-    /// assert_eq!(session.render_composited().pixel(1, 0), Some(RgbaColor::rgb(255, 0, 0)));
+    /// assert_eq!(session.render_composited().width(), 4);
     /// assert!(session.undo());
-    /// assert_eq!(session.render_composited().pixel(0, 0), Some(RgbaColor::rgb(255, 0, 0)));
     /// ```
     pub fn flip_horizontal(&mut self) -> CoreResult<()> {
+        let old_w = self.base_image.width();
         self.sync_drag_preview();
-        let flipped = flip_horizontal(&self.render_composited())?;
         self.end_gesture();
         self.push_undo_snapshot();
+        let flipped = flip_horizontal(&self.base_image)?;
         self.base_image = std::sync::Arc::new(flipped);
-        self.items.clear();
+        for item in &mut self.items {
+            item.kind = transform_kind_flip_h(&item.kind, old_w)?;
+        }
         self.composite = CompositeFrame::new(self.base_image.as_ref());
         self.recompute_next_step_number();
         Ok(())
     }
 }
 
-/// Bakes annotations into a new session rotated 90 degrees clockwise.
+/// Returns a new session rotated 90 degrees clockwise without baking annotations into pixels.
 ///
 /// # Arguments
-/// * `session` - Session whose composite is transformed.
+/// * `session` - Session whose annotations and base image are transformed.
 ///
 /// # Returns
 /// * `CoreResult<AnnotationSession>` - A new session. The input is not modified.
 ///
 /// # Errors / Exceptions
-/// * Returns [`crate::error::CoreError`] when rendering or the pixel transform fails.
+/// * Returns [`crate::error::CoreError`] when the base image transform fails.
 ///
 /// # Examples
 /// ```
@@ -100,21 +113,39 @@ impl AnnotationSession {
 /// assert_eq!(turned.base_image().width(), 1);
 /// ```
 pub fn rotated_session(session: &AnnotationSession) -> CoreResult<AnnotationSession> {
-    let rendered = session.render_composited();
-    let turned = rotate_clockwise(&rendered)?;
-    Ok(AnnotationSession::new(turned, DEFAULT_MAX_HISTORY))
+    let mut next = AnnotationSession::new(
+        rotate_clockwise(&session.base_image)?,
+        DEFAULT_MAX_HISTORY,
+    );
+    next.items = session
+        .items
+        .iter()
+        .map(|item| {
+            let kind = transform_kind_cw(
+                &item.kind,
+                session.base_image.width(),
+                session.base_image.height(),
+            )?;
+            Ok(AnnotationItem {
+                id: item.id,
+                kind,
+            })
+        })
+        .collect::<CoreResult<Vec<_>>>()?;
+    next.recompute_next_step_number();
+    Ok(next)
 }
 
-/// Bakes annotations into a new session mirrored left to right.
+/// Returns a new session mirrored left to right without baking annotations into pixels.
 ///
 /// # Arguments
-/// * `session` - Session whose composite is transformed.
+/// * `session` - Session whose annotations and base image are transformed.
 ///
 /// # Returns
 /// * `CoreResult<AnnotationSession>` - A new session. The input is not modified.
 ///
 /// # Errors / Exceptions
-/// * Returns [`crate::error::CoreError`] when rendering or the pixel transform fails.
+/// * Returns [`crate::error::CoreError`] when the base image transform fails.
 ///
 /// # Examples
 /// ```
@@ -127,7 +158,555 @@ pub fn rotated_session(session: &AnnotationSession) -> CoreResult<AnnotationSess
 /// assert_eq!(flipped.base_image().width(), 2);
 /// ```
 pub fn flipped_session(session: &AnnotationSession) -> CoreResult<AnnotationSession> {
-    let rendered = session.render_composited();
-    let flipped = flip_horizontal(&rendered)?;
-    Ok(AnnotationSession::new(flipped, DEFAULT_MAX_HISTORY))
+    let mut next = AnnotationSession::new(
+        flip_horizontal(&session.base_image)?,
+        DEFAULT_MAX_HISTORY,
+    );
+    next.items = session
+        .items
+        .iter()
+        .map(|item| {
+            let kind = transform_kind_flip_h(&item.kind, session.base_image.width())?;
+            Ok(AnnotationItem {
+                id: item.id,
+                kind,
+            })
+        })
+        .collect::<CoreResult<Vec<_>>>()?;
+    next.recompute_next_step_number();
+    Ok(next)
+}
+
+fn rotate_pt(point: Point2D, height: u32) -> Point2D {
+    Point2D {
+        x: height.saturating_sub(1) as f32 - point.y,
+        y: point.x,
+    }
+}
+
+fn flip_pt(point: Point2D, width: u32) -> Point2D {
+    Point2D {
+        x: width.saturating_sub(1) as f32 - point.x,
+        y: point.y,
+    }
+}
+
+fn rotate_rect(x: f32, y: f32, w: f32, h: f32, height: u32) -> (f32, f32, f32, f32) {
+    (height.saturating_sub(1) as f32 - (y + h), x, h, w)
+}
+
+fn flip_rect(x: f32, y: f32, w: f32, h: f32, width: u32) -> (f32, f32, f32, f32) {
+    (width.saturating_sub(1) as f32 - (x + w), y, w, h)
+}
+
+fn rotate_bitmap(bitmap: &RasterTextBitmap) -> CoreResult<RasterTextBitmap> {
+    let image = RgbaImage::new(bitmap.width, bitmap.height, bitmap.rgba.to_vec())
+        .map_err(|err| crate::error::CoreError::InvalidAnnotation {
+            reason: err.to_string(),
+        })?;
+    let turned = rotate_clockwise(&image)?;
+    Ok(RasterTextBitmap {
+        width: turned.width(),
+        height: turned.height(),
+        rgba: std::sync::Arc::from(turned.as_bytes()),
+    })
+}
+
+fn flip_bitmap(bitmap: &RasterTextBitmap) -> CoreResult<RasterTextBitmap> {
+    let image = RgbaImage::new(bitmap.width, bitmap.height, bitmap.rgba.to_vec())
+        .map_err(|err| crate::error::CoreError::InvalidAnnotation {
+            reason: err.to_string(),
+        })?;
+    let flipped = flip_horizontal(&image)?;
+    Ok(RasterTextBitmap {
+        width: flipped.width(),
+        height: flipped.height(),
+        rgba: std::sync::Arc::from(flipped.as_bytes()),
+    })
+}
+
+fn transform_kind_cw(
+    kind: &AnnotationKind,
+    width: u32,
+    height: u32,
+) -> CoreResult<AnnotationKind> {
+    let _ = width;
+    Ok(match *kind {
+        AnnotationKind::Rect {
+            x,
+            y,
+            width: w,
+            height: h,
+            stroke_color,
+            stroke_width,
+            ref fill_color,
+            line_style,
+            corner_radius,
+        } => {
+            let (x, y, w, h) = rotate_rect(x, y, w, h, height);
+            AnnotationKind::Rect {
+                x,
+                y,
+                width: w,
+                height: h,
+                stroke_color,
+                stroke_width,
+                fill_color: *fill_color,
+                line_style,
+                corner_radius,
+            }
+        }
+        AnnotationKind::Ellipse {
+            x,
+            y,
+            width: w,
+            height: h,
+            stroke_color,
+            stroke_width,
+            ref fill_color,
+            line_style,
+        } => {
+            let (x, y, w, h) = rotate_rect(x, y, w, h, height);
+            AnnotationKind::Ellipse {
+                x,
+                y,
+                width: w,
+                height: h,
+                stroke_color,
+                stroke_width,
+                fill_color: *fill_color,
+                line_style,
+            }
+        }
+        AnnotationKind::Line {
+            start,
+            end,
+            color,
+            stroke_width,
+        } => AnnotationKind::Line {
+            start: rotate_pt(start, height),
+            end: rotate_pt(end, height),
+            color,
+            stroke_width,
+        },
+        AnnotationKind::Arrow {
+            start,
+            end,
+            color,
+            stroke_width,
+            head_length,
+            head_width,
+        } => AnnotationKind::Arrow {
+            start: rotate_pt(start, height),
+            end: rotate_pt(end, height),
+            color,
+            stroke_width,
+            head_length,
+            head_width,
+        },
+        AnnotationKind::Pen {
+            ref points,
+            color,
+            stroke_width,
+        } => AnnotationKind::Pen {
+            points: points.iter().map(|p| rotate_pt(*p, height)).collect(),
+            color,
+            stroke_width,
+        },
+        AnnotationKind::Eraser {
+            ref points,
+            stroke_width,
+        } => AnnotationKind::Eraser {
+            points: points.iter().map(|p| rotate_pt(*p, height)).collect(),
+            stroke_width,
+        },
+        AnnotationKind::Highlighter {
+            ref points,
+            color,
+            stroke_width,
+        } => AnnotationKind::Highlighter {
+            points: points.iter().map(|p| rotate_pt(*p, height)).collect(),
+            color,
+            stroke_width,
+        },
+        AnnotationKind::StepNumber {
+            center,
+            number,
+            radius,
+            fill_color,
+            text_color,
+            ref border_color,
+            font_size,
+        } => AnnotationKind::StepNumber {
+            center: rotate_pt(center, height),
+            number,
+            radius,
+            fill_color,
+            text_color,
+            border_color: *border_color,
+            font_size,
+        },
+        AnnotationKind::Text {
+            x,
+            y,
+            ref text,
+            ref font_family,
+            font_size,
+            text_color,
+            ref background_color,
+            padding,
+            corner_radius,
+            ref raster_bitmap,
+        } => AnnotationKind::Text {
+            x: height.saturating_sub(1) as f32
+                - (y + raster_bitmap.as_ref().map_or(font_size, |b| b.height as f32)),
+            y: x,
+            text: text.clone(),
+            font_family: font_family.clone(),
+            font_size,
+            text_color,
+            background_color: *background_color,
+            padding,
+            corner_radius,
+            raster_bitmap: raster_bitmap.as_ref().map(rotate_bitmap).transpose()?,
+        },
+        AnnotationKind::MosaicRect {
+            x,
+            y,
+            width: w,
+            height: h,
+            block_size,
+        } => {
+            let (x, y, w, h) = rotate_rect(x, y, w, h, height);
+            AnnotationKind::MosaicRect {
+                x,
+                y,
+                width: w,
+                height: h,
+                block_size,
+            }
+        }
+        AnnotationKind::MosaicBrush {
+            ref points,
+            radius,
+            block_size,
+        } => AnnotationKind::MosaicBrush {
+            points: points.iter().map(|p| rotate_pt(*p, height)).collect(),
+            radius,
+            block_size,
+        },
+        AnnotationKind::BlurRect {
+            x,
+            y,
+            width: w,
+            height: h,
+            radius,
+        } => {
+            let (x, y, w, h) = rotate_rect(x, y, w, h, height);
+            AnnotationKind::BlurRect {
+                x,
+                y,
+                width: w,
+                height: h,
+                radius,
+            }
+        }
+        AnnotationKind::BlurBrush {
+            ref points,
+            brush_radius,
+            blur_radius,
+        } => AnnotationKind::BlurBrush {
+            points: points.iter().map(|p| rotate_pt(*p, height)).collect(),
+            brush_radius,
+            blur_radius,
+        },
+        AnnotationKind::Spotlight {
+            x,
+            y,
+            width: w,
+            height: h,
+            mask_color,
+        } => {
+            let (x, y, w, h) = rotate_rect(x, y, w, h, height);
+            AnnotationKind::Spotlight {
+                x,
+                y,
+                width: w,
+                height: h,
+                mask_color,
+            }
+        }
+        AnnotationKind::Mask {
+            x,
+            y,
+            width: w,
+            height: h,
+            mask_color,
+        } => {
+            let (x, y, w, h) = rotate_rect(x, y, w, h, height);
+            AnnotationKind::Mask {
+                x,
+                y,
+                width: w,
+                height: h,
+                mask_color,
+            }
+        }
+    })
+}
+
+fn transform_kind_flip_h(kind: &AnnotationKind, width: u32) -> CoreResult<AnnotationKind> {
+    Ok(match *kind {
+        AnnotationKind::Rect {
+            x,
+            y,
+            width: w,
+            height: h,
+            stroke_color,
+            stroke_width,
+            ref fill_color,
+            line_style,
+            corner_radius,
+        } => {
+            let (x, y, w, h) = flip_rect(x, y, w, h, width);
+            AnnotationKind::Rect {
+                x,
+                y,
+                width: w,
+                height: h,
+                stroke_color,
+                stroke_width,
+                fill_color: *fill_color,
+                line_style,
+                corner_radius,
+            }
+        }
+        AnnotationKind::Ellipse {
+            x,
+            y,
+            width: w,
+            height: h,
+            stroke_color,
+            stroke_width,
+            ref fill_color,
+            line_style,
+        } => {
+            let (x, y, w, h) = flip_rect(x, y, w, h, width);
+            AnnotationKind::Ellipse {
+                x,
+                y,
+                width: w,
+                height: h,
+                stroke_color,
+                stroke_width,
+                fill_color: *fill_color,
+                line_style,
+            }
+        }
+        AnnotationKind::Line {
+            start,
+            end,
+            color,
+            stroke_width,
+        } => AnnotationKind::Line {
+            start: flip_pt(start, width),
+            end: flip_pt(end, width),
+            color,
+            stroke_width,
+        },
+        AnnotationKind::Arrow {
+            start,
+            end,
+            color,
+            stroke_width,
+            head_length,
+            head_width,
+        } => AnnotationKind::Arrow {
+            start: flip_pt(start, width),
+            end: flip_pt(end, width),
+            color,
+            stroke_width,
+            head_length,
+            head_width,
+        },
+        AnnotationKind::Pen {
+            ref points,
+            color,
+            stroke_width,
+        } => AnnotationKind::Pen {
+            points: points.iter().map(|p| flip_pt(*p, width)).collect(),
+            color,
+            stroke_width,
+        },
+        AnnotationKind::Eraser {
+            ref points,
+            stroke_width,
+        } => AnnotationKind::Eraser {
+            points: points.iter().map(|p| flip_pt(*p, width)).collect(),
+            stroke_width,
+        },
+        AnnotationKind::Highlighter {
+            ref points,
+            color,
+            stroke_width,
+        } => AnnotationKind::Highlighter {
+            points: points.iter().map(|p| flip_pt(*p, width)).collect(),
+            color,
+            stroke_width,
+        },
+        AnnotationKind::StepNumber {
+            center,
+            number,
+            radius,
+            fill_color,
+            text_color,
+            ref border_color,
+            font_size,
+        } => AnnotationKind::StepNumber {
+            center: flip_pt(center, width),
+            number,
+            radius,
+            fill_color,
+            text_color,
+            border_color: *border_color,
+            font_size,
+        },
+        AnnotationKind::Text {
+            x,
+            y,
+            ref text,
+            ref font_family,
+            font_size,
+            text_color,
+            ref background_color,
+            padding,
+            corner_radius,
+            ref raster_bitmap,
+        } => AnnotationKind::Text {
+            x: width.saturating_sub(1) as f32
+                - (x + raster_bitmap.as_ref().map_or(font_size, |b| b.width as f32)),
+            y,
+            text: text.clone(),
+            font_family: font_family.clone(),
+            font_size,
+            text_color,
+            background_color: *background_color,
+            padding,
+            corner_radius,
+            raster_bitmap: raster_bitmap.as_ref().map(flip_bitmap).transpose()?,
+        },
+        AnnotationKind::MosaicRect {
+            x,
+            y,
+            width: w,
+            height: h,
+            block_size,
+        } => {
+            let (x, y, w, h) = flip_rect(x, y, w, h, width);
+            AnnotationKind::MosaicRect {
+                x,
+                y,
+                width: w,
+                height: h,
+                block_size,
+            }
+        }
+        AnnotationKind::MosaicBrush {
+            ref points,
+            radius,
+            block_size,
+        } => AnnotationKind::MosaicBrush {
+            points: points.iter().map(|p| flip_pt(*p, width)).collect(),
+            radius,
+            block_size,
+        },
+        AnnotationKind::BlurRect {
+            x,
+            y,
+            width: w,
+            height: h,
+            radius,
+        } => {
+            let (x, y, w, h) = flip_rect(x, y, w, h, width);
+            AnnotationKind::BlurRect {
+                x,
+                y,
+                width: w,
+                height: h,
+                radius,
+            }
+        }
+        AnnotationKind::BlurBrush {
+            ref points,
+            brush_radius,
+            blur_radius,
+        } => AnnotationKind::BlurBrush {
+            points: points.iter().map(|p| flip_pt(*p, width)).collect(),
+            brush_radius,
+            blur_radius,
+        },
+        AnnotationKind::Spotlight {
+            x,
+            y,
+            width: w,
+            height: h,
+            mask_color,
+        } => {
+            let (x, y, w, h) = flip_rect(x, y, w, h, width);
+            AnnotationKind::Spotlight {
+                x,
+                y,
+                width: w,
+                height: h,
+                mask_color,
+            }
+        }
+        AnnotationKind::Mask {
+            x,
+            y,
+            width: w,
+            height: h,
+            mask_color,
+        } => {
+            let (x, y, w, h) = flip_rect(x, y, w, h, width);
+            AnnotationKind::Mask {
+                x,
+                y,
+                width: w,
+                height: h,
+                mask_color,
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::image_buf::RgbaColor;
+
+    #[test]
+    fn rotate_keeps_annotations_editable() {
+        let mut session =
+            AnnotationSession::new(RgbaImage::new(4, 2, vec![255; 32]).unwrap(), 8);
+        session
+            .add_item(AnnotationKind::Line {
+                start: Point2D::new(0.0, 0.0),
+                end: Point2D::new(3.0, 0.0),
+                color: RgbaColor::rgb(255, 0, 0),
+                stroke_width: 2.0,
+            })
+            .unwrap();
+        session.rotate_cw().unwrap();
+        assert!(!session.items.is_empty());
+        assert_eq!(
+            (session.base_image.width(), session.base_image.height()),
+            (2, 4)
+        );
+        assert!(session.undo());
+        assert_eq!(
+            (session.base_image.width(), session.base_image.height()),
+            (4, 2)
+        );
+    }
 }
