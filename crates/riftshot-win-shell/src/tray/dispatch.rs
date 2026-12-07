@@ -18,7 +18,7 @@ use riftshot_core::settings::ShortcutAction;
 
 use super::TrayCommand;
 use super::win32::{ID_LANG_BASE, WM_TRAY_ICON, notify_settings_updated, tray_owner_hwnd};
-use crate::dialogs::win32::{show_about_window, show_settings_window, show_update_window};
+use crate::dialogs::win32::{show_about_window, show_settings_window};
 use crate::editor::win32::open_editor_window;
 use crate::overlay::win32::start_selection_overlay;
 use crate::overlay::{OverlayPickMode, WinOverlayAction};
@@ -497,15 +497,10 @@ pub(super) unsafe extern "system" fn tray_wnd_proc(
                     // SAFETY: `owner` is the live hidden tray coordinator handle.
                     unsafe { show_error_box(owner, &err.to_string()) };
                 }
-            } else if cmd == TrayCommand::QuickPin as u16 {
-                let last = current_settings().last_region;
-                start_capture_with_region(WinOverlayAction::Pin, false, false, last);
             } else if cmd == TrayCommand::PasteClipboardPin as u16 {
                 if let Some(image) = crate::clipboard_file::read_clipboard_rgba() {
                     crate::pin::show_pin_window(image);
                 }
-            } else if cmd == TrayCommand::CaptureControl as u16 {
-                launch_pick_capture(OverlayPickMode::Control);
             } else if cmd == TrayCommand::PasteEditor as u16 {
                 if let Some(image) = crate::clipboard_file::read_clipboard_rgba() {
                     open_editor_from_coordinator(image, None);
@@ -557,32 +552,8 @@ pub(super) unsafe extern "system" fn tray_wnd_proc(
                 }
             } else if cmd == TrayCommand::ClearStitchQueue as u16 {
                 clear_stitch_queue();
-            } else if cmd == TrayCommand::ToggleLaunchAtLogin as u16 {
-                let mut cfg = current_settings();
-                cfg.launch_at_login = !cfg.launch_at_login;
-                let enabled = cfg.launch_at_login;
-                match crate::autostart::set_enabled(enabled) {
-                    Ok(()) => match crate::state::apply_and_save_settings(cfg) {
-                        Ok(_) => super::win32::notify_settings_updated(false),
-                        Err(err) => {
-                            let owner = tray_owner_hwnd();
-                            // SAFETY: `owner` is the live tray coordinator window handle.
-                            unsafe { show_error_box(owner, &err.to_string()) };
-                        }
-                    },
-                    Err(err) => {
-                        let owner = tray_owner_hwnd();
-                        // SAFETY: `owner` is the live tray coordinator window handle.
-                        unsafe { show_error_box(owner, &err.to_string()) };
-                    }
-                }
             } else if cmd == TrayCommand::SettingsShortcuts as u16 {
                 if let Err(err) = show_settings_window() {
-                    // SAFETY: `hwnd` is live.
-                    unsafe { show_error_box(hwnd, &err.to_string()) };
-                }
-            } else if cmd == TrayCommand::CheckForUpdates as u16 {
-                if let Err(err) = show_update_window() {
                     // SAFETY: `hwnd` is live.
                     unsafe { show_error_box(hwnd, &err.to_string()) };
                 }

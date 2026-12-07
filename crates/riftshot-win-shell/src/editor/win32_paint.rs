@@ -14,7 +14,7 @@ use crate::state::{
     current_copy_quality, current_save_quality, quality_short_label, wtr, wtr_args,
 };
 use crate::ui::gdi::draw_centered_label;
-use crate::ui::{UiRect, scale_for_dpi};
+use crate::ui::{UiRect, estimate_pill_width_96, scale_for_dpi};
 
 /// Renders the `#f5f5f7` Parchment panel tab strip, tool/style `sub-nav` bar, and bottom action bar onto `hdc`.
 ///
@@ -63,14 +63,14 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
     let callout_style_txt_rc;
     let undo_fg;
     let redo_fg;
-    let delete_fg;
-    let front_fg;
-    let back_fg;
-    let copy_fg;
+    let mut delete_fg = DesignTokens::INK;
+    let mut front_fg = DesignTokens::INK;
+    let mut back_fg = DesignTokens::INK;
+    let mut copy_fg = DesignTokens::INK;
     let stitch_fg;
-    let stitch_tabs_fg;
+    let mut stitch_tabs_fg = DesignTokens::INK;
     let save_fg;
-    let beautify_fg;
+    let mut beautify_fg = DesignTokens::INK;
 
     {
         let mut surf = dib.surface();
@@ -217,40 +217,50 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
             EditorHitTarget::Redo,
             ButtonVisualStyle::PearlCapsule,
         );
-        delete_fg = mk(
-            g.delete_pill,
-            EditorHitTarget::Delete,
-            ButtonVisualStyle::PearlCapsule,
-        );
-        front_fg = mk(
-            g.front_pill,
-            EditorHitTarget::Front,
-            ButtonVisualStyle::PearlCapsule,
-        );
-        back_fg = mk(
-            g.back_pill,
-            EditorHitTarget::Back,
-            ButtonVisualStyle::PearlCapsule,
-        );
-        copy_fg = mk(
-            g.copy_pill,
-            EditorHitTarget::Copy,
-            ButtonVisualStyle::PearlCapsule,
-        );
+        if g.delete_pill.width > 0 {
+            delete_fg = mk(
+                g.delete_pill,
+                EditorHitTarget::Delete,
+                ButtonVisualStyle::PearlCapsule,
+            );
+        }
+        if g.front_pill.width > 0 {
+            front_fg = mk(
+                g.front_pill,
+                EditorHitTarget::Front,
+                ButtonVisualStyle::PearlCapsule,
+            );
+        }
+        if g.back_pill.width > 0 {
+            back_fg = mk(
+                g.back_pill,
+                EditorHitTarget::Back,
+                ButtonVisualStyle::PearlCapsule,
+            );
+        }
+        if g.copy_pill.width > 0 {
+            copy_fg = mk(
+                g.copy_pill,
+                EditorHitTarget::Copy,
+                ButtonVisualStyle::PearlCapsule,
+            );
+        }
         stitch_fg = mk(
             g.stitch_pill,
             EditorHitTarget::SendToStitch,
             ButtonVisualStyle::PearlCapsule,
         );
-        stitch_tabs_fg = mk(
-            g.stitch_tabs_pill,
-            EditorHitTarget::StitchAllTabs,
-            if can_stitch_tabs {
-                ButtonVisualStyle::SecondaryPill
-            } else {
-                ButtonVisualStyle::Disabled
-            },
-        );
+        if g.stitch_tabs_pill.width > 0 {
+            stitch_tabs_fg = mk(
+                g.stitch_tabs_pill,
+                EditorHitTarget::StitchAllTabs,
+                if can_stitch_tabs {
+                    ButtonVisualStyle::SecondaryPill
+                } else {
+                    ButtonVisualStyle::Disabled
+                },
+            );
+        }
         save_fg = mk(
             g.save_pill,
             EditorHitTarget::Save,
@@ -262,15 +272,17 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
             .workspace
             .active_beautify_panel()
             .is_some_and(|panel| panel.enabled);
-        beautify_fg = mk(
-            g.beautify_pill,
-            EditorHitTarget::BeautifyToggle,
-            if beautify_enabled {
-                ButtonVisualStyle::Primary
-            } else {
-                ButtonVisualStyle::PearlCapsule
-            },
-        );
+        if g.beautify_pill.width > 0 {
+            beautify_fg = mk(
+                g.beautify_pill,
+                EditorHitTarget::BeautifyToggle,
+                if beautify_enabled {
+                    ButtonVisualStyle::Primary
+                } else {
+                    ButtonVisualStyle::PearlCapsule
+                },
+            );
+        }
 
         if ed.beautify_drawer_open {
             let panel: WinBeautifyPanel = ed
@@ -439,21 +451,27 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
 
         draw_centered_label(dc, g.undo_pill, wtr("editor.undo"), ed.status_font, undo_fg);
         draw_centered_label(dc, g.redo_pill, wtr("editor.redo"), ed.status_font, redo_fg);
-        draw_centered_label(
-            dc,
-            g.delete_pill,
-            wtr("editor.delete"),
-            ed.status_font,
-            delete_fg,
-        );
-        draw_centered_label(
-            dc,
-            g.front_pill,
-            wtr("editor.front"),
-            ed.status_font,
-            front_fg,
-        );
-        draw_centered_label(dc, g.back_pill, wtr("editor.back"), ed.status_font, back_fg);
+        if g.delete_pill.width > 0 {
+            draw_centered_label(
+                dc,
+                g.delete_pill,
+                wtr("editor.delete"),
+                ed.status_font,
+                delete_fg,
+            );
+        }
+        if g.front_pill.width > 0 {
+            draw_centered_label(
+                dc,
+                g.front_pill,
+                wtr("editor.front"),
+                ed.status_font,
+                front_fg,
+            );
+        }
+        if g.back_pill.width > 0 {
+            draw_centered_label(dc, g.back_pill, wtr("editor.back"), ed.status_font, back_fg);
+        }
 
         let hover_hint = match ed.hovered {
             Some(EditorHitTarget::Copy) => {
@@ -481,15 +499,19 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
             _ => None,
         };
         let status_display = hover_hint.as_deref().unwrap_or(&ed.status_text);
-        draw_left_label(
-            dc,
-            g.status_rect,
-            status_display,
-            ed.status_font,
-            DesignTokens::INK_MUTED_48,
-        );
+        if g.status_rect.width > 8 {
+            draw_left_label(
+                dc,
+                g.status_rect,
+                status_display,
+                ed.status_font,
+                DesignTokens::INK_MUTED_48,
+            );
+        }
 
-        draw_centered_label(dc, g.copy_pill, wtr("editor.copy"), ed.status_font, copy_fg);
+        if g.copy_pill.width > 0 {
+            draw_centered_label(dc, g.copy_pill, wtr("editor.copy"), ed.status_font, copy_fg);
+        }
         draw_centered_label(
             dc,
             g.stitch_pill,
@@ -497,21 +519,25 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
             ed.status_font,
             stitch_fg,
         );
-        draw_centered_label(
-            dc,
-            g.stitch_tabs_pill,
-            &stitch_tabs_lbl,
-            ed.status_font,
-            stitch_tabs_fg,
-        );
+        if g.stitch_tabs_pill.width > 0 {
+            draw_centered_label(
+                dc,
+                g.stitch_tabs_pill,
+                &stitch_tabs_lbl,
+                ed.status_font,
+                stitch_tabs_fg,
+            );
+        }
         draw_centered_label(dc, g.save_pill, wtr("editor.save"), ed.ui_font, save_fg);
-        draw_centered_label(
-            dc,
-            g.beautify_pill,
-            wtr("editor.beautify"),
-            ed.status_font,
-            beautify_fg,
-        );
+        if g.beautify_pill.width > 0 {
+            draw_centered_label(
+                dc,
+                g.beautify_pill,
+                wtr("editor.beautify"),
+                ed.status_font,
+                beautify_fg,
+            );
+        }
 
         if ed.beautify_drawer_open {
             let panel: WinBeautifyPanel = ed
@@ -529,7 +555,7 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
                     scale_for_dpi(140, dpi),
                     scale_for_dpi(18, dpi),
                 ),
-                wtr("editor.beautify"),
+                wtr("editor.beautify.title"),
                 ed.ui_font,
                 DesignTokens::INK,
             );
@@ -539,6 +565,40 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
                 wtr("editor.beautify.enable"),
                 ed.status_font,
                 DesignTokens::INK,
+            );
+            let pad_lbl_w = scale_for_dpi(
+                estimate_pill_width_96(wtr("editor.beautify.padding"), 8, 48),
+                dpi,
+            );
+            let rad_lbl_w = scale_for_dpi(
+                estimate_pill_width_96(wtr("editor.beautify.radius"), 8, 48),
+                dpi,
+            );
+            let pad_lbl_rc = UiRect::new(
+                g.beautify_padding_stepper.x - scale_for_dpi(6, dpi) - pad_lbl_w,
+                g.beautify_padding_stepper.y,
+                pad_lbl_w,
+                g.beautify_padding_stepper.height,
+            );
+            let rad_lbl_rc = UiRect::new(
+                g.beautify_radius_stepper.x - scale_for_dpi(6, dpi) - rad_lbl_w,
+                g.beautify_radius_stepper.y,
+                rad_lbl_w,
+                g.beautify_radius_stepper.height,
+            );
+            draw_left_label(
+                dc,
+                pad_lbl_rc,
+                wtr("editor.beautify.padding"),
+                ed.status_font,
+                DesignTokens::INK_MUTED_48,
+            );
+            draw_left_label(
+                dc,
+                rad_lbl_rc,
+                wtr("editor.beautify.radius"),
+                ed.status_font,
+                DesignTokens::INK_MUTED_48,
             );
             draw_centered_label(
                 dc,

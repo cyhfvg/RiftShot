@@ -97,13 +97,14 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     y = gen_hdr_rc.bottom() + scale_for_dpi(6, dpi);
     let gen_row_h = scale_for_dpi(36, dpi);
     let gen_pad_y = scale_for_dpi(4, dpi);
-    let gen_card = UiRect::new(pad, y, card_w, gen_row_h * 6 + gen_pad_y * 2);
+    let gen_card = UiRect::new(pad, y, card_w, gen_row_h * 7 + gen_pad_y * 2);
     let row0_y = gen_card.y + gen_pad_y;
     let row1_y = row0_y + gen_row_h;
     let row2_y = row1_y + gen_row_h;
     let row3_y = row2_y + gen_row_h;
     let row4_y = row3_y + gen_row_h;
     let row5_y = row4_y + gen_row_h;
+    let row6_y = row5_y + gen_row_h;
     let gen_lbl_w = (gen_card.width - pill_w - scale_for_dpi(38, dpi)).max(60);
     let lang_lbl_rc = UiRect::new(
         gen_card.x + scale_for_dpi(16, dpi),
@@ -205,6 +206,18 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         pill_w,
         pill_h,
     );
+    let launch_lbl_rc = UiRect::new(
+        gen_card.x + scale_for_dpi(16, dpi),
+        row6_y,
+        gen_lbl_w,
+        gen_row_h,
+    );
+    let launch_rect = UiRect::new(
+        right_col_x,
+        row6_y + (gen_row_h - pill_h) / 2,
+        pill_w,
+        pill_h,
+    );
 
     // 3. Global shortcuts card (2 rows)
     y = gen_card.bottom() + scale_for_dpi(14, dpi);
@@ -271,6 +284,8 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     let delay_lbl_rc = shift(delay_lbl_rc);
     let dir_lbl_rc = shift(dir_lbl_rc);
     let template_lbl_rc = shift(template_lbl_rc);
+    let launch_lbl_rc = shift(launch_lbl_rc);
+    let launch_rect = shift(launch_rect);
     let lang_pill_rc = shift(lang_pill_rc);
     let copy_comp_rc = shift(copy_comp_rc);
     let copy_orig_rc = shift(copy_orig_rc);
@@ -291,6 +306,7 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     s.copy_original_rect = copy_orig_rc;
     s.save_compressed_rect = save_comp_rc;
     s.save_original_rect = save_orig_rc;
+    s.launch_at_login_rect = launch_rect;
     for (idx, raw) in delay_chip_raws.into_iter().enumerate() {
         s.delay_chip_rects[idx] = shift(raw);
     }
@@ -350,10 +366,22 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     let reset_fg;
     let cancel_fg;
     let save_fg;
+    let launch_fg;
 
     {
         let mut surf = dib.surface();
         surf.clear(DesignTokens::CANVAS_PARCHMENT);
+        // Continuous Pure White canvas behind the scrollable cards so the Editor card reads
+        // straight to the footer without a Parchment seam or cut-off hairline.
+        surf.fill_rect(
+            UiRect::new(
+                pad,
+                viewport_top,
+                card_w,
+                (footer_bar_rc.y - viewport_top).max(1),
+            ),
+            DesignTokens::CANVAS,
+        );
 
         // Flat zero-shadow `18px` `store-utility-card` sections (scrollable content first)
         surf.draw_utility_card(gen_card, card_r);
@@ -363,7 +391,7 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         // Subtle `#f0f0f0` row dividers inside general & shortcut cards
         let div_inset = scale_for_dpi(16, dpi);
         let gen_row_top = gen_card.y + scale_for_dpi(4, dpi);
-        for r in 1..6 {
+        for r in 1..7 {
             surf.fill_rect(
                 UiRect::new(
                     gen_card.x + div_inset,
@@ -458,6 +486,14 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
                 selected: s.draft.save_quality == OutputQuality::Original,
             },
             s.pressed == Some(SettingsHitTarget::SaveQuality(OutputQuality::Original)),
+        );
+        launch_fg = surf.draw_button(
+            launch_rect,
+            dpi,
+            ButtonVisualStyle::OptionChip {
+                selected: s.draft.launch_at_login,
+            },
+            s.pressed == Some(SettingsHitTarget::LaunchAtLogin),
         );
         for (idx, preset) in CAPTURE_DELAY_PRESETS.iter().enumerate() {
             let rc = s.delay_chip_rects[idx];
@@ -661,6 +697,14 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
             s.body_font,
             DesignTokens::BODY,
         );
+        draw_left_label(
+            dc,
+            launch_lbl_rc,
+            wtr("settings.launch_at_login"),
+            s.body_font,
+            DesignTokens::BODY,
+        );
+        draw_centered_label(dc, launch_rect, "", s.caption_font, launch_fg);
 
         draw_left_label(
             dc,

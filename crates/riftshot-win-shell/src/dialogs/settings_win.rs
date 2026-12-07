@@ -19,15 +19,15 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU, VK_RETURN, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, ES_AUTOHSCROLL, GetClientRect, GetWindowTextW,
-    IDC_ARROW, IsIconic, IsWindow, LoadCursorW, MINMAXINFO, RegisterClassW, SW_HIDE, SW_RESTORE,
-    SW_SHOW, SendMessageW, SetForegroundWindow, SetWindowTextW, ShowWindow, WM_CLOSE, WM_COMMAND,
-    WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SETFONT,
-    WM_SIZE, WM_SYSKEYDOWN, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPED,
-    WS_SYSMENU, WS_TABSTOP, WS_THICKFRAME, WS_VISIBLE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, IDC_ARROW, IsIconic, IsWindow,
+    LoadCursorW, MINMAXINFO, RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow,
+    SetWindowTextW, ShowWindow, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND,
+    WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSW, WS_CAPTION,
+    WS_CLIPCHILDREN, WS_OVERLAPPED, WS_SYSMENU, WS_THICKFRAME,
 };
 
+use super::settings_edit::{create_settings_edit, edit_text, set_edit_text};
 use super::settings_paint::paint_settings_frame;
 use crate::icons::win32::apply_window_icons;
 use crate::modern_ui::DesignTokens;
@@ -49,6 +49,7 @@ pub(super) enum SettingsHitTarget {
     SaveQuality(OutputQuality),
     CaptureDelay(u32),
     ShortcutPill(ShortcutAction),
+    LaunchAtLogin,
     ResetDefaults,
     Cancel,
     SaveApply,
@@ -81,6 +82,7 @@ pub(super) struct SettingsWindowState {
     pub(super) reset_rect: UiRect,
     pub(super) cancel_rect: UiRect,
     pub(super) save_rect: UiRect,
+    pub(super) launch_at_login_rect: UiRect,
     pub(super) dir_edit: HWND,
     pub(super) template_edit: HWND,
 }
@@ -221,6 +223,7 @@ pub fn show_settings_window() -> Result<()> {
             reset_rect: UiRect::default(),
             cancel_rect: UiRect::default(),
             save_rect: UiRect::default(),
+            launch_at_login_rect: UiRect::default(),
             dir_edit: create_settings_edit(
                 hwnd,
                 hinstance,
@@ -386,6 +389,9 @@ fn hit_test_settings(s: &SettingsWindowState, mx: i32, my: i32) -> Option<Settin
     if s.save_original_rect.contains(mx, my) {
         return Some(SettingsHitTarget::SaveQuality(OutputQuality::Original));
     }
+    if s.launch_at_login_rect.contains(mx, my) {
+        return Some(SettingsHitTarget::LaunchAtLogin);
+    }
     for (idx, rc) in s.delay_chip_rects.iter().enumerate() {
         if rc.contains(mx, my) {
             return Some(SettingsHitTarget::CaptureDelay(CAPTURE_DELAY_PRESETS[idx]));
@@ -527,6 +533,18 @@ fn commit_settings_save(hwnd: HWND) {
     let Some(draft) = draft_opt else {
         return;
     };
+    // Persist the autostart toggle before applying the rest of the draft. A registry failure
+    // keeps the window open with an inline error instead of silently diverging from the draft.
+    if let Err(err) = crate::autostart::set_enabled(draft.launch_at_login) {
+        SETTINGS_WIN.with(|slot| {
+            if let Some(s) = slot.borrow_mut().as_mut() {
+                s.error_msg = Some(err.to_string());
+            }
+        });
+        // SAFETY: Repainting autostart error banner.
+        unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+        return;
+    }
     match apply_and_save_settings(draft) {
         Ok(_) => {
             crate::tray::win32::notify_settings_updated(true);
@@ -542,111 +560,6 @@ fn commit_settings_save(hwnd: HWND) {
             // SAFETY: Repainting validation error banner.
             unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
         }
-    }
-}
-
-/// Creates a child Win32 `EDIT` control owned by the Settings window and assigns `font`.
-///
-/// # Arguments
-/// * `parent` - Parent Settings window handle.
-/// * `instance` - Executable module `HINSTANCE`.
-/// * `text` - Initial UTF-8 text value.
-/// * `font` - GDI font handle applied via `WM_SETFONT`.
-///
-/// # Returns
-/// * `HWND` - Newly created child edit handle (or null on failure).
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// let hwnd_edit = create_settings_edit(hwnd, hinstance, &cfg.save_directory, font);
-/// ```
-fn create_settings_edit(
-    parent: HWND,
-    instance: *mut core::ffi::c_void,
-    text: &str,
-    font: HFONT,
-) -> HWND {
-    let class_name = to_wide_null("EDIT");
-    let wide = to_wide_null(text);
-    // SAFETY: Creating a borderless child edit inset inside the drawn full-pill capsule.
-    let edit = unsafe {
-        CreateWindowExW(
-            0,
-            class_name.as_ptr(),
-            wide.as_ptr(),
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | (ES_AUTOHSCROLL as u32),
-            0,
-            0,
-            10,
-            10,
-            parent,
-            ptr::null_mut(),
-            instance,
-            ptr::null(),
-        )
-    };
-    if !edit.is_null() && !font.is_null() {
-        // SAFETY: `edit` is a live child window and `font` is a live GDI font.
-        unsafe { SendMessageW(edit, WM_SETFONT, font as usize, 1) };
-    }
-    edit
-}
-
-/// Replaces the current UTF-8 text of a child Win32 `EDIT` control.
-///
-/// # Arguments
-/// * `hwnd` - Child `EDIT` window handle (may be null).
-/// * `text` - Replacement UTF-8 text string.
-///
-/// # Returns
-/// * `()` - Updates control text when `hwnd` is non-null.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// set_edit_text(s.dir_edit, &s.draft.save_directory);
-/// ```
-fn set_edit_text(hwnd: HWND, text: &str) {
-    if !hwnd.is_null() {
-        let wide = to_wide_null(text);
-        // SAFETY: `hwnd` is a live child edit handle and `wide` is NUL-terminated.
-        unsafe {
-            SetWindowTextW(hwnd, wide.as_ptr());
-        }
-    }
-}
-
-/// Reads the current UTF-8 text from a child Win32 `EDIT` control.
-///
-/// # Arguments
-/// * `hwnd` - Child `EDIT` window handle (may be null).
-///
-/// # Returns
-/// * `String` - Current control text (empty when `hwnd` is null or empty).
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// let value = edit_text(st.save_dir_edit);
-/// ```
-fn edit_text(hwnd: HWND) -> String {
-    if hwnd.is_null() {
-        return String::new();
-    }
-    let mut buf = [0u16; 512];
-    // SAFETY: `buf` is writable and `hwnd` is a live edit control.
-    let n = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
-    if n <= 0 {
-        String::new()
-    } else {
-        String::from_utf16_lossy(&buf[..n as usize])
     }
 }
 
@@ -914,6 +827,17 @@ unsafe extern "system" fn settings_wnd_proc(
                         }
                     });
                     // SAFETY: Repainting recording pill highlight.
+                    unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+                }
+                Some(SettingsHitTarget::LaunchAtLogin) => {
+                    SETTINGS_WIN.with(|slot| {
+                        if let Some(s) = slot.borrow_mut().as_mut() {
+                            s.draft.launch_at_login = !s.draft.launch_at_login;
+                            s.recording = None;
+                            s.error_msg = None;
+                        }
+                    });
+                    // SAFETY: Repainting toggled autostart chip.
                     unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
                 }
                 Some(SettingsHitTarget::ResetDefaults) => {

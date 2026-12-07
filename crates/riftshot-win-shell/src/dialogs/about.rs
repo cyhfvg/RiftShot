@@ -32,13 +32,14 @@ use crate::screen::to_wide_null;
 use crate::state::{current_settings, wtr};
 use crate::ui::gdi::{
     UiFontWeight, center_window_on_cursor_monitor, create_ui_font_weighted,
-    draw_centered_display_label, draw_centered_label, get_window_dpi, to_win_rect,
+    draw_centered_display_label, draw_centered_label, get_window_dpi, show_error_box, to_win_rect,
 };
 use crate::ui::{UiRect, rgb_to_colorref, scale_for_dpi};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AboutHitTarget {
     RepoLink,
+    CheckUpdates,
     CloseButton,
 }
 
@@ -53,6 +54,7 @@ struct AboutWindowState {
     hovered: Option<AboutHitTarget>,
     pressed: Option<AboutHitTarget>,
     repo_rect: UiRect,
+    update_rect: UiRect,
     close_rect: UiRect,
 }
 
@@ -165,6 +167,7 @@ pub fn show_about_window() -> Result<()> {
             hovered: None,
             pressed: None,
             repo_rect: UiRect::default(),
+            update_rect: UiRect::default(),
             close_rect: UiRect::default(),
         });
     });
@@ -319,6 +322,8 @@ unsafe extern "system" fn about_wnd_proc(
                 };
                 let hit = if s.repo_rect.contains(mx, my) {
                     Some(AboutHitTarget::RepoLink)
+                } else if s.update_rect.contains(mx, my) {
+                    Some(AboutHitTarget::CheckUpdates)
                 } else if s.close_rect.contains(mx, my) {
                     Some(AboutHitTarget::CloseButton)
                 } else {
@@ -383,6 +388,12 @@ unsafe extern "system" fn about_wnd_proc(
                 Some(AboutHitTarget::RepoLink) => {
                     let meta = AboutMetadata::localized(&current_settings().language);
                     open_url_in_browser(hwnd, &meta.repository);
+                }
+                Some(AboutHitTarget::CheckUpdates) => {
+                    if let Err(err) = super::update_win::show_update_window() {
+                        // SAFETY: `hwnd` is the live About window.
+                        unsafe { show_error_box(hwnd, &err.to_string()) };
+                    }
                 }
                 Some(AboutHitTarget::CloseButton) => {
                     // SAFETY: Hiding reusable About window.
@@ -470,10 +481,15 @@ unsafe extern "system" fn about_wnd_proc(
                     UiRect::new(pad, card_y, cw - pad * 2, row_h * 2 + scale_for_dpi(8, dpi));
 
                 let btn_w = scale_for_dpi(116, dpi);
+                let update_w = scale_for_dpi(140, dpi);
                 let btn_h = scale_for_dpi(34, dpi);
+                let btn_gap = scale_for_dpi(10, dpi);
                 let btn_y = (ch - scale_for_dpi(20, dpi) - btn_h)
                     .max(card_rc.bottom() + scale_for_dpi(14, dpi));
-                let close_rc = UiRect::new((cw - btn_w) / 2, btn_y, btn_w, btn_h);
+                let total_w = update_w + btn_gap + btn_w;
+                let btn_start_x = (cw - total_w) / 2;
+                let update_rc = UiRect::new(btn_start_x, btn_y, update_w, btn_h);
+                let close_rc = UiRect::new(btn_start_x + update_w + btn_gap, btn_y, btn_w, btn_h);
 
                 let lbl_col_w = scale_for_dpi(96, dpi);
                 let author_lbl_rc = UiRect::new(
@@ -494,11 +510,12 @@ unsafe extern "system" fn about_wnd_proc(
                     UiRect::new(author_val_rc.x, repo_lbl_rc.y, author_val_rc.width, row_h);
 
                 s.repo_rect = repo_val_rc;
+                s.update_rect = update_rc;
                 s.close_rect = close_rc;
 
                 // SAFETY: Offscreen 32bpp DIB rendering.
                 if let Some(mut dib) = unsafe { OffscreenDib::create(hdc, cw, ch) } {
-                    let close_fg = {
+                    let (update_fg, close_fg) = {
                         let mut surf = dib.surface();
                         // Alternating `product-tile-light` (`#ffffff`) -> `product-tile-parchment` (`#f5f5f7`)
                         surf.fill_rect(hero_tile, DesignTokens::CANVAS);
@@ -525,12 +542,19 @@ unsafe extern "system" fn about_wnd_proc(
                             ),
                             DesignTokens::DIVIDER_SOFT,
                         );
-                        surf.draw_button(
+                        let update_fg = surf.draw_button(
+                            update_rc,
+                            dpi,
+                            ButtonVisualStyle::SecondaryPill,
+                            s.pressed == Some(AboutHitTarget::CheckUpdates),
+                        );
+                        let close_fg = surf.draw_button(
                             close_rc,
                             dpi,
                             ButtonVisualStyle::Primary,
                             s.pressed == Some(AboutHitTarget::CloseButton),
-                        )
+                        );
+                        (update_fg, close_fg)
                     };
 
                     let dc = dib.hdc();
@@ -597,6 +621,13 @@ unsafe extern "system" fn about_wnd_proc(
                             &meta.repository,
                             s.sub_font,
                             DesignTokens::PRIMARY,
+                        );
+                        draw_centered_label(
+                            dc,
+                            update_rc,
+                            wtr("menu.check_updates"),
+                            s.sub_font,
+                            update_fg,
                         );
                         draw_centered_label(dc, close_rc, wtr("about.close"), s.sub_font, close_fg);
                         dib.present(hdc);

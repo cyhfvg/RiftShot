@@ -250,11 +250,18 @@ pub(super) fn stitch_tabs_button_label(tab_count: usize) -> String {
 /// layout_editor_controls(hwnd);
 /// ```
 pub(super) fn layout_editor_controls(hwnd: HWND) {
-    let Some((canvas_hwnd, dpi, tab_count)) = EDITOR.with(|slot| {
+    let Some((canvas_hwnd, dpi, tab_count, beautify_open)) = EDITOR.with(|slot| {
         slot.borrow()
             .as_ref()
             .filter(|ed| ed.hwnd == hwnd)
-            .map(|ed| (ed.canvas_hwnd, ed.dpi, ed.workspace.tabs().len()))
+            .map(|ed| {
+                (
+                    ed.canvas_hwnd,
+                    ed.dpi,
+                    ed.workspace.tabs().len(),
+                    ed.beautify_drawer_open,
+                )
+            })
     }) else {
         return;
     };
@@ -383,7 +390,9 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
 
     let needed_top_h = callout_style_pill.bottom() + scale_for_dpi(10, dpi);
     let bottom_h = scale_for_dpi(54, dpi);
-    let canvas_h = (ch - needed_top_h - bottom_h).max(1);
+    let drawer_h = scale_for_dpi(132, dpi);
+    let reserve = if beautify_open { drawer_h } else { 0 };
+    let canvas_h = (ch - needed_top_h - bottom_h - reserve).max(1);
     let top_bar = UiRect::new(0, 0, cw, needed_top_h);
     let canvas = UiRect::new(0, needed_top_h, cw, canvas_h);
     let bottom_bar = UiRect::new(
@@ -396,18 +405,13 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
     // 4. Bottom action & export bar (includes Stitch Tabs enabled at >= 2 tabs)
     let by = bottom_bar.y + (bottom_bar.height - pill_h) / 2;
     let btn_gap = scale_for_dpi(6, dpi);
-    let mut lx = pad;
-    let mk_left = |lx_ref: &mut i32, key: &'static str, min_w: i32| -> UiRect {
-        let bw = scale_for_dpi(estimate_pill_width_96(wtr(key), 22, min_w), dpi);
-        let r = UiRect::new(*lx_ref, by, bw, pill_h);
-        *lx_ref += bw + btn_gap;
-        r
-    };
-    let undo_pill = mk_left(&mut lx, "editor.undo", 54);
-    let redo_pill = mk_left(&mut lx, "editor.redo", 54);
-    let delete_pill = mk_left(&mut lx, "editor.delete", 60);
-    let front_pill = mk_left(&mut lx, "editor.front", 54);
-    let back_pill = mk_left(&mut lx, "editor.back", 54);
+    let min_gap = scale_for_dpi(16, dpi);
+
+    let undo_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.undo"), 22, 54), dpi);
+    let redo_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.redo"), 22, 54), dpi);
+    let delete_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.delete"), 22, 60), dpi);
+    let front_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.front"), 22, 54), dpi);
+    let back_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.back"), 22, 54), dpi);
 
     let stitch_tabs_lbl = stitch_tabs_button_label(tab_count);
     let save_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.save"), 28, 80), dpi);
@@ -417,32 +421,123 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
         dpi,
     );
     let copy_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.copy"), 24, 66), dpi);
+    let beautify_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.beautify"), 22, 66), dpi);
 
-    let save_pill = UiRect::new(cw - pad - save_w, by, save_w, pill_h);
-    let stitch_tabs_pill = UiRect::new(
-        save_pill.x - btn_gap - stitch_tabs_w,
-        by,
-        stitch_tabs_w,
-        pill_h,
-    );
-    let stitch_pill = UiRect::new(
-        stitch_tabs_pill.x - btn_gap - stitch_w,
-        by,
-        stitch_w,
-        pill_h,
-    );
-    let copy_pill = UiRect::new(stitch_pill.x - btn_gap - copy_w, by, copy_w, pill_h);
+    // Greedy two-end layout: undo/redo on the left and stitch/save on the right are always
+    // visible; the middle pills drop from the overlap outward until both sides fit.
+    let mut keep_delete = true;
+    let mut keep_front = true;
+    let mut keep_back = true;
+    let mut keep_copy = true;
+    let mut keep_stitch_tabs = true;
+    let mut keep_beautify = true;
+
+    let mut undo_pill;
+    let mut redo_pill;
+    let mut delete_pill;
+    let mut front_pill;
+    let mut back_pill;
+    let mut copy_pill;
+    let mut stitch_pill;
+    let mut stitch_tabs_pill;
+    let mut save_pill;
+    let mut beautify_pill;
+    let mut lx;
+    let mut rx;
+
+    loop {
+        lx = pad;
+        undo_pill = UiRect::new(lx, by, undo_w, pill_h);
+        lx += undo_w + btn_gap;
+        redo_pill = UiRect::new(lx, by, redo_w, pill_h);
+        lx += redo_w + btn_gap;
+        delete_pill = if keep_delete {
+            let r = UiRect::new(lx, by, delete_w, pill_h);
+            lx += delete_w + btn_gap;
+            r
+        } else {
+            UiRect::default()
+        };
+        front_pill = if keep_front {
+            let r = UiRect::new(lx, by, front_w, pill_h);
+            lx += front_w + btn_gap;
+            r
+        } else {
+            UiRect::default()
+        };
+        back_pill = if keep_back {
+            let r = UiRect::new(lx, by, back_w, pill_h);
+            lx += back_w + btn_gap;
+            r
+        } else {
+            UiRect::default()
+        };
+
+        // Right group (left-to-right: beautify, copy, stitch, stitch_tabs, save) with save
+        // pinned to the right edge.
+        save_pill = UiRect::new(cw - pad - save_w, by, save_w, pill_h);
+        let mut cursor = save_pill.x - btn_gap;
+        stitch_tabs_pill = if keep_stitch_tabs {
+            let r = UiRect::new(cursor - stitch_tabs_w, by, stitch_tabs_w, pill_h);
+            cursor = r.x - btn_gap;
+            r
+        } else {
+            UiRect::default()
+        };
+        stitch_pill = UiRect::new(cursor - stitch_w, by, stitch_w, pill_h);
+        cursor = stitch_pill.x - btn_gap;
+        copy_pill = if keep_copy {
+            let r = UiRect::new(cursor - copy_w, by, copy_w, pill_h);
+            cursor = r.x - btn_gap;
+            r
+        } else {
+            UiRect::default()
+        };
+        beautify_pill = if keep_beautify {
+            UiRect::new(cursor - beautify_w, by, beautify_w, pill_h)
+        } else {
+            UiRect::default()
+        };
+        rx = if keep_beautify {
+            beautify_pill.x
+        } else if keep_copy {
+            copy_pill.x
+        } else if keep_stitch_tabs {
+            stitch_tabs_pill.x
+        } else {
+            stitch_pill.x
+        };
+
+        if rx >= lx + min_gap {
+            break;
+        }
+        if keep_beautify {
+            keep_beautify = false;
+        } else if keep_copy {
+            keep_copy = false;
+        } else if keep_stitch_tabs {
+            keep_stitch_tabs = false;
+        } else if keep_back {
+            keep_back = false;
+        } else if keep_front {
+            keep_front = false;
+        } else if keep_delete {
+            keep_delete = false;
+        } else {
+            break;
+        }
+    }
 
     let status_x = lx + scale_for_dpi(8, dpi);
-    let status_w = (copy_pill.x - status_x - scale_for_dpi(8, dpi)).max(16);
+    let status_w = (rx - lx - scale_for_dpi(16, dpi)).max(0);
     let status_rect = UiRect::new(status_x, by, status_w, pill_h);
 
-    // 5. Beautify toggle chip next to the export actions + compact drawer above the bottom bar
-    let beautify_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.beautify"), 22, 66), dpi);
-    let beautify_pill = UiRect::new(copy_pill.x - btn_gap - beautify_w, by, beautify_w, pill_h);
-
-    let drawer_h = scale_for_dpi(132, dpi);
-    let beautify_drawer = UiRect::new(0, bottom_bar.y - drawer_h, cw, drawer_h);
+    // 5. Compact Beautify drawer above the bottom bar (reserved only while open)
+    let beautify_drawer = if beautify_open {
+        UiRect::new(0, bottom_bar.y - drawer_h, cw, drawer_h)
+    } else {
+        UiRect::default()
+    };
     let drawer_pad = scale_for_dpi(10, dpi);
     let drawer_gap = scale_for_dpi(6, dpi);
     let drawer_chip_h = scale_for_dpi(24, dpi);
@@ -460,27 +555,47 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
         dpi,
     );
 
-    // Row 1: on/off toggle + padding stepper + radius stepper
+    // Row 1: on/off toggle + padding label + padding stepper + radius label + radius stepper
     let enable_rc = UiRect::new(
         drawer_pad,
         beautify_drawer.y + drawer_pad,
         enable_w,
         drawer_chip_h,
     );
-    let padding_stepper = UiRect::new(
+    let pad_lbl_w = scale_for_dpi(
+        estimate_pill_width_96(wtr("editor.beautify.padding"), 8, 48),
+        dpi,
+    );
+    let pad_lbl_rc = UiRect::new(
         enable_rc.right() + drawer_gap,
+        enable_rc.y,
+        pad_lbl_w,
+        drawer_chip_h,
+    );
+    let padding_stepper = UiRect::new(
+        pad_lbl_rc.right() + drawer_gap,
         enable_rc.y,
         stepper_w,
         drawer_chip_h,
     );
-    let radius_stepper = UiRect::new(
+    let rad_lbl_w = scale_for_dpi(
+        estimate_pill_width_96(wtr("editor.beautify.radius"), 8, 48),
+        dpi,
+    );
+    let rad_lbl_rc = UiRect::new(
         padding_stepper.right() + drawer_gap,
+        enable_rc.y,
+        rad_lbl_w,
+        drawer_chip_h,
+    );
+    let radius_stepper = UiRect::new(
+        rad_lbl_rc.right() + drawer_gap,
         enable_rc.y,
         stepper_w,
         drawer_chip_h,
     );
 
-    // Row 2: shadow checkbox chip
+    // Row 2: shadow checkbox chip + backdrop preset dropdown chip + aspect dropdown chip
     let shadow_w = scale_for_dpi(
         estimate_pill_width_96(wtr("editor.beautify.shadow"), 20, 64),
         dpi,
@@ -491,17 +606,15 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
         shadow_w,
         drawer_chip_h,
     );
-
-    // Row 3: backdrop preset dropdown chip + aspect dropdown chip
     let backdrop_rc = UiRect::new(
-        drawer_pad,
-        shadow_rc.bottom() + drawer_gap,
+        shadow_rc.right() + drawer_gap,
+        enable_rc.bottom() + drawer_gap,
         backdrop_w,
         drawer_chip_h,
     );
     let aspect_rc = UiRect::new(
         backdrop_rc.right() + drawer_gap,
-        shadow_rc.bottom() + drawer_gap,
+        enable_rc.bottom() + drawer_gap,
         aspect_w,
         drawer_chip_h,
     );

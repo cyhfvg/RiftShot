@@ -452,6 +452,8 @@ pub(super) fn execute_editor_target_inner(
                     ed.beautify_drawer_open = !ed.beautify_drawer_open;
                 }
             });
+            // Reflow the canvas and drawer immediately; `layout_editor_controls` repaints.
+            layout_editor_controls(hwnd);
         }
         EditorHitTarget::BeautifyEnable => {
             EDITOR.with(|slot| {

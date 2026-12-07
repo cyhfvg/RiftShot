@@ -5,7 +5,8 @@ use std::ptr;
 use windows_sys::Win32::Foundation::{HWND, POINT};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, DestroyWindow, GetCursorPos, HMENU, MF_CHECKED,
-    MF_POPUP, MF_SEPARATOR, MF_STRING, TPM_RETURNCMD, TrackPopupMenu,
+    MF_POPUP, MF_SEPARATOR, MF_STRING, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD,
+    TrackPopupMenu,
 };
 
 use super::interact::{set_pin_opacity, toggle_click_through, toggle_fold, toggle_shadow};
@@ -125,7 +126,15 @@ pub(super) fn show_pin_menu(hwnd: HWND) {
     let selected = unsafe {
         GetCursorPos(&mut pt);
         windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
-        let cmd = TrackPopupMenu(menu, TPM_RETURNCMD, pt.x, pt.y, 0, hwnd, ptr::null());
+        let cmd = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_BOTTOMALIGN | TPM_LEFTALIGN,
+            pt.x,
+            pt.y,
+            0,
+            hwnd,
+            ptr::null(),
+        );
         DestroyMenu(menu);
         cmd
     };

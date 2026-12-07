@@ -399,12 +399,14 @@ unsafe extern "system" fn confirm_wnd_proc(
         }
         WM_KEYDOWN => {
             let vk = wparam as u16;
+            // Enter = Primary; Esc = Secondary (discard), matching the Editor's
+            // Esc-to-discard convention once the confirmation dialog is open.
             CONFIRM_WIN.with(|slot| {
                 if let Some(s) = slot.borrow_mut().as_mut() {
                     if vk == VK_RETURN {
                         s.choice = Some(ConfirmResult::Primary);
                     } else if vk == VK_ESCAPE {
-                        s.choice = Some(ConfirmResult::Cancel);
+                        s.choice = Some(ConfirmResult::Secondary);
                     }
                 }
             });

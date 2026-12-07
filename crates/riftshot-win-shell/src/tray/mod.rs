@@ -25,14 +25,10 @@ pub enum TrayCommand {
     About = 1008,
     /// Open the Settings & Shortcuts window.
     SettingsShortcuts = 1009,
-    /// Manually open the Software Update window and check GitHub Releases.
-    CheckForUpdates = 1010,
     /// Count down, then freeze the desktop and box-select into the editor.
     CaptureDelayed = 1011,
     /// Freeze the desktop and click a window into the editor.
     CaptureWindow = 1012,
-    /// Freeze the desktop and click a control into the editor.
-    CaptureControl = 1013,
     /// Paste the clipboard image into the editor.
     PasteEditor = 1014,
     /// Paste the clipboard image into the stitcher queue.
@@ -45,12 +41,8 @@ pub enum TrayCommand {
     RepeatLastRegion = 1018,
     /// Auto-scroll the selected region and stitch a long screenshot.
     ScrollCapture = 1019,
-    /// Capture the last region directly into a pinned window.
-    QuickPin = 1020,
     /// Pin the clipboard image without capturing.
     PasteClipboardPin = 1021,
-    /// Toggle the per-user Windows login item registration.
-    ToggleLaunchAtLogin = 1022,
     /// Terminate `RiftShot` cleanly.
     Quit = 1099,
 }
