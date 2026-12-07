@@ -145,7 +145,7 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 ```json
 {
   "name": "RiftShot",
-  "version": "0.1.14",
+  "version": "0.1.15",
   "slogan": "Capture, annotate, and stitch screenshots with native speed.",
   "author": "cSan",
   "repository": "https://github.com/cyhfvg/RiftShot"
@@ -261,18 +261,18 @@ Supported `"type"` variants:
 ```json
 {
   "current_version": "0.1.13",
-  "latest_version": "0.1.14",
-  "tag_name": "v0.1.14",
+  "latest_version": "0.1.15",
+  "tag_name": "v0.1.15",
   "has_update": true,
   "release_notes": "### Highlights\n...",
-  "html_url": "https://github.com/cyhfvg/RiftShot/releases/tag/v0.1.14",
+  "html_url": "https://github.com/cyhfvg/RiftShot/releases/tag/v0.1.15",
   "published_at": "2026-12-02T00:00:00Z",
   "asset": {
-    "name": "RiftShot-v0.1.14-aarch64-apple-darwin.tar.gz",
-    "download_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.1.14/RiftShot-v0.1.14-aarch64-apple-darwin.tar.gz",
+    "name": "RiftShot-v0.1.15-aarch64-apple-darwin.tar.gz",
+    "download_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.1.15/RiftShot-v0.1.15-aarch64-apple-darwin.tar.gz",
     "size": 4194304
   },
-  "checksums_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.1.14/SHA256SUMS.txt",
+  "checksums_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.1.15/SHA256SUMS.txt",
   "target_triple": "aarch64-apple-darwin"
 }
 ```

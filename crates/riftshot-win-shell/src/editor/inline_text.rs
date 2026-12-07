@@ -489,12 +489,12 @@ mod tests {
     /// stays inside the canvas client area.
     #[test]
     fn inline_edit_rect_follows_anchor_and_clamps_to_canvas() {
-        // 100% zoom: a 400x200 image drawn at origin (28, 28) inside an 800x600 canvas.
+        // 100% zoom: a 400x200 image fits inside the 800x600 canvas and is centered at (200, 200).
         let vp = CanvasViewport::compute(800, 600, 400, 200, 0, 0, 28);
-        assert_eq!(vp.image_to_screen(50.0, 30.0), (78, 58));
+        assert_eq!(vp.image_to_screen(50.0, 30.0), (250, 230));
 
         let rect = inline_text_edit_rect(&vp, Point2D::new(50.0, 30.0), 20.0, 96, 800, 600);
-        assert_eq!((rect.x, rect.y), (78, 58));
+        assert_eq!((rect.x, rect.y), (250, 230));
         assert!(rect.width > 0 && rect.x + rect.width <= 800);
         assert!(rect.height > 0 && rect.y + rect.height <= 600);
 
@@ -504,7 +504,8 @@ mod tests {
         assert!(rect.y + rect.height <= 600);
         assert!(rect.width > 0 && rect.height > 0);
 
-        // 200% zoom: the anchor maps to doubled client pixels.
+        // 200% zoom: the image is 800x400, so it overflows horizontally (origin 28) and
+        // stays vertically centered (origin 100).
         let vp_zoomed = CanvasViewport::compute_zoomed(CanvasProjection {
             client_w: 800,
             client_h: 600,
@@ -515,8 +516,8 @@ mod tests {
             pad: 28,
             zoom_millis: 2000,
         });
-        assert_eq!(vp_zoomed.image_to_screen(50.0, 30.0), (128, 88));
+        assert_eq!(vp_zoomed.image_to_screen(50.0, 30.0), (128, 160));
         let rect = inline_text_edit_rect(&vp_zoomed, Point2D::new(50.0, 30.0), 20.0, 96, 800, 600);
-        assert_eq!((rect.x, rect.y), (128, 88));
+        assert_eq!((rect.x, rect.y), (128, 160));
     }
 }

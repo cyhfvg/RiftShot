@@ -10,7 +10,7 @@
 
 对标跨平台与各平台头部成熟截图工具（**CleanShot X**、**Snipaste**、**PixPin**、**Shottr**、**FastStone Capture**、**ShareX**），RiftShot 当前已具备扎实的「选区捕获 + 18 工具矢量/像素标注 + 手动队列多图拼接 + 桌面置顶贴图 + 命令行批处理」底座，但在高频进阶生产力场景上仍存在以下关键能力缺口：
 
-| 核心能力维度 | CleanShot X | Snipaste | PixPin | Shottr | RiftShot (当前 `v0.1.14`) | 规划新增特性编号 |
+| 核心能力维度 | CleanShot X | Snipaste | PixPin | Shottr | RiftShot (当前 `v0.1.15`) | 规划新增特性编号 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
 | 基础选区 / 窗口拾取 / 延时截屏 | ✅ | ✅ | ✅ | ✅ | ✅（待修精度） | 见审查报告 `BUG-15`/`UX-11` |
 | 多图手动队列纵横拼接 | ❌ | ❌ | ✅ | ❌ | ✅ | 已具备（RiftShot 差异化优势） |
