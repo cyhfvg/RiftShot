@@ -854,3 +854,26 @@ fn crop_rotate_flip_and_duplicate_preserve_single_step_undo_and_no_double_burn()
         (60, 80)
     );
 }
+
+#[test]
+fn selection_outline_hit_test_matches_edges_and_line_segments() {
+    let rect = SelectionOutline::Rect {
+        x: 5,
+        y: 5,
+        w: 40,
+        h: 30,
+    };
+    assert!(rect.hit_test(25.0, 5.0, 2.0), "top edge");
+    assert!(!rect.hit_test(25.0, 20.0, 2.0), "interior is not an edge");
+    assert!(
+        rect.hit_test(3.0, 20.0, 2.0),
+        "left edge, exactly at tolerance"
+    );
+    assert!(!rect.hit_test(0.0, 20.0, 2.0), "beyond tolerance");
+
+    let line = SelectionOutline::Line {
+        start: Point2D::new(0.0, 0.0),
+        end: Point2D::new(10.0, 0.0),
+    };
+    assert!(line.hit_test(5.0, 1.5, 2.0), "near line segment");
+}

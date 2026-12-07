@@ -4,7 +4,7 @@ use riftshot_core::codec::OutputQuality;
 use riftshot_core::i18n::available_locales;
 use riftshot_core::image_buf::RgbaColor;
 use riftshot_core::settings::{CAPTURE_DELAY_PRESETS, PlatformKind, ShortcutAction};
-use windows_sys::Win32::Graphics::Gdi::HDC;
+use windows_sys::Win32::Graphics::Gdi::{HDC, IntersectClipRect, RestoreDC, SaveDC};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::MoveWindow;
 
@@ -21,6 +21,9 @@ use crate::ui::{UiRect, scale_for_dpi};
 /// Uses an alternating Pure White (`#ffffff`) header band over a Parchment (`#f5f5f7`) body with
 /// flat `18px` `store-utility-card` containers, soft `#f0f0f0` row dividers, full-pill
 /// `configurator-option-chip` shortcut recorders, and a high-contrast `#272729` validation banner.
+///
+/// The header and footer bands stay pinned at any client height; the cards between them scroll
+/// vertically through the mouse wheel (`s.scroll_y` clamped to `[0, s.scroll_max]`).
 ///
 /// # Arguments
 /// * `hdc` - Active paint DC from `BeginPaint`.
@@ -50,9 +53,10 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     let pill_h = scale_for_dpi(28, dpi);
     let card_r = scale_for_dpi(DesignRadius::LG, dpi) as f32;
 
-    // 1. Alternating Pure White header strip (`#ffffff`) with 1px `#e0e0e0` bottom hairline
+    // 1. Alternating Pure White header strip (`#ffffff`) with 1px `#e0e0e0` bottom hairline (fixed)
     let header_h = scale_for_dpi(66, dpi);
     let header_rc = UiRect::new(0, 0, cw, header_h);
+    let viewport_top = header_h;
     let title_rc = UiRect::new(pad, scale_for_dpi(12, dpi), card_w, scale_for_dpi(26, dpi));
     let hint_rc = UiRect::new(
         pad,
@@ -61,8 +65,29 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         scale_for_dpi(18, dpi),
     );
 
+    // 5. Sticky bottom action bar (`#ffffff` with 1px `#e0e0e0` top hairline) (fixed)
+    let footer_h = scale_for_dpi(58, dpi);
+    let footer_bar_rc = UiRect::new(0, (ch - footer_h).max(viewport_top), cw, footer_h);
+    let btn_h = scale_for_dpi(34, dpi);
+    let footer_y = footer_bar_rc.y + (footer_bar_rc.height - btn_h) / 2;
+    let reset_w = scale_for_dpi(132, dpi);
+    let cancel_w = scale_for_dpi(96, dpi);
+    let save_w = scale_for_dpi(134, dpi);
+    s.reset_rect = UiRect::new(pad, footer_y, reset_w, btn_h);
+    s.save_rect = UiRect::new(cw - pad - save_w, footer_y, save_w, btn_h);
+    s.cancel_rect = UiRect::new(
+        s.save_rect.x - scale_for_dpi(10, dpi) - cancel_w,
+        footer_y,
+        cancel_w,
+        btn_h,
+    );
+
+    // Scrollable content flows from below the fixed header. Lay everything out unscrolled first,
+    // then derive `scroll_max` and shift the scrollable rects by `s.scroll_y`.
+    let content_base = header_rc.bottom() + scale_for_dpi(12, dpi);
+
     // 2. General section card (Language + Copy Quality + Save Quality)
-    let mut y = header_rc.bottom() + scale_for_dpi(12, dpi);
+    let mut y = content_base;
     let gen_hdr_rc = UiRect::new(
         pad + scale_for_dpi(4, dpi),
         y,
@@ -137,15 +162,11 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         pill_w - seg_w - seg_gap,
         pill_h,
     );
-    s.lang_pill_rect = lang_pill_rc;
-    s.copy_compressed_rect = copy_comp_rc;
-    s.copy_original_rect = copy_orig_rc;
-    s.save_compressed_rect = save_comp_rc;
-    s.save_original_rect = save_orig_rc;
     let delay_gap = scale_for_dpi(4, dpi);
     let delay_n = CAPTURE_DELAY_PRESETS.len() as i32;
     let delay_w = (pill_w - delay_gap * (delay_n - 1)) / delay_n.max(1);
     let delay_y = row3_y + (gen_row_h - pill_h) / 2;
+    let mut delay_chip_raws = [UiRect::default(); 4];
     for (idx, _) in CAPTURE_DELAY_PRESETS.iter().enumerate() {
         let i = idx as i32;
         let chip_w = if idx + 1 == CAPTURE_DELAY_PRESETS.len() {
@@ -153,7 +174,7 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         } else {
             delay_w
         };
-        s.delay_chip_rects[idx] = UiRect::new(
+        delay_chip_raws[idx] = UiRect::new(
             right_col_x + i * (delay_w + delay_gap),
             delay_y,
             chip_w.max(1),
@@ -184,31 +205,6 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         pill_w,
         pill_h,
     );
-    let dir_inner = dir_edit_rc.inset(scale_for_dpi(12, dpi), scale_for_dpi(5, dpi));
-    let template_inner = template_edit_rc.inset(scale_for_dpi(12, dpi), scale_for_dpi(5, dpi));
-    // SAFETY: The edit handles belong to this Settings window and stay live while it is open.
-    unsafe {
-        if !s.dir_edit.is_null() {
-            MoveWindow(
-                s.dir_edit,
-                dir_inner.x,
-                dir_inner.y,
-                dir_inner.width,
-                dir_inner.height,
-                1,
-            );
-        }
-        if !s.template_edit.is_null() {
-            MoveWindow(
-                s.template_edit,
-                template_inner.x,
-                template_inner.y,
-                template_inner.width,
-                template_inner.height,
-                1,
-            );
-        }
-    }
 
     // 3. Global shortcuts card (2 rows)
     y = gen_card.bottom() + scale_for_dpi(14, dpi);
@@ -232,7 +228,8 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     y = ed_hdr_rc.bottom() + scale_for_dpi(6, dpi);
     let ed_card = UiRect::new(pad, y, card_w, row_h * 7 + scale_for_dpi(8, dpi));
 
-    s.shortcut_rects.clear();
+    let mut shortcut_raws: Vec<(ShortcutAction, UiRect)> =
+        Vec::with_capacity(SETTINGS_SHORTCUT_ROWS.len());
     for (idx, &act) in SETTINGS_SHORTCUT_ROWS.iter().enumerate() {
         let (base_card, local_idx) = if idx < 2 {
             (glob_card, idx as i32)
@@ -246,26 +243,10 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
             pill_w,
             pill_h,
         );
-        s.shortcut_rects.push((act, prc));
+        shortcut_raws.push((act, prc));
     }
 
-    // 5. Sticky bottom action bar (`#ffffff` with 1px `#e0e0e0` top hairline) + optional dark error banner
-    let footer_h = scale_for_dpi(58, dpi);
-    let footer_bar_rc = UiRect::new(0, (ch - footer_h).max(ed_card.bottom() + 8), cw, footer_h);
-    let btn_h = scale_for_dpi(34, dpi);
-    let footer_y = footer_bar_rc.y + (footer_bar_rc.height - btn_h) / 2;
-    let reset_w = scale_for_dpi(132, dpi);
-    let cancel_w = scale_for_dpi(96, dpi);
-    let save_w = scale_for_dpi(134, dpi);
-    s.reset_rect = UiRect::new(pad, footer_y, reset_w, btn_h);
-    s.save_rect = UiRect::new(cw - pad - save_w, footer_y, save_w, btn_h);
-    s.cancel_rect = UiRect::new(
-        s.save_rect.x - scale_for_dpi(10, dpi) - cancel_w,
-        footer_y,
-        cancel_w,
-        btn_h,
-    );
-
+    // Optional dark error banner below the Editor card
     let err_banner_h = (footer_bar_rc.y - ed_card.bottom() - scale_for_dpi(14, dpi))
         .clamp(scale_for_dpi(26, dpi), scale_for_dpi(34, dpi));
     let err_banner_rc = UiRect::new(
@@ -274,6 +255,84 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         card_w,
         err_banner_h,
     );
+
+    // Derive and clamp the vertical scroll offset, then shift every scrollable rect by `-scroll`.
+    let scroll_max = (ed_card.bottom() - footer_bar_rc.y).max(0);
+    s.scroll_y = s.scroll_y.min(scroll_max);
+    s.scroll_max = scroll_max;
+    let scroll = s.scroll_y;
+    let shift = |rc: UiRect| UiRect::new(rc.x, rc.y - scroll, rc.width, rc.height);
+
+    let gen_hdr_rc = shift(gen_hdr_rc);
+    let gen_card = shift(gen_card);
+    let lang_lbl_rc = shift(lang_lbl_rc);
+    let copy_q_lbl_rc = shift(copy_q_lbl_rc);
+    let save_q_lbl_rc = shift(save_q_lbl_rc);
+    let delay_lbl_rc = shift(delay_lbl_rc);
+    let dir_lbl_rc = shift(dir_lbl_rc);
+    let template_lbl_rc = shift(template_lbl_rc);
+    let lang_pill_rc = shift(lang_pill_rc);
+    let copy_comp_rc = shift(copy_comp_rc);
+    let copy_orig_rc = shift(copy_orig_rc);
+    let save_comp_rc = shift(save_comp_rc);
+    let save_orig_rc = shift(save_orig_rc);
+    let dir_edit_rc = shift(dir_edit_rc);
+    let template_edit_rc = shift(template_edit_rc);
+    let glob_hdr_rc = shift(glob_hdr_rc);
+    let glob_card = shift(glob_card);
+    let ed_hdr_rc = shift(ed_hdr_rc);
+    let ed_card = shift(ed_card);
+    let err_banner_rc = shift(err_banner_rc);
+    let dir_inner = dir_edit_rc.inset(scale_for_dpi(12, dpi), scale_for_dpi(5, dpi));
+    let template_inner = template_edit_rc.inset(scale_for_dpi(12, dpi), scale_for_dpi(5, dpi));
+
+    s.lang_pill_rect = lang_pill_rc;
+    s.copy_compressed_rect = copy_comp_rc;
+    s.copy_original_rect = copy_orig_rc;
+    s.save_compressed_rect = save_comp_rc;
+    s.save_original_rect = save_orig_rc;
+    for (idx, raw) in delay_chip_raws.into_iter().enumerate() {
+        s.delay_chip_rects[idx] = shift(raw);
+    }
+    s.shortcut_rects.clear();
+    for (act, raw) in shortcut_raws {
+        s.shortcut_rects.push((act, shift(raw)));
+    }
+
+    // SAFETY: The edit handles belong to this Settings window and stay live while it is open.
+    unsafe {
+        if !s.dir_edit.is_null() {
+            let off = dir_inner.bottom() <= viewport_top || dir_inner.y >= footer_bar_rc.y;
+            if off {
+                MoveWindow(s.dir_edit, -2000, -2000, 1, 1, 0);
+            } else {
+                MoveWindow(
+                    s.dir_edit,
+                    dir_inner.x,
+                    dir_inner.y,
+                    dir_inner.width,
+                    dir_inner.height,
+                    1,
+                );
+            }
+        }
+        if !s.template_edit.is_null() {
+            let off =
+                template_inner.bottom() <= viewport_top || template_inner.y >= footer_bar_rc.y;
+            if off {
+                MoveWindow(s.template_edit, -2000, -2000, 1, 1, 0);
+            } else {
+                MoveWindow(
+                    s.template_edit,
+                    template_inner.x,
+                    template_inner.y,
+                    template_inner.width,
+                    template_inner.height,
+                    1,
+                );
+            }
+        }
+    }
 
     // SAFETY: Rendering complete frame into offscreen 32bpp DIB.
     let Some(mut dib) = (unsafe { OffscreenDib::create(hdc, cw, ch) }) else {
@@ -296,30 +355,19 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         let mut surf = dib.surface();
         surf.clear(DesignTokens::CANVAS_PARCHMENT);
 
-        // Alternating Pure White top header & bottom footer bands
-        surf.fill_rect(header_rc, DesignTokens::CANVAS);
-        surf.fill_rect(
-            UiRect::new(0, header_rc.bottom() - 1, cw, 1),
-            DesignTokens::HAIRLINE,
-        );
-        surf.fill_rect(footer_bar_rc, DesignTokens::CANVAS);
-        surf.fill_rect(
-            UiRect::new(0, footer_bar_rc.y, cw, 1),
-            DesignTokens::HAIRLINE,
-        );
-
-        // Flat zero-shadow `18px` `store-utility-card` sections
+        // Flat zero-shadow `18px` `store-utility-card` sections (scrollable content first)
         surf.draw_utility_card(gen_card, card_r);
         surf.draw_utility_card(glob_card, card_r);
         surf.draw_utility_card(ed_card, card_r);
 
         // Subtle `#f0f0f0` row dividers inside general & shortcut cards
         let div_inset = scale_for_dpi(16, dpi);
+        let gen_row_top = gen_card.y + scale_for_dpi(4, dpi);
         for r in 1..6 {
             surf.fill_rect(
                 UiRect::new(
                     gen_card.x + div_inset,
-                    gen_card.y + gen_pad_y + r * gen_row_h,
+                    gen_row_top + r * gen_row_h,
                     card_w - div_inset * 2,
                     1,
                 ),
@@ -450,6 +498,18 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
             );
         }
 
+        // Alternating Pure White top header & bottom footer bands (painted after cards)
+        surf.fill_rect(header_rc, DesignTokens::CANVAS);
+        surf.fill_rect(
+            UiRect::new(0, header_rc.bottom() - 1, cw, 1),
+            DesignTokens::HAIRLINE,
+        );
+        surf.fill_rect(footer_bar_rc, DesignTokens::CANVAS);
+        surf.fill_rect(
+            UiRect::new(0, footer_bar_rc.y, cw, 1),
+            DesignTokens::HAIRLINE,
+        );
+
         // Footer actions (`PearlCapsule` Reset, `SecondaryPill` Cancel, `Primary` Save)
         reset_fg = surf.draw_button(
             s.reset_rect,
@@ -503,6 +563,10 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
             s.caption_font,
             DesignTokens::INK_MUTED_48,
         );
+
+        // SAFETY: Restrict scrolled label text to the area between header and footer.
+        SaveDC(dc);
+        IntersectClipRect(dc, 0, viewport_top, cw, footer_bar_rc.y);
 
         draw_left_label(
             dc,
@@ -659,6 +723,9 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
                 DesignTokens::ON_DARK,
             );
         }
+
+        // SAFETY: Restore the DC clip before drawing fixed footer labels.
+        RestoreDC(dc, -1);
 
         draw_centered_label(
             dc,

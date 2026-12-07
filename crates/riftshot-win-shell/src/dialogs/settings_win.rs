@@ -23,9 +23,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     IDC_ARROW, IsIconic, IsWindow, LoadCursorW, MINMAXINFO, RegisterClassW, SW_HIDE, SW_RESTORE,
     SW_SHOW, SendMessageW, SetForegroundWindow, SetWindowTextW, ShowWindow, WM_CLOSE, WM_COMMAND,
     WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SETFONT, WM_SIZE,
-    WM_SYSKEYDOWN, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPED, WS_SYSMENU,
-    WS_TABSTOP, WS_THICKFRAME, WS_VISIBLE,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SETFONT,
+    WM_SIZE, WM_SYSKEYDOWN, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPED,
+    WS_SYSMENU, WS_TABSTOP, WS_THICKFRAME, WS_VISIBLE,
 };
 
 use super::settings_paint::paint_settings_frame;
@@ -62,6 +62,8 @@ pub(super) struct SettingsWindowState {
     pub(super) error_msg: Option<String>,
     pub(super) hovered: Option<SettingsHitTarget>,
     pub(super) pressed: Option<SettingsHitTarget>,
+    pub(super) scroll_y: i32,
+    pub(super) scroll_max: i32,
     pub(super) dropdown_open: bool,
     pub(super) title_font: HFONT,
     pub(super) sec_font: HFONT,
@@ -200,6 +202,8 @@ pub fn show_settings_window() -> Result<()> {
             error_msg: None,
             hovered: None,
             pressed: None,
+            scroll_y: 0,
+            scroll_max: 0,
             dropdown_open: false,
             title_font,
             sec_font,
@@ -680,6 +684,19 @@ unsafe extern "system" fn settings_wnd_proc(
         WM_ERASEBKGND => 1,
         WM_SIZE => {
             // SAFETY: Repainting the reflowed card layout after a frame resize.
+            unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+            0
+        }
+
+        WM_MOUSEWHEEL => {
+            let delta = ((wparam >> 16) & 0xFFFF) as i16;
+            let step = -(i32::from(delta) / 120) * 60;
+            SETTINGS_WIN.with(|slot| {
+                if let Some(s) = slot.borrow_mut().as_mut() {
+                    s.scroll_y = (s.scroll_y + step).clamp(0, s.scroll_max);
+                }
+            });
+            // SAFETY: Repainting scrolled settings content.
             unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
             0
         }

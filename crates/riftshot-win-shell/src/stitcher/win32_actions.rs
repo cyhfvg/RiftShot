@@ -11,7 +11,7 @@ use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, ScreenToClient};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     SetFocus, VK_BACK, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, SW_HIDE, ShowWindow};
 
 use super::win32::{
     DARK_GRAY_BG, STITCHER, clear_stitch_queue, ensure_selected_row_visible,
@@ -731,7 +731,11 @@ pub(super) fn handle_stitch_keydown(hwnd: HWND, vk: u16) {
         return;
     }
 
-    if vk == VK_DELETE || vk == VK_BACK {
+    if vk == VK_ESCAPE {
+        // Esc hides the Stitcher window, identical to the close button (WM_CLOSE → SW_HIDE).
+        // SAFETY: `hwnd` is the live Stitcher window on this UI thread.
+        unsafe { ShowWindow(hwnd, SW_HIDE) };
+    } else if vk == VK_DELETE || vk == VK_BACK {
         execute_stitch_target(hwnd, StitchHitTarget::Remove);
     } else if vk == VK_UP {
         let changed = STITCHER.with(|slot| {

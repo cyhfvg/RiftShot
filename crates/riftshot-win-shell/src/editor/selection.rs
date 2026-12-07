@@ -178,11 +178,10 @@ pub(super) fn restyle_selected(
 
 /// Hit-tests `(x, y)` and replaces or toggles membership in the multi-selection set when `extend` is `true`.
 ///
-/// # Arguments
-/// * `editor` - Mutable editor controller.
 /// * `x` - Image pixel X coordinate.
 /// * `y` - Image pixel Y coordinate.
 /// * `extend` - `true` when `Shift` is held to toggle multi-selection membership.
+/// * `outline_tol` - Maximum image-pixel distance for matching a dashed selection outline.
 ///
 /// # Returns
 /// * `Option<u64>` - Active primary or hit annotation ID, if any.
@@ -192,7 +191,7 @@ pub(super) fn restyle_selected(
 ///
 /// # Examples
 /// ```ignore
-/// let hit = select_extending(&mut ctrl, 40.0, 40.0, true);
+/// let hit = select_extending(&mut ctrl, 40.0, 40.0, true, 8.0);
 /// ```
 #[cfg(windows)]
 pub(super) fn select_extending(
@@ -200,8 +199,12 @@ pub(super) fn select_extending(
     x: f32,
     y: f32,
     extend: bool,
+    outline_tol: f32,
 ) -> Option<u64> {
-    let hit = editor.session.hit_test(x, y, 8.0);
+    let hit = editor
+        .session
+        .hit_test(x, y, 8.0)
+        .or_else(|| hit_test_selected_outline(editor, x, y, outline_tol));
     if !extend {
         editor.extra_ids.clear();
         editor.selected_id = hit;
@@ -248,4 +251,40 @@ pub(super) fn selected_ids(editor: &WinEditorController) -> Vec<u64> {
     }
     ids.extend(editor.extra_ids.iter().copied());
     ids
+}
+
+/// Returns the first currently selected annotation (primary first, then extras) whose dashed
+/// selection outline is within `tol` image pixels of `(x, y)`, or `None`.
+///
+/// # Arguments
+/// * `editor` - Immutable editor controller reference.
+/// * `x` - Image pixel X coordinate.
+/// * `y` - Image pixel Y coordinate.
+/// * `tol` - Maximum distance from the outline in image pixels.
+///
+/// # Returns
+/// * `Option<u64>` - Selected annotation ID whose outline matches, if any.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let id = hit_test_selected_outline(&ctrl, 40.0, 40.0, 8.0);
+/// ```
+#[cfg(windows)]
+fn hit_test_selected_outline(
+    editor: &WinEditorController,
+    x: f32,
+    y: f32,
+    tol: f32,
+) -> Option<u64> {
+    for id in selected_ids(editor) {
+        if let Some(outline) = editor.session.selection_outline(id)
+            && outline.hit_test(x, y, tol)
+        {
+            return Some(id);
+        }
+    }
+    None
 }

@@ -5,6 +5,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 
+use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_CLOSE};
+
 use super::WinEditorTool;
 use super::canvas_zoom::{CanvasZoomCommand, apply_canvas_zoom};
 use super::win32::{EDITOR, update_editor_window_title};
@@ -56,6 +58,18 @@ pub(super) fn handle_editor_keydown(hwnd: HWND, wparam: WPARAM) -> bool {
             close_editor_tab(hwnd, idx);
             return true;
         }
+    }
+
+    // Esc exits the Editor window (same path as the close button / WM_CLOSE), unless inline
+    // text editing is active, where Esc cancels the text editor instead.
+    if !ctrl_down && !alt_down && !shift_down && !win_down && vk == 0x1B {
+        if super::inline_text::is_active() {
+            return false;
+        }
+        // SAFETY: `hwnd` is a live top-level Editor window; posting WM_CLOSE reuses the existing
+        // dirty-confirm + DestroyWindow path in `editor/win32.rs`.
+        unsafe { SendMessageW(hwnd, WM_CLOSE, 0, 0) };
+        return true;
     }
 
     if ctrl_down && !alt_down && !win_down {

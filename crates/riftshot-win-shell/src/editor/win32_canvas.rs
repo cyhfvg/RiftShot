@@ -331,8 +331,14 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         let (hit, handle) = if let Some((id, h)) = existing_handle {
                             (Some(id), Some(h))
                         } else {
-                            let h_id =
-                                super::selection::select_extending(&mut tab.ctrl, ix, iy, shift);
+                            let outline_tol = (8.0 / scale).clamp(2.0, 48.0);
+                            let h_id = super::selection::select_extending(
+                                &mut tab.ctrl,
+                                ix,
+                                iy,
+                                shift,
+                                outline_tol,
+                            );
                             let h = h_id
                                 .and_then(|id| tab.ctrl.session.hit_test_handle(id, ix, iy, scale));
                             (h_id, h)

@@ -20,6 +20,8 @@
     "editor.unsaved.title": "放弃未保存的标注？",
     "editor.unsaved.message": "此标签页有尚未保存的修改。",
     "editor.unsaved.discard": "放弃",
+    "editor.unsaved.save": "保存",
+    "editor.unsaved.cancel": "取消",
     "editor.status.reveal": "在访达中显示",
     "settings.browse": "浏览...",
     "overlay.accessibility.title": "需要辅助功能权限",

@@ -20,6 +20,8 @@
     "editor.unsaved.title": "未保存の注釈を破棄しますか？",
     "editor.unsaved.message": "このタブには保存されていない編集があります。",
     "editor.unsaved.discard": "破棄",
+    "editor.unsaved.save": "保存",
+    "editor.unsaved.cancel": "キャンセル",
     "editor.status.reveal": "Finder で表示",
     "settings.browse": "参照...",
     "overlay.accessibility.title": "アクセシビリティ権限が必要です",

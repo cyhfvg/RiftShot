@@ -627,6 +627,43 @@ pub enum SelectionOutline {
     },
 }
 
+impl SelectionOutline {
+    /// Returns whether `(x, y)` in image pixels lies within `tolerance` pixels of this selection outline.
+    ///
+    /// `Rect` outlines match points within `tolerance` of any of the four edges and inside the
+    /// edge-expanded bounds; `Line` outlines match points within `tolerance` of the segment.
+    ///
+    /// # Arguments
+    /// * `x` - Query X in image pixels.
+    /// * `y` - Query Y in image pixels.
+    /// * `tolerance` - Maximum distance from the outline (image pixels, `>= 0`).
+    ///
+    /// # Returns
+    /// * `bool` - `true` when the point is on/near the outline.
+    pub fn hit_test(&self, x: f32, y: f32, tolerance: f32) -> bool {
+        let tol = tolerance.max(0.0);
+        match *self {
+            SelectionOutline::Rect { x: rx, y: ry, w, h } => {
+                let left = rx as f32;
+                let top = ry as f32;
+                let right = left + (w.max(0)) as f32;
+                let bottom = top + (h.max(0)) as f32;
+                let within =
+                    x >= left - tol && x <= right + tol && y >= top - tol && y <= bottom + tol;
+                let on_edge = (x - left).abs() <= tol
+                    || (x - right).abs() <= tol
+                    || (y - top).abs() <= tol
+                    || (y - bottom).abs() <= tol;
+                within && on_edge
+            }
+            SelectionOutline::Line { start, end } => {
+                crate::text_render::dist_point_to_segment(x, y, start.x, start.y, end.x, end.y)
+                    <= tol
+            }
+        }
+    }
+}
+
 /// Computes the circular eraser nib diameter in image pixels from a toolbar stroke preset (`stroke_size`).
 ///
 /// Maps toolbar stroke presets (`2..=22`) proportionally (`4.0..=39.6` px diameter) so every

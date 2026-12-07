@@ -162,6 +162,10 @@ pub(super) fn select_editor_tool(editor_hwnd: HWND, tool: WinEditorTool) {
 /// ```
 /// Prompts before closing an editor tab or window that has unsaved edits.
 ///
+/// Shows the app's modern custom three-button dialog instead of the native `MessageBoxW`:
+/// Primary = Save (returns `execute_save_action(hwnd, false)`; a cancelled save keeps the editor
+/// open), Secondary = Discard (proceeds to close), Cancel = abort.
+///
 /// # Arguments
 /// * `hwnd` - Top-level Editor window handle.
 /// * `has_dirty` - Whether the tab or window being closed contains unexported edits.
@@ -177,31 +181,24 @@ pub(super) fn select_editor_tool(editor_hwnd: HWND, tool: WinEditorTool) {
 /// if !confirm_close_dirty(hwnd, true) { return; }
 /// ```
 pub(super) fn confirm_close_dirty(hwnd: HWND, has_dirty: bool) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        IDCANCEL, IDYES, MB_ICONWARNING, MB_YESNOCANCEL, MessageBoxW,
-    };
-
     if !has_dirty {
         return true;
     }
-    let title = crate::screen::to_wide_null(wtr("editor.unsaved.title"));
-    let body = crate::screen::to_wide_null(wtr("editor.unsaved.message"));
-    // SAFETY: Showing a standard modal Yes/No/Cancel confirmation owned by the live editor window.
-    let choice = unsafe {
-        MessageBoxW(
+    // SAFETY: `hwnd` is the live top-level Editor window; the dialog re-enables and refocuses it.
+    match unsafe {
+        crate::dialogs::win32::show_modern_confirm(
             hwnd,
-            body.as_ptr(),
-            title.as_ptr(),
-            MB_YESNOCANCEL | MB_ICONWARNING,
+            wtr("editor.unsaved.title"),
+            wtr("editor.unsaved.message"),
+            wtr("editor.unsaved.save"),
+            wtr("editor.unsaved.discard"),
+            wtr("editor.unsaved.cancel"),
         )
-    };
-    if choice == IDCANCEL {
-        return false;
+    } {
+        crate::dialogs::win32::ConfirmResult::Primary => execute_save_action(hwnd, false),
+        crate::dialogs::win32::ConfirmResult::Secondary => true,
+        crate::dialogs::win32::ConfirmResult::Cancel => false,
     }
-    if choice == IDYES {
-        return execute_save_action(hwnd, false);
-    }
-    true
 }
 
 /// Closes the panel tab at `index` inside the shared Editor window, destroying the window if it was the last tab.

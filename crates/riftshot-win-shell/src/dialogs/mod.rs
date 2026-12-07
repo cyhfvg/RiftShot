@@ -13,6 +13,8 @@ use riftshot_core::settings::ShortcutAction;
 #[cfg(windows)]
 mod about;
 #[cfg(windows)]
+mod confirm;
+#[cfg(windows)]
 mod settings_paint;
 #[cfg(windows)]
 mod settings_win;
@@ -28,6 +30,7 @@ pub const SETTINGS_SHORTCUT_ROWS: &[ShortcutAction] = ShortcutAction::all();
 #[cfg(windows)]
 pub mod win32 {
     pub use super::about::{destroy_about_window, refresh_about_if_open, show_about_window};
+    pub use super::confirm::{ConfirmResult, show_modern_confirm};
     pub use super::settings_win::{
         destroy_settings_window, refresh_settings_if_open, show_settings_window,
         try_dispatch_settings_recorder,
