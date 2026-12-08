@@ -410,9 +410,13 @@ fn start_manual_install(hwnd: HWND) {
     let generation = ACTIVE_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let hwnd_raw = hwnd as isize;
     std::thread::spawn(move || {
-        let install_res = download_and_install_update_sync(&res, |ev| {
-            post_worker_event(hwnd_raw, generation, ev);
-        });
+        let install_res = download_and_install_update_sync(
+            &res,
+            |ev| {
+                post_worker_event(hwnd_raw, generation, ev);
+            },
+            || ACTIVE_GENERATION.load(Ordering::SeqCst) != generation,
+        );
         match install_res {
             Ok(installed) => post_worker_event(
                 hwnd_raw,
@@ -567,15 +571,25 @@ fn open_release_page(hwnd: HWND, url: &str) {
 /// hide_update_window(hwnd);
 /// ```
 fn hide_update_window(hwnd: HWND) {
-    UPDATE_WIN.with(|slot| {
+    let blocked = UPDATE_WIN.with(|slot| {
         if let Some(s) = slot.borrow_mut().as_mut() {
-            if matches!(s.phase, UpdatePhase::Checking) {
+            if matches!(s.phase, UpdatePhase::Installing) {
+                return true;
+            }
+            if matches!(
+                s.phase,
+                UpdatePhase::Checking | UpdatePhase::Downloading { .. } | UpdatePhase::Verifying
+            ) {
                 ACTIVE_GENERATION.fetch_add(1, Ordering::SeqCst);
                 s.phase = UpdatePhase::Idle;
             }
             set_pulse_timer(s, false);
         }
+        false
     });
+    if blocked {
+        return;
+    }
     // SAFETY: Hiding reusable Update window.
     unsafe { ShowWindow(hwnd, SW_HIDE) };
 }

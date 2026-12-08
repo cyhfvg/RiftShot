@@ -314,25 +314,34 @@ public enum MacUpdateManager {
         )
         try Task.checkCancellation()
 
-        // 4. Extract archive and stabilize code signature for macOS TCC permission preservation
+        // 4. Extract archive and stabilize code signature off the cooperative thread pool
         await onPhase(.installing)
         let extractDir = stagingRoot.appendingPathComponent("extracted", isDirectory: true)
         try FileManager.default.createDirectory(at: extractDir, withIntermediateDirectories: true)
-        let tarResult = runProcess("/usr/bin/tar", arguments: ["-xzf", archivePath.path, "-C", extractDir.path])
-        guard tarResult.exitCode == 0 else {
-            throw MacUpdateError.extractionFailed(tarResult.output)
-        }
-
-        let stagedAppURL = extractDir.appendingPathComponent("RiftShot.app", isDirectory: true)
-        guard FileManager.default.fileExists(atPath: stagedAppURL.path) else {
-            throw MacUpdateError.missingExtractedBundle
-        }
-
-        // Remove quarantine flags before installing so Gatekeeper does not re-quarantine the update
-        _ = runProcess("/usr/bin/xattr", arguments: ["-dr", "com.apple.quarantine", stagedAppURL.path])
-
         let currentApp = currentAppBundleURL()
-        try stabilizeSignatureForTCC(stagedAppURL: stagedAppURL, currentAppURL: currentApp)
+        let stagedAppURL: URL = try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let tarResult = runProcess(
+                        "/usr/bin/tar",
+                        arguments: ["-xzf", archivePath.path, "-C", extractDir.path]
+                    )
+                    guard tarResult.exitCode == 0 else {
+                        throw MacUpdateError.extractionFailed(tarResult.output)
+                    }
+                    let appURL = extractDir.appendingPathComponent("RiftShot.app", isDirectory: true)
+                    guard FileManager.default.fileExists(atPath: appURL.path) else {
+                        throw MacUpdateError.missingExtractedBundle
+                    }
+                    // Remove quarantine flags before installing so Gatekeeper does not re-quarantine the update
+                    _ = runProcess("/usr/bin/xattr", arguments: ["-dr", "com.apple.quarantine", appURL.path])
+                    try stabilizeSignatureForTCC(stagedAppURL: appURL, currentAppURL: currentApp)
+                    continuation.resume(returning: appURL)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
 
         // 5. Perform atomic in-place replacement at the exact existing install path and relaunch
         if let targetApp = currentApp {

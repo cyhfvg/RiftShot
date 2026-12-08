@@ -172,7 +172,7 @@ fn fetch_remote_bytes(url: &str, accept: Option<&str>, max_bytes: usize) -> Resu
             &ua,
             accept,
             max_bytes,
-            |_, _| {},
+            |_, _| true,
         )?;
         if bytes.len() > max_bytes {
             return Err(anyhow!("download exceeded {max_bytes} bytes"));
@@ -252,8 +252,11 @@ fn apply_platform_update(result: &UpdateCheckResult) -> Result<()> {
             .asset
             .as_ref()
             .ok_or_else(|| anyhow!("no compatible Windows asset in release {}", result.tag_name))?;
-        let installed =
-            riftshot_win_shell::update::win32::download_and_install_update_sync(result, |_| {})?;
+        let installed = riftshot_win_shell::update::win32::download_and_install_update_sync(
+            result,
+            |_| {},
+            || false,
+        )?;
         let summary = AppliedUpdateOutput {
             applied: true,
             previous_version: result.current_version.clone(),

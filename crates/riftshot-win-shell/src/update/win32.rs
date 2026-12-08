@@ -93,7 +93,7 @@ pub fn winhttp_get_bytes<F>(
     mut on_progress: F,
 ) -> Result<Vec<u8>>
 where
-    F: FnMut(u64, u64),
+    F: FnMut(u64, u64) -> bool,
 {
     let parsed = parse_http_url(url)?;
     let ua_w = to_wide_null(user_agent);
@@ -259,7 +259,9 @@ where
             return Err(anyhow!("download exceeded maximum safety limit"));
         }
         body.extend_from_slice(&chunk[..read_now as usize]);
-        on_progress(body.len() as u64, total_bytes);
+        if !on_progress(body.len() as u64, total_bytes) {
+            return Err(anyhow!("update cancelled"));
+        }
     }
 
     Ok(body)
@@ -300,7 +302,7 @@ pub fn check_for_updates_sync(api_url_override: Option<&str>) -> Result<UpdateCh
         &ua,
         Some("application/vnd.github+json"),
         MAX_JSON_BYTES,
-        |_, _| {},
+        |_, _| true,
     )?;
     let json = String::from_utf8(bytes).context("GitHub Releases response was not valid UTF-8")?;
     Ok(evaluate_github_release_json(
@@ -330,13 +332,18 @@ pub fn check_for_updates_sync(api_url_override: Option<&str>) -> Result<UpdateCh
 /// ```ignore
 /// let installed = download_and_install_update_sync(&res, |ev| { ... })?;
 /// ```
-pub fn download_and_install_update_sync<F>(
+pub fn download_and_install_update_sync<F, C>(
     update: &UpdateCheckResult,
     mut on_event: F,
+    is_cancelled: C,
 ) -> Result<InstalledUpdate>
 where
     F: FnMut(UpdateWorkerEvent),
+    C: Fn() -> bool,
 {
+    if is_cancelled() {
+        return Err(anyhow!("update cancelled"));
+    }
     let asset = update
         .asset
         .as_ref()
@@ -350,11 +357,16 @@ where
     }
 
     let ua = format!("RiftShot/{APP_VERSION}");
-    let sum_bytes = winhttp_get_bytes(checksums_url, &ua, None, MAX_JSON_BYTES, |_, _| {})
-        .context("failed to download SHA256SUMS.txt")?;
+    let sum_bytes = winhttp_get_bytes(checksums_url, &ua, None, MAX_JSON_BYTES, |_, _| {
+        !is_cancelled()
+    })
+    .context("failed to download SHA256SUMS.txt")?;
     let manifest_text =
         String::from_utf8(sum_bytes).context("SHA256SUMS.txt was not valid UTF-8")?;
 
+    if is_cancelled() {
+        return Err(anyhow!("update cancelled"));
+    }
     let file_name = sanitize_asset_filename(&asset.name)
         .map_err(|err| anyhow!("{err}"))?
         .to_string();
@@ -370,18 +382,28 @@ where
         None,
         usize::try_from(MAX_ASSET_BYTES).unwrap_or(usize::MAX),
         |written, total| {
+            if is_cancelled() {
+                return false;
+            }
             on_event(UpdateWorkerEvent::DownloadProgress {
                 file_name: file_name.clone(),
                 written,
                 total: if total > 0 { total } else { expected_size },
             });
+            true
         },
     )
     .context("failed to download Windows release archive")?;
 
+    if is_cancelled() {
+        return Err(anyhow!("update cancelled"));
+    }
     on_event(UpdateWorkerEvent::Verifying);
     let verified_hex = verify_asset_sha256(&manifest_text, &asset.name, &archive_bytes)?;
 
+    if is_cancelled() {
+        return Err(anyhow!("update cancelled"));
+    }
     on_event(UpdateWorkerEvent::Installing);
     let new_exe_bytes =
         extract_exe_from_zip_bytes(&archive_bytes, MAX_UPDATE_ARCHIVE_BYTES as u64)?;

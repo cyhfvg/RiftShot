@@ -4,7 +4,7 @@ import Foundation
 /// Native macOS manual Software Update window adhering to `DESIGN.md`'s dark-hero (`#272729`)
 /// and parchment-utility (`#f5f5f7` + `18px` white `store-utility-card`) gallery architecture.
 @MainActor
-public final class UpdateWindowController: NSWindowController {
+public final class UpdateWindowController: NSWindowController, NSWindowDelegate {
     private let heroIconView = AppleProductShadowImageView(image: AppIcons.applicationIcon(), size: 56)
     private let titleLabel = NSTextField(labelWithString: "")
     private let currentVersionLabel = NSTextField(labelWithString: "")
@@ -23,6 +23,7 @@ public final class UpdateWindowController: NSWindowController {
     private var activeTask: Task<Void, Never>?
     private var latestResult: UpdateCheckResultDTO?
     private var isBusy: Bool = false
+    private var isInstallingFinalSwap: Bool = false
     private var hasLegacyCdhashDR: Bool = false
 
     /// Creates a reusable centered Software Update standalone window controller.
@@ -42,6 +43,7 @@ public final class UpdateWindowController: NSWindowController {
         win.center()
         win.isReleasedWhenClosed = false
         super.init(window: win)
+        win.delegate = self
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let legacy = MacUpdateManager.currentInstallHasLegacyCdhashDR()
             DispatchQueue.main.async {
@@ -448,6 +450,7 @@ public final class UpdateWindowController: NSWindowController {
                 }
             } catch is CancellationError {
                 self.isBusy = false
+                self.isInstallingFinalSwap = false
                 self.progressBar.stopAnimation()
                 self.progressBar.isHidden = true
                 if let res = self.latestResult {
@@ -456,6 +459,7 @@ public final class UpdateWindowController: NSWindowController {
                 self.updateButtonStates()
             } catch {
                 self.isBusy = false
+                self.isInstallingFinalSwap = false
                 self.progressBar.stopAnimation()
                 self.progressBar.isHidden = true
                 self.setStatusText(
@@ -497,9 +501,32 @@ public final class UpdateWindowController: NSWindowController {
             progressBar.startIndeterminate()
             setStatusText(L.tr("update.status.verifying"), color: DesignColors.bodyOnDark)
         case .installing:
+            isInstallingFinalSwap = true
             progressBar.startIndeterminate()
             setStatusText(L.tr("update.status.installing"), color: DesignColors.bodyOnDark)
         }
+    }
+
+    /// Cancels in-flight checks/downloads if the user closes the window via the titlebar close button,
+    /// while blocking closure during the final atomic bundle swap.
+    ///
+    /// - Parameters:
+    ///   - sender: Update window requesting close.
+    /// - Returns: `false` during the final atomic swap, `true` otherwise.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit via `NSWindowDelegate`.
+    public func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if isInstallingFinalSwap {
+            return false
+        }
+        if isBusy {
+            activeTask?.cancel()
+            isBusy = false
+            progressBar.stopAnimation()
+            progressBar.isHidden = true
+            updateButtonStates()
+        }
+        return true
     }
 
     /// Cancels an active check/download task or closes the Software Update window when idle.
