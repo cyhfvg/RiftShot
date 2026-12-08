@@ -16,12 +16,29 @@ final class EditorTabItem {
     var cachedCGImage: CGImage?
     /// Cached un-beautified composited RGBA image so Beautify slider tweaks skip `session.renderRGBA()`.
     var cachedAnnotatedRGBA: CoreImageData?
-    /// True after an annotation edit that has not been saved.
-    var isDirty = false
+    /// Session revision captured at creation or the most recent Copy/Save export.
+    var savedRevision: UInt64 = 0
+    /// Beautify frame configuration captured at creation or the most recent Copy/Save export.
+    var savedBeautifyConfig: BeautifyConfigDTO?
+    /// True when the session revision or Beautify configuration differs from the last clean export.
+    var isDirty: Bool {
+        session.revision != savedRevision || beautifyConfig != savedBeautifyConfig
+    }
     /// Beautify frame configuration remembered per tab (`nil` disables beautified output).
     var beautifyConfig: BeautifyConfigDTO?
     /// Last beautify drawer height so reopening the drawer restores the previous size.
     var beautifyDrawerHeight: CGFloat = 132
+
+    /// Records the tab's current session revision and Beautify configuration as cleanly exported.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `tab.markClean()`
+    func markClean() {
+        savedRevision = session.revision
+        savedBeautifyConfig = beautifyConfig
+    }
 
     /// Creates a new editor panel tab backed by an independent `AnnotationSessionBridge`.
     ///
@@ -97,7 +114,7 @@ final class EditorTabBarView: NSView {
             let isSelected = tab.id == activeTabID
             let pill = EditorTabPillView(
                 tabID: tab.id,
-                title: tab.title,
+                title: tab.isDirty ? "• \(tab.title)" : tab.title,
                 tooltip: "\(tab.title) — \(tab.session.width) × \(tab.session.height) px",
                 isSelected: isSelected,
                 onSelect: { [weak self] id in self?.onSelectTab?(id) },

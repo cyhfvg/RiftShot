@@ -48,7 +48,6 @@ pub(super) fn refresh_editor_canvas(editor_hwnd: HWND, status: Option<String>) {
         let mut guard = slot.borrow_mut();
         let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
         if let Some(tab) = ed.workspace.active_tab_mut() {
-            tab.is_dirty = !tab.ctrl.session.items().is_empty() || tab.beautify.enabled;
             ed.rendered_bgra = std::sync::Arc::new(rgba_to_bgra(&tab.render_display_image()));
         }
         if let Some(s) = status {
@@ -201,6 +200,67 @@ pub(super) fn confirm_close_dirty(hwnd: HWND, has_dirty: bool) -> bool {
     }
 }
 
+/// Prompts before closing the entire Editor window when one or more tabs have unsaved changes.
+///
+/// If the user chooses **Save**, iterates through every dirty tab in order, activating each tab so
+/// the user sees what is being saved, and aborts closing if any save dialog is cancelled.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+///
+/// # Returns
+/// * `bool` - `true` when safe to destroy the window, `false` when closing was cancelled.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// if confirm_close_all_dirty(hwnd) { DestroyWindow(hwnd); }
+/// ```
+pub(super) fn confirm_close_all_dirty(hwnd: HWND) -> bool {
+    let dirty_indices: Vec<usize> = EDITOR.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|ed| ed.hwnd == hwnd)
+            .map(|ed| {
+                ed.workspace
+                    .tabs()
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, t)| t.is_dirty().then_some(i))
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+    if dirty_indices.is_empty() {
+        return true;
+    }
+    // SAFETY: `hwnd` is the live top-level Editor window.
+    match unsafe {
+        crate::dialogs::win32::show_modern_confirm(
+            hwnd,
+            wtr("editor.unsaved.title"),
+            wtr("editor.unsaved.message"),
+            wtr("editor.unsaved.save"),
+            wtr("editor.unsaved.discard"),
+            wtr("editor.unsaved.cancel"),
+        )
+    } {
+        crate::dialogs::win32::ConfirmResult::Primary => {
+            for idx in dirty_indices {
+                switch_editor_tab(hwnd, idx);
+                if !execute_save_action(hwnd, false) {
+                    return false;
+                }
+            }
+            true
+        }
+        crate::dialogs::win32::ConfirmResult::Secondary => true,
+        crate::dialogs::win32::ConfirmResult::Cancel => false,
+    }
+}
+
 /// Closes the panel tab at `index` inside the shared Editor window, destroying the window if it was the last tab.
 ///
 /// # Arguments
@@ -223,10 +283,13 @@ pub(super) fn close_editor_tab(hwnd: HWND, index: usize) {
             .as_ref()
             .filter(|e| e.hwnd == hwnd)
             .and_then(|ed| ed.workspace.tabs().get(index))
-            .is_some_and(|tab| tab.is_dirty)
+            .is_some_and(|tab| tab.is_dirty())
     });
-    if !confirm_close_dirty(hwnd, tab_dirty) {
-        return;
+    if tab_dirty {
+        switch_editor_tab(hwnd, index);
+        if !confirm_close_dirty(hwnd, true) {
+            return;
+        }
     }
     let (remaining, release_capture) = EDITOR.with(|slot| {
         let mut guard = slot.borrow_mut();
@@ -785,7 +848,7 @@ pub(super) fn execute_save_action(hwnd: HWND, allow_alt_override: bool) -> bool 
                     if let Some(ed) = slot.borrow_mut().as_mut().filter(|e| e.hwnd == hwnd)
                         && let Some(tab) = ed.workspace.active_tab_mut()
                     {
-                        tab.is_dirty = false;
+                        tab.mark_clean();
                     }
                 });
                 let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
@@ -845,7 +908,7 @@ pub(super) fn execute_copy_action(hwnd: HWND, from_shortcut: bool, allow_alt_ove
                     if let Some(ed) = slot.borrow_mut().as_mut().filter(|e| e.hwnd == hwnd)
                         && let Some(tab) = ed.workspace.active_tab_mut()
                     {
-                        tab.is_dirty = false;
+                        tab.mark_clean();
                     }
                 });
                 set_editor_status(

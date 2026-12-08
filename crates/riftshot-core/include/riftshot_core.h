@@ -251,6 +251,9 @@ RiftShotResult riftshot_session_resize(
     float dy
 );
 
+/** Returns the current content revision counter (restored by undo/redo; 0 on null handle). */
+uint64_t riftshot_session_revision(const RiftShotSessionHandle *handle);
+
 /** Reorders an annotation in the session Z-order stack according to LayerOrderOp JSON. */
 RiftShotResult riftshot_session_reorder(
     RiftShotSessionHandle *handle,

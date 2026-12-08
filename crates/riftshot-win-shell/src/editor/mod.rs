@@ -32,6 +32,7 @@ mod win32_paint;
 #[cfg(windows)]
 mod win32_style_menu;
 mod workspace;
+mod workspace_tab;
 pub use crate::stitcher::WinStitchController;
 pub use beautify::{
     WinAspectPreset, WinBackdropPreset, WinBeautifyPanel, clamp_beautify_step, framed_size,

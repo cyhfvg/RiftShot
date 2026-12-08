@@ -298,7 +298,7 @@ extension EditorWindowController {
                 }
                 try targetTab.session.updateAnnotationJSONCoalesced(id: targetID, kindJSON: updatedJSON)
                 try targetTab.session.endGesture()
-                targetTab.isDirty = true
+                self.tabBar.reload(tabs: self.tabs, activeTabID: self.activeTabID)
                 self.refreshRenderedImage()
                 let fontName = self.activeFontFamily ?? L.tr("editor.font_default")
                 self.setStatusText(
@@ -373,7 +373,7 @@ extension EditorWindowController {
                 )
             }
             try tab.session.updateAnnotationJSON(id: id, kindJSON: json)
-            tab.isDirty = true
+            tabBar.reload(tabs: tabs, activeTabID: activeTabID)
             refreshRenderedImage()
         } catch {
             NSAlert(error: error).runModal()

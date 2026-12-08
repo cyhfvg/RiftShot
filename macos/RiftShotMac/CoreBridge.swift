@@ -437,6 +437,12 @@ public final class AnnotationSessionBridge {
         self.handle = validPtr
     }
 
+    /// Current content revision counter (starts at `0`, advances on mutation, restored by undo/redo).
+    public var revision: UInt64 {
+        guard let h = handle else { return 0 }
+        return riftshot_session_revision(h)
+    }
+
     /// Returns the FastStone-style `SelectionOutlineDTO` for one annotation by `id`.
     ///
     /// - Parameters:

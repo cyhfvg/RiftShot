@@ -275,7 +275,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         alert.addButton(withTitle: L.tr("editor.unsaved.cancel"))
         switch alert.runModal() {
         case .alertFirstButtonReturn:
-            return saveComposited(allowOptionOverride: false)
+            let dirtyIDs = tabs.filter(\.isDirty).map(\.id)
+            for id in dirtyIDs {
+                if activeTabID != id {
+                    selectTab(id: id)
+                }
+                guard saveComposited(allowOptionOverride: false) else {
+                    return false
+                }
+            }
+            return true
         case .alertSecondButtonReturn:
             return true
         default:

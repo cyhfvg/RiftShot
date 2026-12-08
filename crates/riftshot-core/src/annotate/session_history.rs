@@ -40,12 +40,14 @@ impl AnnotationSession {
         let restored = std::sync::Arc::try_unwrap(previous.items)
             .unwrap_or_else(|shared| shared.as_ref().clone());
         let current_items = std::mem::replace(&mut self.items, restored);
+        let current_revision = std::mem::replace(&mut self.revision, previous.revision);
         if self.redo_stack.len() >= self.max_history {
             let _ = self.redo_stack.pop_front();
         }
         self.redo_stack.push_back(HistorySnapshot {
             base_image: current_base,
             items: std::sync::Arc::new(current_items),
+            revision: current_revision,
         });
         self.recompute_next_step_number();
         if base_changed {
@@ -88,12 +90,14 @@ impl AnnotationSession {
         let restored =
             std::sync::Arc::try_unwrap(next.items).unwrap_or_else(|shared| shared.as_ref().clone());
         let current_items = std::mem::replace(&mut self.items, restored);
+        let current_revision = std::mem::replace(&mut self.revision, next.revision);
         if self.undo_stack.len() >= self.max_history {
             let _ = self.undo_stack.pop_front();
         }
         self.undo_stack.push_back(HistorySnapshot {
             base_image: current_base,
             items: std::sync::Arc::new(current_items),
+            revision: current_revision,
         });
         self.recompute_next_step_number();
         if base_changed {
@@ -184,7 +188,10 @@ impl AnnotationSession {
         self.undo_stack.push_back(HistorySnapshot {
             base_image: std::sync::Arc::clone(&self.base_image),
             items: std::sync::Arc::new(self.items.clone()),
+            revision: self.revision,
         });
+        self.revision = self.next_revision;
+        self.next_revision = self.next_revision.saturating_add(1);
         self.redo_stack.clear();
     }
 

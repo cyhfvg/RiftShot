@@ -168,7 +168,8 @@ extension EditorWindowController {
             )
             let bytes = try MacScreenCapture.copyImageToPasteboard(img, quality: quality)
             HistoryStore.recordIfEnabled(img)
-            tab.isDirty = false
+            tab.markClean()
+            tabBar.reload(tabs: tabs, activeTabID: activeTabID)
             setStatusText(
                 L.tr(
                     "editor.status.copied_detail",
@@ -271,7 +272,8 @@ extension EditorWindowController {
                 parentWindow: window
             ) {
                 HistoryStore.recordIfEnabled(img)
-                tab.isDirty = false
+                tab.markClean()
+                tabBar.reload(tabs: tabs, activeTabID: activeTabID)
                 setStatusText(
                     L.tr(
                         "editor.status.saved_detail",

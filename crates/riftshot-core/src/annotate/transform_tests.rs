@@ -191,3 +191,25 @@ fn rotate_and_flip_rebuild_composite_pixels_and_preserve_monotonic_ids() {
         Some(RgbaColor::rgb(255, 0, 0))
     );
 }
+
+#[test]
+fn revision_tracks_mutations_and_restores_on_undo_redo() {
+    let base = RgbaImage::filled(40, 20, RgbaColor::white()).unwrap();
+    let mut session = AnnotationSession::new(base, 50);
+    assert_eq!(session.revision(), 0);
+
+    session.rotate_cw().unwrap();
+    let rev_rot = session.revision();
+    assert_ne!(rev_rot, 0);
+
+    assert!(session.undo());
+    assert_eq!(session.revision(), 0);
+    assert!(session.redo());
+    assert_eq!(session.revision(), rev_rot);
+
+    session.crop(0, 0, 10, 10).unwrap();
+    let rev_crop = session.revision();
+    assert_ne!(rev_crop, rev_rot);
+    assert!(session.undo());
+    assert_eq!(session.revision(), rev_rot);
+}

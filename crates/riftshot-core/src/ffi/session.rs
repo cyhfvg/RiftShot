@@ -495,6 +495,33 @@ fn resize_handle_code(handle: Option<ResizeHandle>) -> u8 {
     }
 }
 
+/// Returns the current content revision identifier of an [`AnnotationSession`].
+///
+/// # Arguments
+/// * `handle` - Session handle (`const` pointer).
+///
+/// # Returns
+/// * `u64` - Current revision counter, or `0` if `handle` is null.
+///
+/// # Safety
+/// * `handle` must be null or a valid live pointer returned by [`riftshot_session_create`].
+///
+/// # Errors / Exceptions
+/// * None. Null pointers safely return `0`.
+///
+/// # Examples
+/// ```ignore
+/// let rev = unsafe { riftshot_session_revision(handle) };
+/// ```
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn riftshot_session_revision(handle: *const RiftShotSessionHandle) -> u64 {
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: Caller guarantees valid pointer or null.
+        unsafe { session_ref(handle) }.map_or(0, AnnotationSession::revision)
+    }))
+    .unwrap_or(0)
+}
+
 /// Reorders an annotation in the session's Z-order stack.
 ///
 /// # Arguments

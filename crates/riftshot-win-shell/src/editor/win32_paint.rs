@@ -123,11 +123,13 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
                 );
             }
 
-            let title = ed
-                .workspace
-                .tabs()
-                .get(idx)
-                .map_or_else(String::new, |t| t.title.clone());
+            let title = ed.workspace.tabs().get(idx).map_or_else(String::new, |t| {
+                if t.is_dirty() {
+                    format!("• {}", t.title)
+                } else {
+                    t.title.clone()
+                }
+            });
             tab_draw_info.push((draw_tab_rc, close_rc, title, is_active));
         }
 

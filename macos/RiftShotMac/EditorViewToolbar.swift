@@ -427,7 +427,7 @@ extension EditorWindowController {
             tab.beautifyConfig = nil
             beautifyBtn.buttonStyle = .optionChip(selected: false)
         }
-        tab.isDirty = true
+        tabBar.reload(tabs: tabs, activeTabID: activeTabID)
         beautifyDebounceWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self, weak tab] in
             guard let self, let tab, self.activeTab?.id == tab.id else { return }

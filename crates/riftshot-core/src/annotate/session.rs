@@ -18,6 +18,7 @@ use super::{AnnotationItem, AnnotationKind, DEFAULT_MAX_HISTORY, LayerOrderOp, S
 pub(super) struct HistorySnapshot {
     pub(super) base_image: std::sync::Arc<RgbaImage>,
     pub(super) items: std::sync::Arc<Vec<AnnotationItem>>,
+    pub(super) revision: u64,
 }
 
 /// Stateful annotation editing session. The base bitmap and undo snapshots are reference-counted, so cloning the session does not copy those buffers.
@@ -28,6 +29,8 @@ pub struct AnnotationSession {
     pub(super) items: Vec<AnnotationItem>,
     pub(super) next_id: u64,
     pub(super) next_step_number: u32,
+    pub(super) revision: u64,
+    pub(super) next_revision: u64,
     pub(super) undo_stack: VecDeque<HistorySnapshot>,
     pub(super) redo_stack: VecDeque<HistorySnapshot>,
     /// When true, the next mutation records one undo snapshot and later ones do not.
@@ -70,6 +73,8 @@ impl AnnotationSession {
             items: Vec::new(),
             next_id: 1,
             next_step_number: 1,
+            revision: 0,
+            next_revision: 1,
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
             gesture_open: false,
@@ -81,6 +86,37 @@ impl AnnotationSession {
             },
             drag_preview: None,
         }
+    }
+
+    /// Returns the content revision identifier for the current session state.
+    ///
+    /// Starts at `0`, advances on every mutation, and restores the saved snapshot's revision on
+    /// [`Self::undo`] / [`Self::redo`] so undoing back to a saved state returns the exact clean revision.
+    ///
+    /// # Arguments
+    /// * `&self` - Session reference.
+    ///
+    /// # Returns
+    /// * `u64` - Revision identifier for the current document state.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Infallible getter.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::annotate::{AnnotationKind, AnnotationSession};
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    ///
+    /// let mut session = AnnotationSession::new(RgbaImage::filled(32, 32, RgbaColor::white()).unwrap(), 50);
+    /// assert_eq!(session.revision(), 0);
+    /// session.add_item(AnnotationKind::BlurRect { x: 0.0, y: 0.0, width: 8.0, height: 8.0, radius: 4 }).unwrap();
+    /// assert_ne!(session.revision(), 0);
+    /// assert!(session.undo());
+    /// assert_eq!(session.revision(), 0);
+    /// ```
+    #[must_use]
+    pub const fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Borrows the original unmodified base image.

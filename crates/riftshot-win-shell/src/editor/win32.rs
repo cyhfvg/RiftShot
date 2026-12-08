@@ -825,13 +825,7 @@ unsafe extern "system" fn editor_wnd_proc(
             0
         }
         windows_sys::Win32::UI::WindowsAndMessaging::WM_CLOSE => {
-            let any_dirty = EDITOR.with(|slot| {
-                slot.borrow()
-                    .as_ref()
-                    .filter(|ed| ed.hwnd == hwnd)
-                    .is_some_and(|ed| ed.workspace.tabs().iter().any(|t| t.is_dirty))
-            });
-            if super::win32_actions::confirm_close_dirty(hwnd, any_dirty) {
+            if super::win32_actions::confirm_close_all_dirty(hwnd) {
                 // SAFETY: Destroying the live editor window after confirmation.
                 unsafe { windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd) };
             }

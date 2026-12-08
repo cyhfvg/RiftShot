@@ -254,7 +254,7 @@ extension EditorWindowController {
         setStatusText(
             L.tr("editor.status.added", ["id": "\(added.id)", "next": "\(added.next_step_number)"])
         )
-        tab.isDirty = true
+        tabBar.reload(tabs: tabs, activeTabID: activeTabID)
         refreshRenderedImage()
     }
 
@@ -436,7 +436,7 @@ extension EditorWindowController {
         guard let tab = activeTab, let id = tab.selectedAnnotationID else { return }
         do {
             try tab.session.resize(id: id, handleName: handle, dx: Float(dx), dy: Float(dy))
-            tab.isDirty = true
+            tabBar.reload(tabs: tabs, activeTabID: activeTabID)
             refreshRenderedImage()
         } catch {
             NSAlert(error: error).runModal()
@@ -506,7 +506,7 @@ extension EditorWindowController {
                 try tab.session.updateAnnotationJSONCoalesced(id: id, kindJSON: json)
             }
             try tab.session.endGesture()
-            tab.isDirty = true
+            tabBar.reload(tabs: tabs, activeTabID: activeTabID)
             refreshRenderedImage()
         } catch {
             NSAlert(error: error).runModal()
