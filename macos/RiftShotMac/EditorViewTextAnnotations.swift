@@ -166,7 +166,37 @@ extension EditorWindowController {
 
 
 
-    /// Inspects `tab.session` snapshot for `id` and syncs toolbar font/size/color controls if it is a Text annotation.
+    /// Maps a canonical snake-case `TextBoxStyle` string to its `TextBoxStyleBridge` counterpart.
+    ///
+    /// - Parameters:
+    ///   - raw: Style identifier (`"transparent_halo"`, `"solid_pill"`, or `"light_card"`).
+    /// - Returns: Matching `TextBoxStyleBridge` (defaults to `.lightCard`).
+    /// - Throws: Never.
+    /// - Example: `textBoxStyleBridge(for: "solid_pill")` -> `.solidPill`
+    func textBoxStyleBridge(for raw: String) -> TextBoxStyleBridge {
+        switch raw {
+        case "transparent_halo": return .transparentHalo
+        case "solid_pill": return .solidPill
+        default: return .lightCard
+        }
+    }
+
+    /// Returns whether the active tab's primary selected annotation is a `text` or `callout` item.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `true` if the selected annotation is `"text"` or `"callout"`.
+    /// - Throws: Never.
+    /// - Example: `if isSelectedTextOrCallout() { updateSelectedTextAnnotationIfNeeded() }`
+    func isSelectedTextOrCallout() -> Bool {
+        guard let tab = activeTab,
+              let id = tab.selectedAnnotationID,
+              let kind = findAnnotationKindDict(in: tab.session, id: id),
+              let type = kind["type"] as? String
+        else { return false }
+        return type == "text" || type == "callout"
+    }
+
+    /// Inspects `tab.session` snapshot for `id` and syncs toolbar font/size/color/callout controls if it is a Text or Callout annotation.
     ///
     /// - Parameters:
     ///   - tab: Active editor tab.
@@ -176,7 +206,8 @@ extension EditorWindowController {
     /// - Example: Called from `handleSelectHit(at:)`.
     func syncStyleControlsIfTextSelected(tab: EditorTabItem, id: UInt64) {
         guard let kind = findAnnotationKindDict(in: tab.session, id: id),
-              (kind["type"] as? String) == "text"
+              let type = kind["type"] as? String,
+              type == "text" || type == "callout"
         else { return }
 
         suppressStyleCallbacks = true
@@ -201,40 +232,73 @@ extension EditorWindowController {
             activeColor = nsCol
             colorWell.color = nsCol
         }
+        if type == "callout", let styleStr = kind["style"] as? String {
+            activeCalloutStyle = styleStr
+            let idx = ["transparent_halo", "solid_pill", "light_card"].firstIndex(of: styleStr) ?? 2
+            calloutStyleDropdown.select(index: idx)
+        }
     }
 
-    /// Re-rasterizes and updates the currently selected Text annotation live when font family, size, or color changes.
+    /// Re-rasterizes and updates the currently selected Text or Callout annotation live when font, size, color, or style changes.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Called after changing `fontFamilyDropdown`, `fontSizeInput`, or `colorWell`.
+    /// - Example: Called after changing `fontFamilyDropdown`, `fontSizeInput`, `calloutStyleDropdown`, or `colorWell`.
     func updateSelectedTextAnnotationIfNeeded() {
         guard !suppressStyleCallbacks,
-              let tab = activeTab,
-              let id = tab.selectedAnnotationID,
-              let kind = findAnnotationKindDict(in: tab.session, id: id),
-              (kind["type"] as? String) == "text",
+              let targetTab = activeTab,
+              let targetID = targetTab.selectedAnnotationID,
+              let kind = findAnnotationKindDict(in: targetTab.session, id: targetID),
+              let type = kind["type"] as? String,
+              type == "text" || type == "callout",
               let text = kind["text"] as? String,
               let x = (kind["x"] as? NSNumber)?.floatValue,
               let y = (kind["y"] as? NSNumber)?.floatValue
         else { return }
 
-        let apply = { [weak self] in
-            guard let self, let tab = self.activeTab, let id = tab.selectedAnnotationID else { return }
+        let tailTip: CGPoint? = {
+            guard type == "callout",
+                  let tip = kind["tail_tip"] as? [String: Any],
+                  let tx = (tip["x"] as? NSNumber)?.doubleValue,
+                  let ty = (tip["y"] as? NSNumber)?.doubleValue
+            else { return nil }
+            return CGPoint(x: tx, y: ty)
+        }()
+
+        let apply = { [weak self, weak targetTab] in
+            guard let self,
+                  let targetTab,
+                  self.activeTab?.id == targetTab.id,
+                  targetTab.selectedAnnotationID == targetID
+            else { return }
             do {
-                try tab.session.beginGesture()
-                let updatedJSON = try self.buildTextAnnotationJSON(
-                    x: x,
-                    y: y,
-                    text: text,
-                    fontFamily: self.activeFontFamily,
-                    fontSize: self.fontSize,
-                    color: self.activeColor
-                )
-                try tab.session.updateAnnotationJSONCoalesced(id: id, kindJSON: updatedJSON)
-                try tab.session.endGesture()
-                tab.isDirty = true
+                try targetTab.session.beginGesture()
+                let updatedJSON: String
+                if type == "callout", let tip = tailTip {
+                    updatedJSON = try self.buildCalloutAnnotationJSON(
+                        x: x,
+                        y: y,
+                        text: text,
+                        fontFamily: self.activeFontFamily,
+                        fontSize: self.fontSize,
+                        color: self.activeColor,
+                        tailTip: tip,
+                        style: self.activeCalloutStyle
+                    )
+                } else {
+                    updatedJSON = try self.buildTextAnnotationJSON(
+                        x: x,
+                        y: y,
+                        text: text,
+                        fontFamily: self.activeFontFamily,
+                        fontSize: self.fontSize,
+                        color: self.activeColor
+                    )
+                }
+                try targetTab.session.updateAnnotationJSONCoalesced(id: targetID, kindJSON: updatedJSON)
+                try targetTab.session.endGesture()
+                targetTab.isDirty = true
                 self.refreshRenderedImage()
                 let fontName = self.activeFontFamily ?? L.tr("editor.font_default")
                 self.setStatusText(
@@ -251,22 +315,32 @@ extension EditorWindowController {
     }
 
 
-    /// Opens the text prompt pre-filled with the selected Text annotation for inline re-editing.
+    /// Opens the text prompt pre-filled with the selected Text or Callout annotation for re-editing.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Invoked on double-click over a selected Text annotation.
+    /// - Example: Invoked on double-click over a selected Text or Callout annotation.
     func editSelectedText() {
         guard let tab = activeTab, let id = tab.selectedAnnotationID,
               let kind = findAnnotationKindDict(in: tab.session, id: id),
-              (kind["type"] as? String) == "text",
+              let type = kind["type"] as? String,
+              type == "text" || type == "callout",
               let text = kind["text"] as? String,
               let x = (kind["x"] as? NSNumber)?.floatValue,
               let y = (kind["y"] as? NSNumber)?.floatValue
         else { return }
         let family = kind["font_family"] as? String
         let size = (kind["font_size"] as? NSNumber)?.floatValue ?? fontSize
+        let styleStr = (kind["style"] as? String) ?? activeCalloutStyle
+        let tailTip: CGPoint? = {
+            guard type == "callout",
+                  let tip = kind["tail_tip"] as? [String: Any],
+                  let tx = (tip["x"] as? NSNumber)?.doubleValue,
+                  let ty = (tip["y"] as? NSNumber)?.doubleValue
+            else { return nil }
+            return CGPoint(x: tx, y: ty)
+        }()
         guard let prompt = EditorTextPromptPanel.runModal(
             installedFontFamilies: installedFontFamilies,
             initialFontFamily: family,
@@ -276,14 +350,28 @@ extension EditorWindowController {
         ) else { return }
         syncToolbarAfterTextPrompt(fontFamily: prompt.fontFamily, fontSize: prompt.fontSize)
         do {
-            let json = try buildTextAnnotationJSON(
-                x: x,
-                y: y,
-                text: prompt.text,
-                fontFamily: prompt.fontFamily,
-                fontSize: prompt.fontSize,
-                color: activeColor
-            )
+            let json: String
+            if type == "callout", let tip = tailTip {
+                json = try buildCalloutAnnotationJSON(
+                    x: x,
+                    y: y,
+                    text: prompt.text,
+                    fontFamily: prompt.fontFamily,
+                    fontSize: prompt.fontSize,
+                    color: activeColor,
+                    tailTip: tip,
+                    style: styleStr
+                )
+            } else {
+                json = try buildTextAnnotationJSON(
+                    x: x,
+                    y: y,
+                    text: prompt.text,
+                    fontFamily: prompt.fontFamily,
+                    fontSize: prompt.fontSize,
+                    color: activeColor
+                )
+            }
             try tab.session.updateAnnotationJSON(id: id, kindJSON: json)
             tab.isDirty = true
             refreshRenderedImage()

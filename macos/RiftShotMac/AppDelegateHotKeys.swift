@@ -60,7 +60,7 @@ extension RiftShotAppDelegate {
             (.windowPick, "window_pick"),
             (.scrollCapture, "scroll_capture"),
             (.quickPin, "quick_pin"),
-            (.pasteClipboardPin, "clipboard_pin"),
+            (.pasteClipboardPin, "paste_clipboard_pin"),
         ]
 
         var conflicts: [String] = []

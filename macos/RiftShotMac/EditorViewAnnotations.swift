@@ -180,7 +180,7 @@ extension EditorWindowController {
                     anchor: bubbleAnchor,
                     width: max(160, CGFloat(width)),
                     height: max(24, CGFloat(height)),
-                    style: .lightCard,
+                    style: textBoxStyleBridge(for: activeCalloutStyle),
                     commit: { [weak self] text, family, size in
                         guard let self,
                               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

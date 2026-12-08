@@ -136,6 +136,7 @@ extension EditorWindowController {
         calloutStyleDropdown.onSelect = { [weak self] _, opt in
             guard let self else { return }
             self.activeCalloutStyle = opt.value
+            self.updateSelectedTextAnnotationIfNeeded()
             self.window?.makeFirstResponder(self.canvasView)
         }
 
@@ -592,8 +593,11 @@ extension EditorWindowController {
     /// - Example: Wired to `colorWell`.
     @objc func colorChanged(_ sender: NSColorWell) {
         activeColor = sender.color
-        applyStyleToSelection()
-        updateSelectedTextAnnotationIfNeeded()
+        if isSelectedTextOrCallout() {
+            updateSelectedTextAnnotationIfNeeded()
+        } else {
+            applyStyleToSelection()
+        }
     }
 }
 
