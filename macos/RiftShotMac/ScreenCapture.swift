@@ -182,7 +182,7 @@ public enum MacScreenCapture {
             completion(.failure(MacCaptureError.noDisplaysFound))
             return
         }
-        let primaryOrigin = primaryScreen.frame.origin
+        let primaryFrame = primaryScreen.frame
 
         if #available(macOS 14.0, *) {
             var jobs: [DisplayCaptureJob] = []
@@ -215,7 +215,7 @@ public enum MacScreenCapture {
                                 guard let shot = try await MacScreenCapture.captureDisplay(
                                     job: job,
                                     display: scDisplay,
-                                    primaryOrigin: primaryOrigin
+                                    primaryFrame: primaryFrame
                                 ) else {
                                     return nil
                                 }
@@ -265,16 +265,16 @@ public enum MacScreenCapture {
     /// - Parameters:
     ///   - job: Display id, frame, scale, and result order.
     ///   - display: ScreenCaptureKit display to shoot.
-    ///   - primaryOrigin: Primary screen AppKit origin used to convert frames into
-    ///     top-left virtual-desktop coordinates.
+    ///   - primaryFrame: Primary screen AppKit frame used to convert AppKit bottom-left
+    ///     frames into Quartz top-left virtual-desktop coordinates (`primary.origin = (0, 0)`).
     /// - Returns: The captured display, or `nil` when the RGBA buffer cannot be built.
     /// - Throws: ScreenCaptureKit errors from `SCScreenshotManager.captureImage`.
-    /// - Example: `let shot = try await MacScreenCapture.captureDisplay(job: job, display: screen, primaryOrigin: .zero)`
+    /// - Example: `let shot = try await MacScreenCapture.captureDisplay(job: job, display: screen, primaryFrame: screenFrame)`
     @available(macOS 14.0, *)
     private static func captureDisplay(
         job: DisplayCaptureJob,
         display: SCDisplay,
-        primaryOrigin: NSPoint
+        primaryFrame: CGRect
     ) async throws -> CapturedDisplay? {
         let config = SCStreamConfiguration()
         config.width = Int((Double(job.frame.width) * job.scale).rounded())
@@ -286,8 +286,8 @@ public enum MacScreenCapture {
         guard let image = CoreImageData.from(cgImage: shot), let cgImage = image.toCGImage() else {
             return nil
         }
-        let virtualOriginX = Double(primaryOrigin.x + job.frame.origin.x)
-        let virtualOriginY = Double(primaryOrigin.y - (job.frame.origin.y + job.frame.height))
+        let virtualOriginX = Double(job.frame.origin.x - primaryFrame.origin.x)
+        let virtualOriginY = Double(primaryFrame.maxY - job.frame.maxY)
         return CapturedDisplay(
             displayID: job.displayID,
             appKitFrame: job.frame,
