@@ -164,9 +164,6 @@ impl ScrollStitchSession {
                     None => (0, 0, 0),
                 };
 
-            if trim_prev_bottom > 0 {
-                self.trim_tail_rows(trim_prev_bottom, row_bytes);
-            }
             let skip = skip_top.min(frame.height());
             let mut new_rows = frame.height().saturating_sub(skip);
             if self.max_rows > 0 {
@@ -175,6 +172,9 @@ impl ScrollStitchSession {
             }
             if new_rows == 0 {
                 return ScrollFrameStatus::Duplicate;
+            }
+            if trim_prev_bottom > 0 {
+                self.trim_tail_rows(trim_prev_bottom, row_bytes);
             }
             let start = skip as usize * row_bytes;
             let end = start + new_rows as usize * row_bytes;

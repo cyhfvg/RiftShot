@@ -10,7 +10,7 @@ use crate::i18n::{available_locales, builtin_catalog, set_locale};
 use crate::icons::macos_icon_png;
 use crate::image_buf::RgbaImage;
 use crate::settings::{AboutMetadata, AppSettings, KeyCombo, PlatformKind, ShortcutAction};
-use crate::stitch::{StitchConfig, plan_stitch, stitch_images, stitch_owned_images};
+use crate::stitch::{StitchConfig, plan_stitch, stitch_owned_images};
 
 use super::{
     DimensionEntry, RiftShotByteSlice, RiftShotImageResult, RiftShotResult, RiftShotRgbaSlice,
@@ -155,8 +155,7 @@ pub unsafe extern "C" fn riftshot_stitch_encoded(
             let bytes = unsafe { read_bytes(s.data, s.len, "buffer.data") }?;
             owned.push(decode_image(bytes)?);
         }
-        let refs: Vec<&RgbaImage> = owned.iter().collect();
-        stitch_images(&refs, &config)
+        stitch_owned_images(owned, &config)
     })
 }
 

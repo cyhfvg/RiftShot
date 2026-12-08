@@ -320,6 +320,7 @@ pub(super) fn hit_test_kind(kind: &AnnotationKind, px: f32, py: f32, tol: f32) -
             text,
             font_size,
             padding,
+            corner_radius,
             raster_bitmap,
             tail_tip,
             ..
@@ -340,7 +341,23 @@ pub(super) fn hit_test_kind(kind: &AnnotationKind, px: f32, py: f32, tol: f32) -
             let bh = th + *padding * 2.0 + ink * 2.0;
             let in_box =
                 px >= bx - tol && px <= bx + bw + tol && py >= by - tol && py <= by + bh + tol;
-            let near_tail = polyline_distance(&[*tail_tip, *tail_tip], px, py) <= tol + 6.0;
+            let near_tail = if let Some((b0, b1)) = super::callout::compute_callout_tail_base(
+                (bx, by, bw, bh),
+                *corner_radius,
+                *tail_tip,
+                14.0,
+            ) {
+                let d1 = (px - b1.x) * (b0.y - b1.y) - (b0.x - b1.x) * (py - b1.y);
+                let d2 = (px - tail_tip.x) * (b1.y - tail_tip.y)
+                    - (b1.x - tail_tip.x) * (py - tail_tip.y);
+                let d3 = (px - b0.x) * (tail_tip.y - b0.y) - (tail_tip.x - b0.x) * (py - b0.y);
+                let has_neg = (d1 < 0.0) || (d2 < 0.0) || (d3 < 0.0);
+                let has_pos = (d1 > 0.0) || (d2 > 0.0) || (d3 > 0.0);
+                let in_tri = !(has_neg && has_pos);
+                in_tri || polyline_distance(&[b0, *tail_tip, b1, b0], px, py) <= tol
+            } else {
+                polyline_distance(&[*tail_tip, *tail_tip], px, py) <= tol + 6.0
+            };
             in_box || near_tail
         }
         AnnotationKind::MosaicRect {

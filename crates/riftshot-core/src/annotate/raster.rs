@@ -11,6 +11,52 @@ pub(super) use super::raster_veil::rasterize_items;
 use super::raster_veil::{blit_rgba_clipped, draw_filled_circle, draw_mask, draw_spotlight};
 use super::{AnnotationKind, LineStyle, Point2D};
 
+/// Returns the clamped mosaic block size shared by rasterization and damage bounds (`>= 8`).
+///
+/// # Arguments
+/// * `block_size` - Requested mosaic cell size in pixels.
+///
+/// # Returns
+/// * `u32` - Effective block size (`>= 8`).
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// assert_eq!(effective_mosaic_block(3), 8);
+/// ```
+#[must_use]
+pub(super) const fn effective_mosaic_block(block_size: u32) -> u32 {
+    if block_size < 8 { 8 } else { block_size }
+}
+
+/// Returns the clamped blur kernel radius shared by rasterization and damage bounds (`8..=64`).
+///
+/// # Arguments
+/// * `radius` - Requested blur radius in pixels.
+///
+/// # Returns
+/// * `u32` - Effective blur radius (`8..=64`).
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// assert_eq!(effective_blur_radius(2), 8);
+/// ```
+#[must_use]
+pub(super) const fn effective_blur_radius(radius: u32) -> u32 {
+    if radius < 8 {
+        8
+    } else if radius > 64 {
+        64
+    } else {
+        radius
+    }
+}
+
 /// Rasterizes a single [`AnnotationKind`] onto `canvas`.
 ///
 /// # Arguments
@@ -190,25 +236,49 @@ pub(super) fn rasterize_kind(canvas: &mut RgbaImage, base: &RgbaImage, kind: &An
             height,
             block_size,
         } => {
-            super::mosaic::apply_mosaic_rect(canvas, *x, *y, *width, *height, (*block_size).max(8));
+            super::mosaic::apply_mosaic_rect(
+                canvas,
+                *x,
+                *y,
+                *width,
+                *height,
+                effective_mosaic_block(*block_size),
+            );
         }
         AnnotationKind::MosaicBrush {
             points,
             radius,
             block_size,
-        } => super::mosaic::apply_mosaic_brush(canvas, points, *radius, (*block_size).max(8)),
+        } => super::mosaic::apply_mosaic_brush(
+            canvas,
+            points,
+            *radius,
+            effective_mosaic_block(*block_size),
+        ),
         AnnotationKind::BlurRect {
             x,
             y,
             width,
             height,
             radius,
-        } => apply_blur_rect(canvas, *x, *y, *width, *height, (*radius).clamp(8, 64)),
+        } => apply_blur_rect(
+            canvas,
+            *x,
+            *y,
+            *width,
+            *height,
+            effective_blur_radius(*radius),
+        ),
         AnnotationKind::BlurBrush {
             points,
             brush_radius,
             blur_radius,
-        } => apply_blur_brush(canvas, points, *brush_radius, (*blur_radius).clamp(8, 64)),
+        } => apply_blur_brush(
+            canvas,
+            points,
+            *brush_radius,
+            effective_blur_radius(*blur_radius),
+        ),
         AnnotationKind::Spotlight {
             x,
             y,

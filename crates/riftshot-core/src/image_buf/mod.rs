@@ -635,7 +635,6 @@ impl RgbaImage {
         let max_sy = self.height - 1;
         let src_stride = (self.width as usize) * 4;
         let dst_stride = (new_width as usize) * 4;
-        let downsample = scale_x > 1.0 || scale_y > 1.0;
         let sample = |row: &[u8], off: usize| -> [f32; 4] {
             let a = f32::from(row[off + 3]) / 255.0;
             [
@@ -646,70 +645,68 @@ impl RgbaImage {
             ]
         };
 
-        for dy in 0..new_height {
-            let (src_y0, src_y1, fy) = if downsample {
-                let start = (f64::from(dy) * scale_y).floor().max(0.0) as u32;
-                let end = (((f64::from(dy) + 1.0) * scale_y).ceil() as u32).min(max_sy);
-                (start.min(max_sy), end, 0.0f32)
-            } else {
-                let src_y = ((f64::from(dy) + 0.5) * scale_y - 0.5).clamp(0.0, f64::from(max_sy));
-                let y0 = src_y.floor() as u32;
-                let y1 = (y0 + 1).min(max_sy);
-                (y0, y1, (src_y - f64::from(y0)) as f32)
-            };
-
-            for dx in 0..new_width {
-                let (x0, x1, fx) = if downsample {
-                    let start = (f64::from(dx) * scale_x).floor().max(0.0) as u32;
-                    let end = (((f64::from(dx) + 1.0) * scale_x).ceil() as u32).min(max_sx);
-                    (start.min(max_sx), end, 0.0f32)
-                } else {
-                    let src_x =
-                        ((f64::from(dx) + 0.5) * scale_x - 0.5).clamp(0.0, f64::from(max_sx));
-                    let s0 = src_x.floor() as u32;
-                    let s1 = (s0 + 1).min(max_sx);
-                    (s0, s1, (src_x - f64::from(s0)) as f32)
-                };
-
-                let dst_off = (dy as usize) * dst_stride + dx as usize * 4;
-                if downsample {
-                    let mut sum = [0.0f32; 4];
-                    let mut count = 0u32;
-                    for sy in src_y0..=src_y1 {
-                        for sx in x0..=x1 {
-                            let row = &self.data[sy as usize * src_stride..];
-                            let s = sample(row, sx as usize * 4);
-                            for ch in 0..4 {
-                                sum[ch] += s[ch];
+        // Precompute per-axis tap weights: exact area coverage for downsampling (`scale > 1.0`),
+        // linear interpolation for upsampling or 1:1 (`scale <= 1.0`).
+        let axis_taps = |dst_len: u32, src_len: u32, scale: f64| -> Vec<Vec<(u32, f32)>> {
+            let max_s = src_len - 1;
+            (0..dst_len)
+                .map(|d| {
+                    if scale > 1.0 {
+                        let a = f64::from(d) * scale;
+                        let b = (f64::from(d) + 1.0) * scale;
+                        let s0 = (a.floor().max(0.0) as u32).min(max_s);
+                        let s1_excl = (b.ceil() as u32).clamp(s0 + 1, src_len);
+                        let mut taps = Vec::with_capacity((s1_excl - s0) as usize);
+                        let mut total = 0.0f64;
+                        for s in s0..s1_excl {
+                            let cov = (b.min(f64::from(s + 1)) - a.max(f64::from(s))).max(0.0);
+                            if cov > 0.0 {
+                                taps.push((s, cov as f32));
+                                total += cov;
                             }
-                            count += 1;
+                        }
+                        if total > 0.0 {
+                            let inv = (1.0 / total) as f32;
+                            for (_, w) in &mut taps {
+                                *w *= inv;
+                            }
+                        }
+                        taps
+                    } else {
+                        let src_pos =
+                            ((f64::from(d) + 0.5) * scale - 0.5).clamp(0.0, f64::from(max_s));
+                        let s0 = src_pos.floor() as u32;
+                        let s1 = (s0 + 1).min(max_s);
+                        let f = (src_pos - f64::from(s0)) as f32;
+                        if s0 == s1 || f <= 0.0 {
+                            vec![(s0, 1.0)]
+                        } else {
+                            vec![(s0, 1.0 - f), (s1, f)]
                         }
                     }
-                    if count > 0 {
-                        for value in &mut sum {
-                            *value /= count as f32;
+                })
+                .collect()
+        };
+
+        let x_taps = axis_taps(new_width, self.width, scale_x);
+        let y_taps = axis_taps(new_height, self.height, scale_y);
+        let _ = (max_sx, max_sy);
+
+        for (dy, yt) in y_taps.iter().enumerate() {
+            for (dx, xt) in x_taps.iter().enumerate() {
+                let mut sum = [0.0f32; 4];
+                for &(sy, wy) in yt {
+                    let row = &self.data[sy as usize * src_stride..];
+                    for &(sx, wx) in xt {
+                        let w = wx * wy;
+                        let s = sample(row, sx as usize * 4);
+                        for ch in 0..4 {
+                            sum[ch] += s[ch] * w;
                         }
-                        Self::write_straight(&mut out, dst_off, sum);
                     }
-                } else {
-                    let inv_fx = 1.0 - fx;
-                    let inv_fy = 1.0 - fy;
-                    let w00 = inv_fx * inv_fy;
-                    let w10 = fx * inv_fy;
-                    let w01 = inv_fx * fy;
-                    let w11 = fx * fy;
-                    let row0 = &self.data[src_y0 as usize * src_stride..];
-                    let row1 = &self.data[src_y1 as usize * src_stride..];
-                    let c00 = sample(row0, x0 as usize * 4);
-                    let c10 = sample(row0, x1 as usize * 4);
-                    let c01 = sample(row1, x0 as usize * 4);
-                    let c11 = sample(row1, x1 as usize * 4);
-                    let mut sum = [0.0f32; 4];
-                    for ch in 0..4 {
-                        sum[ch] = c00[ch] * w00 + c10[ch] * w10 + c01[ch] * w01 + c11[ch] * w11;
-                    }
-                    Self::write_straight(&mut out, dst_off, sum);
                 }
+                let dst_off = dy * dst_stride + dx * 4;
+                Self::write_straight(&mut out, dst_off, sum);
             }
         }
 
@@ -841,5 +838,23 @@ mod tests {
                 assert_eq!(resized.pixel(x, y), Some(RgbaColor::new(40, 120, 220, 255)));
             }
         }
+    }
+
+    #[test]
+    fn exact_2x_downsample_has_zero_cross_cell_bleed() {
+        // Top-left 2x2 is pure red, top-right 2x2 is pure green, bottom-left pure blue, bottom-right white.
+        let mut img = RgbaImage::filled(4, 4, RgbaColor::white()).expect("valid");
+        for y in 0..2 {
+            for x in 0..2 {
+                let _ = img.set_pixel(x, y, RgbaColor::rgb(255, 0, 0));
+                let _ = img.set_pixel(x + 2, y, RgbaColor::rgb(0, 255, 0));
+                let _ = img.set_pixel(x, y + 2, RgbaColor::rgb(0, 0, 255));
+            }
+        }
+        let down = img.resize_bilinear(2, 2).expect("downsample");
+        assert_eq!(down.pixel(0, 0), Some(RgbaColor::rgb(255, 0, 0)));
+        assert_eq!(down.pixel(1, 0), Some(RgbaColor::rgb(0, 255, 0)));
+        assert_eq!(down.pixel(0, 1), Some(RgbaColor::rgb(0, 0, 255)));
+        assert_eq!(down.pixel(1, 1), Some(RgbaColor::white()));
     }
 }

@@ -489,7 +489,9 @@ pub fn stitch_owned_images(
     mut images: Vec<RgbaImage>,
     config: &StitchConfig,
 ) -> CoreResult<RgbaImage> {
-    if config.overlap_mode == StitchOverlapMode::Auto {
+    if config.direction == StitchDirection::Vertical
+        && config.overlap_mode == StitchOverlapMode::Auto
+    {
         let _ = trim_overlaps(&mut images);
     }
     let refs: Vec<&RgbaImage> = images.iter().collect();

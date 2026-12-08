@@ -281,19 +281,34 @@ pub fn annotation_bounds(kind: &AnnotationKind) -> (i32, i32, i32, i32) {
             width,
             height,
             block_size,
-        } => pad_box(*x, *y, *width, *height, *block_size as f32 + 1.0),
+        } => pad_box(
+            *x,
+            *y,
+            *width,
+            *height,
+            super::raster::effective_mosaic_block(*block_size) as f32 + 1.0,
+        ),
         AnnotationKind::MosaicBrush {
             points,
             radius,
             block_size,
-        } => bounds_of_points(points.iter().copied(), radius + *block_size as f32 + 2.0),
+        } => bounds_of_points(
+            points.iter().copied(),
+            radius + super::raster::effective_mosaic_block(*block_size) as f32 + 2.0,
+        ),
         AnnotationKind::BlurRect {
             x,
             y,
             width,
             height,
             radius,
-        } => pad_box(*x, *y, *width, *height, *radius as f32 + 2.0),
+        } => pad_box(
+            *x,
+            *y,
+            *width,
+            *height,
+            super::raster::effective_blur_radius(*radius) as f32 + 2.0,
+        ),
         AnnotationKind::Spotlight {
             x,
             y,
@@ -314,7 +329,7 @@ pub fn annotation_bounds(kind: &AnnotationKind) -> (i32, i32, i32, i32) {
             blur_radius,
         } => bounds_of_points(
             points.iter().copied(),
-            brush_radius + *blur_radius as f32 + 2.0,
+            brush_radius + super::raster::effective_blur_radius(*blur_radius) as f32 + 2.0,
         ),
         AnnotationKind::Callout {
             x,

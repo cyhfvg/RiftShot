@@ -60,10 +60,9 @@ pub(super) fn draw_spotlights_union(
 ) {
     let cw = canvas.width() as i32;
     let ch = canvas.height() as i32;
-    let Some((_, _, _, _, veil_color)) = regions.last() else {
+    let Some(&(_, _, _, _, veil)) = regions.iter().max_by_key(|(_, _, _, _, c)| c.a) else {
         return;
     };
-    let veil = *veil_color;
     if veil.a == 0 {
         return;
     }
@@ -111,33 +110,36 @@ pub(super) fn rasterize_items(
     base: &RgbaImage,
     items: &[super::AnnotationItem],
 ) {
-    let last_spotlight = items
+    let first_spotlight = items
         .iter()
-        .rposition(|item| matches!(item.kind, AnnotationKind::Spotlight { .. }));
-    let Some(veil_pos) = last_spotlight else {
+        .position(|item| matches!(item.kind, AnnotationKind::Spotlight { .. }));
+    let Some(veil_pos) = first_spotlight else {
         for item in items {
             rasterize_kind(canvas, base, &item.kind);
         }
         return;
     };
-    let mut spotlights: Vec<(f32, f32, f32, f32, RgbaColor)> = Vec::new();
-    for item in &items[..=veil_pos] {
-        if let AnnotationKind::Spotlight {
-            x,
-            y,
-            width,
-            height,
-            mask_color,
-        } = item.kind
-        {
-            spotlights.push((x, y, width, height, mask_color));
-        } else {
-            rasterize_kind(canvas, base, &item.kind);
-        }
+    for item in &items[..veil_pos] {
+        rasterize_kind(canvas, base, &item.kind);
     }
+    let spotlights: Vec<(f32, f32, f32, f32, RgbaColor)> = items
+        .iter()
+        .filter_map(|item| match item.kind {
+            AnnotationKind::Spotlight {
+                x,
+                y,
+                width,
+                height,
+                mask_color,
+            } => Some((x, y, width, height, mask_color)),
+            _ => None,
+        })
+        .collect();
     draw_spotlights_union(canvas, &spotlights);
     for item in &items[(veil_pos + 1)..] {
-        rasterize_kind(canvas, base, &item.kind);
+        if !matches!(item.kind, AnnotationKind::Spotlight { .. }) {
+            rasterize_kind(canvas, base, &item.kind);
+        }
     }
 }
 
