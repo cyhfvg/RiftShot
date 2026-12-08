@@ -106,3 +106,10 @@ fn non_finite_resize_delta_keeps_original_rect() {
         rect
     );
 }
+
+#[test]
+fn non_finite_display_origin_is_rejected() {
+    let bad = DisplayGeometry::new(f64::NAN, 0.0, 1920.0, 1080.0, 1.0);
+    assert!(bad.physical_size().is_err());
+    assert!(logical_to_physical(bad, LogicalRect::new(0.0, 0.0, 100.0, 100.0)).is_err());
+}

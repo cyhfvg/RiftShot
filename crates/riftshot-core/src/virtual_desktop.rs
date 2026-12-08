@@ -70,6 +70,15 @@ pub fn crop_virtual_desktop_selection(
     selection: LogicalRect,
     monitors: &[MonitorFrame<'_>],
 ) -> CoreResult<RgbaImage> {
+    if !selection.x.is_finite()
+        || !selection.y.is_finite()
+        || !selection.width.is_finite()
+        || !selection.height.is_finite()
+    {
+        return Err(CoreError::InvalidArgument {
+            detail: "selection coordinates must be finite".to_string(),
+        });
+    }
     if selection.width <= 0.0 || selection.height <= 0.0 {
         return Err(CoreError::EmptySelection);
     }
@@ -80,6 +89,18 @@ pub fn crop_virtual_desktop_selection(
     let mut target_scale: f64 = 0.0;
     let mut any = false;
     for monitor in monitors {
+        let b = monitor.logical_bounds;
+        if !b.x.is_finite()
+            || !b.y.is_finite()
+            || !b.width.is_finite()
+            || !b.height.is_finite()
+            || b.width <= 0.0
+            || b.height <= 0.0
+        {
+            return Err(CoreError::InvalidArgument {
+                detail: "monitor logical bounds must be finite and positive".to_string(),
+            });
+        }
         if !monitor.scale_factor.is_finite() || monitor.scale_factor <= 0.0 {
             return Err(CoreError::InvalidScaleFactor {
                 scale: monitor.scale_factor,
@@ -96,8 +117,21 @@ pub fn crop_virtual_desktop_selection(
         return Err(CoreError::EmptySelection);
     }
 
-    let out_width = ((selection.width * target_scale).round() as u32).max(1);
-    let out_height = ((selection.height * target_scale).round() as u32).max(1);
+    let out_w_f = (selection.width * target_scale).round();
+    let out_h_f = (selection.height * target_scale).round();
+    if !out_w_f.is_finite()
+        || !out_h_f.is_finite()
+        || out_w_f > f64::from(u32::MAX)
+        || out_h_f > f64::from(u32::MAX)
+    {
+        return Err(CoreError::InvalidDimensions {
+            width: 0,
+            height: 0,
+        });
+    }
+    let out_width = (out_w_f as u32).max(1);
+    let out_height = (out_h_f as u32).max(1);
+    crate::codec::validate_decode_dimensions(out_width, out_height)?;
     let mut canvas = RgbaImage::transparent(out_width, out_height)?;
 
     for monitor in monitors {
@@ -286,5 +320,32 @@ mod tests {
             crop_virtual_desktop_selection(LogicalRect::new(50.0, 50.0, 10.0, 10.0), &monitors)
                 .expect_err("must reject");
         assert!(matches!(err, CoreError::EmptySelection));
+    }
+
+    #[test]
+    fn non_finite_and_oversized_virtual_desktop_selections_are_rejected() {
+        let image = RgbaImage::filled(10, 10, RgbaColor::white()).expect("image");
+        let monitors = [MonitorFrame {
+            logical_bounds: LogicalRect::new(0.0, 0.0, 100.0, 100.0),
+            scale_factor: 1.0,
+            image: &image,
+        }];
+        assert!(
+            crop_virtual_desktop_selection(LogicalRect::new(f64::NAN, 0.0, 10.0, 10.0), &monitors)
+                .is_err()
+        );
+        assert!(
+            crop_virtual_desktop_selection(
+                LogicalRect::new(0.0, 0.0, f64::INFINITY, 10.0),
+                &monitors
+            )
+            .is_err()
+        );
+        let err = crop_virtual_desktop_selection(
+            LogicalRect::new(0.0, 0.0, 50_000.0, 50_000.0),
+            &monitors,
+        )
+        .expect_err("oversized selection must fail");
+        assert!(matches!(err, CoreError::InvalidDimensions { .. }));
     }
 }

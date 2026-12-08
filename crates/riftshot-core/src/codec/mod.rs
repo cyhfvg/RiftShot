@@ -916,4 +916,40 @@ mod tests {
         );
         assert_eq!(opaque.a, 255);
     }
+
+    #[test]
+    fn oversized_png_ihdr_is_rejected_before_allocating_pixels() {
+        fn crc32(data: &[u8]) -> u32 {
+            let mut crc: u32 = 0xFFFF_FFFF;
+            for &b in data {
+                crc ^= u32::from(b);
+                for _ in 0..8 {
+                    let mask = (crc & 1).wrapping_neg();
+                    crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+                }
+            }
+            !crc
+        }
+
+        let tiny = RgbaImage::filled(1, 1, RgbaColor::white()).expect("tiny");
+        let mut png_bytes =
+            encode_image(&tiny, EncodeOptions::new(ImageFormat::Png, 90)).expect("encode");
+        // PNG signature (8) + IHDR length (4) + "IHDR" (4) = offset 16 for width, 20 for height.
+        png_bytes[16..20].copy_from_slice(&30_000u32.to_be_bytes());
+        png_bytes[20..24].copy_from_slice(&30_000u32.to_be_bytes());
+        let new_crc = crc32(&png_bytes[12..29]);
+        png_bytes[29..33].copy_from_slice(&new_crc.to_be_bytes());
+
+        let err = decode_image(&png_bytes).expect_err("must reject 30000x30000 PNG");
+        assert!(
+            matches!(
+                err,
+                CoreError::InvalidDimensions {
+                    width: 30_000,
+                    height: 30_000
+                }
+            ),
+            "unexpected error: {err:?}"
+        );
+    }
 }

@@ -94,13 +94,16 @@ pub(super) fn apply_mosaic_brush(
         min_yf = min_yf.min(p.y);
         max_yf = max_yf.max(p.y);
     }
-    let min_x = ((min_xf - radius).floor() as i32).max(0) as u32;
-    let max_x = ((max_xf + radius).ceil() as i32).min(canvas.width() as i32) as u32;
-    let min_y = ((min_yf - radius).floor() as i32).max(0) as u32;
-    let max_y = ((max_yf + radius).ceil() as i32).min(canvas.height() as i32) as u32;
-    if min_x >= max_x || min_y >= max_y {
+    let cw = canvas.width() as i32;
+    let ch = canvas.height() as i32;
+    let min_xi = ((min_xf - radius).floor() as i32).clamp(0, cw);
+    let max_xi = ((max_xf + radius).ceil() as i32).clamp(0, cw);
+    let min_yi = ((min_yf - radius).floor() as i32).clamp(0, ch);
+    let max_yi = ((max_yf + radius).ceil() as i32).clamp(0, ch);
+    if min_xi >= max_xi || min_yi >= max_yi {
         return;
     }
+    let (min_x, max_x, min_y, max_y) = (min_xi as u32, max_xi as u32, min_yi as u32, max_yi as u32);
 
     let gx0 = (min_x / bs) * bs;
     let gy0 = (min_y / bs) * bs;
@@ -210,5 +213,18 @@ mod tests {
         assert_eq!(canvas.pixel(0, 0), Some(avg));
         assert_eq!(canvas.pixel(1, 1), Some(avg));
         assert_eq!(canvas.pixel(2, 0), Some(RgbaColor::rgb(0, 0, 0)));
+    }
+
+    #[test]
+    fn negative_off_canvas_brush_does_not_underflow_or_mutate() {
+        let mut canvas = RgbaImage::filled(16, 16, RgbaColor::rgb(12, 34, 56)).expect("image");
+        let before = canvas.clone();
+        apply_mosaic_brush(
+            &mut canvas,
+            &[Point2D::new(-50.0, -50.0), Point2D::new(-20.0, -20.0)],
+            5.0,
+            8,
+        );
+        assert_eq!(canvas, before);
     }
 }

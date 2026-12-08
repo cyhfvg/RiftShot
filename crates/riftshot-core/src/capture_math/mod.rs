@@ -87,7 +87,9 @@ impl DisplayGeometry {
     /// ```
     pub fn physical_size(&self) -> CoreResult<(u32, u32)> {
         validate_scale(self.scale_factor)?;
-        if !self.width.is_finite()
+        if !self.origin_x.is_finite()
+            || !self.origin_y.is_finite()
+            || !self.width.is_finite()
             || !self.height.is_finite()
             || self.width <= 0.0
             || self.height <= 0.0

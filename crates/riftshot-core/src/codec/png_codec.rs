@@ -99,6 +99,8 @@ pub(super) fn decode_png(bytes: &[u8]) -> CoreResult<RgbaImage> {
         format: "png",
         detail: err.to_string(),
     })?;
+    let (info_w, info_h) = (reader.info().width, reader.info().height);
+    super::validate_decode_dimensions(info_w, info_h)?;
 
     let buf_size = reader
         .output_buffer_size()
