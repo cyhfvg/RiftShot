@@ -6,13 +6,17 @@ use std::ptr;
 use riftshot_core::codec::OutputQuality;
 use riftshot_core::settings::CAPTURE_DELAY_PRESETS;
 use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::UI::Shell::{
     BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, SHBrowseForFolderW, SHGetPathFromIDListW,
 };
+use windows_sys::Win32::UI::WindowsAndMessaging::MoveWindow;
 
 use super::settings_win::{SettingsHitTarget, SettingsWindowState};
 use crate::screen::to_wide_null;
+use crate::state::wtr;
+use crate::ui::{UiRect, estimate_pill_width_96, scale_for_dpi};
 
 /// Opens the native Win32 folder browser dialog and returns the selected directory path.
 ///
@@ -146,6 +150,12 @@ pub(super) fn hit_test_settings(
     if s.launch_on_rect.contains(mx, my) {
         return Some(SettingsHitTarget::LaunchAtLogin(true));
     }
+    if s.history_off_rect.contains(mx, my) {
+        return Some(SettingsHitTarget::HistoryEnabled(false));
+    }
+    if s.history_on_rect.contains(mx, my) {
+        return Some(SettingsHitTarget::HistoryEnabled(true));
+    }
     if s.browse_dir_rect.contains(mx, my) {
         return Some(SettingsHitTarget::BrowseDirectory);
     }
@@ -160,4 +170,101 @@ pub(super) fn hit_test_settings(
         }
     }
     None
+}
+
+/// Repositions and viewport-clips the native Win32 `EDIT` child controls so they never bleed over
+/// the fixed top header or bottom footer while scrolling.
+///
+/// # Arguments
+/// * `s` - Mutable [`SettingsWindowState`] whose child `EDIT` handles are updated.
+/// * `cw` - Current client width in pixels.
+/// * `ch` - Current client height in pixels.
+///
+/// # Returns
+/// * `()` - Moves and clips `s.dir_edit` and `s.template_edit`.
+///
+/// # Safety
+/// * `s.dir_edit` and `s.template_edit` must be null or valid child `HWND`s on the UI thread.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// unsafe { reposition_settings_edits(s, cw, ch) };
+/// ```
+pub(super) unsafe fn reposition_settings_edits(s: &mut SettingsWindowState, cw: i32, ch: i32) {
+    let dpi = s.dpi;
+    let pad = scale_for_dpi(20, dpi);
+    let card_w = (cw - pad * 2).max(160);
+    let pill_w = scale_for_dpi(220, dpi);
+    let pill_h = scale_for_dpi(28, dpi);
+    let header_h = scale_for_dpi(66, dpi);
+    let viewport_top = header_h;
+    let footer_h = scale_for_dpi(58, dpi);
+    let footer_y = (ch - footer_h).max(viewport_top);
+    let gen_row_h = scale_for_dpi(36, dpi);
+
+    let gen_hdr_y = viewport_top + scale_for_dpi(12, dpi);
+    let gen_card_y = gen_hdr_y + scale_for_dpi(20, dpi) + scale_for_dpi(6, dpi);
+    let right_col_x = pad + card_w - pill_w - scale_for_dpi(14, dpi);
+    let row0_y = gen_card_y + scale_for_dpi(4, dpi);
+    let row4_y = row0_y + gen_row_h * 4;
+    let row5_y = row0_y + gen_row_h * 5;
+    let scroll = s.scroll_y;
+    let browse_gap = scale_for_dpi(6, dpi);
+    let browse_w = scale_for_dpi(estimate_pill_width_96(wtr("settings.browse"), 20, 68), dpi);
+    let dir_w = (pill_w - browse_w - browse_gap).max(scale_for_dpi(80, dpi));
+    let dir_inner = UiRect::new(
+        right_col_x,
+        row4_y + (gen_row_h - pill_h) / 2 - scroll,
+        dir_w,
+        pill_h,
+    )
+    .inset(scale_for_dpi(12, dpi), scale_for_dpi(5, dpi));
+    let template_inner = UiRect::new(
+        right_col_x,
+        row5_y + (gen_row_h - pill_h) / 2 - scroll,
+        pill_w,
+        pill_h,
+    )
+    .inset(scale_for_dpi(12, dpi), scale_for_dpi(5, dpi));
+
+    // SAFETY: Moves and clips a single child EDIT handle to `[viewport_top, footer_y]`.
+    unsafe fn place_clipped_edit(edit: HWND, rc: UiRect, viewport_top: i32, footer_y: i32) {
+        if edit.is_null() {
+            return;
+        }
+        let vis_top = rc.y.max(viewport_top);
+        let vis_bot = rc.bottom().min(footer_y);
+        if vis_bot <= vis_top || rc.width <= 0 || rc.height <= 0 {
+            // SAFETY: Moving off-viewport child edit outside client bounds.
+            unsafe {
+                MoveWindow(edit, -2000, -2000, 1, 1, 0);
+                SetWindowRgn(edit, ptr::null_mut(), 0);
+            }
+            return;
+        }
+        // SAFETY: Positioning child edit and clipping protruding top/bottom edges via window region.
+        unsafe {
+            MoveWindow(edit, rc.x, rc.y, rc.width, rc.height, 0);
+            if vis_top > rc.y || vis_bot < rc.bottom() {
+                let rgn = CreateRectRgn(0, vis_top - rc.y, rc.width, vis_bot - rc.y);
+                if !rgn.is_null() {
+                    SetWindowRgn(edit, rgn, 1);
+                }
+            } else {
+                SetWindowRgn(edit, ptr::null_mut(), 1);
+            }
+        }
+    }
+
+    // SAFETY: Child edits belong to this Settings window.
+    unsafe {
+        place_clipped_edit(s.dir_edit, dir_inner, viewport_top, footer_y);
+        place_clipped_edit(s.template_edit, template_inner, viewport_top, footer_y);
+    }
+    s.last_edit_scroll = s.scroll_y;
+    s.last_edit_cw = cw;
+    s.last_edit_ch = ch;
 }

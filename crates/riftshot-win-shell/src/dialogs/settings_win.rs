@@ -49,6 +49,7 @@ pub(super) enum SettingsHitTarget {
     BrowseDirectory,
     ShortcutPill(ShortcutAction),
     LaunchAtLogin(bool),
+    HistoryEnabled(bool),
     ResetDefaults,
     Cancel,
     SaveApply,
@@ -89,6 +90,8 @@ pub(super) struct SettingsWindowState {
     pub(super) save_rect: UiRect,
     pub(super) launch_off_rect: UiRect,
     pub(super) launch_on_rect: UiRect,
+    pub(super) history_off_rect: UiRect,
+    pub(super) history_on_rect: UiRect,
     pub(super) browse_dir_rect: UiRect,
     pub(super) dir_edit: HWND,
     pub(super) template_edit: HWND,
@@ -238,6 +241,8 @@ pub fn show_settings_window() -> Result<()> {
             save_rect: UiRect::default(),
             launch_off_rect: UiRect::default(),
             launch_on_rect: UiRect::default(),
+            history_off_rect: UiRect::default(),
+            history_on_rect: UiRect::default(),
             browse_dir_rect: UiRect::default(),
             dir_edit: create_settings_edit(
                 hwnd,
@@ -867,6 +872,17 @@ unsafe extern "system" fn settings_wnd_proc(
                         }
                     });
                     // SAFETY: Repainting toggled autostart chip.
+                    unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+                }
+                Some(SettingsHitTarget::HistoryEnabled(enabled)) => {
+                    SETTINGS_WIN.with(|slot| {
+                        if let Some(s) = slot.borrow_mut().as_mut() {
+                            s.draft.history_enabled = enabled;
+                            s.recording = None;
+                            s.error_msg = None;
+                        }
+                    });
+                    // SAFETY: Repainting toggled local history chip.
                     unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
                 }
                 Some(SettingsHitTarget::ResetDefaults) => {

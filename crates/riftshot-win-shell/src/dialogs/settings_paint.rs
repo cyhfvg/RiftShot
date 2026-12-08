@@ -1,126 +1,20 @@
 //! Flicker-free `OffscreenDib` + `AaSurface` renderer for the `DESIGN.md` Windows Settings & Shortcuts window.
 
-use std::ptr;
-
 use riftshot_core::codec::OutputQuality;
 use riftshot_core::i18n::available_locales;
 use riftshot_core::image_buf::RgbaColor;
 use riftshot_core::settings::{CAPTURE_DELAY_PRESETS, PlatformKind, ShortcutAction};
-use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::Graphics::Gdi::{
-    CreateRectRgn, HDC, IntersectClipRect, RestoreDC, SaveDC, SetWindowRgn,
-};
+use windows_sys::Win32::Graphics::Gdi::{HDC, IntersectClipRect, RestoreDC, SaveDC};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus;
-use windows_sys::Win32::UI::WindowsAndMessaging::MoveWindow;
 
 use super::SETTINGS_SHORTCUT_ROWS;
+pub(super) use super::settings_helpers::reposition_settings_edits;
 use super::settings_win::{SettingsHitTarget, SettingsWindowState};
 use crate::modern_ui::win32::{OffscreenDib, draw_left_label};
 use crate::modern_ui::{ButtonVisualStyle, DesignRadius, DesignTokens};
 use crate::state::wtr;
 use crate::ui::gdi::draw_centered_label;
 use crate::ui::{UiRect, scale_for_dpi};
-
-/// Repositions and viewport-clips the native Win32 `EDIT` child controls so they never bleed over
-/// the fixed top header or bottom footer while scrolling.
-///
-/// # Arguments
-/// * `s` - Mutable [`SettingsWindowState`] whose child `EDIT` handles are updated.
-/// * `cw` - Current client width in pixels.
-/// * `ch` - Current client height in pixels.
-///
-/// # Returns
-/// * `()` - Moves and clips `s.dir_edit` and `s.template_edit`.
-///
-/// # Safety
-/// * `s.dir_edit` and `s.template_edit` must be null or valid child `HWND`s on the UI thread.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// unsafe { reposition_settings_edits(s, cw, ch) };
-/// ```
-pub(super) unsafe fn reposition_settings_edits(s: &mut SettingsWindowState, cw: i32, ch: i32) {
-    let dpi = s.dpi;
-    let pad = scale_for_dpi(20, dpi);
-    let card_w = (cw - pad * 2).max(160);
-    let pill_w = scale_for_dpi(220, dpi);
-    let pill_h = scale_for_dpi(28, dpi);
-    let header_h = scale_for_dpi(66, dpi);
-    let viewport_top = header_h;
-    let footer_h = scale_for_dpi(58, dpi);
-    let footer_y = (ch - footer_h).max(viewport_top);
-    let gen_row_h = scale_for_dpi(38, dpi);
-
-    let gen_hdr_y = viewport_top + scale_for_dpi(12, dpi);
-    let gen_card_y = gen_hdr_y + scale_for_dpi(20, dpi) + scale_for_dpi(6, dpi);
-    let right_col_x = pad + card_w - pill_w - scale_for_dpi(14, dpi);
-    let row0_y = gen_card_y + scale_for_dpi(6, dpi);
-    let row4_y = row0_y + gen_row_h * 4;
-    let row5_y = row0_y + gen_row_h * 5;
-    let scroll = s.scroll_y;
-    let browse_gap = scale_for_dpi(6, dpi);
-    let browse_w = scale_for_dpi(
-        crate::ui::estimate_pill_width_96(wtr("settings.browse"), 20, 68),
-        dpi,
-    );
-    let dir_w = (pill_w - browse_w - browse_gap).max(scale_for_dpi(80, dpi));
-    let dir_inner = UiRect::new(
-        right_col_x,
-        row4_y + (gen_row_h - pill_h) / 2 - scroll,
-        dir_w,
-        pill_h,
-    )
-    .inset(scale_for_dpi(12, dpi), scale_for_dpi(5, dpi));
-    let template_inner = UiRect::new(
-        right_col_x,
-        row5_y + (gen_row_h - pill_h) / 2 - scroll,
-        pill_w,
-        pill_h,
-    )
-    .inset(scale_for_dpi(12, dpi), scale_for_dpi(5, dpi));
-
-    // SAFETY: Moves and clips a single child EDIT handle to `[viewport_top, footer_y]`.
-    unsafe fn place_clipped_edit(edit: HWND, rc: UiRect, viewport_top: i32, footer_y: i32) {
-        if edit.is_null() {
-            return;
-        }
-        let vis_top = rc.y.max(viewport_top);
-        let vis_bot = rc.bottom().min(footer_y);
-        if vis_bot <= vis_top || rc.width <= 0 || rc.height <= 0 {
-            // SAFETY: Moving off-viewport child edit outside client bounds.
-            unsafe {
-                MoveWindow(edit, -2000, -2000, 1, 1, 0);
-                SetWindowRgn(edit, ptr::null_mut(), 0);
-            }
-            return;
-        }
-        // SAFETY: Positioning child edit and clipping protruding top/bottom edges via window region.
-        unsafe {
-            MoveWindow(edit, rc.x, rc.y, rc.width, rc.height, 0);
-            if vis_top > rc.y || vis_bot < rc.bottom() {
-                let rgn = CreateRectRgn(0, vis_top - rc.y, rc.width, vis_bot - rc.y);
-                if !rgn.is_null() {
-                    // Windows takes ownership of `rgn` when `SetWindowRgn` succeeds.
-                    SetWindowRgn(edit, rgn, 1);
-                }
-            } else {
-                SetWindowRgn(edit, ptr::null_mut(), 1);
-            }
-        }
-    }
-
-    // SAFETY: Child edits belong to this Settings window.
-    unsafe {
-        place_clipped_edit(s.dir_edit, dir_inner, viewport_top, footer_y);
-        place_clipped_edit(s.template_edit, template_inner, viewport_top, footer_y);
-    }
-    s.last_edit_scroll = s.scroll_y;
-    s.last_edit_cw = cw;
-    s.last_edit_ch = ch;
-}
 
 /// Computes card/pill bounds on `s` and renders the `DESIGN.md` Settings & Shortcuts window onto `hdc`.
 ///
@@ -203,7 +97,7 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     y = gen_hdr_rc.bottom() + scale_for_dpi(6, dpi);
     let gen_row_h = scale_for_dpi(36, dpi);
     let gen_pad_y = scale_for_dpi(4, dpi);
-    let gen_card = UiRect::new(pad, y, card_w, gen_row_h * 7 + gen_pad_y * 2);
+    let gen_card = UiRect::new(pad, y, card_w, gen_row_h * 8 + gen_pad_y * 2);
     let row0_y = gen_card.y + gen_pad_y;
     let row1_y = row0_y + gen_row_h;
     let row2_y = row1_y + gen_row_h;
@@ -211,6 +105,7 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     let row4_y = row3_y + gen_row_h;
     let row5_y = row4_y + gen_row_h;
     let row6_y = row5_y + gen_row_h;
+    let row7_y = row6_y + gen_row_h;
     let gen_lbl_w = (gen_card.width - pill_w - scale_for_dpi(38, dpi)).max(60);
     let lang_lbl_rc = UiRect::new(
         gen_card.x + scale_for_dpi(16, dpi),
@@ -342,6 +237,24 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         pill_w - seg_w - seg_gap,
         pill_h,
     );
+    let history_lbl_rc = UiRect::new(
+        gen_card.x + scale_for_dpi(16, dpi),
+        row7_y,
+        gen_lbl_w,
+        gen_row_h,
+    );
+    let history_off_rc = UiRect::new(
+        right_col_x,
+        row7_y + (gen_row_h - pill_h) / 2,
+        seg_w,
+        pill_h,
+    );
+    let history_on_rc = UiRect::new(
+        history_off_rc.right() + seg_gap,
+        history_off_rc.y,
+        pill_w - seg_w - seg_gap,
+        pill_h,
+    );
 
     // 3. Global shortcuts card (dynamic count from `ShortcutAction::globals()`)
     let glob_count = ShortcutAction::globals().len();
@@ -421,6 +334,9 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     let launch_lbl_rc = shift(launch_lbl_rc);
     let launch_off_rc = shift(launch_off_rc);
     let launch_on_rc = shift(launch_on_rc);
+    let history_lbl_rc = shift(history_lbl_rc);
+    let history_off_rc = shift(history_off_rc);
+    let history_on_rc = shift(history_on_rc);
     let lang_pill_rc = shift(lang_pill_rc);
     let copy_comp_rc = shift(copy_comp_rc);
     let copy_orig_rc = shift(copy_orig_rc);
@@ -442,6 +358,8 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     s.save_original_rect = save_orig_rc;
     s.launch_off_rect = launch_off_rc;
     s.launch_on_rect = launch_on_rc;
+    s.history_off_rect = history_off_rc;
+    s.history_on_rect = history_on_rc;
     s.browse_dir_rect = browse_dir_rc;
     for (idx, raw) in delay_chip_raws.into_iter().enumerate() {
         s.delay_chip_rects[idx] = shift(raw);
@@ -475,6 +393,8 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     let save_fg;
     let launch_off_fg;
     let launch_on_fg;
+    let history_off_fg;
+    let history_on_fg;
 
     {
         let mut surf = dib.surface();
@@ -499,7 +419,7 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         // Subtle `#f0f0f0` row dividers inside general & shortcut cards
         let div_inset = scale_for_dpi(16, dpi);
         let gen_row_top = gen_card.y + scale_for_dpi(4, dpi);
-        for r in 1..7 {
+        for r in 1..8 {
             surf.fill_rect(
                 UiRect::new(
                     gen_card.x + div_inset,
@@ -618,6 +538,22 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
                 selected: s.draft.launch_at_login,
             },
             s.pressed == Some(SettingsHitTarget::LaunchAtLogin(true)),
+        );
+        history_off_fg = surf.draw_button(
+            history_off_rc,
+            dpi,
+            ButtonVisualStyle::OptionChip {
+                selected: !s.draft.history_enabled,
+            },
+            s.pressed == Some(SettingsHitTarget::HistoryEnabled(false)),
+        );
+        history_on_fg = surf.draw_button(
+            history_on_rc,
+            dpi,
+            ButtonVisualStyle::OptionChip {
+                selected: s.draft.history_enabled,
+            },
+            s.pressed == Some(SettingsHitTarget::HistoryEnabled(true)),
         );
         for (idx, preset) in CAPTURE_DELAY_PRESETS.iter().enumerate() {
             let rc = s.delay_chip_rects[idx];
@@ -898,6 +834,27 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
             wtr("common.on"),
             s.caption_font,
             launch_on_fg,
+        );
+        draw_left_label(
+            dc,
+            history_lbl_rc,
+            wtr("menu.history_enabled"),
+            s.body_font,
+            DesignTokens::BODY,
+        );
+        draw_centered_label(
+            dc,
+            history_off_rc,
+            wtr("common.off"),
+            s.caption_font,
+            history_off_fg,
+        );
+        draw_centered_label(
+            dc,
+            history_on_rc,
+            wtr("common.on"),
+            s.caption_font,
+            history_on_fg,
         );
 
         draw_left_label(

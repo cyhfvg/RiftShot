@@ -64,6 +64,12 @@ public final class SettingsWindowController: NSWindowController {
         textStyle: .finePrint,
         pillRadius: true
     )
+    private let launchTitleLabel = NSTextField(labelWithString: "")
+    private let launchOffButton = AppleActionButton(style: .optionChip(selected: false), size: .compact)
+    private let launchOnButton = AppleActionButton(style: .optionChip(selected: false), size: .compact)
+    private let historyTitleLabel = NSTextField(labelWithString: "")
+    private let historyOffButton = AppleActionButton(style: .optionChip(selected: false), size: .compact)
+    private let historyOnButton = AppleActionButton(style: .optionChip(selected: false), size: .compact)
 
     private let globalHeaderLabel = NSTextField(labelWithString: "")
     private let editorHeaderLabel = NSTextField(labelWithString: "")
@@ -286,6 +292,34 @@ public final class SettingsWindowController: NSWindowController {
         genStack.addArrangedSubview(buildTextRow(label: saveDirLabel, input: saveDirInput, trailingButton: browseButton))
         genStack.addArrangedSubview(makeCardDivider())
         genStack.addArrangedSubview(buildTextRow(label: templateLabel, input: templateInput))
+        genStack.addArrangedSubview(makeCardDivider())
+        launchOffButton.onPress = { [weak self] in
+            self?.draftSnapshot.settings.launch_at_login = false
+            self?.refreshLabelsOnly()
+        }
+        launchOnButton.onPress = { [weak self] in
+            self?.draftSnapshot.settings.launch_at_login = true
+            self?.refreshLabelsOnly()
+        }
+        genStack.addArrangedSubview(buildQualityToggleRow(
+            label: launchTitleLabel,
+            leftButton: launchOffButton,
+            rightButton: launchOnButton
+        ))
+        genStack.addArrangedSubview(makeCardDivider())
+        historyOffButton.onPress = { [weak self] in
+            self?.draftSnapshot.settings.history_enabled = false
+            self?.refreshLabelsOnly()
+        }
+        historyOnButton.onPress = { [weak self] in
+            self?.draftSnapshot.settings.history_enabled = true
+            self?.refreshLabelsOnly()
+        }
+        genStack.addArrangedSubview(buildQualityToggleRow(
+            label: historyTitleLabel,
+            leftButton: historyOffButton,
+            rightButton: historyOnButton
+        ))
 
         generalCard.addSubview(genStack)
         NSLayoutConstraint.activate([
@@ -731,6 +765,23 @@ public final class SettingsWindowController: NSWindowController {
         if templateInput.textField.currentEditor() == nil {
             templateInput.textField.stringValue = draftSnapshot.settings.filename_template
         }
+        launchTitleLabel.attributedStringValue = DesignTextStyle.caption.attributed(
+            L.tr("settings.launch_at_login"),
+            color: DesignColors.ink
+        )
+        launchOffButton.title = L.tr("common.off")
+        launchOffButton.buttonStyle = .optionChip(selected: !draftSnapshot.settings.launch_at_login)
+        launchOnButton.title = L.tr("common.on")
+        launchOnButton.buttonStyle = .optionChip(selected: draftSnapshot.settings.launch_at_login)
+
+        historyTitleLabel.attributedStringValue = DesignTextStyle.caption.attributed(
+            L.tr("menu.history_enabled"),
+            color: DesignColors.ink
+        )
+        historyOffButton.title = L.tr("common.off")
+        historyOffButton.buttonStyle = .optionChip(selected: !draftSnapshot.settings.history_enabled)
+        historyOnButton.title = L.tr("common.on")
+        historyOnButton.buttonStyle = .optionChip(selected: draftSnapshot.settings.history_enabled)
         globalHeaderLabel.attributedStringValue = DesignTextStyle.captionStrong.attributed(
             L.tr("settings.section.global_shortcuts"),
             color: DesignColors.inkMuted80
@@ -866,6 +917,7 @@ public final class SettingsWindowController: NSWindowController {
         draftSnapshot.settings.filename_template = templateInput.textField.stringValue
         do {
             try AppStateManager.shared.saveAndApply(settings: draftSnapshot.settings)
+            try? LaunchAtLogin.set(draftSnapshot.settings.launch_at_login)
             onShortcutsApplied()
             window?.close()
         } catch let err as CoreBridgeError {

@@ -543,7 +543,11 @@ extension RiftShotAppDelegate {
     /// - Example: Wired to About menu item.
     @objc private func showAbout() {
         if aboutController == nil {
-            aboutController = AboutWindowController()
+            let about = AboutWindowController()
+            about.onCheckForUpdates = { [weak self] in
+                self?.checkForUpdatesMenuAction()
+            }
+            aboutController = about
         }
         aboutController?.refreshLocalizedStrings()
         presentStandaloneWindow(aboutController?.window)

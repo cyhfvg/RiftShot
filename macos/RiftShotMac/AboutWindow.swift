@@ -15,8 +15,12 @@ public final class AboutWindowController: NSWindowController {
     private let authorValueLabel = NSTextField(labelWithString: "")
     private let repoTitleLabel = NSTextField(labelWithString: "")
     private let repoLinkButton = AppleActionButton(style: .textLink(onDark: false), size: .regular)
+    private let checkUpdatesButton = AppleActionButton(style: .secondaryPill, size: .regular)
     private let closeButton = AppleActionButton(style: .primary, size: .regular)
     private var repoURLString: String = "https://github.com/cyhfvg/RiftShot"
+
+    /// Optional callback triggered when the user clicks "Check for Updates..." inside the About window.
+    public var onCheckForUpdates: (() -> Void)?
 
     /// Creates a reusable centered About window controller.
     ///
@@ -113,14 +117,25 @@ public final class AboutWindowController: NSWindowController {
         infoCard.addSubview(repoTitleLabel)
         infoCard.addSubview(repoLinkButton)
 
+        checkUpdatesButton.minimumWidth = 128
+        checkUpdatesButton.onPress = { [weak self] in
+            self?.onCheckForUpdates?()
+        }
+
         closeButton.keyEquivalent = "\r"
         closeButton.minimumWidth = 112
         closeButton.onPress = { [weak self] in
             self?.closeAbout()
         }
 
+        let buttonRow = NSStackView(views: [checkUpdatesButton, closeButton])
+        buttonRow.orientation = .horizontal
+        buttonRow.alignment = .centerY
+        buttonRow.spacing = DesignSpacing.sm
+        buttonRow.translatesAutoresizingMaskIntoConstraints = false
+
         footerTile.addSubview(infoCard)
-        footerTile.addSubview(closeButton)
+        footerTile.addSubview(buttonRow)
 
         root.addSubview(heroTile)
         root.addSubview(footerTile)
@@ -177,9 +192,9 @@ public final class AboutWindowController: NSWindowController {
             repoLinkButton.leadingAnchor.constraint(equalTo: repoTitleLabel.trailingAnchor, constant: DesignSpacing.xxs),
             repoLinkButton.trailingAnchor.constraint(lessThanOrEqualTo: infoCard.trailingAnchor, constant: -DesignSpacing.md),
 
-            closeButton.topAnchor.constraint(greaterThanOrEqualTo: infoCard.bottomAnchor, constant: DesignSpacing.md),
-            closeButton.centerXAnchor.constraint(equalTo: footerTile.centerXAnchor),
-            closeButton.bottomAnchor.constraint(equalTo: footerTile.bottomAnchor, constant: -DesignSpacing.lg),
+            buttonRow.topAnchor.constraint(greaterThanOrEqualTo: infoCard.bottomAnchor, constant: DesignSpacing.md),
+            buttonRow.centerXAnchor.constraint(equalTo: footerTile.centerXAnchor),
+            buttonRow.bottomAnchor.constraint(equalTo: footerTile.bottomAnchor, constant: -DesignSpacing.lg),
         ])
 
         win.contentView = root
@@ -226,6 +241,7 @@ public final class AboutWindowController: NSWindowController {
         )
         repoURLString = meta.repository
         repoLinkButton.title = meta.repository
+        checkUpdatesButton.title = L.tr("menu.check_updates")
         closeButton.title = L.tr("about.close")
     }
 
