@@ -115,7 +115,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     let stitchBtn = AppleActionButton(style: .pearlCapsule, size: .compact)
     let beautifyBtn = AppleActionButton(style: .pearlCapsule, size: .compact)
     let beautifyPanel = BeautifyPanelView()
-    var beautifyDrawerHeight: CGFloat = 132
+    var scrollBottomToFooter: NSLayoutConstraint?
+    var scrollBottomToDrawer: NSLayoutConstraint?
     let stitchTabsBtn = AppleActionButton(style: .secondaryPill, size: .compact)
     let saveBtn = AppleActionButton(style: .primary, size: .regular)
 

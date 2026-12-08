@@ -25,7 +25,6 @@ public final class BeautifyPanelView: NSView {
     }
 
     private let enableChip = AppleActionButton(style: .optionChip(selected: true), size: .compact)
-    private let enableLabel = NSTextField(labelWithString: "")
     private let paddingRow = BeautifyStepperRow()
     private let radiusRow = BeautifyStepperRow()
     private let shadowChip = AppleActionButton(style: .optionChip(selected: true), size: .compact)
@@ -36,6 +35,7 @@ public final class BeautifyPanelView: NSView {
         AppleActionButton(style: .optionChip(selected: false), size: .compact)
     }
 
+    private let topHairline = AppleHairlineView(color: DesignColors.hairline)
     private let contentStack = NSStackView()
 
     /// Creates the beautify settings drawer with the supplied initial configuration.
@@ -54,10 +54,6 @@ public final class BeautifyPanelView: NSView {
         wantsLayer = true
         layer?.backgroundColor = DesignColors.canvasParchment.cgColor
 
-        enableLabel.attributedStringValue = DesignTextStyle.caption.attributed(
-            L.tr("editor.beautify.enable"),
-            color: DesignColors.inkMuted80
-        )
         enableChip.title = L.tr("editor.beautify.enable")
         enableChip.onPress = { [weak self] in self?.toggleEnabled() }
 
@@ -76,11 +72,17 @@ public final class BeautifyPanelView: NSView {
         contentStack.alignment = .leading
         contentStack.spacing = 8
         contentStack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(topHairline)
         addSubview(contentStack)
         NSLayoutConstraint.activate([
-            contentStack.topAnchor.constraint(equalTo: topAnchor, constant: 12),
-            contentStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            contentStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            topHairline.topAnchor.constraint(equalTo: topAnchor),
+            topHairline.leadingAnchor.constraint(equalTo: leadingAnchor),
+            topHairline.trailingAnchor.constraint(equalTo: trailingAnchor),
+            topHairline.heightAnchor.constraint(equalToConstant: 1),
+
+            contentStack.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            contentStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            contentStack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -14),
             contentStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
         ])
 
@@ -107,10 +109,6 @@ public final class BeautifyPanelView: NSView {
     /// - Throws: Never.
     /// - Example: Called from `init` and `refreshLocalizedStrings`.
     public func refreshLocalizedStrings() {
-        enableLabel.attributedStringValue = DesignTextStyle.caption.attributed(
-            L.tr("editor.beautify.enable"),
-            color: DesignColors.inkMuted80
-        )
         enableChip.title = L.tr("editor.beautify.enable")
         enableChip.onPress = { [weak self] in self?.toggleEnabled() }
         paddingRow.setTitle(L.tr("editor.beautify.padding"))
@@ -262,30 +260,26 @@ public final class BeautifyPanelView: NSView {
             view.removeFromSuperview()
         }
 
-        let enableRow = NSStackView(views: [enableLabel, NSView(), enableChip])
-        enableRow.orientation = .horizontal
-        enableRow.alignment = .centerY
-        enableRow.spacing = 8
+        let row1 = NSStackView(views: [enableChip, paddingRow, radiusRow, shadowChip])
+        row1.orientation = .horizontal
+        row1.alignment = .centerY
+        row1.spacing = 12
 
-        let paddingRowView = paddingRow
-        let radiusRowView = radiusRow
-        let shadowRow = NSStackView(views: [shadowChip])
-        shadowRow.orientation = .horizontal
-        shadowRow.spacing = 8
+        let separator = NSView()
+        separator.translatesAutoresizingMaskIntoConstraints = false
+        separator.widthAnchor.constraint(equalToConstant: 8).isActive = true
 
-        let backdropRow = NSStackView(views: backdropChips)
-        backdropRow.orientation = .horizontal
-        backdropRow.spacing = 8
-        let aspectRow = NSStackView(views: aspectChips)
-        aspectRow.orientation = .horizontal
-        aspectRow.spacing = 8
+        var row2Views: [NSView] = []
+        row2Views.append(contentsOf: backdropChips)
+        row2Views.append(separator)
+        row2Views.append(contentsOf: aspectChips)
+        let row2 = NSStackView(views: row2Views)
+        row2.orientation = .horizontal
+        row2.alignment = .centerY
+        row2.spacing = 6
 
-        contentStack.addArrangedSubview(enableRow)
-        contentStack.addArrangedSubview(paddingRowView)
-        contentStack.addArrangedSubview(radiusRowView)
-        contentStack.addArrangedSubview(shadowRow)
-        contentStack.addArrangedSubview(backdropRow)
-        contentStack.addArrangedSubview(aspectRow)
+        contentStack.addArrangedSubview(row1)
+        contentStack.addArrangedSubview(row2)
     }
 
     /// Synchronizes every control with `newConfig`.

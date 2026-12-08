@@ -235,12 +235,17 @@ extension EditorWindowController {
         beautifyPanel.onConfigChange = { [weak self] newConfig in
             self?.applyBeautifyConfig(newConfig)
         }
-        root.addSubview(beautifyPanel)
 
         root.addSubview(tabBar)
         root.addSubview(subNavTile)
         root.addSubview(scrollView)
+        root.addSubview(beautifyPanel)
         root.addSubview(bottomTile)
+
+        let toFooter = scrollView.bottomAnchor.constraint(equalTo: bottomTile.topAnchor)
+        let toDrawer = scrollView.bottomAnchor.constraint(equalTo: beautifyPanel.topAnchor)
+        scrollBottomToFooter = toFooter
+        scrollBottomToDrawer = toDrawer
 
         NSLayoutConstraint.activate([
             tabBar.topAnchor.constraint(equalTo: root.topAnchor),
@@ -254,7 +259,11 @@ extension EditorWindowController {
             scrollView.topAnchor.constraint(equalTo: subNavTile.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: bottomTile.topAnchor),
+            toFooter,
+
+            beautifyPanel.bottomAnchor.constraint(equalTo: bottomTile.topAnchor),
+            beautifyPanel.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            beautifyPanel.trailingAnchor.constraint(equalTo: root.trailingAnchor),
 
             bottomTile.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             bottomTile.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -262,16 +271,11 @@ extension EditorWindowController {
             bottomTile.heightAnchor.constraint(equalToConstant: 56),
 
             bottomBar.leadingAnchor.constraint(equalTo: bottomTile.leadingAnchor, constant: 12),
-            beautifyPanel.heightAnchor.constraint(equalToConstant: beautifyDrawerHeight),
-            beautifyPanel.bottomAnchor.constraint(equalTo: bottomTile.topAnchor),
-            beautifyPanel.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            beautifyPanel.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             bottomBar.trailingAnchor.constraint(equalTo: bottomTile.trailingAnchor, constant: -12),
             bottomBar.centerYAnchor.constraint(equalTo: bottomTile.centerYAnchor),
         ])
 
         win.contentView = root
-            beautifyPanel.isHidden = true
     }
 
     /// Populates `lineStyleDropdown` with localized Solid and Dashed options while preserving selection.
@@ -373,9 +377,15 @@ extension EditorWindowController {
     /// - Throws: Never.
     /// - Example: Triggered by `beautifyBtn`.
     func toggleBeautifyDrawer() {
-        beautifyPanel.isHidden.toggle()
-        if beautifyPanel.isHidden == false {
+        let show = beautifyPanel.isHidden
+        beautifyPanel.isHidden = !show
+        if show {
+            scrollBottomToFooter?.isActive = false
+            scrollBottomToDrawer?.isActive = true
             syncBeautifyPanel(for: activeTab)
+        } else {
+            scrollBottomToDrawer?.isActive = false
+            scrollBottomToFooter?.isActive = true
         }
     }
 
