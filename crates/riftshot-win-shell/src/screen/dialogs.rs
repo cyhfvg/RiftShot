@@ -285,7 +285,6 @@ pub unsafe fn save_image_dialog(
         crate::state::wtr("dialog.filter_webp"),
     );
     let filter: Vec<u16> = filter_str.encode_utf16().collect();
-    let def_ext = to_wide_null("png");
     let dlg_title = to_wide_null(crate::state::wtr("dialog.save_title"));
 
     // SAFETY: `OPENFILENAMEW` is a plain C struct valid when zero-initialized.
@@ -297,7 +296,9 @@ pub unsafe fn save_image_dialog(
     ofn.lpstrFile = file_buf.as_mut_ptr();
     ofn.nMaxFile = file_buf.len() as u32;
     ofn.lpstrTitle = dlg_title.as_ptr();
-    ofn.lpstrDefExt = def_ext.as_ptr();
+    // Leave `lpstrDefExt` null so JPEG/WebP filter selections are not forced to `.png`;
+    // the explicit `nFilterIndex` fallback below appends the matching extension.
+    ofn.lpstrDefExt = ptr::null();
     ofn.Flags = OFN_OVERWRITEPROMPT | OFN_EXPLORER | OFN_NOCHANGEDIR;
 
     // SAFETY: All pointers in `ofn` remain valid for the synchronous `GetSaveFileNameW` call.

@@ -294,6 +294,12 @@ public final class SettingsWindowController: NSWindowController {
         ) { [weak self] in
             self?.chooseSaveDirectory()
         }
+        saveDirInput.onChange = { [weak self] text in
+            self?.draftSnapshot.settings.save_directory = text
+        }
+        templateInput.onChange = { [weak self] text in
+            self?.draftSnapshot.settings.filename_template = text
+        }
         genStack.addArrangedSubview(buildTextRow(label: saveDirLabel, input: saveDirInput, trailingButton: browseButton))
         genStack.addArrangedSubview(makeCardDivider())
         genStack.addArrangedSubview(buildTextRow(label: templateLabel, input: templateInput))
@@ -523,7 +529,12 @@ public final class SettingsWindowController: NSWindowController {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        panel.directoryURL = URL(fileURLWithPath: saveDirInput.textField.stringValue)
+        let trimmed = saveDirInput.textField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            panel.directoryURL = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
+        } else {
+            panel.directoryURL = URL(fileURLWithPath: trimmed)
+        }
         guard panel.runModal() == .OK, let url = panel.url else { return }
         saveDirInput.textField.stringValue = url.path
         draftSnapshot.settings.save_directory = url.path

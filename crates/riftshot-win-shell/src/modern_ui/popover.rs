@@ -34,6 +34,7 @@ struct PopoverMenuState {
     items: Vec<String>,
     selected_idx: usize,
     hovered_idx: Option<usize>,
+    pressed_idx: Option<usize>,
     chosen_idx: Option<usize>,
     done: bool,
     font: HFONT,
@@ -178,6 +179,7 @@ pub unsafe fn show_modern_dropdown_menu(
             items: items.to_vec(),
             selected_idx: clamped_cur,
             hovered_idx: Some(clamped_cur),
+            pressed_idx: None,
             chosen_idx: None,
             done: false,
             font,
@@ -352,18 +354,30 @@ unsafe extern "system" fn popover_menu_wnd_proc(
             0
         }
         WM_LBUTTONDOWN | WM_LBUTTONUP => {
-            let hit = POPOVER_MENU.with(|slot| {
-                let guard = slot.borrow();
-                let s = guard.as_ref()?;
-                if mx < s.pad || my < s.pad {
-                    return None;
+            let mut commit_idx = None;
+            POPOVER_MENU.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                let Some(s) = guard.as_mut() else {
+                    return;
+                };
+                let hit = if mx < s.pad || my < s.pad {
+                    None
+                } else {
+                    let r = ((my - s.pad) / s.row_h) as usize;
+                    (r < s.items.len()).then_some(r)
+                };
+                if msg == WM_LBUTTONDOWN {
+                    s.pressed_idx = hit;
+                } else {
+                    let pressed = s.pressed_idx.take();
+                    if let (Some(p), Some(h)) = (pressed, hit)
+                        && p == h
+                    {
+                        commit_idx = Some(h);
+                    }
                 }
-                let r = ((my - s.pad) / s.row_h) as usize;
-                (r < s.items.len()).then_some(r)
             });
-            if msg == WM_LBUTTONUP
-                && let Some(idx) = hit
-            {
+            if let Some(idx) = commit_idx {
                 close_popover_menu(Some(idx));
             }
             0

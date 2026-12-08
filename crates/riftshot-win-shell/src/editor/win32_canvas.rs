@@ -12,9 +12,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_CONTROL, VK_SHIFT, VK_SPACE,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, GetClientRect, WM_CTLCOLOREDIT, WM_ERASEBKGND, WM_HSCROLL, WM_KEYDOWN,
-    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_PAINT, WM_SYSKEYDOWN, WM_VSCROLL,
+    DefWindowProcW, GetClientRect, WM_CAPTURECHANGED, WM_CTLCOLOREDIT, WM_ERASEBKGND, WM_HSCROLL,
+    WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SYSKEYDOWN, WM_VSCROLL,
 };
 
 use super::WinEditorTool;
@@ -85,6 +85,32 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     ed.canvas_panning = false;
                 }
             });
+            0
+        }
+        WM_CAPTURECHANGED => {
+            let mut needs_repaint = false;
+            EDITOR.with(|slot| {
+                if let Some(ed) = slot.borrow_mut().as_mut()
+                    && ed.canvas_hwnd == hwnd
+                    && (ed.dragging_selection
+                        || ed.resizing_handle.is_some()
+                        || !ed.stroke_points.is_empty()
+                        || ed.canvas_panning)
+                {
+                    ed.dragging_selection = false;
+                    ed.resizing_handle = None;
+                    ed.stroke_points.clear();
+                    ed.canvas_panning = false;
+                    if let Some(tab) = ed.workspace.active_tab_mut() {
+                        tab.ctrl.session.end_drag_preview();
+                    }
+                    needs_repaint = true;
+                }
+            });
+            if needs_repaint {
+                // SAFETY: Repainting canvas after unexpected capture loss.
+                unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+            }
             0
         }
         WM_HSCROLL => {

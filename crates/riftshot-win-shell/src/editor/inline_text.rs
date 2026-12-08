@@ -468,6 +468,7 @@ pub(crate) fn finish(accept: bool) {
         // SAFETY: Restoring the original `EDIT` procedure prior to destruction.
         unsafe { SetWindowLongPtrW(edit_hwnd, GWLP_WNDPROC, orig as usize as isize) };
     }
+    let canvas_hwnd = EDITOR.with(|slot| slot.borrow().as_ref().map(|ed| ed.canvas_hwnd));
     // SAFETY: Destroying the overlay window before releasing GDI objects it referenced.
     unsafe {
         DestroyWindow(edit_hwnd);
@@ -476,6 +477,11 @@ pub(crate) fn finish(accept: bool) {
         }
         if !st.bg_brush.is_null() {
             DeleteObject(st.bg_brush);
+        }
+        if let Some(ch) = canvas_hwnd
+            && !ch.is_null()
+        {
+            SetFocus(ch);
         }
     }
 }

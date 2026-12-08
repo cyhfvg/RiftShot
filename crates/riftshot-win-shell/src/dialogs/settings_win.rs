@@ -123,8 +123,13 @@ pub fn show_settings_window() -> Result<()> {
             SETTINGS_WIN.with(|slot| {
                 if let Some(s) = slot.borrow_mut().as_mut() {
                     s.draft = current_settings();
+                    s.draft.launch_at_login = crate::autostart::is_enabled();
                     s.recording = None;
                     s.error_msg = None;
+                    s.scroll_y = 0;
+                    s.wheel_accum = 0;
+                    s.hovered = None;
+                    s.pressed = None;
                     set_edit_text(s.dir_edit, &s.draft.save_directory);
                     set_edit_text(s.template_edit, &s.draft.filename_template);
                 }
@@ -519,20 +524,19 @@ fn commit_settings_save(hwnd: HWND) {
     let Some(draft) = draft_opt else {
         return;
     };
-    // Persist the autostart toggle before applying the rest of the draft. A registry failure
-    // keeps the window open with an inline error instead of silently diverging from the draft.
-    if let Err(err) = crate::autostart::set_enabled(draft.launch_at_login) {
-        SETTINGS_WIN.with(|slot| {
-            if let Some(s) = slot.borrow_mut().as_mut() {
-                s.error_msg = Some(err.to_string());
-            }
-        });
-        // SAFETY: Repainting autostart error banner.
-        unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
-        return;
-    }
+    let launch_at_login = draft.launch_at_login;
     match apply_and_save_settings(draft) {
         Ok(_) => {
+            if let Err(err) = crate::autostart::set_enabled(launch_at_login) {
+                SETTINGS_WIN.with(|slot| {
+                    if let Some(s) = slot.borrow_mut().as_mut() {
+                        s.error_msg = Some(err.to_string());
+                    }
+                });
+                // SAFETY: Repainting autostart error banner.
+                unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+                return;
+            }
             crate::tray::win32::notify_settings_updated(true);
             // SAFETY: Hiding Settings window on clean save.
             unsafe { ShowWindow(hwnd, SW_HIDE) };
@@ -904,6 +908,9 @@ unsafe extern "system" fn settings_wnd_proc(
                             s.recording = None;
                         }
                     });
+                    let saved_lang = current_settings().language;
+                    let _ = switch_language(&saved_lang);
+                    crate::tray::win32::notify_settings_updated(false);
                     // SAFETY: Hiding Settings window.
                     unsafe { ShowWindow(hwnd, SW_HIDE) };
                 }
@@ -924,6 +931,9 @@ unsafe extern "system" fn settings_wnd_proc(
                     s.recording = None;
                 }
             });
+            let saved_lang = current_settings().language;
+            let _ = switch_language(&saved_lang);
+            crate::tray::win32::notify_settings_updated(false);
             // SAFETY: Hiding reusable Settings window.
             unsafe { ShowWindow(hwnd, SW_HIDE) };
             0

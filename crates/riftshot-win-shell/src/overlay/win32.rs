@@ -18,9 +18,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
     GetMessageW, HWND_TOPMOST, IDC_CROSS, IsWindow, LoadCursorW, MSG, PostMessageW, RegisterClassW,
     SW_SHOW, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage,
-    WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR,
-    WM_SYSKEYDOWN, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_CAPTURECHANGED, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_PAINT, WM_RBUTTONUP,
+    WM_SETCURSOR, WM_SYSKEYDOWN, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use super::win32_buffers::{ActiveOverlay, OverlayCompletionMode, OverlayGdiBuffers};
@@ -443,6 +443,16 @@ unsafe extern "system" fn overlay_wnd_proc(
             CURRENT_OVERLAY.with(|slot| {
                 if let Some(ov) = slot.borrow_mut().as_mut() {
                     ov.state.set_space_panning(false);
+                }
+            });
+            0
+        }
+        WM_CAPTURECHANGED => {
+            CURRENT_OVERLAY.with(|slot| {
+                if let Some(ov) = slot.borrow_mut().as_mut() {
+                    ov.state.pointer_up();
+                    ov.pressed_btn = None;
+                    ov.pick_armed = false;
                 }
             });
             0
