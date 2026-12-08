@@ -61,6 +61,14 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
     private var isCommitted = false
     private var fontFamily: String?
     private var fontSize: CGFloat
+    private var minimumHeight: CGFloat = InlineTextEditorOverlay.lineGrowthStep + InlineTextEditorOverlay.annotationPadding * 2
+    private nonisolated(unsafe) var mouseDownMonitor: Any?
+
+    deinit {
+        if let monitor = mouseDownMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
+    }
 
     /// Creates the overlay with zero frame; call `start(on:anchor:...)` to mount it.
     ///
@@ -68,7 +76,7 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
     ///   - fontFamily: Starting font family (`nil` uses the system font).
     ///   - fontSize: Starting font size in pixels/points.
     ///   - color: Foreground ink color.
-    ///   - style: `TextBoxStyleBridge` controlling corner radius of the committed bubble.
+    ///   - style: `TextBoxStyleBridge` controlling corner radius and backdrop of the editing box.
     /// - Returns: Initialized `InlineTextEditorOverlay`.
     /// - Throws: Never.
     /// - Example: `let overlay = InlineTextEditorOverlay(fontFamily: nil, fontSize: 20, color: .red, style: .lightCard)`
@@ -83,7 +91,18 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.isOpaque = false
-        autoresizingMask = [.minXMargin, .maxXMargin, .width, .minYMargin, .maxYMargin, .height]
+        layer?.cornerRadius = style.cornerRadius
+        layer?.borderWidth = 1.5
+        layer?.borderColor = DesignColors.primaryFocus.cgColor
+        switch style {
+        case .lightCard:
+            layer?.backgroundColor = NSColor.white.withAlphaComponent(0.94).cgColor
+        case .solidPill:
+            layer?.backgroundColor = color.cgColor
+        case .transparentHalo:
+            layer?.backgroundColor = NSColor.black.withAlphaComponent(0.06).cgColor
+        }
+        autoresizingMask = []
         setupTextView(color: color, style: style)
     }
 
@@ -117,16 +136,53 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
         let pad = EditorCanvasView.pedestalPadding
         let w = max(Self.minimumWidth, width)
         let h = max(Self.lineGrowthStep, height)
+        let boxH = h + Self.annotationPadding * 2
+        minimumHeight = boxH
         frame = NSRect(
             x: anchor.x + pad - Self.annotationPadding,
             y: anchor.y + pad - Self.annotationPadding,
             width: w + Self.annotationPadding * 2,
-            height: h + Self.annotationPadding * 2
+            height: boxH
         )
         host.addSubview(self)
         host.window?.makeFirstResponder(textView)
         textView.scrollToVisible(.zero)
         textView.setSelectedRange(NSRange(location: 0, length: 0))
+        installMouseDownMonitor()
+    }
+
+    /// Removes the local mouse-down event monitor if currently installed.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called internally by `commit()` and `cancel()`.
+    private func removeMouseDownMonitor() {
+        if let monitor = mouseDownMonitor {
+            NSEvent.removeMonitor(monitor)
+            mouseDownMonitor = nil
+        }
+    }
+
+    /// Installs a local mouse-down monitor that commits when the user clicks outside the overlay.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called internally by `start(on:anchor:width:height:)`.
+    private func installMouseDownMonitor() {
+        removeMouseDownMonitor()
+        mouseDownMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown]
+        ) { [weak self] event in
+            guard let self, !self.isCommitted else { return event }
+            guard event.window === self.window else { return event }
+            let local = self.convert(event.locationInWindow, from: nil)
+            if !self.bounds.contains(local) {
+                self.commit()
+            }
+            return event
+        }
     }
 
     /// Tears the overlay down without committing.
@@ -138,6 +194,7 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
     public func cancel() {
         guard !isCommitted else { return }
         isCommitted = true
+        removeMouseDownMonitor()
         removeFromSuperview()
         onCancel?()
     }
@@ -156,6 +213,7 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
             return
         }
         isCommitted = true
+        removeMouseDownMonitor()
         let result = InlineTextEditorResult(
             text: trimmed,
             fontFamily: fontFamily,
@@ -165,22 +223,31 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
         onCommit?(result)
     }
 
-    /// Grows the editable box while the user types past the current height.
+    /// Grows or shrinks the editable box to match the real laid-out glyph height.
     ///
     /// - Parameters:
-    ///   - textView: The embedded editor receiving the change.
+    ///   - notification: Change notification from the embedded `NSTextView`.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Invoked automatically by `NSTextViewDelegate`.
     public func textDidChange(_ notification: Notification) {
-        guard let host = superview else { return }
-        let needed = textView.frame.height + Self.lineGrowthStep
-        guard needed > frame.height else { return }
+        guard let host = superview,
+              let layoutManager = textView.layoutManager,
+              let container = textView.textContainer
+        else { return }
+        layoutManager.ensureLayout(for: container)
+        let used = layoutManager.usedRect(for: container)
+        let maxAllowed = max(minimumHeight, host.bounds.height - frame.minY)
+        let neededH = min(
+            maxAllowed,
+            max(minimumHeight, ceil(used.height + Self.annotationPadding * 2 + 4.0))
+        )
+        guard abs(neededH - frame.height) > 1.0 else { return }
         frame = NSRect(
             x: frame.minX,
             y: frame.minY,
             width: frame.width,
-            height: min(needed, host.bounds.height - frame.minY)
+            height: neededH
         )
     }
 
@@ -211,28 +278,11 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
         }
     }
 
-    /// Commits when a mouse-down lands outside the overlay.
-    ///
-    /// - Parameters:
-    ///   - event: Incoming window mouse-down event.
-    /// - Returns: `true` when the overlay consumed the click (click inside the text view).
-    /// - Throws: Never.
-    /// - Example: Invoked automatically by AppKit.
-    public override func hitTest(_ point: NSPoint) -> NSView? {
-        guard !isCommitted else { return nil }
-        let local = convert(point, from: superview)
-        guard bounds.contains(local) else {
-            commit()
-            return nil
-        }
-        return super.hitTest(point)
-    }
-
     /// Builds the borderless transparent `NSTextView` with word wrap and annotation-padded insets.
     ///
     /// - Parameters:
     ///   - color: Foreground ink color.
-    ///   - style: Style driving the (invisible) bubble corner radius hint.
+    ///   - style: Style driving the bubble text ink contrast.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Called from `init`.
@@ -254,7 +304,14 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
             width: CGFloat.greatestFiniteMagnitude,
             height: CGFloat.greatestFiniteMagnitude
         )
-        textView.textColor = color
+        if style == .solidPill, let rgb = color.usingColorSpace(.sRGB) {
+            let luma = 0.299 * rgb.redComponent + 0.587 * rgb.greenComponent + 0.114 * rgb.blueComponent
+            textView.textColor = luma > 0.62 ? DesignColors.ink : DesignColors.onPrimary
+            textView.insertionPointColor = textView.textColor ?? DesignColors.onPrimary
+        } else {
+            textView.textColor = color
+            textView.insertionPointColor = color
+        }
         textView.font = MacScreenCapture.resolveFont(family: fontFamily, size: fontSize)
         textView.delegate = self
         textView.translatesAutoresizingMaskIntoConstraints = false
