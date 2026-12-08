@@ -150,6 +150,11 @@ fn dispatch_global_shortcut(action: ShortcutAction) {
         }
         ShortcutAction::RepeatLastRegion => {
             let last = current_settings().last_region;
+            if let Some(region) = last
+                && capture_region_silently(region, WinOverlayAction::Edit, false)
+            {
+                return;
+            }
             start_capture_with_region(WinOverlayAction::Edit, false, false, last);
         }
         ShortcutAction::WindowPick => launch_pick_capture(OverlayPickMode::Window),
@@ -163,6 +168,11 @@ fn dispatch_global_shortcut(action: ShortcutAction) {
         }
         ShortcutAction::QuickPin => {
             let last = current_settings().last_region;
+            if let Some(region) = last
+                && capture_region_silently(region, WinOverlayAction::Pin, false)
+            {
+                return;
+            }
             start_capture_with_region(WinOverlayAction::Pin, false, false, last);
         }
         ShortcutAction::PasteClipboardPin => {
@@ -171,6 +181,69 @@ fn dispatch_global_shortcut(action: ShortcutAction) {
             }
         }
         _ => {}
+    }
+}
+
+/// Silently captures `region` on the virtual desktop without opening the interactive overlay.
+///
+/// # Arguments
+/// * `region` - Previously saved logical capture rectangle.
+/// * `action` - Completion action (`Edit` for repeat-last-region, `Pin` for quick-pin).
+/// * `wait_settle` - When `true`, waits briefly so a just-dismissed tray menu fades out first.
+///
+/// # Returns
+/// * `bool` - `true` if `region` intersected the live desktop and was captured and dispatched;
+///   `false` if the caller should fall back to the interactive overlay.
+///
+/// # Errors / Exceptions
+/// * None. Capture failures fall back cleanly by returning `false`.
+///
+/// # Examples
+/// ```ignore
+/// if capture_region_silently(region, WinOverlayAction::Pin, false) { return; }
+/// ```
+fn capture_region_silently(
+    region: LogicalRect,
+    action: WinOverlayAction,
+    wait_settle: bool,
+) -> bool {
+    let Ok(monitors) = crate::screen::win32::enumerate_monitors() else {
+        return false;
+    };
+    let Some(vbounds) = crate::screen::compute_virtual_desktop_bounds(&monitors) else {
+        return false;
+    };
+    let rx0 = region.x.round() as i32;
+    let ry0 = region.y.round() as i32;
+    let rx1 = (region.x + region.width).round() as i32;
+    let ry1 = (region.y + region.height).round() as i32;
+    let x0 = rx0.max(vbounds.x);
+    let y0 = ry0.max(vbounds.y);
+    let x1 = rx1.min(vbounds.x + vbounds.width as i32);
+    let y1 = ry1.min(vbounds.y + vbounds.height as i32);
+    if x1 - x0 < 4 || y1 - y0 < 4 {
+        return false;
+    }
+    if wait_settle {
+        settle_desktop_before_capture();
+    }
+    match crate::screen::win32::capture_virtual_rect_rgba(
+        x0,
+        y0,
+        (x1 - x0) as u32,
+        (y1 - y0) as u32,
+    ) {
+        Ok(img) => {
+            let clamped = LogicalRect {
+                x: f64::from(x0),
+                y: f64::from(y0),
+                width: f64::from(x1 - x0),
+                height: f64::from(y1 - y0),
+            };
+            handle_overlay_completed(img, action, clamped);
+            true
+        }
+        Err(_) => false,
     }
 }
 
@@ -489,7 +562,12 @@ pub(super) unsafe extern "system" fn tray_wnd_proc(
                 launch_pick_capture(OverlayPickMode::Window);
             } else if cmd == TrayCommand::RepeatLastRegion as u16 {
                 let last = current_settings().last_region;
-                start_capture_with_region(WinOverlayAction::Edit, false, false, last);
+                if let Some(region) = last
+                    && capture_region_silently(region, WinOverlayAction::Edit, true)
+                {
+                    return 0;
+                }
+                start_capture_with_region(WinOverlayAction::Edit, true, false, last);
             } else if cmd == TrayCommand::ScrollCapture as u16 {
                 settle_desktop_before_capture();
                 if let Err(err) = crate::scroll_capture::start_scroll_capture() {

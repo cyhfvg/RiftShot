@@ -61,10 +61,16 @@ pub(super) unsafe fn reposition_settings_edits(s: &mut SettingsWindowState, cw: 
     let row4_y = row0_y + gen_row_h * 4;
     let row5_y = row0_y + gen_row_h * 5;
     let scroll = s.scroll_y;
+    let browse_gap = scale_for_dpi(6, dpi);
+    let browse_w = scale_for_dpi(
+        crate::ui::estimate_pill_width_96(wtr("settings.browse"), 20, 68),
+        dpi,
+    );
+    let dir_w = (pill_w - browse_w - browse_gap).max(scale_for_dpi(80, dpi));
     let dir_inner = UiRect::new(
         right_col_x,
         row4_y + (gen_row_h - pill_h) / 2 - scroll,
-        pill_w,
+        dir_w,
         pill_h,
     )
     .inset(scale_for_dpi(12, dpi), scale_for_dpi(5, dpi));
@@ -294,10 +300,22 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         gen_lbl_w,
         gen_row_h,
     );
+    let browse_gap = scale_for_dpi(6, dpi);
+    let browse_w = scale_for_dpi(
+        crate::ui::estimate_pill_width_96(wtr("settings.browse"), 20, 68),
+        dpi,
+    );
+    let dir_w = (pill_w - browse_w - browse_gap).max(scale_for_dpi(80, dpi));
     let dir_edit_rc = UiRect::new(
         right_col_x,
         row4_y + (gen_row_h - pill_h) / 2,
-        pill_w,
+        dir_w,
+        pill_h,
+    );
+    let browse_dir_rc = UiRect::new(
+        dir_edit_rc.right() + browse_gap,
+        dir_edit_rc.y,
+        pill_w - dir_w - browse_gap,
         pill_h,
     );
     let template_edit_rc = UiRect::new(
@@ -409,6 +427,7 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     let save_comp_rc = shift(save_comp_rc);
     let save_orig_rc = shift(save_orig_rc);
     let dir_edit_rc = shift(dir_edit_rc);
+    let browse_dir_rc = shift(browse_dir_rc);
     let template_edit_rc = shift(template_edit_rc);
     let glob_hdr_rc = shift(glob_hdr_rc);
     let glob_card = shift(glob_card);
@@ -423,6 +442,7 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     s.save_original_rect = save_orig_rc;
     s.launch_off_rect = launch_off_rc;
     s.launch_on_rect = launch_on_rc;
+    s.browse_dir_rect = browse_dir_rc;
     for (idx, raw) in delay_chip_raws.into_iter().enumerate() {
         s.delay_chip_rects[idx] = shift(raw);
     }
@@ -442,6 +462,7 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     };
 
     let lang_txt_rc;
+    let browse_fg;
     let copy_comp_fg;
     let copy_orig_fg;
     let save_comp_fg;
@@ -537,6 +558,12 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
             edit_pill_r,
             DesignTokens::CANVAS,
             Some(dir_border),
+        );
+        browse_fg = surf.draw_button(
+            browse_dir_rc,
+            dpi,
+            ButtonVisualStyle::PearlCapsule,
+            s.pressed == Some(SettingsHitTarget::BrowseDirectory),
         );
         surf.draw_rounded_rect(
             template_edit_rc,
@@ -810,12 +837,46 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
             s.body_font,
             DesignTokens::BODY,
         );
+        draw_centered_label(
+            dc,
+            browse_dir_rc,
+            wtr("settings.browse"),
+            s.caption_font,
+            browse_fg,
+        );
+        let tpl_text = super::settings_edit::edit_text(s.template_edit);
+        let tpl_src = if tpl_text.trim().is_empty() {
+            s.draft.filename_template.as_str()
+        } else {
+            tpl_text.as_str()
+        };
+        let preview =
+            super::settings_helpers::preview_filename_template(tpl_src, s.draft.save_quality);
+        let tpl_label_top = UiRect::new(
+            template_lbl_rc.x,
+            template_lbl_rc.y,
+            template_lbl_rc.width,
+            template_lbl_rc.height / 2 + scale_for_dpi(2, dpi),
+        );
+        let tpl_preview_rc = UiRect::new(
+            template_lbl_rc.x,
+            tpl_label_top.bottom() - scale_for_dpi(2, dpi),
+            template_lbl_rc.width,
+            template_lbl_rc.height - tpl_label_top.height + scale_for_dpi(2, dpi),
+        );
         draw_left_label(
             dc,
-            template_lbl_rc,
+            tpl_label_top,
             wtr("settings.filename_template"),
             s.body_font,
             DesignTokens::BODY,
+        );
+        draw_left_label(
+            dc,
+            tpl_preview_rc,
+            &preview,
+            s.caption_font,
+            DesignTokens::INK_MUTED_48,
         );
         draw_left_label(
             dc,

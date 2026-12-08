@@ -17,7 +17,7 @@ final class OverlayView: NSView {
     var selection: NSRect = .zero
     var hasSelection: Bool = false
     var dragMode: SelectionDragMode = .none
-    let pickMode: OverlayPickMode
+    var pickMode: OverlayPickMode
     var pickArmed = false
     var pickLocked = false
     var cursorPoint: NSPoint = .zero

@@ -276,6 +276,7 @@ fn create_overlay_window(
             mode,
             pick_mode: pick,
             pick_armed: false,
+            pick_locked: false,
         });
     });
 
@@ -474,7 +475,7 @@ unsafe extern "system" fn overlay_wnd_proc(
                 let ly = ov.state.display().origin_y + f64::from(low_y);
                 ov.hovered_btn = None;
                 ov.pressed_btn = None;
-                if ov.pick_mode != OverlayPickMode::Region {
+                if ov.pick_mode != OverlayPickMode::Region && !ov.pick_locked {
                     ov.pick_armed = true;
                     return false;
                 }
@@ -495,7 +496,10 @@ unsafe extern "system" fn overlay_wnd_proc(
                     let lx = ov.state.display().origin_x + f64::from(low_x);
                     let ly = ov.state.display().origin_y + f64::from(low_y);
                     ov.state.pointer_move(lx, ly);
-                    if ov.pick_mode != OverlayPickMode::Region && !ov.state.is_dragging() {
+                    if ov.pick_mode != OverlayPickMode::Region
+                        && !ov.pick_locked
+                        && !ov.state.is_dragging()
+                    {
                         let (x, y) = ov.state.cursor();
                         let hovered = super::pick::pick_logical_rect(
                             ov.pick_mode,
@@ -546,8 +550,14 @@ unsafe extern "system" fn overlay_wnd_proc(
                 }
                 if ov.pick_armed {
                     ov.pick_armed = false;
-                    if ov.pick_mode != OverlayPickMode::Region {
-                        return (ButtonClick::Confirm(ov.default_action), true);
+                    if ov.pick_mode != OverlayPickMode::Region && ov.state.has_valid_selection() {
+                        // Lock the hovered window/control so the user can pick any toolbar action
+                        // or refine the 8 handles; double-click or Enter confirms default_action.
+                        ov.pick_locked = true;
+                        ov.hovered_btn = ov
+                            .toolbar_layout()
+                            .and_then(|(tb, _)| tb.hit_test(low_x, low_y));
+                        return (ButtonClick::None, false);
                     }
                 }
                 let dragging = ov.state.is_dragging();
@@ -595,12 +605,59 @@ unsafe extern "system" fn overlay_wnd_proc(
             0
         }
         WM_RBUTTONUP => {
-            // Right-click cancels capture cleanly (familiar FastStone/Windows UX).
-            finalize_overlay(hwnd, None);
+            let unlocked = CURRENT_OVERLAY.with(|slot| {
+                if let Some(ov) = slot.borrow_mut().as_mut()
+                    && (ov.pick_locked || ov.state.has_valid_selection())
+                {
+                    ov.pick_locked = false;
+                    ov.state.pointer_up();
+                    ov.state.set_selection(None);
+                    ov.hovered_btn = None;
+                    ov.pressed_btn = None;
+                    return true;
+                }
+                false
+            });
+            if unlocked {
+                // SAFETY: Repainting unlocked overlay.
+                unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+            } else {
+                // Right-click cancels capture cleanly when no selection is active.
+                finalize_overlay(hwnd, None);
+            }
             0
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             let vk = wparam as u16;
+            if vk == windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_TAB {
+                let toggled = CURRENT_OVERLAY.with(|slot| {
+                    if let Some(ov) = slot.borrow_mut().as_mut()
+                        && ov.pick_mode != OverlayPickMode::Region
+                    {
+                        ov.pick_mode = match ov.pick_mode {
+                            OverlayPickMode::Window => OverlayPickMode::Control,
+                            OverlayPickMode::Control => OverlayPickMode::Window,
+                            OverlayPickMode::Region => OverlayPickMode::Region,
+                        };
+                        ov.pick_locked = false;
+                        let (x, y) = ov.state.cursor();
+                        let hovered = super::pick::pick_logical_rect(
+                            ov.pick_mode,
+                            x.round() as i32,
+                            y.round() as i32,
+                            ov.hwnd,
+                        );
+                        ov.state.set_hover_selection(hovered);
+                        return true;
+                    }
+                    false
+                });
+                if toggled {
+                    // SAFETY: Repainting updated window/control pick highlight.
+                    unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+                    return 0;
+                }
+            }
             if vk == VK_ESCAPE {
                 // SAFETY: `GetKeyState` has no preconditions.
                 let shift_down = unsafe { (GetKeyState(i32::from(VK_SHIFT)) as u16 & 0x8000) != 0 };

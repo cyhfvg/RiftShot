@@ -17,6 +17,8 @@ mod confirm;
 #[cfg(windows)]
 mod settings_edit;
 #[cfg(windows)]
+mod settings_helpers;
+#[cfg(windows)]
 mod settings_paint;
 #[cfg(windows)]
 mod settings_win;

@@ -372,6 +372,7 @@ pub(super) struct ActiveOverlay {
     pub(super) mode: OverlayCompletionMode,
     pub(super) pick_mode: OverlayPickMode,
     pub(super) pick_armed: bool,
+    pub(super) pick_locked: bool,
 }
 
 impl ActiveOverlay {

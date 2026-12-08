@@ -159,13 +159,7 @@ extension OverlayView {
             return
         }
 
-        if pickMode != .region {
-            if pickLocked && hasSelection {
-                if event.clickCount == 2 {
-                    confirmSelection(action: defaultAction)
-                }
-                return
-            }
+        if pickMode != .region && !pickLocked {
             pickArmed = true
             return
         }
@@ -327,6 +321,19 @@ extension OverlayView {
         let logicalStep = stepPx / CGFloat(displayScaleUnder(cursorPoint))
 
         switch event.keyCode {
+        case 48: // Tab toggles Window <-> Control pick granularity
+            if pickMode != .region {
+                pickMode = (pickMode == .window) ? .control : .window
+                pickLocked = false
+                if let window {
+                    let screen = window.convertToScreen(NSRect(origin: cursorPoint, size: .zero)).origin
+                    applyPick(at: screen)
+                } else {
+                    seedPick()
+                }
+                updateActionBarPosition()
+                needsDisplay = true
+            }
         case 53: // Esc
             if hasSelection && !event.modifierFlags.contains(.shift) {
                 pickLocked = false

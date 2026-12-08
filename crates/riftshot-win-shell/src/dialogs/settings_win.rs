@@ -6,9 +6,7 @@ use std::ptr;
 use anyhow::{Result, anyhow};
 use riftshot_core::codec::OutputQuality;
 use riftshot_core::i18n::available_locales;
-use riftshot_core::settings::{
-    AppSettings, CAPTURE_DELAY_PRESETS, KeyCombo, PlatformKind, ShortcutAction,
-};
+use riftshot_core::settings::{AppSettings, KeyCombo, PlatformKind, ShortcutAction};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, HBRUSH, HDC, HFONT, InvalidateRect,
@@ -48,6 +46,7 @@ pub(super) enum SettingsHitTarget {
     CopyQuality(OutputQuality),
     SaveQuality(OutputQuality),
     CaptureDelay(u32),
+    BrowseDirectory,
     ShortcutPill(ShortcutAction),
     LaunchAtLogin(bool),
     ResetDefaults,
@@ -90,6 +89,7 @@ pub(super) struct SettingsWindowState {
     pub(super) save_rect: UiRect,
     pub(super) launch_off_rect: UiRect,
     pub(super) launch_on_rect: UiRect,
+    pub(super) browse_dir_rect: UiRect,
     pub(super) dir_edit: HWND,
     pub(super) template_edit: HWND,
 }
@@ -238,6 +238,7 @@ pub fn show_settings_window() -> Result<()> {
             save_rect: UiRect::default(),
             launch_off_rect: UiRect::default(),
             launch_on_rect: UiRect::default(),
+            browse_dir_rect: UiRect::default(),
             dir_edit: create_settings_edit(
                 hwnd,
                 hinstance,
@@ -286,14 +287,36 @@ pub fn try_dispatch_settings_recorder(msg_hwnd: HWND, msg: u32, wparam: WPARAM) 
     if msg != WM_KEYDOWN && msg != WM_SYSKEYDOWN {
         return false;
     }
-    let target_hwnd = SETTINGS_WIN.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .filter(|s| s.hwnd == msg_hwnd && s.recording.is_some())
-            .map(|s| s.hwnd)
+    let vk = wparam as u16;
+    let action = SETTINGS_WIN.with(|slot| {
+        let guard = slot.borrow();
+        let s = guard.as_ref()?;
+        if s.hwnd == msg_hwnd && s.recording.is_some() {
+            return Some((s.hwnd, ptr::null_mut()));
+        }
+        if vk == 0x09
+            && s.recording.is_none()
+            && (msg_hwnd == s.dir_edit || msg_hwnd == s.template_edit || msg_hwnd == s.hwnd)
+        {
+            let next = if msg_hwnd == s.dir_edit {
+                s.template_edit
+            } else {
+                s.dir_edit
+            };
+            return Some((s.hwnd, next));
+        }
+        None
     });
-    if let Some(h) = target_hwnd {
-        handle_settings_key(h, wparam);
+    if let Some((h, next_focus)) = action {
+        if next_focus.is_null() {
+            handle_settings_key(h, wparam);
+        } else {
+            // SAFETY: Cycling keyboard focus between the two child EDIT controls.
+            unsafe {
+                SetFocus(next_focus);
+                InvalidateRect(h, ptr::null(), 0);
+            }
+        }
         true
     } else {
         false
@@ -370,71 +393,7 @@ pub fn destroy_settings_window() {
     }
 }
 
-/// Hit-tests interactive pills inside `SettingsWindowState`.
-///
-/// # Arguments
-/// * `s` - Active settings window geometry and state.
-/// * `mx` - Pointer X in client coordinates.
-/// * `my` - Pointer Y in client coordinates.
-///
-/// # Returns
-/// * `Option<SettingsHitTarget>` - Hovered interactive control, if any.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// let hit = hit_test_settings(&state, mx, my);
-/// ```
-fn hit_test_settings(s: &SettingsWindowState, mx: i32, my: i32) -> Option<SettingsHitTarget> {
-    // Fixed bottom footer always wins over scrolled content behind it.
-    if s.reset_rect.contains(mx, my) {
-        return Some(SettingsHitTarget::ResetDefaults);
-    }
-    if s.cancel_rect.contains(mx, my) {
-        return Some(SettingsHitTarget::Cancel);
-    }
-    if s.save_rect.contains(mx, my) {
-        return Some(SettingsHitTarget::SaveApply);
-    }
-    // Reject hits inside the fixed header or footer bands.
-    if my < s.viewport_top || my >= s.viewport_bottom {
-        return None;
-    }
-    if s.lang_pill_rect.contains(mx, my) {
-        return Some(SettingsHitTarget::LanguageDropdown);
-    }
-    if s.copy_compressed_rect.contains(mx, my) {
-        return Some(SettingsHitTarget::CopyQuality(OutputQuality::Compressed));
-    }
-    if s.copy_original_rect.contains(mx, my) {
-        return Some(SettingsHitTarget::CopyQuality(OutputQuality::Original));
-    }
-    if s.save_compressed_rect.contains(mx, my) {
-        return Some(SettingsHitTarget::SaveQuality(OutputQuality::Compressed));
-    }
-    if s.save_original_rect.contains(mx, my) {
-        return Some(SettingsHitTarget::SaveQuality(OutputQuality::Original));
-    }
-    if s.launch_off_rect.contains(mx, my) {
-        return Some(SettingsHitTarget::LaunchAtLogin(false));
-    }
-    if s.launch_on_rect.contains(mx, my) {
-        return Some(SettingsHitTarget::LaunchAtLogin(true));
-    }
-    for (idx, rc) in s.delay_chip_rects.iter().enumerate() {
-        if rc.contains(mx, my) {
-            return Some(SettingsHitTarget::CaptureDelay(CAPTURE_DELAY_PRESETS[idx]));
-        }
-    }
-    for &(action, rc) in &s.shortcut_rects {
-        if rc.contains(mx, my) {
-            return Some(SettingsHitTarget::ShortcutPill(action));
-        }
-    }
-    None
-}
+use super::settings_helpers::hit_test_settings;
 
 /// Processes key presses inside the Settings & Shortcuts window (recording or `Esc`/`Enter`).
 ///
@@ -883,6 +842,21 @@ unsafe extern "system" fn settings_wnd_proc(
                     });
                     // SAFETY: Repainting recording pill highlight.
                     unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+                }
+                Some(SettingsHitTarget::BrowseDirectory) => {
+                    if let Some(dir) = super::settings_helpers::browse_save_directory(
+                        hwnd,
+                        wtr("settings.save_directory"),
+                    ) {
+                        SETTINGS_WIN.with(|slot| {
+                            if let Some(s) = slot.borrow_mut().as_mut() {
+                                s.draft.save_directory = dir;
+                                set_edit_text(s.dir_edit, &s.draft.save_directory);
+                            }
+                        });
+                        // SAFETY: Repainting updated directory field.
+                        unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+                    }
                 }
                 Some(SettingsHitTarget::LaunchAtLogin(enabled)) => {
                     SETTINGS_WIN.with(|slot| {
