@@ -162,8 +162,7 @@ extension EditorWindowController {
     func copyComposited(allowOptionOverride: Bool = false) {
         guard let tab = activeTab else { return }
         do {
-            let raw = try tab.session.renderRGBA()
-            let img = try framedOutput(for: tab, raw: raw)
+            let img = try renderFinalTabRGBA(tab)
             let quality = AppStateManager.shared.effectiveCopyQuality(
                 optionOverride: allowOptionOverride && AppStateManager.isOptionOverridePressed()
             )
@@ -220,7 +219,7 @@ extension EditorWindowController {
     func sendToStitch() {
         guard let tab = activeTab else { return }
         do {
-            let img = try tab.session.renderRGBA()
+            let img = try renderFinalTabRGBA(tab)
             onSendToStitch(img, tab.title)
             setStatusText(L.tr("editor.status.sent_stitch"))
         } catch {
@@ -228,7 +227,7 @@ extension EditorWindowController {
         }
     }
 
-    /// Renders all open panel tabs (with annotations burned in) and sends them directly to the Stitcher window.
+    /// Renders all open panel tabs (with annotations and Beautify framing burned in) and sends them directly to the Stitcher window.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -240,7 +239,7 @@ extension EditorWindowController {
             var rendered: [(label: String, image: CoreImageData)] = []
             rendered.reserveCapacity(tabs.count)
             for tab in tabs {
-                let img = try tab.session.renderRGBA()
+                let img = try renderFinalTabRGBA(tab)
                 rendered.append((label: tab.title, image: img))
             }
             onStitchAllTabs(rendered)
@@ -261,8 +260,7 @@ extension EditorWindowController {
     func saveComposited(allowOptionOverride: Bool = false) -> Bool {
         guard let tab = activeTab else { return false }
         do {
-            let raw = try tab.session.renderRGBA()
-            let img = try framedOutput(for: tab, raw: raw)
+            let img = try renderFinalTabRGBA(tab)
             let initialQuality = AppStateManager.shared.effectiveSaveQuality(
                 optionOverride: allowOptionOverride && AppStateManager.isOptionOverridePressed()
             )
@@ -290,6 +288,19 @@ extension EditorWindowController {
             NSAlert(error: error).runModal()
         }
         return false
+    }
+
+    /// Renders `tab`'s final RGBA8 output including annotations and optional Beautify frame.
+    ///
+    /// - Parameters:
+    ///   - tab: Panel tab to render.
+    /// - Returns: Final RGBA8 image ready for export, stitching, or canvas caching.
+    /// - Throws: `CoreBridgeError` if annotation compositing or Beautify rendering fails.
+    /// - Example: `let img = try renderFinalTabRGBA(tab)`
+    func renderFinalTabRGBA(_ tab: EditorTabItem) throws -> CoreImageData {
+        let raw = try tab.session.renderRGBA()
+        tab.cachedAnnotatedRGBA = raw
+        return try framedOutput(for: tab, raw: raw)
     }
 
     /// Renders the active tab through its remembered Beautify frame before saving.

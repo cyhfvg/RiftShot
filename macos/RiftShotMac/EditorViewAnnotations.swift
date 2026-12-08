@@ -306,20 +306,20 @@ extension EditorWindowController {
     /// - Example: Called from `handleSelectHit(at:)` and after delete/reorder operations.
     func syncCanvasSelection(tab: EditorTabItem) {
         let ids = (tab.selectedAnnotationID.map { [$0] } ?? []) + tab.extraSelectedIDs
-        let pad = EditorCanvasView.pedestalPadding
+        let origin = canvasView.contentOrigin
         var outlines: [CanvasSelectionOutline] = []
         for id in ids {
             guard let outline = try? tab.session.selectionOutline(id: id) else { continue }
             switch outline {
             case let .rect(x, y, w, h):
                 outlines.append(
-                    .rect(NSRect(x: pad + CGFloat(x), y: pad + CGFloat(y), width: CGFloat(w), height: CGFloat(h)))
+                    .rect(NSRect(x: origin.x + CGFloat(x), y: origin.y + CGFloat(y), width: CGFloat(w), height: CGFloat(h)))
                 )
             case let .line(start, end):
                 outlines.append(
                     .line(
-                        NSPoint(x: pad + CGFloat(start.x), y: pad + CGFloat(start.y)),
-                        NSPoint(x: pad + CGFloat(end.x), y: pad + CGFloat(end.y))
+                        NSPoint(x: origin.x + CGFloat(start.x), y: origin.y + CGFloat(start.y)),
+                        NSPoint(x: origin.x + CGFloat(end.x), y: origin.y + CGFloat(end.y))
                     )
                 )
             }
@@ -394,7 +394,7 @@ extension EditorWindowController {
             for id in ids {
                 try tab.session.move(id: id, dx: Float(dx), dy: Float(dy))
             }
-            if ids.count >= 2 {
+            if ids.count >= 2 || tab.beautifyConfig != nil {
                 refreshRenderedImage()
                 return
             }

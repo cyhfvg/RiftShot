@@ -18,8 +18,8 @@ final class EditorCanvasView: NSView, NSDraggingSource {
             guard oldValue != activeTool else { return }
             if activeTool == .eraser, let win = window {
                 let local = convert(win.mouseLocationOutsideOfEventStream, from: nil)
-                let pad = Self.pedestalPadding
-                updateHoverEraserPoint(CGPoint(x: local.x - pad, y: local.y - pad))
+                let origin = contentOrigin
+                updateHoverEraserPoint(CGPoint(x: local.x - origin.x, y: local.y - origin.y))
             } else {
                 updateHoverEraserPoint(nil)
             }
@@ -64,6 +64,14 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     var panAnchor = NSPoint.zero
 
     var imageSize: NSSize
+    /// Pixel offset of the inner screenshot inside `displayImage` (`(0, 0)` when Beautify is disabled).
+    var contentOffset: CGPoint = .zero
+    /// Source screenshot dimensions in pixels (equal to `imageSize` when Beautify is disabled).
+    var contentSize: NSSize
+    /// View-space origin of the inner screenshot (`pedestalPadding + contentOffset`).
+    var contentOrigin: CGPoint {
+        CGPoint(x: Self.pedestalPadding + contentOffset.x, y: Self.pedestalPadding + contentOffset.y)
+    }
     var strokePoints: [CGPoint] = []
     var draggingSelection: Bool = false
     var lastSelectDragPt: CGPoint = .zero
@@ -92,6 +100,7 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         let w = CGFloat(max(1, imageWidth))
         let h = CGFloat(max(1, imageHeight))
         self.imageSize = NSSize(width: w, height: h)
+        self.contentSize = NSSize(width: w, height: h)
         let pad = Self.pedestalPadding
         super.init(frame: NSRect(x: 0, y: 0, width: w + pad * 2, height: h + pad * 2))
     }
@@ -122,7 +131,13 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: `canvasView.setImage(cg, width: 1200, height: 800)`
-    func setImage(_ image: CGImage?, width: Int, height: Int) {
+    func setImage(
+        _ image: CGImage?,
+        width: Int,
+        height: Int,
+        contentOffset: CGPoint = .zero,
+        contentSize: NSSize? = nil
+    ) {
         displayImage = nil
         bitmapContext = nil
         strokePoints.removeAll()
@@ -131,6 +146,8 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         let w = CGFloat(max(1, width))
         let h = CGFloat(max(1, height))
         imageSize = NSSize(width: w, height: h)
+        self.contentOffset = contentOffset
+        self.contentSize = contentSize ?? NSSize(width: w, height: h)
         let pad = Self.pedestalPadding
         frame = NSRect(x: 0, y: 0, width: w + pad * 2, height: h + pad * 2)
         needsDisplay = true
@@ -157,12 +174,14 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         guard let ctx = bitmapContext, width > 0, height > 0 else { return false }
         let canvasW = ctx.width
         let canvasH = ctx.height
-        guard x >= 0, y >= 0, x + width <= canvasW, y + height <= canvasH else { return false }
+        let dstX = x + Int(contentOffset.x)
+        let dstY = y + Int(contentOffset.y)
+        guard dstX >= 0, dstY >= 0, dstX + width <= canvasW, dstY + height <= canvasH else { return false }
         guard rgba.count == width * height * 4 else { return false }
         guard let patch = straightRGBAImage(rgba: rgba, width: width, height: height) else { return false }
         let dest = CGRect(
-            x: CGFloat(x),
-            y: CGFloat(canvasH - y - height),
+            x: CGFloat(dstX),
+            y: CGFloat(canvasH - dstY - height),
             width: CGFloat(width),
             height: CGFloat(height)
         )
@@ -174,11 +193,11 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         ctx.restoreGState()
         guard let image = ctx.makeImage() else { return false }
         displayImage = image
-        let pad = Self.pedestalPadding
+        let origin = contentOrigin
         setNeedsDisplay(
             NSRect(
-                x: pad + CGFloat(x) - 2,
-                y: pad + CGFloat(y) - 2,
+                x: origin.x + CGFloat(x) - 2,
+                y: origin.y + CGFloat(y) - 2,
                 width: CGFloat(width) + 4,
                 height: CGFloat(height) + 4
             )

@@ -39,8 +39,8 @@ extension EditorCanvasView {
             }
             return
         }
-        guard rawPt.x >= -12, rawPt.x <= imageSize.width + 12,
-              rawPt.y >= -12, rawPt.y <= imageSize.height + 12
+        guard rawPt.x >= -12, rawPt.x <= contentSize.width + 12,
+              rawPt.y >= -12, rawPt.y <= contentSize.height + 12
         else { return }
         let pt = imagePoint(from: event, clampToImage: true)
         if activeTool == .eraser {

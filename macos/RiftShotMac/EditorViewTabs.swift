@@ -10,7 +10,7 @@ extension EditorWindowController {
     /// - Example: Assigned to `canvasView.onExportDragFile`.
     func exportDragFile() -> URL? {
         guard let tab = activeTab,
-              let rendered = try? tab.session.renderRGBA(),
+              let rendered = try? renderFinalTabRGBA(tab),
               let png = try? CoreBridge.encode(
                 image: rendered,
                 format: "png",
@@ -78,7 +78,7 @@ extension EditorWindowController {
     /// - Example: `storeLiveCompositeIfNeeded()`
     func storeLiveCompositeIfNeeded() {
         guard canvasView.hasLivePixels, let tab = activeTab else { return }
-        guard let rendered = try? tab.session.renderRGBA() else { return }
+        guard let rendered = try? renderFinalTabRGBA(tab) else { return }
         tab.cachedCGImage = rendered.toCGImage()
     }
 
@@ -200,10 +200,17 @@ extension EditorWindowController {
         }
         let imgW = tab.cachedCGImage?.width ?? Int(tab.session.width)
         let imgH = tab.cachedCGImage?.height ?? Int(tab.session.height)
+        let srcW = Int(tab.session.width)
+        let srcH = Int(tab.session.height)
+        let offset = tab.beautifyConfig != nil
+            ? CGPoint(x: max(0, (imgW - srcW) / 2), y: max(0, (imgH - srcH) / 2))
+            : .zero
         canvasView.setImage(
             tab.cachedCGImage,
             width: imgW,
-            height: imgH
+            height: imgH,
+            contentOffset: offset,
+            contentSize: NSSize(width: max(1, srcW), height: max(1, srcH))
         )
         syncCanvasSelection(tab: tab)
         scrollView.magnification = tab.magnification

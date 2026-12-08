@@ -50,10 +50,11 @@ extension EditorCanvasView {
             ctx.restoreGState()
         }
 
+        let origin = contentOrigin
         let invMag = 1.0 / max(enclosingScrollView?.magnification ?? 1.0, 0.1)
         if let marquee = marqueeRect {
             DesignColors.primary.setStroke()
-            let path = NSBezierPath(rect: marquee.offsetBy(dx: Self.pedestalPadding, dy: Self.pedestalPadding))
+            let path = NSBezierPath(rect: marquee.offsetBy(dx: origin.x, dy: origin.y))
             path.lineWidth = 1.5 * invMag
             path.stroke()
         }
@@ -63,10 +64,10 @@ extension EditorCanvasView {
         }
 
         if strokePoints.count >= 2, let first = strokePoints.first, let last = strokePoints.last {
-            let p0 = NSPoint(x: first.x + pad, y: first.y + pad)
-            let p1 = NSPoint(x: last.x + pad, y: last.y + pad)
+            let p0 = NSPoint(x: first.x + origin.x, y: first.y + origin.y)
+            let p1 = NSPoint(x: last.x + origin.x, y: last.y + origin.y)
             if activeTool == .eraser {
-                drawEraserStrokePreview(in: ctx, pad: pad)
+                drawEraserStrokePreview(in: ctx, origin: origin)
             } else {
                 DesignColors.primary.setStroke()
                 let path = NSBezierPath()
@@ -77,7 +78,7 @@ extension EditorCanvasView {
                 case .highlighter, .mosaicBrush, .blurBrush, .pen, .eraser:
                     path.move(to: p0)
                     for p in strokePoints.dropFirst() {
-                        path.line(to: NSPoint(x: p.x + pad, y: p.y + pad))
+                        path.line(to: NSPoint(x: p.x + origin.x, y: p.y + origin.y))
                     }
                 case .line:
                     path.move(to: p0)
@@ -128,7 +129,7 @@ extension EditorCanvasView {
         if activeTool == .eraser, let pt = hoverImagePoint, isNearImage(pt) {
             drawEraserFeatheredCircle(
                 in: ctx,
-                center: NSPoint(x: pt.x + pad, y: pt.y + pad),
+                center: NSPoint(x: pt.x + origin.x, y: pt.y + origin.y),
                 radius: max(2.0, eraserNibDiameter * 0.5),
                 invMag: invMag
             )
@@ -247,7 +248,8 @@ extension EditorCanvasView {
     func handleHit(at pt: CGPoint) -> String? {
         let mag = enclosingScrollView?.magnification ?? 1.0
         let radius = 10.0 / max(mag, 0.01)
-        let viewPt = CGPoint(x: pt.x + Self.pedestalPadding, y: pt.y + Self.pedestalPadding)
+        let origin = contentOrigin
+        let viewPt = CGPoint(x: pt.x + origin.x, y: pt.y + origin.y)
         for outline in selectedOutlines {
             for (name, point) in handlePoints(for: outline) {
                 if abs(viewPt.x - point.x) <= radius && abs(viewPt.y - point.y) <= radius {
@@ -262,11 +264,11 @@ extension EditorCanvasView {
     ///
     /// - Parameters:
     ///   - ctx: Active flipped graphics context.
-    ///   - pad: Gallery pedestal padding in points.
+    ///   - origin: View-space origin of the inner screenshot (`pedestalPadding + contentOffset`).
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: `drawEraserStrokePreview(in: ctx, pad: Self.pedestalPadding)`
-    func drawEraserStrokePreview(in ctx: CGContext, pad: CGFloat) {
+    /// - Example: `drawEraserStrokePreview(in: ctx, origin: contentOrigin)`
+    func drawEraserStrokePreview(in ctx: CGContext, origin: CGPoint) {
         guard let first = strokePoints.first else { return }
         ctx.saveGState()
         ctx.setLineCap(.round)
@@ -274,9 +276,9 @@ extension EditorCanvasView {
         ctx.setLineWidth(max(4.0, eraserNibDiameter))
         ctx.setStrokeColor(DesignColors.canvas.withAlphaComponent(0.48).cgColor)
         ctx.beginPath()
-        ctx.move(to: CGPoint(x: first.x + pad, y: first.y + pad))
+        ctx.move(to: CGPoint(x: first.x + origin.x, y: first.y + origin.y))
         for p in strokePoints.dropFirst() {
-            ctx.addLine(to: CGPoint(x: p.x + pad, y: p.y + pad))
+            ctx.addLine(to: CGPoint(x: p.x + origin.x, y: p.y + origin.y))
         }
         ctx.strokePath()
         ctx.restoreGState()
@@ -352,7 +354,7 @@ extension EditorCanvasView {
     /// - Throws: Never.
     /// - Example: `if isNearImage(pt) { ... }`
     func isNearImage(_ pt: CGPoint) -> Bool {
-        pt.x >= -12 && pt.x <= imageSize.width + 12 && pt.y >= -12 && pt.y <= imageSize.height + 12
+        pt.x >= -12 && pt.x <= contentSize.width + 12 && pt.y >= -12 && pt.y <= contentSize.height + 12
     }
 
     /// Marks the view region enclosing an eraser circle at `imagePt` as needing display.
@@ -364,13 +366,13 @@ extension EditorCanvasView {
     /// - Throws: Never.
     /// - Example: `invalidateEraserCircle(at: pt, diameter: eraserNibDiameter)`
     func invalidateEraserCircle(at imagePt: CGPoint, diameter: CGFloat) {
-        let pad = Self.pedestalPadding
+        let origin = contentOrigin
         let invMag = 1.0 / max(enclosingScrollView?.magnification ?? 1.0, 0.1)
         let r = max(2.0, diameter * 0.5) + 8.0 * invMag
         setNeedsDisplay(
             NSRect(
-                x: imagePt.x + pad - r,
-                y: imagePt.y + pad - r,
+                x: imagePt.x + origin.x - r,
+                y: imagePt.y + origin.y - r,
                 width: r * 2.0,
                 height: r * 2.0
             )
@@ -408,13 +410,13 @@ extension EditorCanvasView {
     /// - Example: `let pt = imagePoint(from: event, clampToImage: true)`
     func imagePoint(from event: NSEvent, clampToImage: Bool) -> CGPoint {
         let local = convert(event.locationInWindow, from: nil)
-        let pad = Self.pedestalPadding
-        let ix = local.x - pad
-        let iy = local.y - pad
+        let origin = contentOrigin
+        let ix = local.x - origin.x
+        let iy = local.y - origin.y
         if clampToImage {
             return CGPoint(
-                x: max(0, min(imageSize.width, ix)),
-                y: max(0, min(imageSize.height, iy))
+                x: max(0, min(contentSize.width, ix)),
+                y: max(0, min(contentSize.height, iy))
             )
         }
         return CGPoint(x: ix, y: iy)

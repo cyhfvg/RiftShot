@@ -133,14 +133,20 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
     /// - Throws: Never.
     /// - Example: `overlay.start(on: canvasView, anchor: pt, width: 220, height: 60)`
     public func start(on host: NSView, anchor: CGPoint, width: CGFloat, height: CGFloat) {
-        let pad = EditorCanvasView.pedestalPadding
+        let origin: CGPoint
+        if let canvas = host as? EditorCanvasView {
+            origin = canvas.contentOrigin
+        } else {
+            let pad = EditorCanvasView.pedestalPadding
+            origin = CGPoint(x: pad, y: pad)
+        }
         let w = max(Self.minimumWidth, width)
         let h = max(Self.lineGrowthStep, height)
         let boxH = h + Self.annotationPadding * 2
         minimumHeight = boxH
         frame = NSRect(
-            x: anchor.x + pad - Self.annotationPadding,
-            y: anchor.y + pad - Self.annotationPadding,
+            x: anchor.x + origin.x - Self.annotationPadding,
+            y: anchor.y + origin.y - Self.annotationPadding,
             width: w + Self.annotationPadding * 2,
             height: boxH
         )
