@@ -726,4 +726,27 @@ impl AnnotationSession {
         let item = self.items.iter().find(|item| item.id == id)?;
         hit_test_handle(&item.kind, x, y, viewport_scale)
     }
+
+    /// Synchronizes `next_id`, `next_step_number`, and rebuilds the `CompositeFrame` after bulk item or canvas replacement.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable editing session whose `base_image` and `items` were just updated.
+    ///
+    /// # Returns
+    /// * `()` - Advances `next_id` past all existing items and repaints the composited image buffer.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// session.finalize_bulk_transform();
+    /// ```
+    pub(super) fn finalize_bulk_transform(&mut self) {
+        let max_id = self.items.iter().map(|it| it.id).max().unwrap_or(0);
+        self.next_id = self.next_id.max(max_id.saturating_add(1));
+        self.composite = CompositeFrame::new(self.base_image.as_ref());
+        self.recompute_next_step_number();
+        self.rebuild_composite();
+    }
 }

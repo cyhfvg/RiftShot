@@ -3,7 +3,7 @@
 use crate::capture_math::{PhysicalRect, crop_rgba_physical};
 use crate::error::{CoreError, CoreResult};
 
-use super::composite::{CompositeFrame, annotation_bounds, intersects};
+use super::composite::{annotation_bounds, intersects};
 use super::geometry::{translate_kind, validate_annotation};
 use super::{AnnotationItem, AnnotationSession, DEFAULT_MAX_HISTORY};
 
@@ -72,9 +72,7 @@ impl AnnotationSession {
         self.push_undo_snapshot();
         self.base_image = std::sync::Arc::new(cropped);
         self.items = next_items;
-        self.composite = CompositeFrame::new(self.base_image.as_ref());
-        self.recompute_next_step_number();
-        self.rebuild_composite();
+        self.finalize_bulk_transform();
         Ok(())
     }
 }
@@ -139,7 +137,6 @@ pub fn crop_session(
     // Start fresh session with empty undo stack as documented
     let mut fresh = AnnotationSession::new(next.base_image().clone(), DEFAULT_MAX_HISTORY);
     fresh.items = next.items;
-    fresh.recompute_next_step_number();
-    fresh.rebuild_composite();
+    fresh.finalize_bulk_transform();
     Ok(fresh)
 }

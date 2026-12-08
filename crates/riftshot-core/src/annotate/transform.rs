@@ -4,7 +4,6 @@
 //! annotations stay editable instead of being baked into pixels.
 
 use super::Point2D;
-use super::composite::CompositeFrame;
 use super::session::AnnotationSession;
 use super::{AnnotationItem, AnnotationKind, DEFAULT_MAX_HISTORY, RasterTextBitmap};
 use crate::error::CoreResult;
@@ -50,8 +49,7 @@ impl AnnotationSession {
         for item in &mut self.items {
             item.kind = transform_kind_cw(&item.kind, old_w, old_h)?;
         }
-        self.composite = CompositeFrame::new(self.base_image.as_ref());
-        self.recompute_next_step_number();
+        self.finalize_bulk_transform();
         Ok(())
     }
 
@@ -86,8 +84,7 @@ impl AnnotationSession {
         for item in &mut self.items {
             item.kind = transform_kind_flip_h(&item.kind, old_w)?;
         }
-        self.composite = CompositeFrame::new(self.base_image.as_ref());
-        self.recompute_next_step_number();
+        self.finalize_bulk_transform();
         Ok(())
     }
 }
@@ -128,7 +125,7 @@ pub fn rotated_session(session: &AnnotationSession) -> CoreResult<AnnotationSess
             Ok(AnnotationItem { id: item.id, kind })
         })
         .collect::<CoreResult<Vec<_>>>()?;
-    next.recompute_next_step_number();
+    next.finalize_bulk_transform();
     Ok(next)
 }
 
@@ -164,7 +161,7 @@ pub fn flipped_session(session: &AnnotationSession) -> CoreResult<AnnotationSess
             Ok(AnnotationItem { id: item.id, kind })
         })
         .collect::<CoreResult<Vec<_>>>()?;
-    next.recompute_next_step_number();
+    next.finalize_bulk_transform();
     Ok(next)
 }
 

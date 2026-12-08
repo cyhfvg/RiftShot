@@ -133,3 +133,61 @@ fn crop_and_duplicate_translate_callout_tail_tip() {
         panic!("expected callout");
     }
 }
+
+#[test]
+fn rotate_and_flip_rebuild_composite_pixels_and_preserve_monotonic_ids() {
+    let mut session =
+        AnnotationSession::new(RgbaImage::filled(40, 20, RgbaColor::white()).unwrap(), 8);
+    let fill_rect = AnnotationKind::Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 10.0,
+        height: 10.0,
+        stroke_color: RgbaColor::rgb(255, 0, 0),
+        stroke_width: 2.0,
+        fill_color: Some(RgbaColor::rgb(255, 0, 0)),
+        line_style: LineStyle::Solid,
+        corner_radius: 0.0,
+    };
+    let id1 = session.add_item(fill_rect.clone()).unwrap();
+    let id2 = session.add_item(fill_rect.clone()).unwrap();
+    session.delete_item(id1).unwrap();
+    assert_eq!(id2, 2);
+
+    // Rotate 90 CW: (0..10, 0..10) on 40x20 moves to (10..20, 0..10) on 20x40
+    let mut rot_copy = rotated_session(&session).unwrap();
+    assert_eq!(
+        rot_copy.render_composited().pixel(15, 5),
+        Some(RgbaColor::rgb(255, 0, 0))
+    );
+    let rot_new_id = rot_copy.add_item(fill_rect.clone()).unwrap();
+    assert!(
+        rot_new_id > id2,
+        "rotated_session must advance next_id past existing items"
+    );
+
+    // Flip horizontally: (0..10, 0..10) on 40x20 moves to (30..40, 0..10) on 40x20
+    let mut flip_copy = flipped_session(&session).unwrap();
+    assert_eq!(
+        flip_copy.render_composited().pixel(35, 5),
+        Some(RgbaColor::rgb(255, 0, 0))
+    );
+    let flip_new_id = flip_copy.add_item(fill_rect).unwrap();
+    assert!(
+        flip_new_id > id2,
+        "flipped_session must advance next_id past existing items"
+    );
+
+    // In-place rotate & flip must also rebuild composite pixels
+    session.rotate_cw().unwrap();
+    assert_eq!(
+        session.render_composited().pixel(15, 5),
+        Some(RgbaColor::rgb(255, 0, 0))
+    );
+    session.undo();
+    session.flip_horizontal().unwrap();
+    assert_eq!(
+        session.render_composited().pixel(35, 5),
+        Some(RgbaColor::rgb(255, 0, 0))
+    );
+}

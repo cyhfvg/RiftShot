@@ -222,10 +222,10 @@ RiftShotResult riftshot_session_duplicate(
     float dy
 );
 
-/** Rotates the session composite 90 degrees clockwise and bakes annotations. */
+/** Rotates the session 90 degrees clockwise while preserving vector annotations. */
 RiftShotResult riftshot_session_rotate_cw(RiftShotSessionHandle *handle);
 
-/** Mirrors the session composite left to right and bakes annotations. */
+/** Mirrors the session left to right while preserving vector annotations. */
 RiftShotResult riftshot_session_flip_horizontal(RiftShotSessionHandle *handle);
 
 /** Translates an annotation by (dx, dy) pixels. */
