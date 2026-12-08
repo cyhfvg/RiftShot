@@ -712,6 +712,7 @@ pub fn evaluate_github_release_json(
 
     let html_url = release
         .html_url
+        .map(|u| u.trim().to_string())
         .filter(|u| is_safe_update_url(u))
         .unwrap_or_else(|| DEFAULT_RELEASES_PAGE_URL.to_string());
 
@@ -724,12 +725,10 @@ pub fn evaluate_github_release_json(
         {
             Some(asset) => {
                 let name = sanitize_asset_filename(&asset.name)?;
-                if !is_safe_update_url(&asset.browser_download_url) {
+                let download_url = asset.browser_download_url.trim();
+                if !is_safe_update_url(download_url) {
                     return Err(CoreError::InvalidArgument {
-                        detail: format!(
-                            "unsafe asset download URL '{}'",
-                            asset.browser_download_url
-                        ),
+                        detail: format!("unsafe asset download URL '{download_url}'"),
                     });
                 }
                 if asset.size > MAX_ASSET_BYTES {
@@ -739,7 +738,7 @@ pub fn evaluate_github_release_json(
                 }
                 Some(ReleaseAsset {
                     name: name.to_string(),
-                    download_url: asset.browser_download_url.clone(),
+                    download_url: download_url.to_string(),
                     size: asset.size,
                 })
             }
@@ -755,15 +754,13 @@ pub fn evaluate_github_release_json(
         .find(|asset| asset.name == SHA256SUMS_ASSET_NAME)
     {
         Some(asset) => {
-            if !is_safe_update_url(&asset.browser_download_url) {
+            let checksum_url = asset.browser_download_url.trim();
+            if !is_safe_update_url(checksum_url) {
                 return Err(CoreError::InvalidArgument {
-                    detail: format!(
-                        "unsafe checksum download URL '{}'",
-                        asset.browser_download_url
-                    ),
+                    detail: format!("unsafe checksum download URL '{checksum_url}'"),
                 });
             }
-            Some(asset.browser_download_url.clone())
+            Some(checksum_url.to_string())
         }
         None => None,
     };

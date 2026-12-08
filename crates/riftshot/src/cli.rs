@@ -77,6 +77,9 @@ pub enum Commands {
         /// Output quality (`1..=100`, used for JPEG).
         #[arg(long, default_value_t = 90)]
         quality: u8,
+        /// Compress PNG output using 256-color palette quantization (`PNG8`).
+        #[arg(long)]
+        png_compressed: bool,
     },
 
     /// Burn a JSON array of `FastStone`-style annotations (shapes, arrows, steps, text, mosaic, blur) onto an image.
@@ -96,6 +99,9 @@ pub enum Commands {
         /// Output quality (`1..=100`, used for JPEG).
         #[arg(long, default_value_t = 90)]
         quality: u8,
+        /// Compress PNG output using 256-color palette quantization (`PNG8`).
+        #[arg(long)]
+        png_compressed: bool,
     },
 
     /// Stitch two or more images vertically or horizontally with alignment, spacing, scaling, and memory protection.
@@ -136,6 +142,9 @@ pub enum Commands {
         /// Output quality (`1..=100`, used for JPEG).
         #[arg(long, default_value_t = 90)]
         quality: u8,
+        /// Compress PNG output using 256-color palette quantization (`PNG8`).
+        #[arg(long)]
+        png_compressed: bool,
     },
 
     /// Frame an image with padding, rounded corners, a backdrop, and an optional aspect ratio.
@@ -155,12 +164,18 @@ pub enum Commands {
         /// Aspect preset (`wide`, `classic`, `square`).
         #[arg(long)]
         aspect: Option<String>,
-        /// Enable the drop shadow.
-        #[arg(long, default_value_t = true)]
+        /// Backdrop preset (`parchment`, `white`, `dark`, or `#RRGGBB`/`#RRGGBBAA`).
+        #[arg(long, default_value = "parchment")]
+        backdrop: String,
+        /// Enable or disable the drop shadow (`true` or `false`).
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
         shadow: bool,
         /// Output quality (`1..=100`, used for JPEG).
         #[arg(long, default_value_t = 90)]
         quality: u8,
+        /// Compress PNG output using 256-color palette quantization (`PNG8`).
+        #[arg(long)]
+        png_compressed: bool,
     },
     /// Convert an image between PNG, JPEG, and lossless WebP formats.
     Convert {
@@ -173,6 +188,9 @@ pub enum Commands {
         /// Output quality (`1..=100`, used for JPEG).
         #[arg(long, default_value_t = 90)]
         quality: u8,
+        /// Compress PNG output using 256-color palette quantization (`PNG8`).
+        #[arg(long)]
+        png_compressed: bool,
     },
 
     /// Print JSON metadata (format, dimensions, raw RGBA byte size) for an image file.
@@ -212,6 +230,15 @@ pub enum Commands {
         /// Set the filename template.
         #[arg(long)]
         set_filename_template: Option<String>,
+        /// Enable or disable local screenshot history (`true` or `false`).
+        #[arg(long)]
+        set_history_enabled: Option<bool>,
+        /// Set maximum local history screenshots retained (`0..=100`).
+        #[arg(long)]
+        set_history_limit: Option<u32>,
+        /// Enable or disable Launch at Login in settings (`true` or `false`).
+        #[arg(long)]
+        set_launch_at_login: Option<bool>,
         /// Bind a shortcut action (`<action>=<combo>`, e.g. `capture_area=Ctrl+Shift+A`).
         #[arg(long)]
         set_shortcut: Vec<String>,
@@ -296,6 +323,7 @@ pub fn execute(cli: Cli) -> Result<()> {
             origin_y,
             scale,
             quality,
+            png_compressed,
         }) => {
             let img = load_image(&input)?;
             let display = DisplayGeometry::new(
@@ -308,13 +336,14 @@ pub fn execute(cli: Cli) -> Result<()> {
             let sel = LogicalRect::new(x, y, width, height);
             let cropped = crop_display_rgba(&img, display, sel)
                 .context("failed to crop image with DPI coordinates")?;
-            save_image(&cropped, &output, quality)
+            save_image(&cropped, &output, quality, png_compressed)
         }
         Some(Commands::Annotate {
             input,
             annotations,
             output,
             quality,
+            png_compressed,
         }) => {
             let img = load_image(&input)?;
             let raw_json = std::fs::read_to_string(&annotations).with_context(|| {
@@ -324,7 +353,7 @@ pub fn execute(cli: Cli) -> Result<()> {
                 .context("failed to parse AnnotationItem JSON array")?;
             let composited =
                 render_annotations(&img, &items).context("failed to render annotations")?;
-            save_image(&composited, &output, quality)
+            save_image(&composited, &output, quality, png_compressed)
         }
         Some(Commands::Stitch {
             inputs,
@@ -339,7 +368,13 @@ pub fn execute(cli: Cli) -> Result<()> {
             max_bytes,
             auto_overlap,
             quality,
+            png_compressed,
         }) => {
+            if auto_overlap && matches!(direction, CliDirection::Horizontal) {
+                return Err(anyhow!(
+                    "--auto-overlap is only supported with --direction vertical"
+                ));
+            }
             let mut decoded = Vec::with_capacity(inputs.len());
             for path in &inputs {
                 decoded.push(load_image(path)?);
@@ -366,14 +401,14 @@ pub fn execute(cli: Cli) -> Result<()> {
                     max_pixels: DEFAULT_STITCH_MAX_PIXELS.max(max_bytes / 4),
                     max_bytes,
                 },
-                overlap_mode: if auto_overlap && matches!(direction, CliDirection::Vertical) {
+                overlap_mode: if auto_overlap {
                     StitchOverlapMode::Auto
                 } else {
                     StitchOverlapMode::Off
                 },
             };
             let stitched = stitch_owned_images(decoded, &config).context("stitch failed")?;
-            save_image(&stitched, &output, quality)
+            save_image(&stitched, &output, quality, png_compressed)
         }
         Some(Commands::Beautify {
             input,
@@ -381,8 +416,10 @@ pub fn execute(cli: Cli) -> Result<()> {
             padding,
             radius,
             aspect,
+            backdrop,
             shadow,
             quality,
+            png_compressed,
         }) => {
             let img = load_image(&input)?;
             let aspect = match aspect.as_deref() {
@@ -392,26 +429,25 @@ pub fn execute(cli: Cli) -> Result<()> {
                 Some("square") => Some(AspectPreset::Square),
                 Some(other) => return Err(anyhow!("invalid --aspect '{other}'")),
             };
+            let backdrop_fill = parse_backdrop_fill(&backdrop)?;
             let config = BeautifyConfig {
                 padding,
                 corner_radius: radius,
                 shadow,
-                backdrop: BackdropFill::Vertical {
-                    top: RgbaColor::rgb(245, 245, 247),
-                    bottom: RgbaColor::rgb(225, 228, 232),
-                },
+                backdrop: backdrop_fill,
                 aspect,
             };
             let framed = render_beautified(&img, &config).context("beautify failed")?;
-            save_image(&framed, &output, quality)
+            save_image(&framed, &output, quality, png_compressed)
         }
         Some(Commands::Convert {
             input,
             output,
             quality,
+            png_compressed,
         }) => {
             let img = load_image(&input)?;
-            save_image(&img, &output, quality)
+            save_image(&img, &output, quality, png_compressed)
         }
         Some(Commands::Info { input }) => {
             let bytes = std::fs::read(&input)
@@ -444,6 +480,9 @@ pub fn execute(cli: Cli) -> Result<()> {
             set_delay,
             set_save_dir,
             set_filename_template,
+            set_history_enabled,
+            set_history_limit,
+            set_launch_at_login,
             set_shortcut,
             reset,
         }) => {
@@ -482,6 +521,18 @@ pub fn execute(cli: Cli) -> Result<()> {
             }
             if let Some(template) = set_filename_template {
                 cfg.filename_template = template;
+                mutated = true;
+            }
+            if let Some(enabled) = set_history_enabled {
+                cfg.history_enabled = enabled;
+                mutated = true;
+            }
+            if let Some(limit) = set_history_limit {
+                cfg.history_limit = limit;
+                mutated = true;
+            }
+            if let Some(launch) = set_launch_at_login {
+                cfg.launch_at_login = launch;
                 mutated = true;
             }
             for assignment in &set_shortcut {
@@ -607,12 +658,44 @@ fn load_image(path: &Path) -> Result<RgbaImage> {
     decode_image(&bytes).with_context(|| format!("failed to decode image {}", path.display()))
 }
 
+/// Parses a CLI `--backdrop` flag (`parchment`, `white`, `dark`, or `#RRGGBB`/`#RRGGBBAA`) into a [`BackdropFill`].
+///
+/// # Arguments
+/// * `spec` - Backdrop preset name or hex color string.
+///
+/// # Returns
+/// * `Result<BackdropFill>` - Parsed backdrop fill.
+///
+/// # Errors / Exceptions
+/// * Returns an error when `spec` is neither a known preset nor a valid hex color.
+///
+/// # Examples
+/// ```ignore
+/// let fill = parse_backdrop_fill("dark")?;
+/// ```
+fn parse_backdrop_fill(spec: &str) -> Result<BackdropFill> {
+    match spec.trim().to_ascii_lowercase().as_str() {
+        "parchment" => Ok(BeautifyConfig::default().backdrop),
+        "white" => Ok(BackdropFill::Solid(RgbaColor::white())),
+        "dark" => Ok(BackdropFill::Solid(RgbaColor::rgb(39, 39, 41))),
+        _ => {
+            let color = RgbaColor::from_hex(spec).with_context(|| {
+                format!(
+                    "invalid --backdrop '{spec}'; expected parchment, white, dark, or #RRGGBB/#RRGGBBAA"
+                )
+            })?;
+            Ok(BackdropFill::Solid(color))
+        }
+    }
+}
+
 /// Encodes and writes an [`RgbaImage`] to `path`, inferring format from the file extension.
 ///
 /// # Arguments
 /// * `image` - Source RGBA8 image.
 /// * `path` - Destination file path (`.png`, `.jpg`, `.jpeg`, or `.webp`).
 /// * `quality` - Quality (`1..=100`, used for JPEG).
+/// * `png_compressed` - When `true`, encodes PNG outputs as 256-color quantized `PNG8`.
 ///
 /// # Returns
 /// * `Result<()>` - `Ok(())` on successful write.
@@ -622,11 +705,15 @@ fn load_image(path: &Path) -> Result<RgbaImage> {
 ///
 /// # Examples
 /// ```ignore
-/// save_image(&img, Path::new("out.webp"), 90)?;
+/// save_image(&img, Path::new("out.webp"), 90, false)?;
 /// ```
-fn save_image(image: &RgbaImage, path: &Path, quality: u8) -> Result<()> {
+fn save_image(image: &RgbaImage, path: &Path, quality: u8, png_compressed: bool) -> Result<()> {
     let format = ImageFormat::from_path(path)?;
-    let encoded = encode_image(image, EncodeOptions::new(format, quality))
+    let mut opts = EncodeOptions::new(format, quality);
+    if png_compressed {
+        opts.output_quality = OutputQuality::Compressed;
+    }
+    let encoded = encode_image(image, opts)
         .with_context(|| format!("failed to encode image as {format:?}"))?;
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -654,7 +741,7 @@ mod tests {
         let stitch_out_path = dir.path().join("stitched.jpg");
 
         let base = RgbaImage::filled(100, 80, RgbaColor::rgb(240, 240, 240)).expect("valid");
-        save_image(&base, &base_path, 90).expect("save base");
+        save_image(&base, &base_path, 90, false).expect("save base");
 
         // Crop with 2x scale: logical 50x40 -> select (5, 5, 30, 20) -> 60x40 px
         execute(Cli {
@@ -669,6 +756,7 @@ mod tests {
                 origin_y: 0.0,
                 scale: 2.0,
                 quality: 90,
+                png_compressed: false,
             }),
         })
         .expect("crop ok");
@@ -699,6 +787,7 @@ mod tests {
                 annotations: ann_json_path,
                 output: ann_out_path.clone(),
                 quality: 90,
+                png_compressed: false,
             }),
         })
         .expect("annotate ok");
@@ -718,6 +807,7 @@ mod tests {
                 max_bytes: 256 * 1024 * 1024,
                 auto_overlap: false,
                 quality: 92,
+                png_compressed: false,
             }),
         })
         .expect("stitch ok");

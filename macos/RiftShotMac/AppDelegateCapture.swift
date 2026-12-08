@@ -169,12 +169,7 @@ extension RiftShotAppDelegate {
     /// - Example: Called from `handleCapturedImage` after every successful capture.
     func persistLastRegion(_ region: LogicalRectDTO?) {
         guard let region else { return }
-        var settings = AppStateManager.shared.snapshot.settings
-        if settings.last_region == region {
-            return
-        }
-        settings.last_region = region
-        try? AppStateManager.shared.saveAndApply(settings: settings)
+        AppStateManager.shared.persistLastRegionSilently(region)
     }
 
     /// Opens a screenshot chosen from the History menu.

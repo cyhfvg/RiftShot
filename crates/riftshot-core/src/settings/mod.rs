@@ -875,24 +875,18 @@ impl AppSettings {
             .validate(platform, &normalized.language)?;
         let encoded = serde_json::to_vec_pretty(&normalized)?;
 
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent).map_err(|err| CoreError::InvalidArgument {
-                detail: format!(
-                    "failed to create settings directory {}: {err}",
-                    parent.display()
-                ),
-            })?;
-        }
-
-        let tmp_path = path.with_extension("json.tmp");
-        fs::write(&tmp_path, &encoded).map_err(|err| CoreError::InvalidArgument {
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        fs::create_dir_all(parent).map_err(|err| CoreError::InvalidArgument {
             detail: format!(
-                "failed to write temporary settings {}: {err}",
-                tmp_path.display()
+                "failed to create settings directory {}: {err}",
+                parent.display()
             ),
         })?;
+
+        let tmp_path = write_unique_temp_settings(parent, &encoded)?;
         if let Err(_rename_err) = fs::rename(&tmp_path, path) {
             // Fallback on filesystems where rename over existing target needs direct write
             fs::write(path, &encoded).map_err(|err| CoreError::InvalidArgument {
@@ -930,6 +924,70 @@ impl AppSettings {
         self.save_to_path(&path, platform)?;
         Ok(path)
     }
+}
+
+/// Atomically creates a unique temporary settings file inside `parent` (`0o600` on Unix) and writes `encoded`.
+///
+/// # Arguments
+/// * `parent` - Directory holding the target `settings.json`.
+/// * `encoded` - Pretty-printed UTF-8 JSON bytes to write.
+///
+/// # Returns
+/// * `CoreResult<PathBuf>` - Path to the newly created temporary file ready for atomic rename.
+///
+/// # Errors / Exceptions
+/// * Returns [`CoreError::InvalidArgument`] if creating or writing the temporary file fails.
+///
+/// # Examples
+/// ```ignore
+/// let tmp = write_unique_temp_settings(Path::new("/tmp"), b"{}")?;
+/// ```
+fn write_unique_temp_settings(parent: &Path, encoded: &[u8]) -> CoreResult<PathBuf> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let pid = std::process::id();
+    for _ in 0..64 {
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(".settings.{pid}.{seq}.tmp"));
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&candidate) {
+            Ok(mut file) => {
+                if let Err(err) = file.write_all(encoded) {
+                    let _ = fs::remove_file(&candidate);
+                    return Err(CoreError::InvalidArgument {
+                        detail: format!(
+                            "failed to write temporary settings {}: {err}",
+                            candidate.display()
+                        ),
+                    });
+                }
+                return Ok(candidate);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => {
+                return Err(CoreError::InvalidArgument {
+                    detail: format!(
+                        "failed to create temporary settings {}: {err}",
+                        candidate.display()
+                    ),
+                });
+            }
+        }
+    }
+    Err(CoreError::InvalidArgument {
+        detail: format!(
+            "failed to allocate temporary settings file in {}",
+            parent.display()
+        ),
+    })
 }
 
 #[cfg(test)]

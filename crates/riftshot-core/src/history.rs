@@ -125,13 +125,65 @@ fn record_history_limited(dir: &Path, image: &RgbaImage, limit: usize) -> CoreRe
     ensure_private_dir(dir)?;
     let bytes = encode_image(image, EncodeOptions::default())?;
     let stamp = current_history_stamp();
-    let (name, path) = unused_history_path(dir, &stamp)?;
-    fs::write(&path, &bytes).map_err(|err| io_detail(&err))?;
-    restrict_file(&path)?;
+    let (name, path) = create_private_history_file(dir, &stamp, &bytes)?;
     prune_history_dir(dir, limit)?;
     Ok(HistoryEntry {
         name,
         path: path.display().to_string(),
+    })
+}
+
+/// Atomically creates an unused owner-only history PNG file for `stamp` and writes `bytes`.
+///
+/// Uses `OpenOptions::create_new(true)` (with `0o600` mode on Unix) to eliminate TOCTOU overwrites
+/// and temporary world-readable permission windows, cleaning up the file if writing fails.
+///
+/// # Arguments
+/// * `dir` - History directory path.
+/// * `stamp` - Local `YYYYMMDD_HHMMSS` timestamp string.
+/// * `bytes` - Encoded PNG bytes to write.
+///
+/// # Returns
+/// * `CoreResult<(String, PathBuf)>` - Created filename and full path.
+///
+/// # Errors / Exceptions
+/// * Returns [`CoreError::InvalidArgument`] when all 100 same-second names exist or I/O fails.
+///
+/// # Examples
+/// ```ignore
+/// let (name, path) = create_private_history_file(&dir, "20261208_120000", &png_bytes)?;
+/// ```
+fn create_private_history_file(
+    dir: &Path,
+    stamp: &str,
+    bytes: &[u8],
+) -> CoreResult<(String, PathBuf)> {
+    use std::io::Write;
+
+    for seq in 0..100u32 {
+        let name = history_file_name(stamp, seq);
+        let path = dir.join(&name);
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&path) {
+            Ok(mut file) => {
+                if let Err(err) = file.write_all(bytes) {
+                    let _ = fs::remove_file(&path);
+                    return Err(io_detail(&err));
+                }
+                return Ok((name, path));
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(io_detail(&err)),
+        }
+    }
+    Err(CoreError::InvalidArgument {
+        detail: "history filename is exhausted".to_string(),
     })
 }
 
@@ -322,6 +374,21 @@ fn remove_history_file(path: &Path) -> std::io::Result<()> {
     fs::remove_file(path)
 }
 
+/// Ensures `dir` exists and restricts its permissions to owner-only (`0o700`) on Unix.
+///
+/// # Arguments
+/// * `dir` - Directory path to create and restrict.
+///
+/// # Returns
+/// * `CoreResult<()>` - `Ok(())` when the directory is ready.
+///
+/// # Errors / Exceptions
+/// * Returns [`CoreError::InvalidArgument`] if directory creation or chmod fails.
+///
+/// # Examples
+/// ```ignore
+/// ensure_private_dir(Path::new("/tmp/riftshot-history"))?;
+/// ```
 fn ensure_private_dir(dir: &Path) -> CoreResult<()> {
     fs::create_dir_all(dir).map_err(|err| io_detail(&err))?;
     #[cfg(unix)]
@@ -329,20 +396,6 @@ fn ensure_private_dir(dir: &Path) -> CoreResult<()> {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
             .map_err(|err| io_detail(&err))?;
-    }
-    Ok(())
-}
-
-fn restrict_file(path: &Path) -> CoreResult<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-            .map_err(|err| io_detail(&err))?;
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
     }
     Ok(())
 }
@@ -425,35 +478,6 @@ fn history_file_name(stamp: &str, seq: u32) -> String {
     }
 }
 
-/// Returns the first history path for `stamp` that is not already in `dir`.
-///
-/// # Arguments
-/// * `dir` - History directory.
-/// * `stamp` - Local `YYYYMMDD_HHMMSS` stamp.
-///
-/// # Returns
-/// * `CoreResult<(String, PathBuf)>` - Unused file name and path.
-///
-/// # Errors / Exceptions
-/// * Returns [`CoreError::InvalidArgument`] when all 100 same-second names already exist.
-///
-/// # Examples
-/// ```ignore
-/// let (name, path) = unused_history_path(Path::new("/tmp/riftshot-history"), "20261203_175830")?;
-/// assert!(name.starts_with("riftshot-"));
-/// ```
-fn unused_history_path(dir: &Path, stamp: &str) -> CoreResult<(String, PathBuf)> {
-    for seq in 0..100u32 {
-        let name = history_file_name(stamp, seq);
-        let path = dir.join(&name);
-        if !path.exists() {
-            return Ok((name, path));
-        }
-    }
-    Err(CoreError::InvalidArgument {
-        detail: "history filename is exhausted".to_string(),
-    })
-}
 
 /// Lists PNG files in `dir`, newest modification time first.
 ///

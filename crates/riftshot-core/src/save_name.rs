@@ -142,125 +142,67 @@ pub fn quick_save_image(
     write_png_unique(&dir, template, &bytes)
 }
 
-/// Writes `png_bytes` to a unique filename in `dir` derived from `template` and `stamp`.
+/// Writes `bytes` to an unused `.png` filename in `dir` derived from `template`.
+///
+/// When `template` contains `{index}`, tries sequential indices `1..10_000` with `create_new(true)`
+/// so concurrent collisions advance `{index}` directly instead of appending extra suffixes.
+/// Removes the newly created file if `write_all` fails so no zero-byte remnant is left behind.
 ///
 /// # Arguments
 /// * `dir` - Target output directory.
 /// * `template` - Filename template string.
-/// * `stamp` - Local save timestamp.
-/// * `png_bytes` - Encoded PNG bytes to write atomically via `create_new`.
+/// * `bytes` - Encoded PNG bytes to write atomically via `create_new`.
 ///
 /// # Returns
 /// * `CoreResult<PathBuf>` - Final written file path.
 ///
 /// # Errors / Exceptions
-/// * Returns a core error if directory creation fails or no unique filename can be created.
+/// * Returns [`CoreError::InvalidArgument`] if no free filename exists or writing fails.
 ///
 /// # Examples
 /// ```ignore
-/// let path = write_png_unique(&dir, "RiftShot_{date}_{time}", stamp, &bytes)?;
+/// let path = write_png_unique(&dir, "Shot-{index}", &bytes)?;
 /// ```
 fn write_png_unique(dir: &Path, template: &str, bytes: &[u8]) -> CoreResult<PathBuf> {
-    let first = resolve_unique_quick_save_path(dir, template)?;
-    for attempt in 0..1000u32 {
-        let path = if attempt == 0 {
-            first.clone()
+    let has_index = template.contains("{index}");
+    let base_stem = if has_index {
+        String::new()
+    } else {
+        render_filename(template, 1)
+    };
+    for attempt in 1..10_000u32 {
+        let candidate = if has_index {
+            let stem = render_filename(template, attempt);
+            dir.join(format!("{stem}.png"))
+        } else if attempt == 1 {
+            dir.join(format!("{base_stem}.png"))
         } else {
-            dir.join(format!(
-                "{}-{attempt}.png",
-                first
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("RiftShot")
-            ))
+            dir.join(format!("{base_stem}-{attempt}.png"))
         };
         match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&path)
+            .open(&candidate)
         {
             Ok(mut file) => {
-                file.write_all(bytes)
-                    .map_err(|err| CoreError::InvalidArgument {
-                        detail: format!("failed to write {}: {err}", path.display()),
-                    })?;
-                return Ok(path);
+                if let Err(err) = file.write_all(bytes) {
+                    let _ = fs::remove_file(&candidate);
+                    return Err(CoreError::InvalidArgument {
+                        detail: format!("failed to write {}: {err}", candidate.display()),
+                    });
+                }
+                return Ok(candidate);
             }
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(err) => {
                 return Err(CoreError::InvalidArgument {
-                    detail: format!("failed to create {}: {err}", path.display()),
+                    detail: format!("failed to create {}: {err}", candidate.display()),
                 });
             }
         }
     }
     Err(CoreError::InvalidArgument {
         detail: format!("no free filename for {template} in {}", dir.display()),
-    })
-}
-
-/// Resolves an unused `.png` file path under `dir` for `template`, advancing `{index}` (`1..10_000`)
-/// when `template` contains `{index}` before falling back to `-{n}` suffix disambiguation.
-///
-/// # Arguments
-/// * `dir` - Target output directory.
-/// * `template` - Raw filename template from settings.
-///
-/// # Returns
-/// * `CoreResult<PathBuf>` - Unused `.png` path under `dir`.
-///
-/// # Errors / Exceptions
-/// * Returns [`CoreError::InvalidArgument`] if all `1..10_000` candidate names already exist.
-///
-/// # Examples
-/// ```ignore
-/// let path = resolve_unique_quick_save_path(Path::new("/tmp"), "Shot-{index}")?;
-/// ```
-fn resolve_unique_quick_save_path(dir: &Path, template: &str) -> CoreResult<PathBuf> {
-    if template.contains("{index}") {
-        for idx in 1..10_000u32 {
-            let stem = render_filename(template, idx);
-            let candidate = dir.join(format!("{stem}.png"));
-            if !candidate.exists() {
-                return Ok(candidate);
-            }
-        }
-        let fallback_stem = render_filename(template, 1);
-        return unique_png(dir, &fallback_stem);
-    }
-    let stem = render_filename(template, 1);
-    unique_png(dir, &stem)
-}
-
-/// Finds the first unused `.png` file path for `stem` inside `dir` (`{stem}.png`, `{stem}-2.png`, ...).
-///
-/// # Arguments
-/// * `dir` - Target output directory.
-/// * `stem` - Sanitized filename stem without extension.
-///
-/// # Returns
-/// * `CoreResult<PathBuf>` - Unused `.png` path under `dir`.
-///
-/// # Errors / Exceptions
-/// * Returns [`CoreError::InvalidArgument`] if all `1..10_000` candidate names already exist.
-///
-/// # Examples
-/// ```ignore
-/// let path = unique_png(Path::new("/tmp"), "RiftShot-1")?;
-/// ```
-fn unique_png(dir: &Path, stem: &str) -> CoreResult<PathBuf> {
-    let first = dir.join(format!("{stem}.png"));
-    if !first.exists() {
-        return Ok(first);
-    }
-    for n in 2..10_000 {
-        let path = dir.join(format!("{stem}-{n}.png"));
-        if !path.exists() {
-            return Ok(path);
-        }
-    }
-    Err(CoreError::InvalidArgument {
-        detail: format!("no free filename for {stem} in {}", dir.display()),
     })
 }
 

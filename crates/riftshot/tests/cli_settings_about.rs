@@ -139,3 +139,107 @@ fn cli_about_and_settings_subcommands_work_end_to_end() -> Result<()> {
     assert_eq!(reset_json["save_quality"].as_str(), Some("original"));
     Ok(())
 }
+
+#[test]
+fn cli_beautify_convert_png8_and_history_settings_work_end_to_end() -> Result<()> {
+    use riftshot_core::codec::{EncodeOptions, ImageFormat, encode_image};
+    use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+
+    let dir = tempdir().context("failed to create tempdir")?;
+    let cfg_path = dir.path().join("settings.json");
+    let src_path = dir.path().join("src.png");
+    let beautify_path = dir.path().join("framed.png");
+    let compressed_path = dir.path().join("compressed.png");
+    let stitch_err_path = dir.path().join("stitch_err.png");
+
+    let img = RgbaImage::filled(24, 16, RgbaColor::rgb(220, 40, 40)).context("image")?;
+    let encoded = encode_image(&img, EncodeOptions::new(ImageFormat::Png, 90))?;
+    std::fs::write(&src_path, encoded)?;
+
+    // 1. Beautify with --shadow false and --backdrop dark
+    let beautify_out = run_riftshot(
+        &cfg_path,
+        &[
+            "beautify",
+            "--input",
+            src_path.to_str().context("utf8")?,
+            "--output",
+            beautify_path.to_str().context("utf8")?,
+            "--padding",
+            "12",
+            "--shadow",
+            "false",
+            "--backdrop",
+            "dark",
+        ],
+    )?;
+    assert!(
+        beautify_out.status.success(),
+        "beautify failed: {}",
+        String::from_utf8_lossy(&beautify_out.stderr)
+    );
+    let framed_bytes = std::fs::read(&beautify_path)?;
+    let framed = riftshot_core::codec::decode_image(&framed_bytes)?;
+    assert_eq!((framed.width(), framed.height()), (48, 40));
+    assert_eq!(framed.get_pixel(0, 0), Some(RgbaColor::rgb(39, 39, 41)));
+
+    // 2. Convert with --png-compressed
+    let conv_out = run_riftshot(
+        &cfg_path,
+        &[
+            "convert",
+            "--input",
+            src_path.to_str().context("utf8")?,
+            "--output",
+            compressed_path.to_str().context("utf8")?,
+            "--png-compressed",
+        ],
+    )?;
+    assert!(
+        conv_out.status.success(),
+        "convert --png-compressed failed: {}",
+        String::from_utf8_lossy(&conv_out.stderr)
+    );
+    assert!(compressed_path.is_file());
+
+    // 3. Stitch horizontal + --auto-overlap returns clear error
+    let stitch_out = run_riftshot(
+        &cfg_path,
+        &[
+            "stitch",
+            "--inputs",
+            src_path.to_str().context("utf8")?,
+            src_path.to_str().context("utf8")?,
+            "--output",
+            stitch_err_path.to_str().context("utf8")?,
+            "--direction",
+            "horizontal",
+            "--auto-overlap",
+        ],
+    )?;
+    assert!(!stitch_out.status.success());
+
+    // 4. Settings history & launch-at-login flags
+    let hist_out = run_riftshot(
+        &cfg_path,
+        &[
+            "settings",
+            "--set-history-enabled",
+            "true",
+            "--set-history-limit",
+            "30",
+            "--set-launch-at-login",
+            "true",
+        ],
+    )?;
+    assert!(
+        hist_out.status.success(),
+        "settings history flags failed: {}",
+        String::from_utf8_lossy(&hist_out.stderr)
+    );
+    let hist_json: Value = serde_json::from_slice(&hist_out.stdout)?;
+    assert_eq!(hist_json["history_enabled"].as_bool(), Some(true));
+    assert_eq!(hist_json["history_limit"].as_u64(), Some(30));
+    assert_eq!(hist_json["launch_at_login"].as_bool(), Some(true));
+    Ok(())
+}

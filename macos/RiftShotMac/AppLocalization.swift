@@ -346,6 +346,34 @@ public final class AppStateManager {
         NotificationCenter.default.post(name: .riftShotSettingsChanged, object: nil)
     }
 
+    /// Persists an updated `last_region` rectangle without broadcasting `.riftShotSettingsChanged`.
+    ///
+    /// Avoids re-registering global Carbon hotkeys or re-rendering open Stitcher queues on every capture.
+    ///
+    /// - Parameters:
+    ///   - region: Newly committed virtual-desktop selection rectangle.
+    /// - Returns: None.
+    /// - Throws: Never; disk write failures leave the previous persisted state intact.
+    /// - Example: `AppStateManager.shared.persistLastRegionSilently(region)`
+    public func persistLastRegionSilently(_ region: LogicalRectDTO) {
+        if snapshot.settings.last_region == region {
+            return
+        }
+        var updated = snapshot.settings
+        updated.last_region = region
+        guard let cfgJson = try? CoreBridge.encodeJSON(updated),
+              let savedData = try? "macos".withCString({ platPtr in
+                  try cfgJson.withCString { cfgPtr in
+                      try CoreBridge.consumeResult(riftshot_settings_save_json(platPtr, cfgPtr))
+                  }
+              }),
+              let newSnapshot = try? CoreBridge.decodeJSON(MacSettingsSnapshotDTO.self, from: savedData)
+        else {
+            return
+        }
+        self.snapshot = newSnapshot
+    }
+
     /// Returns a fresh default `MacSettingsSnapshotDTO` (`language = "en"`, macOS default shortcuts).
     ///
     /// - Parameters: None.
