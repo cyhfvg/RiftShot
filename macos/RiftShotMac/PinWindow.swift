@@ -606,6 +606,9 @@ final class PinContentView: NSView {
         ctx.setStrokeColor(DesignColors.hairline.cgColor)
         ctx.setLineWidth(1.0)
         ctx.stroke(bounds.insetBy(dx: 0.5, dy: 0.5))
+        if let badge = owner?.opacityBadgeText() {
+            owner?.drawOpacityBadge(badge, in: bounds, centeredVertically: false, context: ctx)
+        }
         ctx.restoreGState()
     }
 

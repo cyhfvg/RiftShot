@@ -15,6 +15,7 @@ use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
 
 use crate::modern_ui::DesignTokens;
+use crate::modern_ui::win32::OffscreenDib;
 use crate::screen::to_wide_null;
 use crate::state::wtr;
 use crate::ui::UiRect;
@@ -27,8 +28,6 @@ use super::state::{PINS, PinState};
 pub(super) const BORDER_UNFOCUSED: RgbaColor = RgbaColor::new(0x00, 0x00, 0x00, 36);
 /// Focused 1px border (Action Blue `#0066cc`) drawn while the opacity badge is visible.
 pub(super) const BORDER_FOCUSED: RgbaColor = RgbaColor::rgb(0x00, 0x66, 0xCC);
-/// Drop-shadow tint (`rgba(0, 0, 0, 0.22)`) painted beneath the capture while `shadow` is on.
-pub(super) const SHADOW_ALPHA: u8 = 56;
 /// Capsule fill (`#f5f5f7` Parchment) behind the folded thumbnail strip.
 pub(super) const CAPSULE_FILL: RgbaColor = DesignTokens::CANVAS_PARCHMENT;
 /// Capsule hairline (`#e0e0e0`) stroke around the folded capsule.
@@ -97,20 +96,36 @@ pub(super) fn paint_pin(hwnd: HWND) {
         // SAFETY: `BeginPaint` failed, so there is no matching `EndPaint`.
         return;
     }
+    let mut client = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: Reading client rect for offscreen backbuffer sizing.
+    unsafe { GetClientRect(hwnd, &mut client) };
+    let cw = client.right.max(1);
+    let ch = client.bottom.max(1);
+    // SAFETY: Allocating flicker-free offscreen DIB compatible with `hdc`.
+    let dib = unsafe { OffscreenDib::create(hdc, cw, ch) };
+    let draw_dc = dib.as_ref().map_or(hdc, OffscreenDib::hdc);
     PINS.with(|slot| {
         let mut guard = slot.borrow_mut();
         let Some(pin) = guard.get_mut(&(hwnd as isize)) else {
             return;
         };
         if pin.folded_rect.is_some() {
-            paint_capsule(hdc, hwnd, pin);
+            paint_capsule(draw_dc, hwnd, pin);
         } else {
-            paint_pixels(hdc, hwnd, pin);
-            paint_markup_preview(hdc, pin);
-            paint_shadow(hdc, hwnd, pin);
-            paint_badge(hdc, hwnd, pin);
+            paint_pixels(draw_dc, hwnd, pin);
+            paint_markup_preview(draw_dc, pin);
+            paint_badge(draw_dc, hwnd, pin);
         }
     });
+    if let Some(dib) = dib {
+        // SAFETY: Presenting the completed offscreen buffer to `hdc`.
+        unsafe { dib.present(hdc) };
+    }
     // SAFETY: Matches `BeginPaint`.
     unsafe { EndPaint(hwnd, &ps) };
 }
@@ -275,65 +290,6 @@ fn paint_pixels(hdc: windows_sys::Win32::Graphics::Gdi::HDC, hwnd: HWND, pin: &P
             1,
             color,
         );
-    }
-}
-
-/// Paints the soft drop shadow beneath the capture when the pin's shadow toggle is on.
-///
-/// The shadow is drawn first (before the pixels) by walking the client rect's outer ring with
-/// a cheap distance falloff, so the capture itself stays crisp on top of it.
-///
-/// # Arguments
-/// * `hdc` - Active paint device context.
-/// * `hwnd` - Pin window handle.
-/// * `pin` - Live pin state providing the shadow flag.
-///
-/// # Returns
-/// * `()` - Blends a translucent black ring around the capture when enabled.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// paint_shadow(hdc, hwnd, &pin);
-/// ```
-fn paint_shadow(hdc: windows_sys::Win32::Graphics::Gdi::HDC, hwnd: HWND, pin: &PinState) {
-    if !pin.shadow {
-        return;
-    }
-    let mut client = RECT {
-        left: 0,
-        top: 0,
-        right: 0,
-        bottom: 0,
-    };
-    // SAFETY: Reading the client rect of this pin window.
-    unsafe { GetClientRect(hwnd, &mut client) };
-    let w = client.right.max(1);
-    let h = client.bottom.max(1);
-    // SAFETY: GDI pen/brush are selected and restored around the stroke.
-    unsafe {
-        let pen = windows_sys::Win32::Graphics::Gdi::CreatePen(
-            windows_sys::Win32::Graphics::Gdi::PS_SOLID,
-            1,
-            rgb_to_colorref(RgbaColor::new(0x00, 0x00, 0x00, SHADOW_ALPHA)),
-        );
-        if pen.is_null() {
-            return;
-        }
-        let old_pen = windows_sys::Win32::Graphics::Gdi::SelectObject(hdc, pen);
-        let old_brush = windows_sys::Win32::Graphics::Gdi::SelectObject(
-            hdc,
-            windows_sys::Win32::Graphics::Gdi::GetStockObject(
-                windows_sys::Win32::Graphics::Gdi::NULL_BRUSH,
-            ),
-        );
-        // SAFETY: The rectangle is inflated by one pixel so the stroke hugs the capture edge.
-        windows_sys::Win32::Graphics::Gdi::Rectangle(hdc, -1, -1, w + 1, h + 1);
-        windows_sys::Win32::Graphics::Gdi::SelectObject(hdc, old_pen);
-        windows_sys::Win32::Graphics::Gdi::SelectObject(hdc, old_brush);
-        windows_sys::Win32::Graphics::Gdi::DeleteObject(pen);
     }
 }
 

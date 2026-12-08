@@ -46,6 +46,7 @@ extension PinWindow {
         } else if let restored = unfoldedFrame {
             setFrame(restored, display: true)
         }
+        updateFocusBorder()
         syncTitlebarFrame()
         contentView?.needsDisplay = true
     }
@@ -155,6 +156,11 @@ extension PinWindow {
     /// ```
     func updateFocusBorder() {
         guard let layer = contentView?.layer else { return }
+        if isFolded {
+            layer.borderWidth = 0
+            contentView?.needsDisplay = true
+            return
+        }
         layer.borderWidth = 1
         let color = pinHasKeyFocus
             ? DesignColors.primary
@@ -234,8 +240,10 @@ extension PinWindow {
         context.setFillColor(DesignColors.canvasParchment.cgColor)
         context.fillPath()
         context.addPath(path)
-        context.setStrokeColor(DesignColors.hairline.cgColor)
-        context.setLineWidth(1.0)
+        context.setStrokeColor(
+            (pinHasKeyFocus ? DesignColors.primary : DesignColors.hairline).cgColor
+        )
+        context.setLineWidth(pinHasKeyFocus ? 1.5 : 1.0)
         context.strokePath()
 
         let thumbSide = max(8.0, pill.height - 10.0)
@@ -275,16 +283,17 @@ extension PinWindow {
         attr.draw(in: textRect)
 
         if let badge = opacityBadgeText() {
-            drawOpacityBadge(badge, in: pill, context: context)
+            drawOpacityBadge(badge, in: pill, centeredVertically: true, context: context)
         }
         context.restoreGState()
     }
 
-    /// Paints the transient percentage badge in the capsule's trailing corner.
+    /// Paints the transient percentage badge inside the capsule or unfolded pin top-right corner.
     ///
     /// # Arguments
     /// * `text` - Percentage label such as `"80%"`.
-    /// * `pill` - Capsule rectangle used to anchor the badge.
+    /// * `rect` - Container rectangle used to anchor the badge within bounds.
+    /// * `centeredVertically` - `true` for the folded capsule, `false` for top-right unfolded pins.
     /// * `context` - Active Core Graphics context.
     ///
     /// # Returns
@@ -295,17 +304,27 @@ extension PinWindow {
     ///
     /// # Examples
     /// ```ignore
-    /// pinWindow.drawOpacityBadge("80%", in: pill, context: ctx)
+    /// pinWindow.drawOpacityBadge("80%", in: pill, centeredVertically: true, context: ctx)
     /// ```
-    func drawOpacityBadge(_ text: String, in pill: NSRect, context: CGContext) {
+    func drawOpacityBadge(
+        _ text: String,
+        in rect: NSRect,
+        centeredVertically: Bool,
+        context: CGContext
+    ) {
         let attr = DesignTextStyle.navLink.attributed(text, color: DesignColors.primary, alignment: .center)
         let size = attr.size()
         let badgeWidth = size.width + 10.0
+        let badgeHeight = size.height + 4.0
+        let marginX: CGFloat = centeredVertically ? 6.0 : 8.0
+        let badgeY: CGFloat = centeredVertically
+            ? rect.midY - badgeHeight * 0.5
+            : rect.maxY - badgeHeight - 8.0
         let badgeRect = NSRect(
-            x: pill.maxX - badgeWidth - 4.0,
-            y: pill.maxY + 2.0,
+            x: max(rect.minX + 4.0, rect.maxX - badgeWidth - marginX),
+            y: max(rect.minY + 2.0, badgeY),
             width: badgeWidth,
-            height: size.height + 4.0
+            height: badgeHeight
         )
         let badgePath = CGPath(
             roundedRect: badgeRect,

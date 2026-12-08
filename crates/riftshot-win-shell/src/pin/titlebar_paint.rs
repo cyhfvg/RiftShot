@@ -1,24 +1,24 @@
-//! GDI rendering for the auto-hiding pin window hover titlebar.
+//! Anti-aliased `OffscreenDib` + `AaSurface` rendering for the auto-hiding pin hover titlebar.
 
 use std::mem::zeroed;
 use std::ptr;
 
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, CreatePen, CreateSolidBrush, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE,
-    DT_VCENTER, DeleteObject, DrawTextW, Ellipse, EndPaint, GetStockObject, HDC, LineTo, MoveToEx,
-    NULL_PEN, PAINTSTRUCT, PS_SOLID, RoundRect, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    BeginPaint, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteObject,
+    DrawTextW, EndPaint, HDC, PAINTSTRUCT, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
 
 use super::titlebar::{close_button_rect, dpi_of, pin_of};
-use crate::modern_ui::DesignTokens;
+use crate::modern_ui::win32::OffscreenDib;
+use crate::modern_ui::{AaSurface, DesignTokens};
 use crate::screen::to_wide_null;
 use crate::state::wtr;
 use crate::ui::gdi::{UiFontWeight, create_ui_font_weighted};
-use crate::ui::{rgb_to_colorref, scale_for_dpi};
+use crate::ui::{UiRect, rgb_to_colorref, scale_for_dpi};
 
-/// Paints the rounded hover titlebar surface, drag grip, localized caption, and close button.
+/// Paints the anti-aliased rounded hover titlebar surface, drag grip, caption, and close button.
 ///
 /// # Arguments
 /// * `hwnd` - Hover titlebar window handle.
@@ -54,119 +54,102 @@ pub(super) fn paint_titlebar(hwnd: HWND) {
     let width = client.right.max(1);
     let height = client.bottom.max(1);
     let dpi = dpi_of(hwnd);
-    let radius = scale_for_dpi(8, dpi).max(4);
-    // SAFETY: GDI objects created here are deleted before `EndPaint`.
-    unsafe {
-        let bg = CreateSolidBrush(rgb_to_colorref(DesignTokens::CANVAS_PARCHMENT));
-        let pen = CreatePen(PS_SOLID, 1, rgb_to_colorref(DesignTokens::HAIRLINE));
-        let old_brush = SelectObject(hdc, bg);
-        let old_pen = SelectObject(hdc, pen);
-        RoundRect(hdc, 0, 0, width, height, radius, radius);
-        SelectObject(hdc, old_brush);
-        SelectObject(hdc, old_pen);
-        if !bg.is_null() {
-            DeleteObject(bg);
+    let radius = scale_for_dpi(8, dpi).max(4) as f32;
+    let close_rc = close_button_rect(width, height, dpi);
+
+    // SAFETY: Allocating flicker-free offscreen DIB compatible with `hdc`.
+    if let Some(mut dib) = unsafe { OffscreenDib::create(hdc, width, height) } {
+        {
+            let mut surf = dib.surface();
+            surf.clear(DesignTokens::CANVAS_PARCHMENT);
+            surf.draw_rounded_rect(
+                UiRect::new(0, 0, width, height),
+                radius,
+                DesignTokens::CANVAS_PARCHMENT,
+                Some((DesignTokens::HAIRLINE, 1.0)),
+            );
+            paint_grip(&mut surf, height, dpi);
+            paint_close_button(&mut surf, &close_rc);
         }
-        if !pen.is_null() {
-            DeleteObject(pen);
+        // SAFETY: `dib.hdc()` is a valid offscreen GDI device context.
+        unsafe {
+            paint_caption(dib.hdc(), height, dpi, &close_rc, click_through);
+            dib.present(hdc);
         }
-        paint_grip(hdc, height, dpi);
-        let close_rc = close_button_rect(width, height, dpi);
-        paint_close_button(hdc, &close_rc);
-        paint_caption(hdc, height, dpi, &close_rc, click_through);
     }
     // SAFETY: Matches `BeginPaint`.
     unsafe { EndPaint(hwnd, &ps) };
 }
 
-/// Paints the subtle 6-dot drag grip on the leading edge of the hover titlebar.
+/// Paints the subtle 6-dot anti-aliased drag grip on the leading edge of the hover titlebar.
 ///
 /// # Arguments
-/// * `hdc` - Active paint DC.
+/// * `surf` - Target anti-aliased surface.
 /// * `height` - Titlebar client height in pixels.
 /// * `dpi` - Effective monitor DPI.
 ///
 /// # Returns
 /// * `()` - Draws six filled circular dots without outlines.
 ///
-/// # Safety
-/// * `hdc` must be a valid live GDI device context.
-///
 /// # Errors / Exceptions
 /// * None.
 ///
 /// # Examples
 /// ```ignore
-/// unsafe { paint_grip(hdc, height, dpi) };
+/// paint_grip(&mut surf, height, dpi);
 /// ```
-unsafe fn paint_grip(hdc: HDC, height: i32, dpi: u32) {
+fn paint_grip(surf: &mut AaSurface<'_>, height: i32, dpi: u32) {
     let dot = scale_for_dpi(3, dpi).max(2);
     let step = scale_for_dpi(5, dpi).max(4);
     let origin_x = scale_for_dpi(10, dpi);
     let mid_y = height / 2;
-    // SAFETY: Caller holds a live `hdc`; `NULL_PEN` disables ellipse borders without replacing `brush`.
-    unsafe {
-        let brush = CreateSolidBrush(rgb_to_colorref(DesignTokens::INK_MUTED_48));
-        let old_brush = SelectObject(hdc, brush);
-        let old_pen = SelectObject(hdc, GetStockObject(NULL_PEN));
-        for col in 0..2i32 {
-            for row in -1i32..=1 {
-                let x = origin_x + col * step;
-                let y = mid_y + row * step - dot / 2;
-                Ellipse(hdc, x, y, x + dot, y + dot);
-            }
-        }
-        SelectObject(hdc, old_pen);
-        SelectObject(hdc, old_brush);
-        if !brush.is_null() {
-            DeleteObject(brush);
+    let r = dot as f32 * 0.5;
+    for col in 0..2i32 {
+        for row in -1i32..=1 {
+            let x = origin_x + col * step;
+            let y = mid_y + row * step - dot / 2;
+            surf.draw_rounded_rect(
+                UiRect::new(x, y, dot, dot),
+                r,
+                DesignTokens::INK_MUTED_48,
+                None,
+            );
         }
     }
 }
 
-/// Paints the circular `×` close button on the trailing edge of the hover titlebar.
+/// Paints the anti-aliased circular `×` close button on the trailing edge of the hover titlebar.
 ///
 /// # Arguments
-/// * `hdc` - Active paint DC.
+/// * `surf` - Target anti-aliased surface.
 /// * `rc` - Bounding rectangle of the close button.
 ///
 /// # Returns
-/// * `()` - Draws a filled `DIVIDER_SOFT` circle with an `INK_MUTED_80` cross.
-///
-/// # Safety
-/// * `hdc` must be a valid live GDI device context.
+/// * `()` - Draws a filled `DIVIDER_SOFT` circle with an anti-aliased `INK_MUTED_80` cross.
 ///
 /// # Errors / Exceptions
 /// * None.
 ///
 /// # Examples
 /// ```ignore
-/// unsafe { paint_close_button(hdc, &close_rc) };
+/// paint_close_button(&mut surf, &close_rc);
 /// ```
-unsafe fn paint_close_button(hdc: HDC, rc: &RECT) {
-    // SAFETY: Caller holds a live `hdc`; `NULL_PEN` keeps the circular fill borderless.
-    unsafe {
-        let brush = CreateSolidBrush(rgb_to_colorref(DesignTokens::DIVIDER_SOFT));
-        let old_brush = SelectObject(hdc, brush);
-        let old_pen = SelectObject(hdc, GetStockObject(NULL_PEN));
-        Ellipse(hdc, rc.left, rc.top, rc.right, rc.bottom);
-        SelectObject(hdc, old_pen);
-        SelectObject(hdc, old_brush);
-        if !brush.is_null() {
-            DeleteObject(brush);
-        }
-        let pen = CreatePen(PS_SOLID, 1, rgb_to_colorref(DesignTokens::INK_MUTED_80));
-        let old = SelectObject(hdc, pen);
-        let inset = ((rc.right - rc.left) / 4).max(2);
-        MoveToEx(hdc, rc.left + inset, rc.top + inset, ptr::null_mut());
-        LineTo(hdc, rc.right - inset, rc.bottom - inset);
-        MoveToEx(hdc, rc.left + inset, rc.bottom - inset, ptr::null_mut());
-        LineTo(hdc, rc.right - inset, rc.top + inset);
-        SelectObject(hdc, old);
-        if !pen.is_null() {
-            DeleteObject(pen);
-        }
-    }
+fn paint_close_button(surf: &mut AaSurface<'_>, rc: &RECT) {
+    let w = (rc.right - rc.left).max(1);
+    let h = (rc.bottom - rc.top).max(1);
+    surf.draw_rounded_rect(
+        UiRect::new(rc.left, rc.top, w, h),
+        (w.min(h) as f32) * 0.5,
+        DesignTokens::DIVIDER_SOFT,
+        None,
+    );
+    let inset = ((w as f32) * 0.28).max(2.5);
+    let x0 = rc.left as f32 + inset;
+    let y0 = rc.top as f32 + inset;
+    let x1 = rc.right as f32 - inset;
+    let y1 = rc.bottom as f32 - inset;
+    surf.draw_aa_line(x0, y0, x1, y1, 1.4, DesignTokens::INK_MUTED_80);
+    surf.draw_aa_line(x0, y1, x1, y0, 1.4, DesignTokens::INK_MUTED_80);
 }
 
 /// Draws the localized pin titlebar caption between the drag grip and close button.
@@ -176,19 +159,20 @@ unsafe fn paint_close_button(hdc: HDC, rc: &RECT) {
 /// * `height` - Titlebar client height in pixels.
 /// * `dpi` - Effective window DPI.
 /// * `close_rc` - Close button bounding rectangle on the right edge.
+/// * `click_through` - Whether click-through mode is currently active on the pin.
 ///
 /// # Returns
 /// * `()` - Renders clipped caption text into `hdc`.
 ///
 /// # Safety
-/// * `hdc` must be a valid device context from `BeginPaint`.
+/// * `hdc` must be a valid device context.
 ///
 /// # Errors / Exceptions
 /// * None.
 ///
 /// # Examples
 /// ```ignore
-/// unsafe { paint_caption(hdc, 28, 96, &close_rc); }
+/// unsafe { paint_caption(hdc, 28, 96, &close_rc, false); }
 /// ```
 unsafe fn paint_caption(hdc: HDC, height: i32, dpi: u32, close_rc: &RECT, click_through: bool) {
     let mut caption = wtr("pin.window_title").to_string();

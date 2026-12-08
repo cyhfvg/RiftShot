@@ -1,18 +1,24 @@
 //! Pin window gestures: move, edge-resize, wheel zoom, `Ctrl + wheel` opacity,
 //! `M` / double-click titlebar folding, and the right-click context menu.
 
+use std::mem::size_of;
 use std::ptr;
 
 use crate::modern_ui::win32::set_resize_cursor;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Dwm::{
+    DWMNCRP_DISABLED, DWMNCRP_ENABLED, DWMWA_NCRENDERING_POLICY, DwmExtendFrameIntoClientArea,
+    DwmSetWindowAttribute,
+};
+use windows_sys::Win32::UI::Controls::MARGINS;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, VK_CONTROL, VK_ESCAPE, VK_LBUTTON,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, DestroyWindow, GetWindowLongPtrW, GetWindowRect, KillTimer, SWP_FRAMECHANGED,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND,
-    WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, WM_CAPTURECHANGED,
+    WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
 };
 
 pub(super) use super::menu::{dispatch_pin_command, show_pin_menu};
@@ -539,13 +545,62 @@ pub(super) fn toggle_click_through(hwnd: HWND) {
     }
 }
 
+/// Applies or clears the native DWM external drop shadow on a borderless pin window.
+///
+/// # Arguments
+/// * `hwnd` - Pin window handle.
+/// * `enabled` - `true` to enable DWM non-client drop shadow, `false` to disable it.
+///
+/// # Returns
+/// * `()` - Updates DWM attributes and triggers a non-client frame refresh.
+///
+/// # Errors / Exceptions
+/// * None. DWM calls are best-effort on older or non-composited desktops.
+///
+/// # Examples
+/// ```ignore
+/// apply_pin_shadow(hwnd, true);
+/// ```
+pub(super) fn apply_pin_shadow(hwnd: HWND, enabled: bool) {
+    let policy = if enabled {
+        DWMNCRP_ENABLED
+    } else {
+        DWMNCRP_DISABLED
+    };
+    let margins = MARGINS {
+        cxLeftWidth: 0,
+        cxRightWidth: 0,
+        cyTopHeight: 0,
+        cyBottomHeight: i32::from(enabled),
+    };
+    // SAFETY: `hwnd` is a live pin window; `policy` and `margins` are valid stack structs.
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_NCRENDERING_POLICY as u32,
+            (&raw const policy).cast(),
+            size_of::<i32>() as u32,
+        );
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+        SetWindowPos(
+            hwnd,
+            ptr::null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
+}
+
 /// Flips the drop-shadow toggle while preserving the pin's other chrome.
 ///
 /// # Arguments
 /// * `hwnd` - Pin window handle.
 ///
 /// # Returns
-/// * `()` - Persists the shadow flag for the lifetime of the pin and repaints.
+/// * `()` - Persists the shadow flag for the lifetime of the pin, applies DWM shadow, and repaints.
 ///
 /// # Errors / Exceptions
 /// * None.
@@ -555,11 +610,17 @@ pub(super) fn toggle_click_through(hwnd: HWND) {
 /// toggle_shadow(hwnd);
 /// ```
 pub(super) fn toggle_shadow(hwnd: HWND) {
-    PINS.with(|slot| {
+    let enabled = PINS.with(|slot| {
         if let Some(pin) = slot.borrow_mut().get_mut(&(hwnd as isize)) {
             pin.shadow = !pin.shadow;
+            Some(pin.shadow)
+        } else {
+            None
         }
     });
+    if let Some(enabled) = enabled {
+        apply_pin_shadow(hwnd, enabled);
+    }
     repaint_pin(hwnd);
 }
 
