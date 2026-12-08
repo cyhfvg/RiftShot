@@ -580,6 +580,20 @@ final class PinContentView: NSView {
     /// - Example: Queried automatically by AppKit.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    /// Displays a crosshair cursor while pin inline markup mode is active.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Queried automatically by AppKit.
+    override func resetCursorRects() {
+        if owner?.isFoldedPin != true && owner?.annotator?.isActive == true {
+            addCursorRect(bounds, cursor: .crosshair)
+        } else {
+            addCursorRect(bounds, cursor: .arrow)
+        }
+    }
+
     /// Renders the pinned screenshot smoothly across `bounds` with a `1px #e0e0e0` `DESIGN.md` hairline border.
     ///
     /// - Parameters:

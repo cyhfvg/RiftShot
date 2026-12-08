@@ -58,6 +58,24 @@ pub(super) unsafe extern "system" fn pin_wnd_proc(
     match msg {
         WM_ERASEBKGND => 1,
         WM_SETCURSOR => {
+            let markup_on = PINS.with(|slot| {
+                slot.borrow().get(&(hwnd as isize)).is_some_and(|p| {
+                    p.markup.as_ref().is_some_and(|m| m.active) && p.folded_rect.is_none()
+                })
+            });
+            if markup_on {
+                // SAFETY: Loading stock crosshair cursor for active pin markup mode.
+                unsafe {
+                    let cross = windows_sys::Win32::UI::WindowsAndMessaging::LoadCursorW(
+                        ptr::null_mut(),
+                        windows_sys::Win32::UI::WindowsAndMessaging::IDC_CROSS,
+                    );
+                    if !cross.is_null() {
+                        windows_sys::Win32::UI::WindowsAndMessaging::SetCursor(cross);
+                    }
+                }
+                return 1;
+            }
             // SAFETY: Borderless pins stay client windows, so the sizing cursor is chosen here.
             if let Some(hit) = super::resize::pin_border_hit(hwnd, super::resize::screen_lparam()) {
                 // SAFETY: Loading a stock resize cursor on the UI thread.

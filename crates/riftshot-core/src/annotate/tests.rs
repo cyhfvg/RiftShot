@@ -530,6 +530,53 @@ fn eraser_reveals_underlying_redaction() {
 }
 
 #[test]
+fn top_left_text_resize_anchors_bottom_right_corner() {
+    let base = RgbaImage::filled(120, 120, RgbaColor::white()).expect("valid");
+    let mut session = AnnotationSession::new(base, 50);
+    let id = session
+        .add_item(AnnotationKind::Text {
+            x: 40.0,
+            y: 40.0,
+            text: "A".to_string(),
+            font_family: None,
+            font_size: 16.0,
+            text_color: RgbaColor::black(),
+            background_color: None,
+            padding: 0.0,
+            corner_radius: 0.0,
+            raster_bitmap: Some(RasterTextBitmap {
+                width: 16,
+                height: 16,
+                rgba: std::sync::Arc::from([255, 0, 0, 255].repeat(256)),
+            }),
+        })
+        .expect("text");
+    session
+        .resize_item(id, crate::capture_math::ResizeHandle::TopLeft, -16.0, -16.0)
+        .expect("resize");
+    match &session.items()[0].kind {
+        AnnotationKind::Text {
+            x,
+            y,
+            raster_bitmap: Some(bmp),
+            ..
+        } => {
+            assert!(
+                ((*x + bmp.width as f32) - 56.0).abs() <= 1.0,
+                "right edge should remain anchored at 56, got {}",
+                *x + bmp.width as f32
+            );
+            assert!(
+                ((*y + bmp.height as f32) - 56.0).abs() <= 1.0,
+                "bottom edge should remain anchored at 56, got {}",
+                *y + bmp.height as f32
+            );
+        }
+        other => panic!("unexpected kind: {other:?}"),
+    }
+}
+
+#[test]
 fn resizing_raster_text_scales_the_bitmap() {
     let base = RgbaImage::filled(80, 80, RgbaColor::white()).expect("valid");
     let mut session = AnnotationSession::new(base, 50);

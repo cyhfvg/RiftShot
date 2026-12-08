@@ -203,11 +203,26 @@ extension EditorWindowController {
             topHairline: DesignColors.hairline
         )
 
-        undoBtn.onPress = { [weak self] in self?.performUndo() }
-        redoBtn.onPress = { [weak self] in self?.performRedo() }
-        delBtn.onPress = { [weak self] in self?.deleteSelected() }
-        frontBtn.onPress = { [weak self] in self?.bringSelectedToFront() }
-        backBtn.onPress = { [weak self] in self?.sendSelectedToBack() }
+        undoBtn.onPress = { [weak self] in
+            self?.performUndo()
+            self?.window?.makeFirstResponder(self?.canvasView)
+        }
+        redoBtn.onPress = { [weak self] in
+            self?.performRedo()
+            self?.window?.makeFirstResponder(self?.canvasView)
+        }
+        delBtn.onPress = { [weak self] in
+            self?.deleteSelected()
+            self?.window?.makeFirstResponder(self?.canvasView)
+        }
+        frontBtn.onPress = { [weak self] in
+            self?.bringSelectedToFront()
+            self?.window?.makeFirstResponder(self?.canvasView)
+        }
+        backBtn.onPress = { [weak self] in
+            self?.sendSelectedToBack()
+            self?.window?.makeFirstResponder(self?.canvasView)
+        }
         copyBtn.onPress = { [weak self] in
             self?.copyComposited(allowOptionOverride: true)
         }
@@ -626,6 +641,7 @@ extension EditorWindowController {
         activeTool = tool
         canvasView.eraserNibDiameter = CoreBridge.eraserNibDiameter(for: strokeSize)
         canvasView.activeTool = tool
+        window?.invalidateCursorRects(for: canvasView)
         for (t, btn) in toolButtons {
             btn.buttonStyle = .optionChip(selected: t == tool)
         }

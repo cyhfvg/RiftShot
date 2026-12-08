@@ -51,10 +51,20 @@ extension PinWindow {
         menu.addItem(opacityItem)
 
         menu.addItem(.separator())
-        menu.addItem(makeMenuItem("pin.mark.highlight", #selector(markHighlightMenuAction)))
-        menu.addItem(makeMenuItem("pin.mark.rect", #selector(markRectMenuAction)))
-        menu.addItem(makeMenuItem("pin.mark.arrow", #selector(markArrowMenuAction)))
+        let activeMarkup = (annotator?.isActive == true) ? annotator?.tool : nil
+        let hiItem = makeMenuItem("pin.mark.highlight", #selector(markHighlightMenuAction))
+        hiItem.state = (activeMarkup == .highlighter) ? .on : .off
+        menu.addItem(hiItem)
+        let rectItem = makeMenuItem("pin.mark.rect", #selector(markRectMenuAction))
+        rectItem.state = (activeMarkup == .rect) ? .on : .off
+        menu.addItem(rectItem)
+        let arrowItem = makeMenuItem("pin.mark.arrow", #selector(markArrowMenuAction))
+        arrowItem.state = (activeMarkup == .arrow) ? .on : .off
+        menu.addItem(arrowItem)
         menu.addItem(makeMenuItem("pin.mark.undo", #selector(markUndoMenuAction)))
+        let clearItem = makeMenuItem("pin.mark.clear", #selector(markClearMenuAction))
+        clearItem.isEnabled = (annotator?.hasMarkup == true)
+        menu.addItem(clearItem)
         menu.addItem(.separator())
         menu.addItem(makeMenuItem("pin.close", #selector(closePinMenuAction)))
 
@@ -203,6 +213,21 @@ extension PinWindow {
         if (try? annotator.undo()) != nil {
             markedImage = annotator.composited()
             refreshMarkedImage()
+        }
+    }
+
+    /// Clears all pin markup strokes and restores the original pinned image.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered by the `pin.mark.clear` context menu item.
+    @objc private func markClearMenuAction() {
+        annotator = nil
+        markedImage = nil
+        refreshMarkedImage()
+        if let contentView {
+            invalidateCursorRects(for: contentView)
         }
     }
 }

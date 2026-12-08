@@ -19,7 +19,11 @@ extension PinWindow {
         if annotator == nil {
             annotator = try? PinInlineAnnotator(image: source)
         }
-        return annotator?.toggle(tool) ?? false
+        let active = annotator?.toggle(tool) ?? false
+        if let contentView {
+            invalidateCursorRects(for: contentView)
+        }
+        return active
     }
 
     /// Starts a markup stroke when markup mode is active.

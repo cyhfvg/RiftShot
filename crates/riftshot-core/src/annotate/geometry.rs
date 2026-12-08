@@ -511,10 +511,20 @@ pub(super) fn resize_kind(kind: &mut AnnotationKind, handle: ResizeHandle, dx: f
             *font_size = (*font_size * ratio).clamp(8.0, 96.0);
         }
         AnnotationKind::Text {
+            x,
+            y,
+            text,
             font_size,
             raster_bitmap,
             ..
         } => {
+            let old_w = raster_bitmap.as_ref().map_or_else(
+                || (text.chars().count().max(1) as f32) * (*font_size * 0.6),
+                |b| b.width as f32,
+            );
+            let old_h = raster_bitmap
+                .as_ref()
+                .map_or_else(|| *font_size * 1.2, |b| b.height as f32);
             let delta = outward_resize_delta(handle, dx, dy);
             let next = (*font_size + delta * 0.5).clamp(8.0, 144.0);
             let ratio = next / (*font_size).max(0.01);
@@ -531,9 +541,31 @@ pub(super) fn resize_kind(kind: &mut AnnotationKind, handle: ResizeHandle, dx: f
                     bmp.rgba = std::sync::Arc::from(resized.as_bytes());
                 }
             }
+            let new_w = raster_bitmap.as_ref().map_or_else(
+                || (text.chars().count().max(1) as f32) * (next * 0.6),
+                |b| b.width as f32,
+            );
+            let new_h = raster_bitmap
+                .as_ref()
+                .map_or_else(|| next * 1.2, |b| b.height as f32);
+            if matches!(
+                handle,
+                ResizeHandle::TopLeft | ResizeHandle::Left | ResizeHandle::BottomLeft
+            ) {
+                *x -= new_w - old_w;
+            }
+            if matches!(
+                handle,
+                ResizeHandle::TopLeft | ResizeHandle::Top | ResizeHandle::TopRight
+            ) {
+                *y -= new_h - old_h;
+            }
             *font_size = next;
         }
         AnnotationKind::Callout {
+            x,
+            y,
+            text,
             font_size,
             tail_tip,
             raster_bitmap,
@@ -544,6 +576,13 @@ pub(super) fn resize_kind(kind: &mut AnnotationKind, handle: ResizeHandle, dx: f
                 tail_tip.y += dy;
                 return;
             }
+            let old_w = raster_bitmap.as_ref().map_or_else(
+                || (text.chars().count().max(1) as f32) * (*font_size * 0.6),
+                |b| b.width as f32,
+            );
+            let old_h = raster_bitmap
+                .as_ref()
+                .map_or_else(|| *font_size * 1.2, |b| b.height as f32);
             let delta = outward_resize_delta(handle, dx, dy);
             let next = (*font_size + delta * 0.5).clamp(8.0, 144.0);
             let ratio = next / (*font_size).max(0.01);
@@ -559,6 +598,25 @@ pub(super) fn resize_kind(kind: &mut AnnotationKind, handle: ResizeHandle, dx: f
                     bmp.height = resized.height();
                     bmp.rgba = std::sync::Arc::from(resized.as_bytes());
                 }
+            }
+            let new_w = raster_bitmap.as_ref().map_or_else(
+                || (text.chars().count().max(1) as f32) * (next * 0.6),
+                |b| b.width as f32,
+            );
+            let new_h = raster_bitmap
+                .as_ref()
+                .map_or_else(|| next * 1.2, |b| b.height as f32);
+            if matches!(
+                handle,
+                ResizeHandle::TopLeft | ResizeHandle::Left | ResizeHandle::BottomLeft
+            ) {
+                *x -= new_w - old_w;
+            }
+            if matches!(
+                handle,
+                ResizeHandle::TopLeft | ResizeHandle::Top | ResizeHandle::TopRight
+            ) {
+                *y -= new_h - old_h;
             }
             *font_size = next;
         }

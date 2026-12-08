@@ -269,7 +269,18 @@ extension EditorWindowController {
         guard let tab = activeTab else { return false }
         let extend = NSApp.currentEvent?.modifierFlags.contains(.shift) == true
         do {
-            let hit = try tab.session.hitTest(x: Float(pt.x), y: Float(pt.y), tolerance: 8.0)
+            var hit = try tab.session.hitTest(x: Float(pt.x), y: Float(pt.y), tolerance: 8.0)
+            if hit == nil {
+                // Allow dragging any currently selected annotation by its dashed selection outline.
+                let selectedList = (tab.selectedAnnotationID.map { [$0] } ?? []) + tab.extraSelectedIDs
+                for id in selectedList {
+                    guard let outline = try? tab.session.selectionOutline(id: id) else { continue }
+                    if Self.outlineMatchesPoint(outline, pt: pt, tolerance: 8.0) {
+                        hit = id
+                        break
+                    }
+                }
+            }
             if extend {
                 applyExtendedSelection(tab: tab, hit: hit)
             } else {
@@ -291,6 +302,38 @@ extension EditorWindowController {
             return false
         } catch {
             return false
+        }
+    }
+
+    /// Hit-tests `pt` (image pixels) against the edges of a `CoreSelectionOutline`.
+    ///
+    /// - Parameters:
+    ///   - outline: Selection outline returned by `riftshot-core`.
+    ///   - pt: Pointer location in image pixels.
+    ///   - tolerance: Edge proximity tolerance in pixels.
+    /// - Returns: `true` if `pt` lies within `tolerance` of the outline border or line segment.
+    /// - Throws: Never.
+    /// - Example: `Self.outlineMatchesPoint(outline, pt: pt, tolerance: 8.0)`
+    private static func outlineMatchesPoint(
+        _ outline: SelectionOutlineDTO,
+        pt: CGPoint,
+        tolerance: CGFloat
+    ) -> Bool {
+        switch outline {
+        case let .rect(x, y, w, h):
+            let r = CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(w), height: CGFloat(h))
+            let outer = r.insetBy(dx: -tolerance, dy: -tolerance)
+            let inner = r.insetBy(dx: tolerance, dy: tolerance)
+            if !outer.contains(pt) { return false }
+            if inner.width > 0 && inner.height > 0 && inner.contains(pt) { return false }
+            return true
+        case let .line(start, end):
+            let ax = CGFloat(start.x), ay = CGFloat(start.y), bx = CGFloat(end.x), by = CGFloat(end.y)
+            let dx = bx - ax, dy = by - ay
+            let lenSq = dx * dx + dy * dy
+            let t = lenSq > 1e-6 ? max(0, min(1, ((pt.x - ax) * dx + (pt.y - ay) * dy) / lenSq)) : 0
+            let px = ax + t * dx, py = ay + t * dy
+            return hypot(pt.x - px, pt.y - py) <= tolerance
         }
     }
 
@@ -529,38 +572,21 @@ extension EditorWindowController {
         var selected: [UInt64] = []
         for item in items {
             guard let id = (item["id"] as? NSNumber)?.uint64Value,
-                  let kind = item["kind"] as? [String: Any],
-                  let type = kind["type"] as? String
+                  let outline = try? tab.session.selectionOutline(id: id)
             else { continue }
-            let frame: NSRect? = switch type {
-            case "rect", "ellipse", "mosaic_rect", "blur_rect", "spotlight", "mask":
-                if let x = (kind["x"] as? NSNumber)?.floatValue,
-                   let y = (kind["y"] as? NSNumber)?.floatValue,
-                   let w = (kind["width"] as? NSNumber)?.floatValue,
-                   let h = (kind["height"] as? NSNumber)?.floatValue
-                { NSRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(w), height: CGFloat(h)) } else { nil }
-            case "line", "arrow":
-                if let s = kind["start"] as? [String: Any], let e = kind["end"] as? [String: Any],
-                   let x0 = (s["x"] as? NSNumber)?.floatValue,
-                   let y0 = (s["y"] as? NSNumber)?.floatValue,
-                   let x1 = (e["x"] as? NSNumber)?.floatValue,
-                   let y1 = (e["y"] as? NSNumber)?.floatValue
-                {
-                    NSRect(x: CGFloat(min(x0, x1)), y: CGFloat(min(y0, y1)),
-                           width: CGFloat(abs(x1 - x0)), height: CGFloat(abs(y1 - y0)))
-                } else { nil }
-            case "step_number":
-                if let c = kind["center"] as? [String: Any],
-                   let x = (c["x"] as? NSNumber)?.floatValue,
-                   let y = (c["y"] as? NSNumber)?.floatValue
-                { NSRect(x: CGFloat(x), y: CGFloat(y), width: 1, height: 1) } else { nil }
-            case "text":
-                if let x = (kind["x"] as? NSNumber)?.floatValue,
-                   let y = (kind["y"] as? NSNumber)?.floatValue
-                { NSRect(x: CGFloat(x), y: CGFloat(y), width: 20, height: 20) } else { nil }
-            default: nil
+            let frame: NSRect
+            switch outline {
+            case let .rect(x, y, w, h):
+                frame = NSRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(w), height: CGFloat(h))
+            case let .line(start, end):
+                frame = NSRect(
+                    x: CGFloat(min(start.x, end.x)),
+                    y: CGFloat(min(start.y, end.y)),
+                    width: max(1.0, CGFloat(abs(end.x - start.x))),
+                    height: max(1.0, CGFloat(abs(end.y - start.y)))
+                )
             }
-            if let frame, frame.intersects(rect) {
+            if frame.intersects(rect) {
                 selected.append(id)
             }
         }

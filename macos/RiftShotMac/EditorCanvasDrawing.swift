@@ -192,7 +192,7 @@ extension EditorCanvasView {
             }
             ctx.restoreGState()
         }
-        for outline in selectedOutlines {
+        if selectedOutlines.count == 1, let outline = selectedOutlines.first {
             for (_, point) in handlePoints(for: outline) {
                 let dot = CGRect(x: point.x - 4.0 * invMag, y: point.y - 4.0 * invMag,
                                  width: 8.0 * invMag, height: 8.0 * invMag)
@@ -248,13 +248,14 @@ extension EditorCanvasView {
     func handleHit(at pt: CGPoint) -> String? {
         let mag = enclosingScrollView?.magnification ?? 1.0
         let radius = 10.0 / max(mag, 0.01)
+        guard selectedOutlines.count == 1, let outline = selectedOutlines.first else {
+            return nil
+        }
         let origin = contentOrigin
         let viewPt = CGPoint(x: pt.x + origin.x, y: pt.y + origin.y)
-        for outline in selectedOutlines {
-            for (name, point) in handlePoints(for: outline) {
-                if abs(viewPt.x - point.x) <= radius && abs(viewPt.y - point.y) <= radius {
-                    return name
-                }
+        for (name, point) in handlePoints(for: outline) {
+            if abs(viewPt.x - point.x) <= radius && abs(viewPt.y - point.y) <= radius {
+                return name
             }
         }
         return nil

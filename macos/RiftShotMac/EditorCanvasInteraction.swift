@@ -368,7 +368,21 @@ extension EditorCanvasView {
     /// - Throws: Never.
     /// - Example: Called by AppKit after `invalidateCursorRects`.
     override func resetCursorRects() {
-        let cursor: NSCursor = handPanning ? .closedHand : (spacePan ? .openHand : .arrow)
+        let cursor: NSCursor
+        if handPanning {
+            cursor = .closedHand
+        } else if spacePan {
+            cursor = .openHand
+        } else {
+            switch activeTool {
+            case .select:
+                cursor = .arrow
+            case .text, .callout:
+                cursor = .iBeam
+            default:
+                cursor = .crosshair
+            }
+        }
         addCursorRect(bounds, cursor: cursor)
     }
 
