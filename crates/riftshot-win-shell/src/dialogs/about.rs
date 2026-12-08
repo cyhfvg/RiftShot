@@ -34,7 +34,7 @@ use crate::ui::gdi::{
     UiFontWeight, center_window_on_cursor_monitor, create_ui_font_weighted,
     draw_centered_display_label, draw_centered_label, get_window_dpi, show_error_box, to_win_rect,
 };
-use crate::ui::{UiRect, rgb_to_colorref, scale_for_dpi};
+use crate::ui::{UiRect, estimate_pill_width_96, rgb_to_colorref, scale_for_dpi};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AboutHitTarget {
@@ -480,8 +480,11 @@ unsafe extern "system" fn about_wnd_proc(
                 let card_rc =
                     UiRect::new(pad, card_y, cw - pad * 2, row_h * 2 + scale_for_dpi(8, dpi));
 
-                let btn_w = scale_for_dpi(116, dpi);
-                let update_w = scale_for_dpi(140, dpi);
+                let btn_w = scale_for_dpi(estimate_pill_width_96(wtr("about.close"), 28, 96), dpi);
+                let update_w = scale_for_dpi(
+                    estimate_pill_width_96(wtr("menu.check_updates"), 28, 124),
+                    dpi,
+                );
                 let btn_h = scale_for_dpi(34, dpi);
                 let btn_gap = scale_for_dpi(10, dpi);
                 let btn_y = (ch - scale_for_dpi(20, dpi) - btn_h)

@@ -52,7 +52,7 @@ extension EditorWindowController {
         toolScroll.borderType = .noBorder
         toolScroll.hasHorizontalScroller = true
         toolScroll.hasVerticalScroller = false
-        toolScroll.autohidesScrollers = false
+        toolScroll.autohidesScrollers = true
         toolScroll.scrollerStyle = .overlay
         toolScroll.documentView = toolBar
 
@@ -156,20 +156,32 @@ extension EditorWindowController {
         styleBar.addArrangedSubview(calloutStyleDropdown)
         styleBar.addArrangedSubview(styleSpacer)
 
+        let styleScroll = HorizontalWheelScrollView()
+        styleScroll.translatesAutoresizingMaskIntoConstraints = false
+        styleScroll.drawsBackground = false
+        styleScroll.borderType = .noBorder
+        styleScroll.hasHorizontalScroller = true
+        styleScroll.hasVerticalScroller = false
+        styleScroll.autohidesScrollers = true
+        styleScroll.scrollerStyle = .overlay
+        styleScroll.documentView = styleBar
+
         subNavTile.addSubview(toolScroll)
-        subNavTile.addSubview(styleBar)
+        subNavTile.addSubview(styleScroll)
 
         NSLayoutConstraint.activate([
             toolScroll.topAnchor.constraint(equalTo: subNavTile.topAnchor),
             toolScroll.leadingAnchor.constraint(equalTo: subNavTile.leadingAnchor),
             toolScroll.trailingAnchor.constraint(equalTo: subNavTile.trailingAnchor),
-            toolScroll.heightAnchor.constraint(equalToConstant: 38),
+            toolScroll.heightAnchor.constraint(equalToConstant: 44),
             toolBar.heightAnchor.constraint(equalTo: toolScroll.heightAnchor),
 
-            styleBar.topAnchor.constraint(equalTo: toolScroll.bottomAnchor),
-            styleBar.leadingAnchor.constraint(equalTo: subNavTile.leadingAnchor),
-            styleBar.trailingAnchor.constraint(equalTo: subNavTile.trailingAnchor),
-            styleBar.bottomAnchor.constraint(equalTo: subNavTile.bottomAnchor),
+            styleScroll.topAnchor.constraint(equalTo: toolScroll.bottomAnchor),
+            styleScroll.leadingAnchor.constraint(equalTo: subNavTile.leadingAnchor),
+            styleScroll.trailingAnchor.constraint(equalTo: subNavTile.trailingAnchor),
+            styleScroll.bottomAnchor.constraint(equalTo: subNavTile.bottomAnchor),
+            styleScroll.heightAnchor.constraint(equalToConstant: 38),
+            styleBar.heightAnchor.constraint(equalTo: styleScroll.heightAnchor),
         ])
 
         // Center Parchment Studio Canvas (`#f5f5f7`)

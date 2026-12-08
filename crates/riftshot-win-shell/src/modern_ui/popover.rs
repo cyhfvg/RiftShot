@@ -26,7 +26,7 @@ use super::win32::{
 use super::{DesignRadius, DesignTokens};
 use crate::screen::to_wide_null;
 use crate::ui::gdi::{UiFontWeight, create_ui_font_weighted};
-use crate::ui::{UiRect, scale_for_dpi};
+use crate::ui::{UiRect, estimate_pill_width_96, scale_for_dpi};
 
 /// Modal state for the custom macOS-styled popover dropdown menu.
 struct PopoverMenuState {
@@ -107,8 +107,12 @@ pub unsafe fn show_modern_dropdown_menu(
     let pad = scale_for_dpi(6, dpi);
     let row_h = scale_for_dpi(28, dpi);
     let min_w = anchor.width.max(scale_for_dpi(148, dpi));
-    let max_chars = items.iter().map(|s| s.chars().count()).max().unwrap_or(8) as i32;
-    let est_w = scale_for_dpi(44 + max_chars * 8, dpi);
+    let est_w_96 = items
+        .iter()
+        .map(|s| estimate_pill_width_96(s, 48, 110))
+        .max()
+        .unwrap_or(110);
+    let est_w = scale_for_dpi(est_w_96, dpi);
     let menu_w = min_w.max(est_w);
     let menu_h = pad * 2 + row_h * (items.len() as i32);
 

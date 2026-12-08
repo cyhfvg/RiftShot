@@ -336,12 +336,16 @@ fn paint_countdown(hwnd: HWND) {
         })
     });
     if let Some((remaining, title_font, hint_font, width, height)) = snapshot {
+        // SAFETY: Querying monitor DPI for the live countdown window.
+        let dpi = unsafe { get_window_dpi(hwnd) };
+        let pad_sm = scale_for_dpi(8, dpi);
+        let pad_md = scale_for_dpi(12, dpi);
         let number_h = height * 2 / 3;
         // SAFETY: Fonts belong to the live countdown state and `hdc` is the paint DC.
         unsafe {
             draw_centered_display_label(
                 hdc,
-                UiRect::new(8, 8, (width - 16).max(1), number_h.max(1)),
+                UiRect::new(pad_sm, pad_sm, (width - pad_sm * 2).max(1), number_h.max(1)),
                 &remaining.to_string(),
                 title_font,
                 DesignTokens::INK,
@@ -350,10 +354,10 @@ fn paint_countdown(hwnd: HWND) {
             draw_centered_label(
                 hdc,
                 UiRect::new(
-                    12,
+                    pad_md,
                     number_h,
-                    (width - 24).max(1),
-                    (height - number_h - 8).max(1),
+                    (width - pad_md * 2).max(1),
+                    (height - number_h - pad_sm).max(1),
                 ),
                 wtr("capture.delay_hint"),
                 hint_font,

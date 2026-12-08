@@ -11,7 +11,9 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM}
 
 use riftshot_core::image_buf::RgbaColor;
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, ClientToScreen, DeleteObject, EndPaint, HFONT, InvalidateRect, PAINTSTRUCT,
+    BeginPaint, ClientToScreen, DT_LEFT, DT_NOPREFIX, DT_WORDBREAK, DeleteObject, DrawTextW,
+    EndPaint, HFONT, InvalidateRect, PAINTSTRUCT, SelectObject, SetBkMode, SetTextColor,
+    TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -21,19 +23,20 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
     IDC_ARROW, LoadCursorW, MSG, RegisterClassW, SW_SHOW, SWP_NOZORDER, SetForegroundWindow,
     SetWindowPos, ShowWindow, TranslateMessage, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WNDCLASSW, WS_POPUP,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WNDCLASSW, WS_POPUP,
 };
 
 use crate::modern_ui::win32::{
-    OffscreenDib, WM_MOUSELEAVE_MSG, apply_modern_window_chrome, draw_left_label, track_mouse_leave,
+    OffscreenDib, WM_MOUSELEAVE_MSG, apply_modern_window_chrome, draw_left_label,
+    set_interactive_cursor, track_mouse_leave,
 };
 use crate::modern_ui::{ButtonVisualStyle, DesignTokens};
 use crate::screen::to_wide_null;
 use crate::ui::gdi::{
     UiFontWeight, center_window_on_cursor_monitor, create_ui_font_weighted, draw_centered_label,
-    get_window_dpi,
+    get_window_dpi, to_win_rect,
 };
-use crate::ui::{UiRect, scale_for_dpi};
+use crate::ui::{UiRect, estimate_pill_width_96, rgb_to_colorref, scale_for_dpi};
 
 /// Outcome of a three-button modern confirmation dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,8 +152,8 @@ pub unsafe fn show_modern_confirm(
 
     // SAFETY: Querying DPI and applying light rounded chrome.
     let dpi = unsafe { get_window_dpi(hwnd) };
-    let w = scale_for_dpi(360, dpi);
-    let h = scale_for_dpi(190, dpi);
+    let w = scale_for_dpi(420, dpi);
+    let h = scale_for_dpi(212, dpi);
     // SAFETY: `hwnd` is a newly created valid window handle on this UI thread.
     unsafe {
         apply_modern_window_chrome(hwnd, true, Some(DesignTokens::CANVAS));
@@ -329,6 +332,17 @@ unsafe extern "system" fn confirm_wnd_proc(
 
     match msg {
         WM_ERASEBKGND => 1,
+        WM_SETCURSOR => {
+            if (lparam & 0xFFFF) as u32 == 1 {
+                let hovered = CONFIRM_WIN
+                    .with(|slot| slot.borrow().as_ref().is_some_and(|s| s.hovered.is_some()));
+                // SAFETY: Setting hand/arrow cursor over client area.
+                unsafe { set_interactive_cursor(hovered) };
+                return 1;
+            }
+            // SAFETY: Default cursor for non-client areas.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
         WM_MOUSEMOVE => {
             // SAFETY: Arming `WM_MOUSELEAVE`.
             unsafe { track_mouse_leave(hwnd) };
@@ -479,18 +493,22 @@ unsafe extern "system" fn confirm_wnd_proc(
                     pad,
                     title_rc.bottom() + scale_for_dpi(10, dpi),
                     (cw - pad * 2).max(1),
-                    scale_for_dpi(20, dpi),
+                    scale_for_dpi(60, dpi),
                 );
                 let btn_h = scale_for_dpi(34, dpi);
-                let btn_w = scale_for_dpi(96, dpi);
+                let primary_w =
+                    scale_for_dpi(estimate_pill_width_96(&s.primary_label, 24, 92), dpi);
+                let secondary_w =
+                    scale_for_dpi(estimate_pill_width_96(&s.secondary_label, 24, 92), dpi);
+                let cancel_w = scale_for_dpi(estimate_pill_width_96(&s.cancel_label, 24, 92), dpi);
                 let gap = scale_for_dpi(10, dpi);
                 let btn_y = (ch - pad - btn_h).max(msg_rc.bottom() + scale_for_dpi(10, dpi));
-                let primary_x = cw - pad - btn_w;
-                let secondary_x = primary_x - gap - btn_w;
-                let cancel_x = secondary_x - gap - btn_w;
-                s.primary_rect = UiRect::new(primary_x, btn_y, btn_w, btn_h);
-                s.secondary_rect = UiRect::new(secondary_x, btn_y, btn_w, btn_h);
-                s.cancel_rect = UiRect::new(cancel_x, btn_y, btn_w, btn_h);
+                let primary_x = cw - pad - primary_w;
+                let secondary_x = primary_x - gap - secondary_w;
+                let cancel_x = (secondary_x - gap - cancel_w).max(pad);
+                s.primary_rect = UiRect::new(primary_x, btn_y, primary_w, btn_h);
+                s.secondary_rect = UiRect::new(secondary_x, btn_y, secondary_w, btn_h);
+                s.cancel_rect = UiRect::new(cancel_x, btn_y, cancel_w, btn_h);
 
                 // SAFETY: Offscreen 32bpp DIB rendering.
                 if let Some(mut dib) = unsafe { OffscreenDib::create(hdc, cw, ch) } {
@@ -515,6 +533,26 @@ unsafe extern "system" fn confirm_wnd_proc(
                             ButtonVisualStyle::PearlCapsule,
                             s.pressed == Some(ConfirmResult::Cancel),
                         );
+                        if let Some(hov) = s.hovered
+                            && s.pressed != Some(hov)
+                        {
+                            let hov_rc = match hov {
+                                ConfirmResult::Primary => s.primary_rect,
+                                ConfirmResult::Secondary => s.secondary_rect,
+                                ConfirmResult::Cancel => s.cancel_rect,
+                            };
+                            let tint = if hov == ConfirmResult::Primary {
+                                RgbaColor::new(0xFF, 0xFF, 0xFF, 28)
+                            } else {
+                                RgbaColor::new(0x00, 0x66, 0xCC, 18)
+                            };
+                            surf.draw_rounded_rect(
+                                hov_rc,
+                                (hov_rc.height as f32) * 0.5,
+                                tint,
+                                None,
+                            );
+                        }
                         let focus_rc = match s.focused {
                             ConfirmResult::Primary => s.primary_rect,
                             ConfirmResult::Secondary => s.secondary_rect,
@@ -540,13 +578,25 @@ unsafe extern "system" fn confirm_wnd_proc(
                     // SAFETY: Drawing localized ClearType labels onto `dc`.
                     unsafe {
                         draw_left_label(dc, title_rc, &s.title, s.title_font, DesignTokens::INK);
-                        draw_left_label(
+                        let wide_msg = to_wide_null(&s.message);
+                        let old_font = if s.body_font.is_null() {
+                            ptr::null_mut()
+                        } else {
+                            SelectObject(dc, s.body_font)
+                        };
+                        SetBkMode(dc, TRANSPARENT as i32);
+                        SetTextColor(dc, rgb_to_colorref(DesignTokens::INK_MUTED_48));
+                        let mut win_msg_rc = to_win_rect(msg_rc);
+                        DrawTextW(
                             dc,
-                            msg_rc,
-                            &s.message,
-                            s.body_font,
-                            DesignTokens::INK_MUTED_48,
+                            wide_msg.as_ptr(),
+                            (wide_msg.len().saturating_sub(1)) as i32,
+                            &mut win_msg_rc,
+                            DT_LEFT | DT_WORDBREAK | DT_NOPREFIX,
                         );
+                        if !old_font.is_null() {
+                            SelectObject(dc, old_font);
+                        }
                         draw_centered_label(
                             dc,
                             s.cancel_rect,

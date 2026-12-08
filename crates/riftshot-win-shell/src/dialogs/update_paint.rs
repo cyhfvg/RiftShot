@@ -15,7 +15,7 @@ use crate::modern_ui::{ButtonVisualStyle, DesignRadius, DesignTokens};
 use crate::screen::to_wide_null;
 use crate::state::{wtr, wtr_args};
 use crate::ui::gdi::{draw_centered_label, to_win_rect};
-use crate::ui::{UiRect, rgb_to_colorref, scale_for_dpi};
+use crate::ui::{UiRect, estimate_pill_width_96, rgb_to_colorref, scale_for_dpi};
 
 /// Interactive pill buttons inside the manual Software Update window.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -280,10 +280,19 @@ pub(super) fn paint_update_state(hwnd: HWND, s: &mut UpdateWindowState) {
     let btn_h = scale_for_dpi(32, dpi);
     let btn_y = footer_y + (footer_h - btn_h) / 2;
     let gap = scale_for_dpi(8, dpi);
-    let check_w = scale_for_dpi(108, dpi);
-    let rel_w = scale_for_dpi(114, dpi);
-    let upd_w = scale_for_dpi(118, dpi);
-    let close_w = scale_for_dpi(86, dpi);
+    let check_w = scale_for_dpi(
+        estimate_pill_width_96(wtr("update.btn.check_again"), 24, 96),
+        dpi,
+    );
+    let rel_w = scale_for_dpi(
+        estimate_pill_width_96(wtr("update.btn.release_page"), 24, 96),
+        dpi,
+    );
+    let upd_w = scale_for_dpi(
+        estimate_pill_width_96(wtr("update.btn.update_now"), 24, 96),
+        dpi,
+    );
+    let close_w = scale_for_dpi(estimate_pill_width_96(wtr("about.close"), 24, 78), dpi);
 
     let check_rc = UiRect::new(pad, btn_y, check_w, btn_h);
     let rel_rc = UiRect::new(check_rc.right() + gap, btn_y, rel_w, btn_h);

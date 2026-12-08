@@ -347,7 +347,8 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
         x += bw + chip_gap;
     }
 
-    // 3. Independent style bar: Color + Stroke Width + Font Family + Font Size
+    // 3. Independent style bar: Color + Stroke Width + Line Style + Font Family + Font Size + Callout Style
+    // Flow-wrap per pill so narrow windows never clip controls off the right edge.
     let style_gap = scale_for_dpi(6, dpi);
     let color_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.color"), 38, 76), dpi);
     let stroke_w = scale_for_dpi(74, dpi);
@@ -355,47 +356,24 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
     let font_fam_w = scale_for_dpi(152, dpi);
     let font_sz_w = scale_for_dpi(76, dpi);
     let callout_style_w = scale_for_dpi(132, dpi);
-    let total_style_w = color_w
-        + stroke_w
-        + line_style_w
-        + font_fam_w
-        + font_sz_w
-        + callout_style_w
-        + style_gap * 5;
 
     let mut style_x = row_end_x + group_gap;
     let mut style_y = y;
-    if style_x + total_style_w > max_x {
-        style_x = pad;
-        style_y = y + row_step;
-    }
-    let color_pill = UiRect::new(style_x, style_y, color_w, chip_h);
-    let stroke_pill = UiRect::new(color_pill.right() + style_gap, style_y, stroke_w, chip_h);
-    let line_style_pill = UiRect::new(
-        stroke_pill.right() + style_gap,
-        style_y,
-        line_style_w,
-        chip_h,
-    );
-    let font_family_pill = UiRect::new(
-        line_style_pill.right() + style_gap,
-        style_y,
-        font_fam_w,
-        chip_h,
-    );
-    let font_size_pill = UiRect::new(
-        font_family_pill.right() + style_gap,
-        style_y,
-        font_sz_w,
-        chip_h,
-    );
-
-    let callout_style_pill = UiRect::new(
-        font_size_pill.right() + style_gap,
-        style_y,
-        callout_style_w,
-        chip_h,
-    );
+    let mut place_style_pill = |bw: i32| -> UiRect {
+        if style_x + bw > max_x && style_x > pad {
+            style_x = pad;
+            style_y += row_step;
+        }
+        let r = UiRect::new(style_x, style_y, bw, chip_h);
+        style_x += bw + style_gap;
+        r
+    };
+    let color_pill = place_style_pill(color_w);
+    let stroke_pill = place_style_pill(stroke_w);
+    let line_style_pill = place_style_pill(line_style_w);
+    let font_family_pill = place_style_pill(font_fam_w);
+    let font_size_pill = place_style_pill(font_sz_w);
+    let callout_style_pill = place_style_pill(callout_style_w);
 
     let needed_top_h = callout_style_pill.bottom() + scale_for_dpi(10, dpi);
     let bottom_h = scale_for_dpi(54, dpi);
