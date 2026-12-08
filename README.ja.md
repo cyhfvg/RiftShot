@@ -97,8 +97,10 @@ scripts/build_macos_app.sh && open dist/RiftShot.app
 ./target/release/RiftShot update --apply
 ./target/release/RiftShot about --lang ja
 ./target/release/RiftShot settings --list-languages
-./target/release/RiftShot settings --set-language ja --set-shortcut capture-area="Ctrl+Shift+A"
+./target/release/RiftShot settings --set-language ja --set-history-enabled true --set-shortcut capture-area="Ctrl+Shift+A"
+./target/release/RiftShot beautify --input shot1.png --output framed.png --padding 64 --radius 16 --backdrop dark --shadow true --aspect wide
 ./target/release/RiftShot stitch --inputs shot1.png shot2.png --direction vertical --gap 10 --padding 16 --output stitched.png
+./target/release/RiftShot convert --input stitched.png --output stitched-small.png --png-compressed
 ```
 
 ## ドキュメント
@@ -113,6 +115,7 @@ scripts/build_macos_app.sh && open dist/RiftShot.app
 - [全量コードレビュー報告と UX 改善計画](./docs/code-review-report.md)
 - [不足機能の整理と新機能研究開発ロードマップ](./docs/feature-roadmap.md)
 - [差分実装コードレビュー報告と修正・検収チェックリスト](./docs/post-impl-diff-review.md)
+- [全量コードベースレビューおよび 5 段階修正報告](./docs/full-codebase-review.md)
 - [`i18n` 新規言語追加ガイド](./resources/i18n/README.md)
 
 ## RiftShot について & ライセンス

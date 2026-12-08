@@ -178,6 +178,8 @@ pub(super) fn restyle_selected(
 
 /// Hit-tests `(x, y)` and replaces or toggles membership in the multi-selection set when `extend` is `true`.
 ///
+/// # Arguments
+/// * `editor` - Mutable editor controller.
 /// * `x` - Image pixel X coordinate.
 /// * `y` - Image pixel Y coordinate.
 /// * `extend` - `true` when `Shift` is held to toggle multi-selection membership.

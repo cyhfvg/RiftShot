@@ -97,8 +97,10 @@ scripts/build_macos_app.sh && open dist/RiftShot.app
 ./target/release/RiftShot update --apply
 ./target/release/RiftShot about --lang zh-TW
 ./target/release/RiftShot settings --list-languages
-./target/release/RiftShot settings --set-language zh-TW --set-shortcut capture-area="Ctrl+Shift+A"
+./target/release/RiftShot settings --set-language zh-TW --set-history-enabled true --set-shortcut capture-area="Ctrl+Shift+A"
+./target/release/RiftShot beautify --input shot1.png --output framed.png --padding 64 --radius 16 --backdrop dark --shadow true --aspect wide
 ./target/release/RiftShot stitch --inputs shot1.png shot2.png --direction vertical --gap 10 --padding 16 --output stitched.png
+./target/release/RiftShot convert --input stitched.png --output stitched-small.png --png-compressed
 ```
 
 ## 文件導覽
@@ -113,6 +115,7 @@ scripts/build_macos_app.sh && open dist/RiftShot.app
 - [全量程式碼審查報告與 UX 修復方案](./docs/code-review-report.md)
 - [缺失功能盤點與新特性研發規劃](./docs/feature-roadmap.md)
 - [增量實作 Diff 審查報告與修復驗收清單](./docs/post-impl-diff-review.md)
+- [全量程式碼審查與五階段修復報告](./docs/full-codebase-review.md)
 - [新增 `i18n` 語系指南](./resources/i18n/README.md)
 
 ## 關於與授權條款

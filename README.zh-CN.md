@@ -120,10 +120,10 @@ rustup target add x86_64-pc-windows-msvc && cargo clippy --locked --all-targets 
 ./target/release/RiftShot update --check
 ./target/release/RiftShot update --apply
 
-# 查看关于信息与管理多语言/快捷键配置
+# 查看关于信息与管理多语言/历史记录/开机自启/快捷键配置
 ./target/release/RiftShot about --lang zh-CN
 ./target/release/RiftShot settings --list-languages
-./target/release/RiftShot settings --set-language zh-CN --set-shortcut capture-area="Ctrl+Shift+A"
+./target/release/RiftShot settings --set-language zh-CN --set-history-enabled true --set-shortcut capture-area="Ctrl+Shift+A"
 
 # 查看图片格式与尺寸信息
 ./target/release/RiftShot info --input sample.png
@@ -135,12 +135,16 @@ rustup target add x86_64-pc-windows-msvc && cargo clippy --locked --all-targets 
 # 根据 JSON 标注定义烧录标注并导出无损 WebP
 ./target/release/RiftShot annotate --input region.png --annotations notes.json --output annotated.webp
 
+# 为截图添加美化装裱（内边距、圆角、深色背景预设、投影开关与 16:9 画幅）
+./target/release/RiftShot beautify --input region.png --output framed.png \
+  --padding 64 --radius 16 --backdrop dark --shadow true --aspect wide
+
 # 垂直拼接多张截图（居中对齐、间距 10px、外边距 16px、深灰背景）
 ./target/release/RiftShot stitch --inputs shot1.png shot2.png \
   --direction vertical --alignment center --gap 10 --padding 16 \
   --background "#202225FF" --resize match-max --output stitched.png
 
-# 格式互转（PNG / JPEG / WebP）
+# 格式互转（PNG 原图或 --png-compressed PNG8 / JPEG / 无损 WebP）
 ./target/release/RiftShot convert --input stitched.png --output stitched.jpg --quality 90
 ```
 
@@ -153,6 +157,7 @@ rustup target add x86_64-pc-windows-msvc && cargo clippy --locked --all-targets 
 - [C ABI 与 JSON 协议规范](./docs/ffi-abi.md)
 - [用户使用指南（macOS / Windows / 快捷键 / 多语言 / CLI）](./docs/user-guide.md)
 - [开发、测试与构建指南](./docs/development.md)
+- [全量代码审查与五阶段修复报告](./docs/full-codebase-review.md)
 - [全量代码审查报告与 UX 修复方案](./docs/code-review-report.md)
 - [缺失功能盘点与新特性研发规划](./docs/feature-roadmap.md)
 - [增量实现 Diff 审查报告与修复验收清单](./docs/post-impl-diff-review.md)

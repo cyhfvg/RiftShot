@@ -120,10 +120,10 @@ rustup target add x86_64-pc-windows-msvc && cargo clippy --locked --all-targets 
 ./target/release/RiftShot update --check
 ./target/release/RiftShot update --apply
 
-# Display About info & manage language/shortcut settings
+# Display About info & manage language, history, login item, and shortcut settings
 ./target/release/RiftShot about --lang en
 ./target/release/RiftShot settings --list-languages
-./target/release/RiftShot settings --set-language zh-CN --set-shortcut capture-area="Ctrl+Shift+A"
+./target/release/RiftShot settings --set-language zh-CN --set-history-enabled true --set-shortcut capture-area="Ctrl+Shift+A"
 
 # Inspect image metadata
 ./target/release/RiftShot info --input sample.png
@@ -135,12 +135,16 @@ rustup target add x86_64-pc-windows-msvc && cargo clippy --locked --all-targets 
 # Burn annotations from JSON onto a screenshot
 ./target/release/RiftShot annotate --input region.png --annotations notes.json --output annotated.webp
 
+# Beautify a screenshot with padding, rounded corners, backdrop preset, and shadow toggle
+./target/release/RiftShot beautify --input region.png --output framed.png \
+  --padding 64 --radius 16 --backdrop dark --shadow true --aspect wide
+
 # Stitch multiple screenshots vertically with spacing, padding, and dark gray background
 ./target/release/RiftShot stitch --inputs shot1.png shot2.png \
   --direction vertical --alignment center --gap 10 --padding 16 \
   --background "#202225FF" --resize match-max --output stitched.png
 
-# Convert between PNG, JPEG, and lossless WebP
+# Convert between PNG (original or PNG8 --png-compressed), JPEG, and lossless WebP
 ./target/release/RiftShot convert --input stitched.png --output stitched.jpg --quality 90
 ```
 
@@ -153,6 +157,7 @@ Browse the full documentation index in [`docs/index.md`](./docs/index.md):
 - [C ABI & JSON Protocol Specification](./docs/ffi-abi.md)
 - [User Guide (macOS, Windows, Shortcuts, i18n, CLI)](./docs/user-guide.md)
 - [Development & Build Guide](./docs/development.md)
+- [Full Codebase Review & Remediation Plan](./docs/full-codebase-review.md)
 - [Codebase Review & UX Fix Plan](./docs/code-review-report.md)
 - [Missing Features & R&D Roadmap](./docs/feature-roadmap.md)
 - [Post-Implementation Diff Review & Verification Checklist](./docs/post-impl-diff-review.md)

@@ -230,7 +230,27 @@ pub(super) unsafe fn reposition_settings_edits(s: &mut SettingsWindowState, cw: 
     )
     .inset(scale_for_dpi(12, dpi), scale_for_dpi(5, dpi));
 
-    // SAFETY: Moves and clips a single child EDIT handle to `[viewport_top, footer_y]`.
+    /// Moves and viewport-clips a single child `EDIT` handle to `[viewport_top, footer_y]`.
+    ///
+    /// # Arguments
+    /// * `edit` - Child `EDIT` window handle.
+    /// * `rc` - Desired inner client rectangle for the control.
+    /// * `viewport_top` - Upper scrollable viewport boundary in client Y pixels.
+    /// * `footer_y` - Lower scrollable viewport boundary in client Y pixels.
+    ///
+    /// # Returns
+    /// * `()` - Updates the control's position and clipping region in place.
+    ///
+    /// # Safety
+    /// * `edit` must be null or a live child `HWND` belonging to this Settings window on the UI thread.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// unsafe { place_clipped_edit(s.dir_edit, dir_inner, viewport_top, footer_y) };
+    /// ```
     unsafe fn place_clipped_edit(edit: HWND, rc: UiRect, viewport_top: i32, footer_y: i32) {
         if edit.is_null() {
             return;

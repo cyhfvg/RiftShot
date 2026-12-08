@@ -38,7 +38,7 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 | `15` | `InvalidArgument` | Generic invalid input parameter (including shortcut validation conflicts) |
 | `99` | `InternalPanic` | Unexpected panic caught at the FFI boundary |
 
-## 3. Exported C ABI Functions (64 Symbols)
+## 3. Exported C ABI Functions (65 Symbols)
 
 ### Version & Cleanup
 - `const char *riftshot_core_version(void)`
@@ -75,6 +75,7 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 - `RiftShotResult riftshot_session_snapshot_json(const RiftShotSessionHandle *handle)`
 - `RiftShotResult riftshot_session_undo(RiftShotSessionHandle *handle)`
 - `RiftShotResult riftshot_session_redo(RiftShotSessionHandle *handle)`
+- `uint64_t riftshot_session_revision(const RiftShotSessionHandle *handle)` — Returns the monotonic session revision counter (`0` on initial state, incremented on content/geometry/transform mutations and restored on undo/redo) for exact dirty-state tracking.
 - `RiftShotImageResult riftshot_session_render_rgba(const RiftShotSessionHandle *handle)`
 - `RiftShotResult riftshot_session_begin_drag(RiftShotSessionHandle *handle, uint64_t id)` — Caches an underlay so later moves of `id` patch one annotation.
 - `RiftShotResult riftshot_session_patch_drag(RiftShotSessionHandle *handle, int32_t *out_x, int32_t *out_y, uint32_t *out_width, uint32_t *out_height)` — Tightly packed RGBA8 of the dirty rectangle. Width or height `0` means nothing visible changed.
@@ -282,7 +283,7 @@ Supported `"type"` variants:
 
 ## Additional Exported C ABI Symbols (History & Session Handle Helpers)
 
-The following four C ABI exports in [`crates/riftshot-core/include/riftshot_core.h`](../crates/riftshot-core/include/riftshot_core.h) complete the **64-symbol** core ABI surface:
+The following four C ABI exports in [`crates/riftshot-core/include/riftshot_core.h`](../crates/riftshot-core/include/riftshot_core.h) complete the **65-symbol** core ABI surface:
 
 | Symbol | Purpose | Memory Rule |
 | :--- | :--- | :--- |
