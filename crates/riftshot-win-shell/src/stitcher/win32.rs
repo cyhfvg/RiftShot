@@ -640,10 +640,21 @@ pub(super) fn refresh_estimate_and_preview() {
                 let mb = plan.estimated_bytes as f64 / (1024.0 * 1024.0);
                 match rt.ctrl.render() {
                     Ok(img) => {
-                        let bgra = rgba_to_bgra(&img);
+                        const MAX_PREVIEW_DIM: u32 = 2048;
                         let (iw, ih) = (img.width(), img.height());
+                        let (pw, ph, bgra) = if iw.max(ih) > MAX_PREVIEW_DIM {
+                            let scale = f64::from(MAX_PREVIEW_DIM) / f64::from(iw.max(ih));
+                            let tw = ((f64::from(iw) * scale).round() as u32).max(1);
+                            let th = ((f64::from(ih) * scale).round() as u32).max(1);
+                            match img.resize_bilinear(tw, th) {
+                                Ok(small) => (tw, th, rgba_to_bgra(&small)),
+                                Err(_) => (iw, ih, rgba_to_bgra(&img)),
+                            }
+                        } else {
+                            (iw, ih, rgba_to_bgra(&img))
+                        };
                         rt.last_rendered = Some(img);
-                        rt.preview_bgra = Some((iw, ih, bgra));
+                        rt.preview_bgra = Some((pw, ph, bgra));
                         rt.summary_is_error = false;
                         rt.summary_text = wtr_args(
                             "stitch.summary.output",

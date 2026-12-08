@@ -25,8 +25,8 @@ public final class BeautifyPanelView: NSView {
     }
 
     private let enableChip = AppleActionButton(style: .optionChip(selected: true), size: .compact)
-    private let paddingRow = BeautifyStepperRow()
-    private let radiusRow = BeautifyStepperRow()
+    private let paddingRow = BeautifyStepperRow(stepSize: 8)
+    private let radiusRow = BeautifyStepperRow(stepSize: 4)
     private let shadowChip = AppleActionButton(style: .optionChip(selected: true), size: .compact)
     private let backdropChips: [AppleActionButton] = (0...2).map { _ in
         AppleActionButton(style: .optionChip(selected: false), size: .compact)
@@ -428,12 +428,15 @@ final class BeautifyStepperRow: NSView {
         tabularDigits: true
     )
 
-    init() {
+    private let stepSize: Int
+
+    init(stepSize: Int = 1) {
+        self.stepSize = max(1, stepSize)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
 
-        decBtn.onPress = { [weak self] in self?.step(by: -1) }
-        incBtn.onPress = { [weak self] in self?.step(by: 1) }
+        decBtn.onPress = { [weak self] in self?.step(direction: -1) }
+        incBtn.onPress = { [weak self] in self?.step(direction: 1) }
         input.onCommit = { [weak self] raw in self?.commit(raw) }
 
         let stack = NSStackView(views: [title, decBtn, input, incBtn])
@@ -462,14 +465,15 @@ final class BeautifyStepperRow: NSView {
         nil
     }
 
-    /// Applies a signed delta to the current value and emits it.
+    /// Applies a signed step (`±stepSize`, or `±1` when holding Option) and emits the new value.
     ///
     /// - Parameters:
-    ///   - delta: `-1` or `+1` step delta.
+    ///   - direction: `-1` to decrement or `+1` to increment.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Called from `decBtn` / `incBtn`.
-    private func step(by delta: Int) {
+    private func step(direction: Int) {
+        let delta = NSEvent.modifierFlags.contains(.option) ? direction : direction * stepSize
         let next = UInt32(max(0, min(512, Int(value) + delta)))
         value = next
         onChange?(next)

@@ -14,6 +14,10 @@ const SCROLL_NOTCHES: i32 = 3;
 #[cfg(windows)]
 const FRAME_DELAY_MS: u64 = 260;
 
+/// Polling quantum during inter-frame delay so `Esc` and HUD clicks stop in `< 20ms`.
+#[cfg(windows)]
+const POLL_SLICE_MS: u64 = 20;
+
 /// Maximum number of stacked frames before the session stops.
 #[cfg(windows)]
 const MAX_FRAMES: usize = 60;
@@ -25,8 +29,14 @@ static SCROLL_IN_FLIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 static SCROLL_STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(windows)]
-static SCROLL_RESULT: std::sync::Mutex<Option<Result<riftshot_core::image_buf::RgbaImage>>> =
-    std::sync::Mutex::new(None);
+type ScrollOutcome = Result<(
+    riftshot_core::image_buf::RgbaImage,
+    crate::overlay::WinOverlayAction,
+    riftshot_core::capture_math::LogicalRect,
+)>;
+
+#[cfg(windows)]
+static SCROLL_RESULT: std::sync::Mutex<Option<ScrollOutcome>> = std::sync::Mutex::new(None);
 
 /// Requests an active Windows scroll-capture worker to stop early and emit its stitched frames.
 ///
@@ -64,7 +74,7 @@ pub(crate) fn request_stop() {
 /// if let Some(res) = riftshot_win_shell::scroll_capture::drain_completed_result() { /* ... */ }
 /// ```
 #[cfg(windows)]
-pub(crate) fn drain_completed_result() -> Option<Result<riftshot_core::image_buf::RgbaImage>> {
+pub(crate) fn drain_completed_result() -> Option<ScrollOutcome> {
     match SCROLL_RESULT.lock() {
         Ok(mut guard) => guard.take(),
         Err(poisoned) => poisoned.into_inner().take(),
@@ -125,7 +135,7 @@ pub fn start_scroll_capture() -> Result<()> {
         }
     };
 
-    let (first, _action, region) = selection;
+    let (first, action, region) = selection;
     let notify_hwnd_raw = crate::tray::win32::tray_owner_hwnd() as isize;
     let LogicalRect {
         x,
@@ -154,15 +164,20 @@ pub fn start_scroll_capture() -> Result<()> {
     std::thread::spawn(move || {
         let mut session = ScrollStitchSession::new(0);
         session.push_frame(first);
-        // SAFETY: Moving the pointer onto the captured region so wheel events reach its window.
-        unsafe { SetCursorPos(center_x, center_y) };
+        let hud = create_scroll_hud(left + i32::try_from(px_width).unwrap_or(0), top);
+        // Clear any stale Esc transition bit before entering the capture loop.
+        // SAFETY: `GetAsyncKeyState` is thread-safe and has no preconditions.
+        unsafe {
+            let _ = GetAsyncKeyState(i32::from(VK_ESCAPE));
+            SetCursorPos(center_x, center_y);
+        }
 
         let mut consecutive_duplicates = 0u32;
-        let outcome: Result<riftshot_core::image_buf::RgbaImage> = (|| {
+        let mut frames_captured = 1usize;
+        update_scroll_hud(hud, frames_captured);
+        let outcome: ScrollOutcome = (|| {
             for _ in 0..MAX_FRAMES {
-                // SAFETY: `GetAsyncKeyState` is thread-safe and has no preconditions.
-                let esc_pressed = unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE)) } < 0;
-                if esc_pressed || SCROLL_STOP.load(Ordering::Relaxed) {
+                if scroll_should_stop(hud) {
                     break;
                 }
                 let mut input = INPUT {
@@ -183,11 +198,25 @@ pub fn start_scroll_capture() -> Result<()> {
                 if sent != 1 {
                     break;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(FRAME_DELAY_MS));
+                let mut elapsed = 0u64;
+                let mut stopped_during_wait = false;
+                while elapsed < FRAME_DELAY_MS {
+                    std::thread::sleep(std::time::Duration::from_millis(POLL_SLICE_MS));
+                    elapsed += POLL_SLICE_MS;
+                    if scroll_should_stop(hud) {
+                        stopped_during_wait = true;
+                        break;
+                    }
+                }
+                if stopped_during_wait {
+                    break;
+                }
                 let frame = capture_virtual_rect_rgba(left, top, px_width, px_height)?;
                 match session.push_frame(frame) {
                     ScrollFrameStatus::Appended { new_rows, .. } if new_rows > 0 => {
                         consecutive_duplicates = 0;
+                        frames_captured += 1;
+                        update_scroll_hud(hud, frames_captured);
                     }
                     ScrollFrameStatus::Appended { .. } | ScrollFrameStatus::Duplicate => {
                         consecutive_duplicates += 1;
@@ -197,8 +226,10 @@ pub fn start_scroll_capture() -> Result<()> {
                     }
                 }
             }
-            Ok(session.render()?)
+            Ok((session.render()?, action, region))
         })();
+
+        destroy_scroll_hud(hud);
 
         match SCROLL_RESULT.lock() {
             Ok(mut guard) => *guard = Some(outcome),
@@ -221,6 +252,270 @@ pub fn start_scroll_capture() -> Result<()> {
     });
 
     Ok(())
+}
+
+/// Captures `WDA_EXCLUDEFROMCAPTURE` (`0x00000011`) constant so the floating HUD never appears in screenshots.
+#[cfg(windows)]
+const WDA_EXCLUDE_FROM_CAPTURE: u32 = 0x0000_0011;
+
+/// Atomic frame counter displayed by the floating scroll-capture HUD.
+#[cfg(windows)]
+static SCROLL_HUD_FRAMES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+
+/// Creates a lightweight capture-excluded floating pill HUD showing frame count and click-to-stop.
+///
+/// # Arguments
+/// * `anchor_right` - Virtual-screen right edge of the captured region in pixels.
+/// * `anchor_top` - Virtual-screen top edge of the captured region in pixels.
+///
+/// # Returns
+/// * `windows_sys::Win32::Foundation::HWND` - Live HUD window handle, or null on failure.
+///
+/// # Errors / Exceptions
+/// * None. Failures return a null handle so scroll capture still proceeds cleanly.
+///
+/// # Examples
+/// ```ignore
+/// let hud = create_scroll_hud(1200, 100);
+/// ```
+#[cfg(windows)]
+fn create_scroll_hud(anchor_right: i32, anchor_top: i32) -> windows_sys::Win32::Foundation::HWND {
+    use std::ptr;
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, IDC_HAND, LoadCursorW, RegisterClassW, SW_SHOWNOACTIVATE,
+        SetWindowDisplayAffinity, ShowWindow, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        WS_EX_TOPMOST, WS_POPUP,
+    };
+
+    let class_name = crate::screen::to_wide_null("RiftShotScrollHudWnd");
+    // SAFETY: Current module handle has no preconditions.
+    let hinst = unsafe { GetModuleHandleW(ptr::null()) };
+    let wc = WNDCLASSW {
+        style: 0,
+        lpfnWndProc: Some(scroll_hud_wnd_proc),
+        cbClsExtra: 0,
+        cbWndExtra: 0,
+        hInstance: hinst,
+        hIcon: ptr::null_mut(),
+        // SAFETY: Standard hand cursor indicating click-to-stop.
+        hCursor: unsafe { LoadCursorW(ptr::null_mut(), IDC_HAND) },
+        hbrBackground: ptr::null_mut(),
+        lpszMenuName: ptr::null(),
+        lpszClassName: class_name.as_ptr(),
+    };
+    // SAFETY: Valid `WNDCLASSW`.
+    unsafe { RegisterClassW(&wc) };
+
+    let w = 230;
+    let h = 34;
+    let x = (anchor_right - w - 12).max(12);
+    let y = (anchor_top - h - 8).max(12);
+    let empty = crate::screen::to_wide_null("");
+    // SAFETY: Creating a non-activating topmost HUD popup on the worker thread.
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            class_name.as_ptr(),
+            empty.as_ptr(),
+            WS_POPUP,
+            x,
+            y,
+            w,
+            h,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            hinst,
+            ptr::null(),
+        )
+    };
+    if !hwnd.is_null() {
+        // SAFETY: Excludes the HUD from `BitBlt` / desktop capture on Windows 10 2004+.
+        unsafe {
+            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDE_FROM_CAPTURE);
+            crate::modern_ui::win32::apply_modern_window_chrome(hwnd, true, None);
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+    }
+    hwnd
+}
+
+/// Updates the floating scroll-capture HUD with the latest captured frame count.
+///
+/// # Arguments
+/// * `hud` - HUD window handle (may be null).
+/// * `frames` - Total frames stitched so far.
+///
+/// # Returns
+/// * `()` - Stores count and triggers a repaint.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// update_scroll_hud(hud, 5);
+/// ```
+#[cfg(windows)]
+fn update_scroll_hud(hud: windows_sys::Win32::Foundation::HWND, frames: usize) {
+    SCROLL_HUD_FRAMES.store(frames, std::sync::atomic::Ordering::Relaxed);
+    if !hud.is_null() {
+        // SAFETY: Invalidating the worker-owned HUD window.
+        unsafe { windows_sys::Win32::Graphics::Gdi::InvalidateRect(hud, std::ptr::null(), 0) };
+    }
+}
+
+/// Pumps HUD messages and checks whether `Esc` was pressed or a stop was requested.
+///
+/// # Arguments
+/// * `hud` - HUD window handle (may be null).
+///
+/// # Returns
+/// * `bool` - `true` if scroll capture should stop immediately.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// if scroll_should_stop(hud) { break; }
+/// ```
+#[cfg(windows)]
+fn scroll_should_stop(hud: windows_sys::Win32::Foundation::HWND) -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage,
+    };
+
+    if !hud.is_null() {
+        // SAFETY: Zero-initialized `MSG` for pumping worker-thread HUD clicks/paints.
+        let mut msg: MSG = unsafe { std::mem::zeroed() };
+        // SAFETY: Non-blocking message pump on the worker thread's own HUD window.
+        while unsafe { PeekMessageW(&mut msg, hud, 0, 0, PM_REMOVE) } != 0 {
+            // SAFETY: Standard Win32 dispatch pair.
+            unsafe {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+    // Check both current held bit (0x8000) and edge-triggered bit (0x0001) so quick Esc taps are never missed.
+    // SAFETY: `GetAsyncKeyState` is thread-safe and has no preconditions.
+    let esc_state = unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE)) } as u16;
+    (esc_state & 0x8001) != 0 || SCROLL_STOP.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Destroys the worker-thread floating scroll-capture HUD window if created.
+///
+/// # Arguments
+/// * `hud` - HUD window handle (may be null).
+///
+/// # Returns
+/// * `()` - Releases the window handle.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// destroy_scroll_hud(hud);
+/// ```
+#[cfg(windows)]
+fn destroy_scroll_hud(hud: windows_sys::Win32::Foundation::HWND) {
+    if !hud.is_null() {
+        // SAFETY: Destroying the worker-thread HUD window before the thread exits.
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(hud) };
+    }
+}
+
+/// Win32 window procedure for the floating scroll-capture HUD pill.
+///
+/// # Arguments
+/// * `hwnd` - HUD window handle.
+/// * `msg` - Win32 message identifier.
+/// * `wparam` - Message `WPARAM`.
+/// * `lparam` - Message `LPARAM`.
+///
+/// # Returns
+/// * `windows_sys::Win32::Foundation::LRESULT` - Standard Win32 message result.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// wc.lpfnWndProc = Some(scroll_hud_wnd_proc);
+/// ```
+#[cfg(windows)]
+unsafe extern "system" fn scroll_hud_wnd_proc(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    msg: u32,
+    wparam: windows_sys::Win32::Foundation::WPARAM,
+    lparam: windows_sys::Win32::Foundation::LPARAM,
+) -> windows_sys::Win32::Foundation::LRESULT {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Gdi::{BeginPaint, DeleteObject, EndPaint, PAINTSTRUCT};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DefWindowProcW, GetClientRect, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_PAINT,
+    };
+
+    match msg {
+        WM_ERASEBKGND => 1,
+        WM_LBUTTONDOWN => {
+            request_stop();
+            0
+        }
+        WM_PAINT => {
+            // SAFETY: Standard paint pair on the HUD window.
+            let mut ps: PAINTSTRUCT = unsafe { std::mem::zeroed() };
+            // SAFETY: Paired with `EndPaint`.
+            let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
+            let mut rc = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            // SAFETY: Querying client rect of live HUD window.
+            unsafe { GetClientRect(hwnd, &mut rc) };
+            let cw = (rc.right - rc.left).max(1);
+            let ch = (rc.bottom - rc.top).max(1);
+            // SAFETY: Offscreen 32bpp DIB rendering.
+            let dib_opt = unsafe { crate::modern_ui::win32::OffscreenDib::create(hdc, cw, ch) };
+            if let Some(mut dib) = dib_opt {
+                {
+                    let mut surf = dib.surface();
+                    surf.clear(crate::modern_ui::DesignTokens::SURFACE_TILE_1);
+                }
+                let frames = SCROLL_HUD_FRAMES.load(std::sync::atomic::Ordering::Relaxed);
+                let label = format!("Scrolling ({frames}) · Click / Esc");
+                let font = crate::ui::gdi::create_ui_font_weighted(
+                    13,
+                    crate::ui::gdi::UiFontWeight::Semibold,
+                    false,
+                );
+                // SAFETY: Drawing centered label on `dib.hdc()` and presenting to `hdc`.
+                unsafe {
+                    crate::ui::gdi::draw_centered_label(
+                        dib.hdc(),
+                        crate::ui::UiRect::new(0, 0, cw, ch),
+                        &label,
+                        font,
+                        crate::modern_ui::DesignTokens::ON_DARK,
+                    );
+                    if !font.is_null() {
+                        DeleteObject(font);
+                    }
+                    dib.present(hdc);
+                }
+            }
+            // SAFETY: Matches `BeginPaint`.
+            unsafe { EndPaint(hwnd, &ps) };
+            0
+        }
+        // SAFETY: Forwarding unhandled messages to default window proc.
+        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
 }
 
 /// Reports that scroll capture requires the native Windows shell.

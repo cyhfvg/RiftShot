@@ -529,7 +529,9 @@ pub(super) unsafe extern "system" fn tray_wnd_proc(
         super::win32::WM_SCROLL_CAPTURE_DONE => {
             if let Some(res) = crate::scroll_capture::drain_completed_result() {
                 match res {
-                    Ok(stitched) => open_editor_from_coordinator(stitched, None),
+                    Ok((stitched, action, region)) => {
+                        handle_overlay_completed(stitched, action, region);
+                    }
                     Err(err) => {
                         // SAFETY: `hwnd` is the live hidden tray coordinator window on the UI thread.
                         unsafe { show_error_box(hwnd, &err.to_string()) };
