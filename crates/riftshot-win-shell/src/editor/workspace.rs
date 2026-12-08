@@ -1,6 +1,7 @@
 //! Single-window multi-tab workspace managing multiple open screenshots inside one Editor window.
 
 use riftshot_core::annotate::{LineStyle, TextBoxStyle};
+use riftshot_core::beautify::{compute_beautify_layout, render_beautified};
 use riftshot_core::image_buf::{RgbaColor, RgbaImage};
 
 use super::{WinBeautifyPanel, WinEditorController, WinEditorTool};
@@ -24,6 +25,66 @@ pub struct WinEditorTab {
     pub beautify: WinBeautifyPanel,
     /// Whether this tab has unexported annotation or beautify edits since last Copy/Save.
     pub is_dirty: bool,
+}
+
+impl WinEditorTab {
+    /// Returns `(display_width, display_height, content_x, content_y)` for this tab's canvas.
+    ///
+    /// When Beautify is enabled, returns the framed output dimensions and centered screenshot
+    /// origin; otherwise returns the raw screenshot dimensions with `(0, 0)` offset.
+    ///
+    /// # Arguments
+    /// * `&self` - Tab reference.
+    ///
+    /// # Returns
+    /// * `(u32, u32, u32, u32)` - `(disp_w, disp_h, content_x, content_y)`.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let (dw, dh, ox, oy) = tab.display_layout();
+    /// ```
+    #[must_use]
+    pub fn display_layout(&self) -> (u32, u32, u32, u32) {
+        let (iw, ih) = self.ctrl.image_dimensions();
+        if !self.beautify.enabled {
+            return (iw, ih, 0, 0);
+        }
+        let cfg = self.beautify.to_core_config();
+        let layout = compute_beautify_layout(iw, ih, &cfg);
+        (
+            layout.out_width,
+            layout.out_height,
+            layout.content_x,
+            layout.content_y,
+        )
+    }
+
+    /// Renders this tab's composited RGBA8 image, applying Beautify framing when enabled.
+    ///
+    /// # Arguments
+    /// * `&self` - Tab reference.
+    ///
+    /// # Returns
+    /// * [`RgbaImage`] - Composited (and optionally beautified) RGBA8 image.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Falls back to the raw composited image if Beautify rendering fails.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let img = tab.render_display_image();
+    /// ```
+    #[must_use]
+    pub fn render_display_image(&self) -> RgbaImage {
+        let raw = self.ctrl.render();
+        if !self.beautify.enabled {
+            return raw;
+        }
+        render_beautified(&raw, &self.beautify.to_core_config()).unwrap_or(raw)
+    }
 }
 
 /// Multi-panel tab manager backing the single shared Windows Editor window.
@@ -882,6 +943,7 @@ impl WinEditorWorkspace {
         let color = self.color;
         let stroke = self.stroke_width;
         let dash = self.dash_style;
+        let callout = self.callout_style;
         let fam = self.font_family.clone();
         let fsize = self.font_size;
         if let Some(tab) = self.tabs.get_mut(self.active_index) {
@@ -889,6 +951,7 @@ impl WinEditorWorkspace {
             tab.ctrl.set_color(color);
             tab.ctrl.set_stroke_width(stroke);
             tab.ctrl.set_line_style(dash);
+            tab.ctrl.set_callout_style(callout);
             tab.ctrl.set_font_family(fam);
             tab.ctrl.set_font_size(fsize);
         }

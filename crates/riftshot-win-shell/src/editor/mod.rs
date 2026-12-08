@@ -33,7 +33,9 @@ mod win32_paint;
 mod win32_style_menu;
 mod workspace;
 pub use crate::stitcher::WinStitchController;
-pub use beautify::{WinAspectPreset, WinBackdropPreset, WinBeautifyPanel, framed_size};
+pub use beautify::{
+    WinAspectPreset, WinBackdropPreset, WinBeautifyPanel, clamp_beautify_step, framed_size,
+};
 use riftshot_core::annotate::{AnnotationSession, DEFAULT_MAX_HISTORY, LineStyle, TextBoxStyle};
 use riftshot_core::image_buf::{RgbaColor, RgbaImage};
 pub use tool::{FONT_SIZE_PRESETS, WINDOWS_FONT_FAMILIES, WinEditorTool};

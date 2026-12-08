@@ -51,18 +51,21 @@ pub(super) fn current_canvas_viewport(
         let guard = slot.borrow();
         let ed = guard.as_ref().filter(|e| e.hwnd == editor_hwnd)?;
         let tab = ed.workspace.active_tab()?;
-        let (iw, ih) = tab.ctrl.image_dimensions();
+        let (iw, ih, ox, oy) = tab.display_layout();
         let pad = scale_for_dpi(28, ed.dpi);
-        Some(CanvasViewport::compute_zoomed(CanvasProjection {
-            client_w: cw,
-            client_h: ch,
-            img_w: iw as i32,
-            img_h: ih as i32,
-            scroll_x: tab.scroll_x,
-            scroll_y: tab.scroll_y,
-            pad,
-            zoom_millis: tab.zoom_millis,
-        }))
+        Some(
+            CanvasViewport::compute_zoomed(CanvasProjection {
+                client_w: cw,
+                client_h: ch,
+                img_w: iw as i32,
+                img_h: ih as i32,
+                scroll_x: tab.scroll_x,
+                scroll_y: tab.scroll_y,
+                pad,
+                zoom_millis: tab.zoom_millis,
+            })
+            .with_content_offset(ox as i32, oy as i32),
+        )
     })
 }
 

@@ -9,6 +9,66 @@ const SHADOW_OFFSET_Y: f32 = 10.0;
 /// Outer diffusion radius of the soft drop shadow in pixels.
 const SHADOW_BLUR_RADIUS: f32 = 22.0;
 
+/// Output canvas dimensions and centered inner screenshot origin produced by [`render_beautified`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BeautifyLayout {
+    /// Framed output width in pixels.
+    pub out_width: u32,
+    /// Framed output height in pixels.
+    pub out_height: u32,
+    /// Horizontal offset (in output pixels) where the source screenshot top-left lands.
+    pub content_x: u32,
+    /// Vertical offset (in output pixels) where the source screenshot top-left lands.
+    pub content_y: u32,
+}
+
+/// Computes the deterministic framed canvas dimensions and centered source origin for `config`.
+///
+/// # Arguments
+/// * `src_w` - Source screenshot width in pixels.
+/// * `src_h` - Source screenshot height in pixels.
+/// * `config` - Beautify padding and optional target aspect ratio preset.
+///
+/// # Returns
+/// * [`BeautifyLayout`] - Framed output dimensions and `(content_x, content_y)` inner origin.
+///
+/// # Errors / Exceptions
+/// * None. Arithmetic uses saturating `u32`/`u64` operations.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::beautify::{BeautifyConfig, compute_beautify_layout};
+///
+/// let layout = compute_beautify_layout(200, 100, &BeautifyConfig::default());
+/// assert_eq!(layout.out_width, 328);
+/// assert_eq!(layout.out_height, 228);
+/// assert_eq!((layout.content_x, layout.content_y), (64, 64));
+/// ```
+#[must_use]
+pub fn compute_beautify_layout(src_w: u32, src_h: u32, config: &BeautifyConfig) -> BeautifyLayout {
+    let pad = config.padding;
+    let mut width = src_w.saturating_add(pad.saturating_mul(2)).max(1);
+    let mut height = src_h.saturating_add(pad.saturating_mul(2)).max(1);
+    if let Some(aspect) = config.aspect {
+        let (rw, rh) = aspect.ratio();
+        if u64::from(width) * u64::from(rh) > u64::from(height) * u64::from(rw) {
+            height = u32::try_from((u64::from(width) * u64::from(rh) / u64::from(rw)).max(1))
+                .unwrap_or(height);
+        } else {
+            width = u32::try_from((u64::from(height) * u64::from(rw) / u64::from(rh)).max(1))
+                .unwrap_or(width);
+        }
+    }
+    let content_x = width.saturating_sub(src_w) / 2;
+    let content_y = height.saturating_sub(src_h) / 2;
+    BeautifyLayout {
+        out_width: width,
+        out_height: height,
+        content_x,
+        content_y,
+    }
+}
+
 /// Renders `image` inside a padded, rounded, optionally shadowed backdrop.
 ///
 /// # Arguments
@@ -26,23 +86,15 @@ const SHADOW_BLUR_RADIUS: f32 = 22.0;
 /// let framed = render_beautified(&shot, &BeautifyConfig::default())?;
 /// ```
 pub fn render_beautified(image: &RgbaImage, config: &BeautifyConfig) -> CoreResult<RgbaImage> {
-    let pad = config.padding;
-    let mut width = image.width().saturating_add(pad.saturating_mul(2)).max(1);
-    let mut height = image.height().saturating_add(pad.saturating_mul(2)).max(1);
-    if let Some(aspect) = config.aspect {
-        let (rw, rh) = aspect.ratio();
-        if u64::from(width) * u64::from(rh) > u64::from(height) * u64::from(rw) {
-            height = u32::try_from((u64::from(width) * u64::from(rh) / u64::from(rw)).max(1))
-                .unwrap_or(height);
-        } else {
-            width = u32::try_from((u64::from(height) * u64::from(rw) / u64::from(rh)).max(1))
-                .unwrap_or(width);
-        }
-    }
-    let mut canvas = RgbaImage::filled(width, height, RgbaColor::transparent())?;
+    let layout = compute_beautify_layout(image.width(), image.height(), config);
+    let mut canvas = RgbaImage::filled(
+        layout.out_width,
+        layout.out_height,
+        RgbaColor::transparent(),
+    )?;
     fill_backdrop(&mut canvas, config.backdrop);
-    let x = (width.saturating_sub(image.width())) / 2;
-    let y = (height.saturating_sub(image.height())) / 2;
+    let x = layout.content_x;
+    let y = layout.content_y;
     if config.shadow {
         draw_soft_rounded_shadow(
             &mut canvas,

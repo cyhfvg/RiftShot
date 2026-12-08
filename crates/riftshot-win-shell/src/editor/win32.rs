@@ -290,7 +290,8 @@ pub fn open_editor_window(image: RgbaImage, title: Option<String>) -> Result<()>
                     ed.active_dropdown = None;
                     ed.beautify_drawer_open = false;
                     if let Some(tab) = ed.workspace.active_tab() {
-                        ed.rendered_bgra = std::sync::Arc::new(rgba_to_bgra(&tab.ctrl.render()));
+                        ed.rendered_bgra =
+                            std::sync::Arc::new(rgba_to_bgra(&tab.render_display_image()));
                         ed.status_text = wtr_args(
                             "editor.status.tab_added",
                             &[

@@ -316,6 +316,33 @@ pub fn framed_size(panel: &WinBeautifyPanel, img_w: u32, img_h: u32) -> (u32, u3
     (width, height)
 }
 
+/// Applies a signed stepper delta to a Beautify pixel parameter, clamping cleanly to `0..=512`.
+///
+/// # Arguments
+/// * `current` - Current unsigned pixel value (`0..=512`).
+/// * `delta` - Signed increment or decrement.
+///
+/// # Returns
+/// * `u32` - Updated pixel value clamped to `0..=512`.
+///
+/// # Errors / Exceptions
+/// * None. Arithmetic runs in `i32` before clamping so negative deltas never underflow `u32`.
+///
+/// # Examples
+/// ```
+/// use riftshot_win_shell::editor::clamp_beautify_step;
+///
+/// assert_eq!(clamp_beautify_step(64, -8), 56);
+/// assert_eq!(clamp_beautify_step(4, -8), 0);
+/// assert_eq!(clamp_beautify_step(510, 8), 512);
+/// ```
+#[must_use]
+pub fn clamp_beautify_step(current: u32, delta: i32) -> u32 {
+    (current.min(512) as i32)
+        .saturating_add(delta)
+        .clamp(0, 512) as u32
+}
+
 #[cfg(test)]
 mod tests {
     use super::{WinAspectPreset, WinBackdropPreset, WinBeautifyPanel, framed_size};
@@ -386,5 +413,13 @@ mod tests {
             WinAspectPreset::Classic.label_key(),
             "editor.beautify.aspect.classic"
         );
+    }
+
+    #[test]
+    fn clamp_beautify_step_handles_negative_deltas_without_underflow() {
+        assert_eq!(super::clamp_beautify_step(64, -8), 56);
+        assert_eq!(super::clamp_beautify_step(4, -8), 0);
+        assert_eq!(super::clamp_beautify_step(0, -4), 0);
+        assert_eq!(super::clamp_beautify_step(508, 8), 512);
     }
 }

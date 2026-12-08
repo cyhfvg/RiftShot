@@ -723,7 +723,7 @@ pub(super) fn sync_canvas_scrollbars(editor_hwnd: HWND) {
         let guard = slot.borrow();
         let ed = guard.as_ref().filter(|e| e.hwnd == editor_hwnd)?;
         let tab = ed.workspace.active_tab()?;
-        let (iw, ih) = tab.ctrl.image_dimensions();
+        let (iw, ih, _, _) = tab.display_layout();
         Some((
             ed.canvas_hwnd,
             iw as i32,

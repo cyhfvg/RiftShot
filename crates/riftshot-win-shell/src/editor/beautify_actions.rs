@@ -9,9 +9,11 @@ use riftshot_core::image_buf::RgbaImage;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
 
-use super::WinAspectPreset;
-use super::WinBackdropPreset;
+use super::beautify::clamp_beautify_step;
 use super::win32::{EDITOR, EditorDropdown};
+use super::win32_actions::refresh_editor_canvas;
+use super::win32_geom::sync_canvas_scrollbars;
+use super::{WinAspectPreset, WinBackdropPreset};
 use crate::modern_ui::win32::show_modern_dropdown_menu;
 
 use crate::ui::gdi::show_error_box;
@@ -78,21 +80,28 @@ pub(super) enum BeautifyField {
 /// step_beautify_field(hwnd, BeautifyField::Padding, 8);
 /// ```
 pub(super) fn step_beautify_field(hwnd: HWND, field: BeautifyField, delta: i32) {
-    EDITOR.with(|slot| {
+    let changed = EDITOR.with(|slot| {
         if let Some(ed) = slot.borrow_mut().as_mut()
             && ed.hwnd == hwnd
             && let Some(panel) = ed.workspace.active_beautify_panel_mut()
         {
             let next = match field {
-                BeautifyField::Padding => panel.padding.saturating_add(delta as u32).min(512),
-                BeautifyField::Radius => panel.corner_radius.saturating_add(delta as u32).min(512),
+                BeautifyField::Padding => clamp_beautify_step(panel.padding, delta),
+                BeautifyField::Radius => clamp_beautify_step(panel.corner_radius, delta),
             };
             match field {
                 BeautifyField::Padding => panel.padding = next,
                 BeautifyField::Radius => panel.corner_radius = next,
             }
+            panel.enabled = true;
+            return true;
         }
+        false
     });
+    if changed {
+        refresh_editor_canvas(hwnd, None);
+        sync_canvas_scrollbars(hwnd);
+    }
     // SAFETY: Repainting the Beautify drawer after a stepper change.
     unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
 }
@@ -177,12 +186,14 @@ pub(super) fn open_beautify_dropdown(hwnd: HWND, dropdown: BeautifyDropdown) {
     };
     // SAFETY: Opening modern popover dropdown for Beautify preset selection.
     let chosen = unsafe { show_modern_dropdown_menu(hwnd, pill_rc, &items, cur_idx, dpi) };
-    EDITOR.with(|slot| {
+    let applied = EDITOR.with(|slot| {
         if let Some(ed) = slot.borrow_mut().as_mut()
             && ed.hwnd == hwnd
         {
             ed.active_dropdown = None;
-            if let Some(panel) = ed.workspace.active_beautify_panel_mut() {
+            if let Some(idx) = chosen
+                && let Some(panel) = ed.workspace.active_beautify_panel_mut()
+            {
                 match dropdown {
                     BeautifyDropdown::Backdrop => {
                         let presets = [
@@ -190,7 +201,11 @@ pub(super) fn open_beautify_dropdown(hwnd: HWND, dropdown: BeautifyDropdown) {
                             WinBackdropPreset::White,
                             WinBackdropPreset::Dark,
                         ];
-                        panel.backdrop = presets[chosen.unwrap_or(0)];
+                        if let Some(&preset) = presets.get(idx) {
+                            panel.backdrop = preset;
+                            panel.enabled = true;
+                            return true;
+                        }
                     }
                     BeautifyDropdown::Aspect => {
                         let presets = [
@@ -199,12 +214,21 @@ pub(super) fn open_beautify_dropdown(hwnd: HWND, dropdown: BeautifyDropdown) {
                             WinAspectPreset::Classic,
                             WinAspectPreset::Square,
                         ];
-                        panel.aspect = presets[chosen.unwrap_or(0)];
+                        if let Some(&preset) = presets.get(idx) {
+                            panel.aspect = preset;
+                            panel.enabled = true;
+                            return true;
+                        }
                     }
                 };
             }
         }
+        false
     });
+    if applied {
+        refresh_editor_canvas(hwnd, None);
+        sync_canvas_scrollbars(hwnd);
+    }
     // SAFETY: Repainting the Beautify drawer after a preset change.
     unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
 }

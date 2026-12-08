@@ -411,7 +411,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     if !tab.ctrl.move_selected(dx, dy).unwrap_or(false) {
                         return DragPaint::None;
                     }
-                    if tab.ctrl.selected_count() > 1 {
+                    if tab.ctrl.selected_count() > 1 || tab.beautify.enabled {
                         return DragPaint::Full;
                     }
                     let (iw, ih) = tab.ctrl.image_dimensions();
@@ -717,7 +717,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 let guard = slot.borrow();
                 let ed = guard.as_ref().filter(|e| e.hwnd == editor_hwnd)?;
                 let tab = ed.workspace.active_tab()?;
-                let (iw, ih) = tab.ctrl.image_dimensions();
+                let (iw, ih, ox, oy) = tab.display_layout();
                 let pad = scale_for_dpi(28, ed.dpi);
                 let vp = CanvasViewport::compute_zoomed(CanvasProjection {
                     client_w: cw,
@@ -728,7 +728,8 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     scroll_y: tab.scroll_y,
                     pad,
                     zoom_millis: tab.zoom_millis,
-                });
+                })
+                .with_content_offset(ox as i32, oy as i32);
                 let selected_ids = super::selection::selected_ids(&tab.ctrl);
                 let selected_outlines = selected_ids
                     .iter()

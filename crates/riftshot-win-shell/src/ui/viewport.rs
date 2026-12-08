@@ -50,6 +50,10 @@ pub struct CanvasViewport {
     pub draw_h: i32,
     /// Zoom in thousandths (`1000` = 100%). Clamped to `100..=8000`.
     pub zoom_millis: i32,
+    /// Horizontal pixel offset of the inner screenshot inside a beautified display image (`0` when unframed).
+    pub content_offset_x: i32,
+    /// Vertical pixel offset of the inner screenshot inside a beautified display image (`0` when unframed).
+    pub content_offset_y: i32,
 }
 
 impl CanvasViewport {
@@ -193,7 +197,37 @@ impl CanvasViewport {
             draw_w,
             draw_h,
             zoom_millis,
+            content_offset_x: 0,
+            content_offset_y: 0,
         }
+    }
+
+    /// Attaches a Beautify inner-content origin offset `(ox, oy)` in display image pixels.
+    ///
+    /// # Arguments
+    /// * `self` - Base computed viewport.
+    /// * `ox` - Horizontal content offset in display image pixels.
+    /// * `oy` - Vertical content offset in display image pixels.
+    ///
+    /// # Returns
+    /// * [`Self`] - Viewport whose [`Self::screen_to_image`] and [`Self::image_to_screen`] translate by `(ox, oy)`.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::ui::CanvasViewport;
+    ///
+    /// let vp = CanvasViewport::compute(800, 600, 528, 328, 0, 0, 16).with_content_offset(64, 64);
+    /// let (sx, sy) = vp.image_to_screen(10.0, 20.0);
+    /// assert_eq!(vp.screen_to_image(sx, sy), (10.0, 20.0));
+    /// ```
+    #[must_use]
+    pub const fn with_content_offset(mut self, ox: i32, oy: i32) -> Self {
+        self.content_offset_x = ox;
+        self.content_offset_y = oy;
+        self
     }
 
     /// Converts canvas client pixel coordinates to source image pixel coordinates.
@@ -221,8 +255,8 @@ impl CanvasViewport {
         let dw = self.draw_w.max(1) as f32;
         let dh = self.draw_h.max(1) as f32;
         (
-            (sx - self.origin_x) as f32 * self.image_w as f32 / dw,
-            (sy - self.origin_y) as f32 * self.image_h as f32 / dh,
+            (sx - self.origin_x) as f32 * self.image_w as f32 / dw - self.content_offset_x as f32,
+            (sy - self.origin_y) as f32 * self.image_h as f32 / dh - self.content_offset_y as f32,
         )
     }
 
@@ -251,8 +285,10 @@ impl CanvasViewport {
         let dw = self.draw_w.max(1) as f32;
         let dh = self.draw_h.max(1) as f32;
         (
-            (ix * dw / self.image_w.max(1) as f32).round() as i32 + self.origin_x,
-            (iy * dh / self.image_h.max(1) as f32).round() as i32 + self.origin_y,
+            ((ix + self.content_offset_x as f32) * dw / self.image_w.max(1) as f32).round() as i32
+                + self.origin_x,
+            ((iy + self.content_offset_y as f32) * dh / self.image_h.max(1) as f32).round() as i32
+                + self.origin_y,
         )
     }
 

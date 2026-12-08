@@ -2,7 +2,7 @@
 
 mod render;
 
-pub use render::render_beautified;
+pub use render::{BeautifyLayout, compute_beautify_layout, render_beautified};
 
 use crate::image_buf::RgbaColor;
 use serde::{Deserialize, Serialize};

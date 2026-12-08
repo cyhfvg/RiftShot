@@ -49,7 +49,7 @@ pub(super) fn refresh_editor_canvas(editor_hwnd: HWND, status: Option<String>) {
         let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
         if let Some(tab) = ed.workspace.active_tab_mut() {
             tab.is_dirty = !tab.ctrl.session.items().is_empty() || tab.beautify.enabled;
-            ed.rendered_bgra = std::sync::Arc::new(rgba_to_bgra(&tab.ctrl.render()));
+            ed.rendered_bgra = std::sync::Arc::new(rgba_to_bgra(&tab.render_display_image()));
         }
         if let Some(s) = status {
             ed.status_text = s;
@@ -244,7 +244,7 @@ pub(super) fn close_editor_tab(hwnd: HWND, index: usize) {
         ed.drag_tab_target = None;
         ed.active_dropdown = None;
         if let Some(tab) = ed.workspace.active_tab() {
-            ed.rendered_bgra = std::sync::Arc::new(rgba_to_bgra(&tab.ctrl.render()));
+            ed.rendered_bgra = std::sync::Arc::new(rgba_to_bgra(&tab.render_display_image()));
             ed.status_text = format_ready_status(ed.workspace.tool());
         }
         (Some(Some(ed.canvas_hwnd)), release_capture)
@@ -372,7 +372,7 @@ pub(super) fn switch_editor_tab(hwnd: HWND, index: usize) {
         ed.dragging_selection = false;
         ed.active_dropdown = None;
         if let Some(tab) = ed.workspace.active_tab() {
-            ed.rendered_bgra = std::sync::Arc::new(rgba_to_bgra(&tab.ctrl.render()));
+            ed.rendered_bgra = std::sync::Arc::new(rgba_to_bgra(&tab.render_display_image()));
             ed.status_text = format_ready_status(ed.workspace.tool());
         }
         Some(ed.canvas_hwnd)
@@ -463,6 +463,10 @@ pub(super) fn execute_editor_target_inner(
                     panel.enabled = !panel.enabled;
                 }
             });
+            refresh_editor_canvas(hwnd, None);
+            sync_canvas_scrollbars(hwnd);
+            // SAFETY: Repainting Beautify drawer & bottom toggle button.
+            unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
         }
         EditorHitTarget::BeautifyPaddingMinus => {
             super::beautify_actions::step_beautify_field(
@@ -498,8 +502,13 @@ pub(super) fn execute_editor_target_inner(
                     && let Some(panel) = ed.workspace.active_beautify_panel_mut()
                 {
                     panel.shadow = !panel.shadow;
+                    panel.enabled = true;
                 }
             });
+            refresh_editor_canvas(hwnd, None);
+            sync_canvas_scrollbars(hwnd);
+            // SAFETY: Repainting Beautify drawer after toggling drop shadow.
+            unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
         }
         EditorHitTarget::BeautifyBackdrop => {
             super::beautify_actions::open_beautify_dropdown(
