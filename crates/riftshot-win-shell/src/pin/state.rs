@@ -500,7 +500,7 @@ pub(super) fn commit_markup_stroke(pin: &mut PinState) {
     let kind = match markup.tool {
         PinMarkTool::Highlighter => AnnotationKind::Highlighter {
             points,
-            color: RgbaColor::rgb(255, 214, 10),
+            color: RgbaColor::new(255, 214, 10, 145),
             stroke_width: 14.0,
         },
         PinMarkTool::Rect => {

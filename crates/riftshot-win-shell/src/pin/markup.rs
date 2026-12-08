@@ -193,7 +193,10 @@ pub(super) fn finish_stroke(hwnd: HWND) -> bool {
         let Some(pin) = guard.get_mut(&(hwnd as isize)) else {
             return false;
         };
-        if pin.markup.is_none() {
+        let Some(markup) = pin.markup.as_mut() else {
+            return false;
+        };
+        if !markup.active || markup.stroke.is_empty() {
             return false;
         }
         commit_markup_stroke(pin);
@@ -207,6 +210,31 @@ pub(super) fn finish_stroke(hwnd: HWND) -> bool {
         }
     }
     consumed
+}
+
+/// Discards any in-progress markup stroke when mouse capture is lost externally.
+///
+/// # Arguments
+/// * `hwnd` - Pin window handle.
+///
+/// # Returns
+/// * `()` - Clears any uncommitted stroke points.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// cancel_stroke(hwnd);
+/// ```
+pub(super) fn cancel_stroke(hwnd: HWND) {
+    PINS.with(|slot| {
+        if let Some(pin) = slot.borrow_mut().get_mut(&(hwnd as isize))
+            && let Some(markup) = pin.markup.as_mut()
+        {
+            markup.stroke.clear();
+        }
+    });
 }
 
 /// Handles markup keyboard shortcuts.

@@ -520,6 +520,27 @@ fn capsule_geom(hwnd: HWND) -> CapsuleGeom {
     })
 }
 
+/// Removes any cached folded-capsule geometry entry for `hwnd` when the pin is destroyed.
+///
+/// # Arguments
+/// * `hwnd` - Pin window handle being destroyed.
+///
+/// # Returns
+/// * `()` - Removes `hwnd` from `CAPSULE_GEOM` if present.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// forget_capsule_geom(hwnd);
+/// ```
+pub(super) fn forget_capsule_geom(hwnd: HWND) {
+    CAPSULE_GEOM.with(|slot| {
+        slot.borrow_mut().remove(&(hwnd as isize));
+    });
+}
+
 /// Paints the folded `140x28pt` capsule: parchment pill, Action Blue thumbnail strip, and name text.
 ///
 /// The thumbnail is a smooth downscale of the pinned capture's center, so the folded capsule still

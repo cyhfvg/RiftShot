@@ -487,6 +487,7 @@ final class PinWindow: NSWindow {
             showOpacityBadge()
             return
         }
+        guard !isFolded else { return }
         guard abs(event.scrollingDeltaY) > 0.01 else { return }
         let factor: CGFloat = event.scrollingDeltaY > 0 ? 1.1 : 1.0 / 1.1
         let next = min(max(scale * factor, 0.2), 4.0)
@@ -618,7 +619,11 @@ final class PinContentView: NSView {
     override func mouseDown(with event: NSEvent) {
         owner?.makeKey()
         if event.clickCount == 2 {
-            owner?.resetScaleToActualSize()
+            if owner?.isFolded == true {
+                owner?.toggleFold()
+            } else {
+                owner?.resetScaleToActualSize()
+            }
             return
         }
         if owner?.beginMarkupStroke(with: event, in: self) == true {

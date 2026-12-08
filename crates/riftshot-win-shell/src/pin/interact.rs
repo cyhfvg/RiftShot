@@ -73,7 +73,11 @@ pub(super) unsafe extern "system" fn pin_wnd_proc(
             0
         }
         WM_LBUTTONDBLCLK => {
-            resize_about_center(hwnd, None);
+            if is_pin_folded(hwnd) {
+                toggle_fold(hwnd);
+            } else {
+                resize_about_center(hwnd, None);
+            }
             0
         }
         WM_LBUTTONUP => {
@@ -97,6 +101,7 @@ pub(super) unsafe extern "system" fn pin_wnd_proc(
             0
         }
         WM_CAPTURECHANGED => {
+            super::markup::cancel_stroke(hwnd);
             super::resize::clear_drag_state(hwnd);
             0
         }
@@ -107,7 +112,7 @@ pub(super) unsafe extern "system" fn pin_wnd_proc(
             if delta != 0 {
                 if ctrl {
                     adjust_opacity(hwnd, if delta > 0 { 1 } else { -1 });
-                } else {
+                } else if !is_pin_folded(hwnd) {
                     let factor = if delta > 0 { 1.1 } else { 1.0 / 1.1 };
                     resize_about_center(hwnd, Some(factor));
                 }
@@ -133,7 +138,9 @@ pub(super) unsafe extern "system" fn pin_wnd_proc(
             } else if ctrl && vk == u16::from(b'S') {
                 super::state::save_pin(hwnd);
             } else if ctrl && vk == u16::from(b'0') {
-                resize_about_center(hwnd, None);
+                if !is_pin_folded(hwnd) {
+                    resize_about_center(hwnd, None);
+                }
             } else if !ctrl && vk == u16::from(b'M') {
                 toggle_fold(hwnd);
             }
@@ -157,12 +164,36 @@ pub(super) unsafe extern "system" fn pin_wnd_proc(
             0
         }
         WM_DESTROY => {
+            super::paint::forget_capsule_geom(hwnd);
             forget_pin(hwnd);
             0
         }
         // SAFETY: Unhandled messages use the default procedure. `hwnd` is this pin window.
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
+}
+
+/// Returns whether the pin window `hwnd` is currently folded into its compact capsule form.
+///
+/// # Arguments
+/// * `hwnd` - Pin window handle.
+///
+/// # Returns
+/// * `bool` - `true` when folded into a capsule, `false` otherwise.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// if is_pin_folded(hwnd) { toggle_fold(hwnd); }
+/// ```
+fn is_pin_folded(hwnd: HWND) -> bool {
+    PINS.with(|slot| {
+        slot.borrow()
+            .get(&(hwnd as isize))
+            .is_some_and(|p| p.folded_rect.is_some())
+    })
 }
 
 /// Scales `hwnd` around its current screen center by `factor`.

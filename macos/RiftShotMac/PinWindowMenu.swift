@@ -87,27 +87,27 @@ extension PinWindow {
     /// - Throws: Never.
     /// - Example: Wired to context menu Copy item.
     @objc private func copyPinMenuAction() {
-        onCopy(source)
+        onCopy(markedImage ?? source)
     }
 
-    /// Opens the interactive save sheet for the pinned screenshot's original pixels.
+    /// Opens the interactive save sheet for the pinned screenshot's composited pixels.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Wired to context menu Save item.
     @objc private func savePinMenuAction() {
-        onSave(source)
+        onSave(markedImage ?? source)
     }
 
-    /// Opens the pinned screenshot's original pixels as a new Editor tab.
+    /// Opens the pinned screenshot's composited pixels as a new Editor tab.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Wired to context menu Edit item.
     @objc private func editPinMenuAction() {
-        onEdit(source)
+        onEdit(markedImage ?? source)
     }
 
     /// Toggles mouse click-through mode on the pin body while keeping the hover titlebar interactive.
