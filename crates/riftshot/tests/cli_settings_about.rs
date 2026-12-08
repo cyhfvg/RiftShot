@@ -181,7 +181,7 @@ fn cli_beautify_convert_png8_and_history_settings_work_end_to_end() -> Result<()
     let framed_bytes = std::fs::read(&beautify_path)?;
     let framed = riftshot_core::codec::decode_image(&framed_bytes)?;
     assert_eq!((framed.width(), framed.height()), (48, 40));
-    assert_eq!(framed.get_pixel(0, 0), Some(RgbaColor::rgb(39, 39, 41)));
+    assert_eq!(framed.pixel(0, 0), Some(RgbaColor::rgb(39, 39, 41)));
 
     // 2. Convert with --png-compressed
     let conv_out = run_riftshot(

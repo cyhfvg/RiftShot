@@ -478,7 +478,6 @@ fn history_file_name(stamp: &str, seq: u32) -> String {
     }
 }
 
-
 /// Lists PNG files in `dir`, newest modification time first.
 ///
 /// # Arguments
