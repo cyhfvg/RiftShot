@@ -259,6 +259,22 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         window?.makeFirstResponder(canvasView)
     }
 
+    /// Resets transient Space-panning state when the Editor window loses keyboard focus so the
+    /// canvas never gets stuck in grab-hand mode after `⌘+Tab`.
+    ///
+    /// - Parameters:
+    ///   - notification: `NSWindow.didResignKeyNotification`.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit.
+    public func windowDidResignKey(_ notification: Notification) {
+        if canvasView.spacePan || canvasView.handPanning {
+            canvasView.spacePan = false
+            canvasView.handPanning = false
+            window?.invalidateCursorRects(for: canvasView)
+        }
+    }
+
     /// Confirms before closing the Editor window with unsaved annotation edits.
     ///
     /// - Parameters:

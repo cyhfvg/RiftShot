@@ -13,8 +13,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, GetClientRect, WM_CTLCOLOREDIT, WM_ERASEBKGND, WM_HSCROLL, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_PAINT, WM_SYSKEYDOWN, WM_VSCROLL,
+    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_PAINT, WM_SYSKEYDOWN, WM_VSCROLL,
 };
 
 use super::WinEditorTool;
@@ -77,6 +77,16 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
 
     match msg {
         WM_ERASEBKGND => 1,
+        WM_KILLFOCUS => {
+            EDITOR.with(|slot| {
+                if let Some(ed) = slot.borrow_mut().as_mut()
+                    && ed.canvas_hwnd == hwnd
+                {
+                    ed.canvas_panning = false;
+                }
+            });
+            0
+        }
         WM_HSCROLL => {
             handle_canvas_scroll(editor_hwnd, hwnd, false, wparam);
             0

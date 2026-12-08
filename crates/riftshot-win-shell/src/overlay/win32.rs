@@ -18,9 +18,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
     GetMessageW, HWND_TOPMOST, IDC_CROSS, IsWindow, LoadCursorW, MSG, PostMessageW, RegisterClassW,
     SW_SHOW, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage,
-    WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SYSKEYDOWN,
-    WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR,
+    WM_SYSKEYDOWN, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use super::win32_buffers::{ActiveOverlay, OverlayCompletionMode, OverlayGdiBuffers};
@@ -439,6 +439,14 @@ unsafe extern "system" fn overlay_wnd_proc(
 
     match msg {
         WM_ERASEBKGND => 1,
+        WM_KILLFOCUS => {
+            CURRENT_OVERLAY.with(|slot| {
+                if let Some(ov) = slot.borrow_mut().as_mut() {
+                    ov.state.set_space_panning(false);
+                }
+            });
+            0
+        }
         WM_SETCURSOR => {
             let (cx, cy) = CURRENT_OVERLAY.with(|slot| {
                 slot.borrow().as_ref().map_or((0, 0), |ov| {

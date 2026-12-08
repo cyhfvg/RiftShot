@@ -545,7 +545,7 @@ private final class StitchPreviewDocumentView: NSView {
         }
         isPanning = true
         panLastWindowPoint = event.locationInWindow
-        NSCursor.closedHand.push()
+        NSCursor.closedHand.set()
     }
 
     /// Scrolls the enclosing `NSScrollView` smoothly while dragging the zoomed preview.
@@ -585,8 +585,8 @@ private final class StitchPreviewDocumentView: NSView {
     override func mouseUp(with event: NSEvent) {
         if isPanning {
             isPanning = false
-            NSCursor.pop()
             window?.invalidateCursorRects(for: self)
+            NSCursor.arrow.set()
         } else {
             super.mouseUp(with: event)
         }

@@ -205,9 +205,45 @@ final class OverlayView: NSView {
             actionBar.isHidden = true
             return
         }
-        actionBar.frame = actionBar.computeFrame(forSelection: selection, inBounds: bounds)
+        let displayBounds = activeDisplayBounds(for: selection)
+        actionBar.frame = actionBar.computeFrame(forSelection: selection, inBounds: displayBounds)
         actionBar.isHidden = false
         window?.invalidateCursorRects(for: actionBar)
+    }
+
+    /// Resolves the view-space rectangle of the physical display owning `selection` so the floating
+    /// toolbar never lands in the empty dead zone of an L-shaped multi-display layout.
+    ///
+    /// - Parameters:
+    ///   - selection: Current selection rectangle in `OverlayView` flipped coordinates.
+    /// - Returns: Owning physical display rectangle, falling back to `bounds`.
+    /// - Throws: Never.
+    /// - Example: `let db = activeDisplayBounds(for: selection)`
+    private func activeDisplayBounds(for selection: NSRect) -> NSRect {
+        let anchor = NSPoint(x: selection.maxX - 1, y: selection.maxY - 1)
+        var bestRect: NSRect?
+        var bestArea: CGFloat = 0
+        for display in displays {
+            guard let offset = displayOffsets[display.displayID] else { continue }
+            let dRect = NSRect(
+                x: offset.x,
+                y: bounds.height - offset.y - display.appKitFrame.height,
+                width: display.appKitFrame.width,
+                height: display.appKitFrame.height
+            )
+            if dRect.contains(anchor) {
+                return dRect
+            }
+            let inter = dRect.intersection(selection)
+            if !inter.isNull {
+                let area = inter.width * inter.height
+                if area > bestArea {
+                    bestArea = area
+                    bestRect = dRect
+                }
+            }
+        }
+        return bestRect ?? bounds
     }
 
     /// Draws the full-desktop capture, darkened overlay outside selection, border, 8 handles,
@@ -427,16 +463,26 @@ final class OverlayView: NSView {
         let copyBadge = AppStateManager.shared.shortcutDisplay("overlay_copy_color")
         let topLine = copiedHexFeedback ?? "\(hex) [\(copyBadge)]"
         let rgb = "RGB(\(centerColor.r),\(centerColor.g),\(centerColor.b))"
+        let truncStyle = NSMutableParagraphStyle()
+        truncStyle.lineBreakMode = .byTruncatingTail
         let hexAttrs: [NSAttributedString.Key: Any] = [
             .font: DesignTextStyle.microLegal.font(monospaced: true),
             .foregroundColor: DesignColors.ink,
+            .paragraphStyle: truncStyle,
         ]
         let rgbAttrs: [NSAttributedString.Key: Any] = [
             .font: DesignTextStyle.microLegal.font(monospaced: true),
             .foregroundColor: DesignColors.inkMuted48,
+            .paragraphStyle: truncStyle,
         ]
-        (topLine as NSString).draw(at: NSPoint(x: lx + 24, y: ly + gridH + 6), withAttributes: hexAttrs)
-        (rgb as NSString).draw(at: NSPoint(x: lx + 8, y: ly + gridH + 25), withAttributes: rgbAttrs)
+        (topLine as NSString).draw(
+            in: NSRect(x: lx + 24, y: ly + gridH + 6, width: max(16, loupeW - 30), height: 16),
+            withAttributes: hexAttrs
+        )
+        (rgb as NSString).draw(
+            in: NSRect(x: lx + 8, y: ly + gridH + 25, width: max(16, loupeW - 16), height: 16),
+            withAttributes: rgbAttrs
+        )
     }
 
     /// Reads an RGBA pixel from `image` clamped to valid bounds.
