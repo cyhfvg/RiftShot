@@ -5,8 +5,9 @@ use std::ptr;
 
 use riftshot_core::stitch::{ResizeStrategy, StitchAlignment, StitchDirection};
 use windows_sys::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HALFTONE, IntersectClipRect, RestoreDC,
-    SRCCOPY, SaveDC, SetBrushOrgEx, SetStretchBltMode, StretchDIBits,
+    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, DIB_RGB_COLORS,
+    GdiAlphaBlend, HALFTONE, IntersectClipRect, RestoreDC, SRCCOPY, SaveDC, SetBrushOrgEx,
+    SetStretchBltMode, StretchDIBits,
 };
 
 use super::win32::StitcherRuntime;
@@ -606,7 +607,8 @@ pub(super) unsafe fn paint_modern_stitcher(
                 let clip = g.preview_card.inset(2, 2);
                 let saved_dc = SaveDC(dc);
                 IntersectClipRect(dc, clip.x, clip.y, clip.right(), clip.bottom());
-                if rt.ctrl.config().background.a < 255 {
+                let transparent_bg = rt.ctrl.config().background.a < 255;
+                if transparent_bg {
                     let cb_rc = UiRect::new(
                         dst.x.max(clip.x),
                         dst.y.max(clip.y),
@@ -616,32 +618,55 @@ pub(super) unsafe fn paint_modern_stitcher(
                     if cb_rc.width > 0 && cb_rc.height > 0 {
                         draw_checkerboard(dc, cb_rc, scale_for_dpi(10, dpi));
                     }
-                }
-                let mut bmi: BITMAPINFO = std::mem::zeroed();
-                bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
-                bmi.bmiHeader.biWidth = iw as i32;
-                bmi.bmiHeader.biHeight = -(ih as i32);
-                bmi.bmiHeader.biPlanes = 1;
-                bmi.bmiHeader.biBitCount = 32;
-                bmi.bmiHeader.biCompression = BI_RGB;
+                    if let Some(mut src_dib) = OffscreenDib::create(dc, iw as i32, ih as i32) {
+                        premultiply_bgra_into(bgra, src_dib.pixels_mut());
+                        let blend = BLENDFUNCTION {
+                            BlendOp: AC_SRC_OVER as u8,
+                            BlendFlags: 0,
+                            SourceConstantAlpha: 255,
+                            AlphaFormat: AC_SRC_ALPHA as u8,
+                        };
+                        GdiAlphaBlend(
+                            dc,
+                            dst.x,
+                            dst.y,
+                            dst.width,
+                            dst.height,
+                            src_dib.hdc(),
+                            0,
+                            0,
+                            iw as i32,
+                            ih as i32,
+                            blend,
+                        );
+                    }
+                } else {
+                    let mut bmi: BITMAPINFO = std::mem::zeroed();
+                    bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+                    bmi.bmiHeader.biWidth = iw as i32;
+                    bmi.bmiHeader.biHeight = -(ih as i32);
+                    bmi.bmiHeader.biPlanes = 1;
+                    bmi.bmiHeader.biBitCount = 32;
+                    bmi.bmiHeader.biCompression = BI_RGB;
 
-                SetStretchBltMode(dc, HALFTONE);
-                SetBrushOrgEx(dc, 0, 0, ptr::null_mut());
-                StretchDIBits(
-                    dc,
-                    dst.x,
-                    dst.y,
-                    dst.width,
-                    dst.height,
-                    0,
-                    0,
-                    iw as i32,
-                    ih as i32,
-                    bgra.as_ptr().cast(),
-                    &bmi,
-                    DIB_RGB_COLORS,
-                    SRCCOPY,
-                );
+                    SetStretchBltMode(dc, HALFTONE);
+                    SetBrushOrgEx(dc, 0, 0, ptr::null_mut());
+                    StretchDIBits(
+                        dc,
+                        dst.x,
+                        dst.y,
+                        dst.width,
+                        dst.height,
+                        0,
+                        0,
+                        iw as i32,
+                        ih as i32,
+                        bgra.as_ptr().cast(),
+                        &bmi,
+                        DIB_RGB_COLORS,
+                        SRCCOPY,
+                    );
+                }
                 if saved_dc != 0 {
                     RestoreDC(dc, saved_dc);
                 }
@@ -725,5 +750,31 @@ pub(super) unsafe fn paint_modern_stitcher(
         draw_centered_label(dc, g.btn_save, wtr("stitch.btn.save"), rt.bold_font, sav_fg);
 
         dib.present(hdc);
+    }
+}
+
+/// Converts straight BGRA8 pixels into premultiplied BGRA8 for `GdiAlphaBlend` (`AC_SRC_ALPHA`).
+///
+/// # Arguments
+/// * `src` - Straight BGRA8 source pixel buffer.
+/// * `dst` - Destination BGRA8 buffer of matching length.
+///
+/// # Returns
+/// * `()` - Writes premultiplied BGRA8 pixels into `dst`.
+///
+/// # Errors / Exceptions
+/// * None. Stops at the shorter of `src` and `dst`.
+///
+/// # Examples
+/// ```ignore
+/// premultiply_bgra_into(&bgra, src_dib.surface().bgra);
+/// ```
+fn premultiply_bgra_into(src: &[u8], dst: &mut [u8]) {
+    for (s, d) in src.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
+        let a = u16::from(s[3]);
+        d[0] = ((u16::from(s[0]) * a + 127) / 255) as u8;
+        d[1] = ((u16::from(s[1]) * a + 127) / 255) as u8;
+        d[2] = ((u16::from(s[2]) * a + 127) / 255) as u8;
+        d[3] = s[3];
     }
 }

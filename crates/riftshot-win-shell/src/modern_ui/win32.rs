@@ -133,6 +133,26 @@ impl OffscreenDib {
         self.mem_dc
     }
 
+    /// Borrows the raw top-down 32bpp BGRA pixel buffer mutably.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Exclusive mutable offscreen buffer.
+    ///
+    /// # Returns
+    /// * `&mut [u8]` - Mutable byte slice of `width * height * 4` BGRA8 bytes.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let pixels = dib.pixels_mut();
+    /// ```
+    pub fn pixels_mut(&mut self) -> &mut [u8] {
+        // SAFETY: `bits_ptr` points to `byte_len` owned bytes and `&mut self` guarantees exclusive access.
+        unsafe { std::slice::from_raw_parts_mut(self.bits_ptr, self.byte_len) }
+    }
+
     /// Borrows the surface as an anti-aliased [`AaSurface`] for rounded card/pill/shadow drawing.
     ///
     /// # Arguments
