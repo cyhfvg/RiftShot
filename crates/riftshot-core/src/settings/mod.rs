@@ -708,6 +708,16 @@ impl AppSettings {
             .to_string();
         self.capture_delay_secs = clamp_capture_delay_secs(self.capture_delay_secs);
         self.history_limit = clamp_history_limit(self.history_limit);
+        if let Some(region) = self.last_region
+            && (!region.x.is_finite()
+                || !region.y.is_finite()
+                || !region.width.is_finite()
+                || !region.height.is_finite()
+                || region.width < 1.0
+                || region.height < 1.0)
+        {
+            self.last_region = None;
+        }
     }
 
     /// Loads [`AppSettings`] from `path`, filling any omitted fields from `platform` defaults.
@@ -747,6 +757,8 @@ impl AppSettings {
             history_enabled: Option<bool>,
             history_limit: Option<u32>,
             shortcuts: Option<serde_json::Value>,
+            last_region: Option<crate::capture_math::LogicalRect>,
+            launch_at_login: Option<bool>,
         }
         let partial: PartialSettings = serde_json::from_str(&raw)?;
         let mut settings = Self::default_for_platform(platform);
@@ -773,6 +785,12 @@ impl AppSettings {
         }
         if let Some(limit) = partial.history_limit {
             settings.history_limit = limit;
+        }
+        if let Some(region) = partial.last_region {
+            settings.last_region = Some(region);
+        }
+        if let Some(launch) = partial.launch_at_login {
+            settings.launch_at_login = launch;
         }
         if let Some(sc_val) = partial.shortcuts {
             // Merge partial JSON object over platform defaults so omitted keys keep platform defaults.

@@ -160,3 +160,59 @@ fn capture_delay_defaults_omitted_field_and_clamps() {
     assert_eq!(omitted.language, "ja");
     let _ = fs::remove_file(&tmp_omit);
 }
+
+#[test]
+fn app_settings_round_trip_preserves_every_non_default_field() {
+    use crate::capture_math::LogicalRect;
+
+    let mut original = AppSettings::default_for_platform(PlatformKind::Windows);
+    original.language = "zh-CN".to_string();
+    original.copy_quality = OutputQuality::Original;
+    original.save_quality = OutputQuality::Compressed;
+    original.capture_delay_secs = 5;
+    original.save_directory = "/tmp/riftshot-custom".to_string();
+    original.filename_template = "Shot-{yyyy}-{index}".to_string();
+    original.history_enabled = true;
+    original.history_limit = 42;
+    original.shortcuts.capture_area = "Ctrl+Shift+Alt+F9".parse().expect("capture_area");
+    original.last_region = Some(LogicalRect {
+        x: -400.0,
+        y: 120.0,
+        width: 800.0,
+        height: 600.0,
+    });
+    original.launch_at_login = true;
+
+    let tmp_file = env::temp_dir().join(format!(
+        "riftshot_settings_roundtrip_{}.json",
+        std::process::id()
+    ));
+    let _ = fs::remove_file(&tmp_file);
+    original
+        .save_to_path(&tmp_file, PlatformKind::Windows)
+        .expect("save settings");
+
+    let loaded = AppSettings::load_from_path(&tmp_file, PlatformKind::Windows).expect("load");
+    assert_eq!(loaded, original);
+    let _ = fs::remove_file(&tmp_file);
+
+    // Invalid last_region (zero/non-finite) normalizes back to None.
+    let mut bad = original;
+    bad.last_region = Some(LogicalRect {
+        x: f64::NAN,
+        y: 0.0,
+        width: 100.0,
+        height: 100.0,
+    });
+    bad.normalize();
+    assert_eq!(bad.last_region, None);
+
+    bad.last_region = Some(LogicalRect {
+        x: 10.0,
+        y: 10.0,
+        width: 0.5,
+        height: 50.0,
+    });
+    bad.normalize();
+    assert_eq!(bad.last_region, None);
+}
