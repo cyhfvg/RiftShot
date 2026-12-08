@@ -9,11 +9,14 @@ use std::ptr;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 
+use riftshot_core::image_buf::RgbaColor;
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, ClientToScreen, DeleteObject, EndPaint, HFONT, InvalidateRect, PAINTSTRUCT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, VK_ESCAPE, VK_RETURN};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    EnableWindow, GetKeyState, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
     IDC_ARROW, LoadCursorW, MSG, RegisterClassW, SW_SHOW, SWP_NOZORDER, SetForegroundWindow,
@@ -56,6 +59,7 @@ struct ConfirmState {
     btn_font: HFONT,
     hovered: Option<ConfirmResult>,
     pressed: Option<ConfirmResult>,
+    focused: ConfirmResult,
     choice: Option<ConfirmResult>,
     primary_rect: UiRect,
     secondary_rect: UiRect,
@@ -191,6 +195,7 @@ pub unsafe fn show_modern_confirm(
             btn_font,
             hovered: None,
             pressed: None,
+            focused: ConfirmResult::Primary,
             choice: None,
             primary_rect: UiRect::default(),
             secondary_rect: UiRect::default(),
@@ -398,18 +403,39 @@ unsafe extern "system" fn confirm_wnd_proc(
             0
         }
         WM_KEYDOWN => {
+            // Ignore auto-repeated key-down events (KF_REPEAT bit 30) so holding Esc or Enter
+            // before the modal dialog opened cannot accidentally dismiss it.
+            if (lparam & (1 << 30)) != 0 {
+                return 0;
+            }
             let vk = wparam as u16;
-            // Enter = Primary; Esc = Secondary (discard), matching the Editor's
-            // Esc-to-discard convention once the confirmation dialog is open.
+            let mut repaint = false;
             CONFIRM_WIN.with(|slot| {
                 if let Some(s) = slot.borrow_mut().as_mut() {
-                    if vk == VK_RETURN {
-                        s.choice = Some(ConfirmResult::Primary);
-                    } else if vk == VK_ESCAPE {
-                        s.choice = Some(ConfirmResult::Secondary);
+                    if vk == VK_ESCAPE {
+                        s.choice = Some(ConfirmResult::Cancel);
+                    } else if vk == VK_RETURN || vk == VK_SPACE {
+                        s.choice = Some(s.focused);
+                    } else if vk == VK_TAB || vk == VK_RIGHT || vk == VK_LEFT {
+                        // SAFETY: Querying Shift key high-order pressed state.
+                        let shift = unsafe { (GetKeyState(i32::from(VK_SHIFT)) & (1 << 15)) != 0 };
+                        let backward = vk == VK_LEFT || (vk == VK_TAB && shift);
+                        s.focused = match (s.focused, backward) {
+                            (ConfirmResult::Cancel, false) => ConfirmResult::Secondary,
+                            (ConfirmResult::Secondary, false) => ConfirmResult::Primary,
+                            (ConfirmResult::Primary, false) => ConfirmResult::Cancel,
+                            (ConfirmResult::Cancel, true) => ConfirmResult::Primary,
+                            (ConfirmResult::Secondary, true) => ConfirmResult::Cancel,
+                            (ConfirmResult::Primary, true) => ConfirmResult::Secondary,
+                        };
+                        repaint = true;
                     }
                 }
             });
+            if repaint {
+                // SAFETY: Repainting keyboard focus ring.
+                unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+            }
             0
         }
         WM_CLOSE => {
@@ -488,6 +514,24 @@ unsafe extern "system" fn confirm_wnd_proc(
                             dpi,
                             ButtonVisualStyle::PearlCapsule,
                             s.pressed == Some(ConfirmResult::Cancel),
+                        );
+                        let focus_rc = match s.focused {
+                            ConfirmResult::Primary => s.primary_rect,
+                            ConfirmResult::Secondary => s.secondary_rect,
+                            ConfirmResult::Cancel => s.cancel_rect,
+                        };
+                        let ring_pad = scale_for_dpi(3, dpi);
+                        let ring_rc = UiRect::new(
+                            focus_rc.x - ring_pad,
+                            focus_rc.y - ring_pad,
+                            focus_rc.width + ring_pad * 2,
+                            focus_rc.height + ring_pad * 2,
+                        );
+                        surf.draw_rounded_rect(
+                            ring_rc,
+                            (ring_rc.height as f32) * 0.5,
+                            RgbaColor::transparent(),
+                            Some((DesignTokens::PRIMARY_FOCUS, scale_for_dpi(2, dpi) as f32)),
                         );
                         (primary_fg, secondary_fg, cancel_fg)
                     };
