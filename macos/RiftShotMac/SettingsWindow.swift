@@ -16,6 +16,11 @@ public final class SettingsWindowController: NSWindowController {
     private let rows: [ShortcutRowSpec] = [
         ShortcutRowSpec(actionKey: "capture_area", labelKey: "settings.shortcut.capture_area", isGlobal: true),
         ShortcutRowSpec(actionKey: "capture_stitch_alias", labelKey: "settings.shortcut.capture_stitch", isGlobal: true),
+        ShortcutRowSpec(actionKey: "repeat_last_region", labelKey: "settings.shortcut.repeat_region", isGlobal: true),
+        ShortcutRowSpec(actionKey: "window_pick", labelKey: "settings.shortcut.window_pick", isGlobal: true),
+        ShortcutRowSpec(actionKey: "scroll_capture", labelKey: "settings.shortcut.scroll_capture", isGlobal: true),
+        ShortcutRowSpec(actionKey: "quick_pin", labelKey: "settings.shortcut.quick_pin", isGlobal: true),
+        ShortcutRowSpec(actionKey: "paste_clipboard_pin", labelKey: "settings.shortcut.clipboard_pin", isGlobal: true),
         ShortcutRowSpec(actionKey: "editor_undo", labelKey: "settings.shortcut.editor_undo", isGlobal: false),
         ShortcutRowSpec(actionKey: "editor_redo", labelKey: "settings.shortcut.editor_redo", isGlobal: false),
         ShortcutRowSpec(actionKey: "editor_copy", labelKey: "settings.shortcut.editor_copy", isGlobal: false),
@@ -88,12 +93,15 @@ public final class SettingsWindowController: NSWindowController {
         self.draftSnapshot = AppStateManager.shared.snapshot
         self.onShortcutsApplied = onShortcutsApplied
 
+        let screenMaxH = (NSScreen.main?.visibleFrame.height ?? 820) - 60
+        let initialH = max(480, min(760, screenMaxH))
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 600, height: 794),
-            styleMask: [.titled, .closable],
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: initialH),
+            styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
+        win.minSize = NSSize(width: 580, height: 480)
         DesignWindow.configure(win, backgroundColor: DesignColors.canvasParchment)
         win.center()
         win.isReleasedWhenClosed = false

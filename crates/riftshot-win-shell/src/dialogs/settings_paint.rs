@@ -1,10 +1,15 @@
 //! Flicker-free `OffscreenDib` + `AaSurface` renderer for the `DESIGN.md` Windows Settings & Shortcuts window.
 
+use std::ptr;
+
 use riftshot_core::codec::OutputQuality;
 use riftshot_core::i18n::available_locales;
 use riftshot_core::image_buf::RgbaColor;
 use riftshot_core::settings::{CAPTURE_DELAY_PRESETS, PlatformKind, ShortcutAction};
-use windows_sys::Win32::Graphics::Gdi::{HDC, IntersectClipRect, RestoreDC, SaveDC};
+use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Graphics::Gdi::{
+    CreateRectRgn, HDC, IntersectClipRect, RestoreDC, SaveDC, SetWindowRgn,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::MoveWindow;
 
@@ -15,6 +20,101 @@ use crate::modern_ui::{ButtonVisualStyle, DesignRadius, DesignTokens};
 use crate::state::wtr;
 use crate::ui::gdi::draw_centered_label;
 use crate::ui::{UiRect, scale_for_dpi};
+
+/// Repositions and viewport-clips the native Win32 `EDIT` child controls so they never bleed over
+/// the fixed top header or bottom footer while scrolling.
+///
+/// # Arguments
+/// * `s` - Mutable [`SettingsWindowState`] whose child `EDIT` handles are updated.
+/// * `cw` - Current client width in pixels.
+/// * `ch` - Current client height in pixels.
+///
+/// # Returns
+/// * `()` - Moves and clips `s.dir_edit` and `s.template_edit`.
+///
+/// # Safety
+/// * `s.dir_edit` and `s.template_edit` must be null or valid child `HWND`s on the UI thread.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// unsafe { reposition_settings_edits(s, cw, ch) };
+/// ```
+pub(super) unsafe fn reposition_settings_edits(s: &mut SettingsWindowState, cw: i32, ch: i32) {
+    let dpi = s.dpi;
+    let pad = scale_for_dpi(20, dpi);
+    let card_w = (cw - pad * 2).max(160);
+    let pill_w = scale_for_dpi(220, dpi);
+    let pill_h = scale_for_dpi(28, dpi);
+    let header_h = scale_for_dpi(66, dpi);
+    let viewport_top = header_h;
+    let footer_h = scale_for_dpi(58, dpi);
+    let footer_y = (ch - footer_h).max(viewport_top);
+    let gen_row_h = scale_for_dpi(38, dpi);
+
+    let gen_hdr_y = viewport_top + scale_for_dpi(12, dpi);
+    let gen_card_y = gen_hdr_y + scale_for_dpi(20, dpi) + scale_for_dpi(6, dpi);
+    let right_col_x = pad + card_w - pill_w - scale_for_dpi(14, dpi);
+    let row0_y = gen_card_y + scale_for_dpi(6, dpi);
+    let row4_y = row0_y + gen_row_h * 4;
+    let row5_y = row0_y + gen_row_h * 5;
+    let scroll = s.scroll_y;
+    let dir_inner = UiRect::new(
+        right_col_x,
+        row4_y + (gen_row_h - pill_h) / 2 - scroll,
+        pill_w,
+        pill_h,
+    )
+    .inset(scale_for_dpi(12, dpi), scale_for_dpi(5, dpi));
+    let template_inner = UiRect::new(
+        right_col_x,
+        row5_y + (gen_row_h - pill_h) / 2 - scroll,
+        pill_w,
+        pill_h,
+    )
+    .inset(scale_for_dpi(12, dpi), scale_for_dpi(5, dpi));
+
+    // SAFETY: Moves and clips a single child EDIT handle to `[viewport_top, footer_y]`.
+    unsafe fn place_clipped_edit(edit: HWND, rc: UiRect, viewport_top: i32, footer_y: i32) {
+        if edit.is_null() {
+            return;
+        }
+        let vis_top = rc.y.max(viewport_top);
+        let vis_bot = rc.bottom().min(footer_y);
+        if vis_bot <= vis_top || rc.width <= 0 || rc.height <= 0 {
+            // SAFETY: Moving off-viewport child edit outside client bounds.
+            unsafe {
+                MoveWindow(edit, -2000, -2000, 1, 1, 0);
+                SetWindowRgn(edit, ptr::null_mut(), 0);
+            }
+            return;
+        }
+        // SAFETY: Positioning child edit and clipping protruding top/bottom edges via window region.
+        unsafe {
+            MoveWindow(edit, rc.x, rc.y, rc.width, rc.height, 0);
+            if vis_top > rc.y || vis_bot < rc.bottom() {
+                let rgn = CreateRectRgn(0, vis_top - rc.y, rc.width, vis_bot - rc.y);
+                if !rgn.is_null() {
+                    // Windows takes ownership of `rgn` when `SetWindowRgn` succeeds.
+                    SetWindowRgn(edit, rgn, 1);
+                }
+            } else {
+                SetWindowRgn(edit, ptr::null_mut(), 1);
+            }
+        }
+    }
+
+    // SAFETY: Child edits belong to this Settings window.
+    unsafe {
+        place_clipped_edit(s.dir_edit, dir_inner, viewport_top, footer_y);
+        place_clipped_edit(s.template_edit, template_inner, viewport_top, footer_y);
+    }
+    s.last_edit_scroll = s.scroll_y;
+    s.last_edit_cw = cw;
+    s.last_edit_ch = ch;
+}
 
 /// Computes card/pill bounds on `s` and renders the `DESIGN.md` Settings & Shortcuts window onto `hdc`.
 ///
@@ -219,7 +319,11 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         pill_h,
     );
 
-    // 3. Global shortcuts card (2 rows)
+    // 3. Global shortcuts card (dynamic count from `ShortcutAction::globals()`)
+    let glob_count = ShortcutAction::globals().len();
+    let glob_rows = glob_count as i32;
+    let ed_rows = SETTINGS_SHORTCUT_ROWS.len().saturating_sub(glob_count) as i32;
+
     y = gen_card.bottom() + scale_for_dpi(14, dpi);
     let glob_hdr_rc = UiRect::new(
         pad + scale_for_dpi(4, dpi),
@@ -228,9 +332,9 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         scale_for_dpi(20, dpi),
     );
     y = glob_hdr_rc.bottom() + scale_for_dpi(6, dpi);
-    let glob_card = UiRect::new(pad, y, card_w, row_h * 2 + scale_for_dpi(8, dpi));
+    let glob_card = UiRect::new(pad, y, card_w, row_h * glob_rows + scale_for_dpi(8, dpi));
 
-    // 4. Editor & Overlay shortcuts card (7 rows)
+    // 4. Editor & Overlay shortcuts card (remaining rows)
     y = glob_card.bottom() + scale_for_dpi(14, dpi);
     let ed_hdr_rc = UiRect::new(
         pad + scale_for_dpi(4, dpi),
@@ -239,15 +343,15 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         scale_for_dpi(20, dpi),
     );
     y = ed_hdr_rc.bottom() + scale_for_dpi(6, dpi);
-    let ed_card = UiRect::new(pad, y, card_w, row_h * 7 + scale_for_dpi(8, dpi));
+    let ed_card = UiRect::new(pad, y, card_w, row_h * ed_rows + scale_for_dpi(8, dpi));
 
     let mut shortcut_raws: Vec<(ShortcutAction, UiRect)> =
         Vec::with_capacity(SETTINGS_SHORTCUT_ROWS.len());
     for (idx, &act) in SETTINGS_SHORTCUT_ROWS.iter().enumerate() {
-        let (base_card, local_idx) = if idx < 2 {
+        let (base_card, local_idx) = if idx < glob_count {
             (glob_card, idx as i32)
         } else {
-            (ed_card, (idx - 2) as i32)
+            (ed_card, (idx - glob_count) as i32)
         };
         let ry = base_card.y + scale_for_dpi(4, dpi) + local_idx * row_h;
         let prc = UiRect::new(
@@ -260,19 +364,25 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     }
 
     // Optional dark error banner below the Editor card
-    let err_banner_h = (footer_bar_rc.y - ed_card.bottom() - scale_for_dpi(14, dpi))
-        .clamp(scale_for_dpi(26, dpi), scale_for_dpi(34, dpi));
+    let err_banner_h = scale_for_dpi(32, dpi);
     let err_banner_rc = UiRect::new(
         pad,
-        ed_card.bottom() + scale_for_dpi(8, dpi),
+        ed_card.bottom() + scale_for_dpi(10, dpi),
         card_w,
         err_banner_h,
     );
 
     // Derive and clamp the vertical scroll offset, then shift every scrollable rect by `-scroll`.
-    let scroll_max = (ed_card.bottom() - footer_bar_rc.y).max(0);
+    let content_bottom = if s.error_msg.is_some() {
+        err_banner_rc.bottom()
+    } else {
+        ed_card.bottom()
+    };
+    let scroll_max = (content_bottom + scale_for_dpi(16, dpi) - footer_bar_rc.y).max(0);
     s.scroll_y = s.scroll_y.min(scroll_max);
     s.scroll_max = scroll_max;
+    s.viewport_top = viewport_top;
+    s.viewport_bottom = footer_bar_rc.y;
     let scroll = s.scroll_y;
     let shift = |rc: UiRect| UiRect::new(rc.x, rc.y - scroll, rc.width, rc.height);
 
@@ -298,8 +408,6 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     let ed_hdr_rc = shift(ed_hdr_rc);
     let ed_card = shift(ed_card);
     let err_banner_rc = shift(err_banner_rc);
-    let dir_inner = dir_edit_rc.inset(scale_for_dpi(12, dpi), scale_for_dpi(5, dpi));
-    let template_inner = template_edit_rc.inset(scale_for_dpi(12, dpi), scale_for_dpi(5, dpi));
 
     s.lang_pill_rect = lang_pill_rc;
     s.copy_compressed_rect = copy_comp_rc;
@@ -315,39 +423,9 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         s.shortcut_rects.push((act, shift(raw)));
     }
 
-    // SAFETY: The edit handles belong to this Settings window and stay live while it is open.
-    unsafe {
-        if !s.dir_edit.is_null() {
-            let off = dir_inner.bottom() <= viewport_top || dir_inner.y >= footer_bar_rc.y;
-            if off {
-                MoveWindow(s.dir_edit, -2000, -2000, 1, 1, 0);
-            } else {
-                MoveWindow(
-                    s.dir_edit,
-                    dir_inner.x,
-                    dir_inner.y,
-                    dir_inner.width,
-                    dir_inner.height,
-                    1,
-                );
-            }
-        }
-        if !s.template_edit.is_null() {
-            let off =
-                template_inner.bottom() <= viewport_top || template_inner.y >= footer_bar_rc.y;
-            if off {
-                MoveWindow(s.template_edit, -2000, -2000, 1, 1, 0);
-            } else {
-                MoveWindow(
-                    s.template_edit,
-                    template_inner.x,
-                    template_inner.y,
-                    template_inner.width,
-                    template_inner.height,
-                    1,
-                );
-            }
-        }
+    if s.last_edit_scroll != s.scroll_y || s.last_edit_cw != cw || s.last_edit_ch != ch {
+        // SAFETY: Child edits belong to this Settings window; `bRepaint = 0` avoids WM_PAINT recursion.
+        unsafe { reposition_settings_edits(s, cw, ch) };
     }
 
     // SAFETY: Rendering complete frame into offscreen 32bpp DIB.
@@ -402,16 +480,18 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
                 DesignTokens::DIVIDER_SOFT,
             );
         }
-        surf.fill_rect(
-            UiRect::new(
-                glob_card.x + div_inset,
-                glob_card.y + scale_for_dpi(4, dpi) + row_h,
-                card_w - div_inset * 2,
-                1,
-            ),
-            DesignTokens::DIVIDER_SOFT,
-        );
-        for r in 1..7 {
+        for r in 1..glob_rows {
+            surf.fill_rect(
+                UiRect::new(
+                    glob_card.x + div_inset,
+                    glob_card.y + scale_for_dpi(4, dpi) + r * row_h,
+                    card_w - div_inset * 2,
+                    1,
+                ),
+                DesignTokens::DIVIDER_SOFT,
+            );
+        }
+        for r in 1..ed_rows {
             surf.fill_rect(
                 UiRect::new(
                     ed_card.x + div_inset,
@@ -530,6 +610,29 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
                 err_banner_rc,
                 scale_for_dpi(DesignRadius::MD, dpi) as f32,
                 DesignTokens::SURFACE_TILE_1,
+                None,
+            );
+        }
+
+        // Subtle 4px scroll indicator thumb on the right edge when scrollable
+        if s.scroll_max > 0 {
+            let track_pad = scale_for_dpi(6, dpi);
+            let track_h = (footer_bar_rc.y - viewport_top - track_pad * 2).max(16);
+            let total_h = (track_h + s.scroll_max).max(1);
+            let thumb_h = ((track_h * track_h) / total_h).clamp(scale_for_dpi(28, dpi), track_h);
+            let thumb_y =
+                viewport_top + track_pad + ((track_h - thumb_h) * s.scroll_y) / s.scroll_max.max(1);
+            let thumb_w = scale_for_dpi(4, dpi).max(3);
+            let thumb_rc = UiRect::new(
+                cw - thumb_w - scale_for_dpi(4, dpi),
+                thumb_y,
+                thumb_w,
+                thumb_h,
+            );
+            surf.draw_rounded_rect(
+                thumb_rc,
+                (thumb_w as f32) * 0.5,
+                RgbaColor::new(0x1D, 0x1D, 0x1F, 72),
                 None,
             );
         }
@@ -722,10 +825,10 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         );
 
         for (idx, &(act, prc, fg)) in pill_fgs.iter().enumerate() {
-            let (base_card, local_idx) = if idx < 2 {
+            let (base_card, local_idx) = if idx < glob_count {
                 (glob_card, idx as i32)
             } else {
-                (ed_card, (idx - 2) as i32)
+                (ed_card, (idx - glob_count) as i32)
             };
             let ry = base_card.y + scale_for_dpi(4, dpi) + local_idx * row_h;
             let lbl_rc = UiRect::new(

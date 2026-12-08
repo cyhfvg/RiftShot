@@ -28,7 +28,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::settings_edit::{create_settings_edit, edit_text, set_edit_text};
-use super::settings_paint::paint_settings_frame;
+use super::settings_paint::{paint_settings_frame, reposition_settings_edits};
 use crate::icons::win32::apply_window_icons;
 use crate::modern_ui::DesignTokens;
 use crate::modern_ui::win32::{
@@ -65,6 +65,12 @@ pub(super) struct SettingsWindowState {
     pub(super) pressed: Option<SettingsHitTarget>,
     pub(super) scroll_y: i32,
     pub(super) scroll_max: i32,
+    pub(super) wheel_accum: i32,
+    pub(super) viewport_top: i32,
+    pub(super) viewport_bottom: i32,
+    pub(super) last_edit_scroll: i32,
+    pub(super) last_edit_cw: i32,
+    pub(super) last_edit_ch: i32,
     pub(super) dropdown_open: bool,
     pub(super) title_font: HFONT,
     pub(super) sec_font: HFONT,
@@ -178,7 +184,7 @@ pub fn show_settings_window() -> Result<()> {
     // SAFETY: Querying DPI, attaching icons, rounding corners, and centering.
     let dpi = unsafe { get_window_dpi(hwnd) };
     let win_w = scale_for_dpi(584, dpi);
-    let win_h = scale_for_dpi(894, dpi);
+    let win_h = scale_for_dpi(740, dpi);
     // SAFETY: `hwnd` is a newly created valid window handle on this UI thread.
     unsafe {
         apply_window_icons(hwnd, dpi);
@@ -206,6 +212,12 @@ pub fn show_settings_window() -> Result<()> {
             pressed: None,
             scroll_y: 0,
             scroll_max: 0,
+            wheel_accum: 0,
+            viewport_top: 0,
+            viewport_bottom: 0,
+            last_edit_scroll: -1,
+            last_edit_cw: -1,
+            last_edit_ch: -1,
             dropdown_open: false,
             title_font,
             sec_font,
@@ -374,6 +386,20 @@ pub fn destroy_settings_window() {
 /// let hit = hit_test_settings(&state, mx, my);
 /// ```
 fn hit_test_settings(s: &SettingsWindowState, mx: i32, my: i32) -> Option<SettingsHitTarget> {
+    // Fixed bottom footer always wins over scrolled content behind it.
+    if s.reset_rect.contains(mx, my) {
+        return Some(SettingsHitTarget::ResetDefaults);
+    }
+    if s.cancel_rect.contains(mx, my) {
+        return Some(SettingsHitTarget::Cancel);
+    }
+    if s.save_rect.contains(mx, my) {
+        return Some(SettingsHitTarget::SaveApply);
+    }
+    // Reject hits inside the fixed header or footer bands.
+    if my < s.viewport_top || my >= s.viewport_bottom {
+        return None;
+    }
     if s.lang_pill_rect.contains(mx, my) {
         return Some(SettingsHitTarget::LanguageDropdown);
     }
@@ -401,15 +427,6 @@ fn hit_test_settings(s: &SettingsWindowState, mx: i32, my: i32) -> Option<Settin
         if rc.contains(mx, my) {
             return Some(SettingsHitTarget::ShortcutPill(action));
         }
-    }
-    if s.reset_rect.contains(mx, my) {
-        return Some(SettingsHitTarget::ResetDefaults);
-    }
-    if s.cancel_rect.contains(mx, my) {
-        return Some(SettingsHitTarget::Cancel);
-    }
-    if s.save_rect.contains(mx, my) {
-        return Some(SettingsHitTarget::SaveApply);
     }
     None
 }
@@ -596,6 +613,22 @@ unsafe extern "system" fn settings_wnd_proc(
     match msg {
         WM_ERASEBKGND => 1,
         WM_SIZE => {
+            let mut rc = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            // SAFETY: Querying current client size for child edit repositioning.
+            unsafe { GetClientRect(hwnd, &mut rc) };
+            let cw = (rc.right - rc.left).max(1);
+            let ch = (rc.bottom - rc.top).max(1);
+            SETTINGS_WIN.with(|slot| {
+                if let Some(s) = slot.borrow_mut().as_mut() {
+                    // SAFETY: Child edits belong to this live window.
+                    unsafe { reposition_settings_edits(s, cw, ch) };
+                }
+            });
             // SAFETY: Repainting the reflowed card layout after a frame resize.
             unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
             0
@@ -603,10 +636,27 @@ unsafe extern "system" fn settings_wnd_proc(
 
         WM_MOUSEWHEEL => {
             let delta = ((wparam >> 16) & 0xFFFF) as i16;
-            let step = -(i32::from(delta) / 120) * 60;
+            let mut rc = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            // SAFETY: Querying client size for clipped edit repositioning.
+            unsafe { GetClientRect(hwnd, &mut rc) };
+            let cw = (rc.right - rc.left).max(1);
+            let ch = (rc.bottom - rc.top).max(1);
             SETTINGS_WIN.with(|slot| {
                 if let Some(s) = slot.borrow_mut().as_mut() {
-                    s.scroll_y = (s.scroll_y + step).clamp(0, s.scroll_max);
+                    let step_px = scale_for_dpi(48, s.dpi);
+                    s.wheel_accum -= i32::from(delta) * step_px;
+                    let dy = s.wheel_accum / 120;
+                    if dy != 0 {
+                        s.wheel_accum -= dy * 120;
+                        s.scroll_y = (s.scroll_y + dy).clamp(0, s.scroll_max);
+                        // SAFETY: Child edits belong to this live window.
+                        unsafe { reposition_settings_edits(s, cw, ch) };
+                    }
                 }
             });
             // SAFETY: Repainting scrolled settings content.
@@ -619,7 +669,7 @@ unsafe extern "system" fn settings_wnd_proc(
                 // SAFETY: `lparam` points to a valid writable `MINMAXINFO` struct.
                 let mmi = unsafe { &mut *(lparam as *mut MINMAXINFO) };
                 mmi.ptMinTrackSize.x = scale_for_dpi(584, dpi);
-                mmi.ptMinTrackSize.y = scale_for_dpi(894, dpi);
+                mmi.ptMinTrackSize.y = scale_for_dpi(480, dpi);
             }
             0
         }
