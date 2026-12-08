@@ -48,6 +48,7 @@ const MACOS_SWIFT_SOURCES: &[&str] = &[
     "CaptureDelay.swift",
     "WindowPick.swift",
     "PinWindow.swift",
+    "PinTitlebarWindow.swift",
     "PinWindowMarkup.swift",
     "PinInlineAnnotator.swift",
     "PinWindowMenu.swift",

@@ -22,6 +22,8 @@ mod win32_canvas;
 #[cfg(windows)]
 mod win32_canvas_paint;
 #[cfg(windows)]
+mod win32_canvas_scroll;
+#[cfg(windows)]
 mod win32_geom;
 #[cfg(windows)]
 mod win32_keys;

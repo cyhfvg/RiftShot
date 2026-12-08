@@ -9,45 +9,42 @@ use std::collections::HashMap;
 use std::mem::{size_of, zeroed};
 use std::ptr;
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
     CreateRoundRectRgn, DeleteObject, GetMonitorInfoW, InvalidateRect, MONITOR_DEFAULTTONEAREST,
     MONITORINFO, MonitorFromWindow, SetWindowRgn,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetWindowRect,
-    HWND_TOPMOST, IDC_ARROW, IsWindow, KillTimer, LoadCursorW, MA_NOACTIVATE, RegisterClassW,
-    SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SetTimer, SetWindowPos, ShowWindow, WM_CAPTURECHANGED,
-    WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
-    WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    CS_DBLCLKS, CreateWindowExW, GetCursorPos, GetWindowRect, HWND_TOPMOST, IDC_ARROW, IsWindow,
+    LoadCursorW, RegisterClassW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SetTimer, SetWindowPos,
+    ShowWindow, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
-use super::titlebar_paint::paint_titlebar;
+pub(super) use super::titlebar_input::pin_of;
+use super::titlebar_input::titlebar_wnd_proc;
 use crate::screen::to_wide_null;
 use crate::state::wtr;
 use crate::ui::scale_for_dpi;
 
-const HOVER_TIMER_ID: usize = 1;
+pub(super) const HOVER_TIMER_ID: usize = 1;
 const HOVER_INTERVAL_MS: u32 = 50;
 const CLASS_NAME: &str = "RiftShotPinTitlebarClass";
 
 pub(super) struct BarState {
-    pin: HWND,
+    pub(super) pin: HWND,
     visible: bool,
-    dragging: bool,
+    pub(super) dragging: bool,
     menu_open: bool,
     pub(super) close_armed: bool,
     rgn_size: (i32, i32),
-    last_cursor: Option<(i32, i32)>,
+    pub(super) last_cursor: Option<(i32, i32)>,
 }
 
 thread_local! {
     pub(super) static BARS: RefCell<HashMap<isize, BarState>> = RefCell::new(HashMap::new());
-    static PIN_TO_BAR: RefCell<HashMap<isize, isize>> = RefCell::new(HashMap::new());
+    pub(super) static PIN_TO_BAR: RefCell<HashMap<isize, isize>> = RefCell::new(HashMap::new());
 }
 
 /// Creates the hover titlebar owned by `pin` and starts the 50ms cursor poll.
@@ -287,7 +284,7 @@ fn bar_for(pin: HWND) -> Option<HWND> {
 /// ```ignore
 /// place(pin, bar);
 /// ```
-fn place(pin: HWND, bar: HWND) {
+pub(super) fn place(pin: HWND, bar: HWND) {
     let frame = chrome_frame(pin);
     let width = (frame.right - frame.left).max(1);
     let height = (frame.bottom - frame.top).max(1);
@@ -342,7 +339,7 @@ fn place(pin: HWND, bar: HWND) {
 /// ```ignore
 /// reveal(pin, bar);
 /// ```
-fn reveal(pin: HWND, bar: HWND) {
+pub(super) fn reveal(pin: HWND, bar: HWND) {
     place(pin, bar);
     let already = BARS.with(|slot| {
         slot.borrow()
@@ -408,7 +405,7 @@ fn conceal(bar: HWND) {
 /// ```ignore
 /// refresh(pin, bar);
 /// ```
-fn refresh(pin: HWND, bar: HWND) {
+pub(super) fn refresh(pin: HWND, bar: HWND) {
     let locked = BARS.with(|slot| {
         slot.borrow()
             .get(&(bar as isize))
@@ -541,7 +538,7 @@ fn chrome_frame(pin: HWND) -> RECT {
 /// ```ignore
 /// let rc = window_rect(pin);
 /// ```
-fn window_rect(hwnd: HWND) -> RECT {
+pub(super) fn window_rect(hwnd: HWND) -> RECT {
     let mut rc = RECT {
         left: 0,
         top: 0,
@@ -613,7 +610,7 @@ fn contains_padded(rc: &RECT, pt: POINT, pad: i32) -> bool {
 /// ```ignore
 /// let pt = client_point(lparam);
 /// ```
-fn client_point(lparam: LPARAM) -> POINT {
+pub(super) fn client_point(lparam: LPARAM) -> POINT {
     POINT {
         x: (lparam as i16) as i32,
         y: ((lparam >> 16) as i16) as i32,
@@ -666,286 +663,6 @@ pub(super) fn close_button_rect(width: i32, height: i32, dpi: u32) -> RECT {
 /// ```ignore
 /// let hit = point_in_rect(&close_rc, pt);
 /// ```
-fn point_in_rect(rc: &RECT, pt: POINT) -> bool {
+pub(super) fn point_in_rect(rc: &RECT, pt: POINT) -> bool {
     pt.x >= rc.left && pt.x < rc.right && pt.y >= rc.top && pt.y < rc.bottom
-}
-
-/// Win32 window procedure for the pin hover titlebar.
-///
-/// # Arguments
-/// * `hwnd` - Titlebar window handle.
-/// * `msg` - Win32 message code.
-/// * `wparam` - Message `WPARAM`.
-/// * `lparam` - Message `LPARAM`.
-///
-/// # Returns
-/// * `LRESULT` - Message handling status.
-///
-/// # Safety
-/// * Invoked by the Win32 window manager on the UI thread with a valid `hwnd`.
-///
-/// # Errors / Exceptions
-/// * None. Closing the bar destroys only the owning pin window.
-///
-/// # Examples
-/// ```ignore
-/// wc.lpfnWndProc = Some(titlebar_wnd_proc);
-/// ```
-unsafe extern "system" fn titlebar_wnd_proc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
-    match msg {
-        WM_ERASEBKGND => 1,
-        WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
-        WM_TIMER => {
-            if let Some(pin) = pin_of(hwnd) {
-                refresh(pin, hwnd);
-            }
-            0
-        }
-        WM_LBUTTONDOWN => {
-            on_mouse_down(hwnd, client_point(lparam));
-            0
-        }
-        WM_LBUTTONDBLCLK => {
-            // Double-clicking the titlebar folds/unfolds the owning pin.
-            if let Some(pin) = pin_of(hwnd) {
-                super::interact::toggle_fold(pin);
-            }
-            0
-        }
-        WM_MOUSEMOVE => {
-            on_mouse_move(hwnd);
-            0
-        }
-        WM_LBUTTONUP => {
-            on_mouse_up(hwnd, client_point(lparam));
-            0
-        }
-        WM_CAPTURECHANGED => {
-            on_capture_lost(hwnd);
-            0
-        }
-        WM_RBUTTONUP => {
-            if let Some(pin) = pin_of(hwnd) {
-                super::interact::show_pin_menu(pin);
-            }
-            0
-        }
-        WM_PAINT => {
-            paint_titlebar(hwnd);
-            0
-        }
-        WM_DESTROY => {
-            // SAFETY: Timer belongs to this titlebar. Do not destroy the pin or post quit.
-            unsafe { KillTimer(hwnd, HOVER_TIMER_ID) };
-            forget(hwnd);
-            0
-        }
-        _ => {
-            // SAFETY: Unhandled messages use the default procedure. `hwnd` is this titlebar.
-            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-        }
-    }
-}
-
-/// Looks up the owning pin `HWND` for a hover titlebar `bar`.
-///
-/// # Arguments
-/// * `bar` - Hover titlebar window handle.
-///
-/// # Returns
-/// * `Option<HWND>` - Owning pin window handle, if tracked.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// if let Some(pin) = pin_of(bar) { /* ... */ }
-/// ```
-pub(super) fn pin_of(bar: HWND) -> Option<HWND> {
-    BARS.with(|slot| slot.borrow().get(&(bar as isize)).map(|state| state.pin))
-}
-
-/// Handles `WM_LBUTTONDOWN` on the hover titlebar (arms close button or begins pin drag).
-///
-/// # Arguments
-/// * `bar` - Hover titlebar window handle.
-/// * `pt` - Client-space press point.
-///
-/// # Returns
-/// * `()` - Captures mouse and updates drag/close state.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// on_mouse_down(bar, pt);
-/// ```
-fn on_mouse_down(bar: HWND, pt: POINT) {
-    let Some(pin) = pin_of(bar) else {
-        return;
-    };
-    let rc = window_rect(bar);
-    let width = rc.right - rc.left;
-    let height = rc.bottom - rc.top;
-    let close_rc = close_button_rect(width, height, dpi_of(bar));
-    if point_in_rect(&close_rc, pt) {
-        BARS.with(|slot| {
-            if let Some(state) = slot.borrow_mut().get_mut(&(bar as isize)) {
-                state.close_armed = true;
-            }
-        });
-        // SAFETY: Capture stays on the titlebar so click-through pins still receive the click.
-        unsafe { SetCapture(bar) };
-        return;
-    }
-    super::resize::arm_drag(pin);
-    BARS.with(|slot| {
-        if let Some(state) = slot.borrow_mut().get_mut(&(bar as isize)) {
-            state.dragging = true;
-        }
-    });
-    // SAFETY: Capture on the titlebar, not the possibly click-through pin.
-    unsafe { SetCapture(bar) };
-    reveal(pin, bar);
-}
-
-/// Handles `WM_MOUSEMOVE` on the hover titlebar while dragging the owning pin window.
-///
-/// # Arguments
-/// * `bar` - Hover titlebar window handle.
-///
-/// # Returns
-/// * `()` - Translates the owning pin window and titlebar together.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// on_mouse_move(bar);
-/// ```
-fn on_mouse_move(bar: HWND) {
-    let Some(pin) = pin_of(bar) else {
-        return;
-    };
-    let dragging = BARS.with(|slot| {
-        slot.borrow()
-            .get(&(bar as isize))
-            .is_some_and(|state| state.dragging && !state.close_armed)
-    });
-    if dragging {
-        super::resize::drag_pin(pin);
-        place(pin, bar);
-    }
-}
-
-/// Handles `WM_LBUTTONUP` on the hover titlebar (closes pin if close button released inside, or ends drag).
-///
-/// # Arguments
-/// * `bar` - Hover titlebar window handle.
-/// * `pt` - Client-space release point.
-///
-/// # Returns
-/// * `()` - Releases mouse capture and executes any armed close action.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// on_mouse_up(bar, pt);
-/// ```
-fn on_mouse_up(bar: HWND, pt: POINT) {
-    let Some(pin) = pin_of(bar) else {
-        return;
-    };
-    let close_armed = BARS.with(|slot| {
-        slot.borrow()
-            .get(&(bar as isize))
-            .is_some_and(|state| state.close_armed)
-    });
-    BARS.with(|slot| {
-        if let Some(state) = slot.borrow_mut().get_mut(&(bar as isize)) {
-            state.close_armed = false;
-            state.dragging = false;
-        }
-    });
-    if close_armed {
-        let rc = window_rect(bar);
-        let close_rc = close_button_rect(rc.right - rc.left, rc.bottom - rc.top, dpi_of(bar));
-        // SAFETY: Releasing titlebar capture before destroying the pin (and this owned bar).
-        unsafe { ReleaseCapture() };
-        if point_in_rect(&close_rc, pt) {
-            // SAFETY: Destroys this pin only. The owned titlebar goes with it. No `PostQuitMessage`.
-            unsafe { DestroyWindow(pin) };
-        }
-        return;
-    }
-    super::resize::end_drag(pin);
-}
-
-/// Resets titlebar drag and close-button press state when mouse capture is lost externally.
-///
-/// # Arguments
-/// * `bar` - Hover titlebar window handle.
-///
-/// # Returns
-/// * `()` - Clears armed flags and notifies the owning pin.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// on_capture_lost(hwnd);
-/// ```
-fn on_capture_lost(bar: HWND) {
-    BARS.with(|slot| {
-        if let Some(state) = slot.borrow_mut().get_mut(&(bar as isize)) {
-            state.close_armed = false;
-            state.dragging = false;
-            state.last_cursor = None;
-        }
-    });
-    if let Some(pin) = pin_of(bar) {
-        super::resize::clear_drag_state(pin);
-    }
-}
-
-/// Removes all thread-local state and timers associated with a destroyed hover titlebar.
-///
-/// # Arguments
-/// * `bar` - Destroyed hover titlebar window handle.
-///
-/// # Returns
-/// * `()` - Cleans up `BARS` and `PIN_TO_BAR` maps.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// forget(bar);
-/// ```
-fn forget(bar: HWND) {
-    let pin = BARS.with(|slot| {
-        slot.borrow_mut()
-            .remove(&(bar as isize))
-            .map(|state| state.pin)
-    });
-    if let Some(pin) = pin {
-        PIN_TO_BAR.with(|slot| {
-            let mut map = slot.borrow_mut();
-            if map.get(&(pin as isize)).copied() == Some(bar as isize) {
-                map.remove(&(pin as isize));
-            }
-        });
-    }
 }

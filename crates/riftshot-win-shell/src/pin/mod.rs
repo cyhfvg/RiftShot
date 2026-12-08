@@ -12,6 +12,7 @@ pub mod paint;
 pub mod resize;
 pub mod state;
 pub mod titlebar;
+mod titlebar_input;
 mod titlebar_paint;
 
 pub use state::{

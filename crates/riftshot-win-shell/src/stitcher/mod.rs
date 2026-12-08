@@ -8,6 +8,8 @@ mod win32_actions;
 mod win32_geom;
 #[cfg(windows)]
 mod win32_paint;
+#[cfg(windows)]
+mod win32_wnd;
 
 use riftshot_core::error::CoreResult;
 use riftshot_core::image_buf::RgbaImage;

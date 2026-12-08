@@ -9,6 +9,8 @@
 mod chips;
 #[cfg(windows)]
 mod frame;
+#[cfg(windows)]
+mod popover;
 mod surface;
 #[cfg(windows)]
 pub mod win32;
