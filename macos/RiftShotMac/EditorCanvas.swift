@@ -55,6 +55,7 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     var onSaveShortcut: (() -> Void)?
     var onSendToStitchShortcut: (() -> Void)?
     var onCloseTabShortcut: (() -> Void)?
+    var onEscapeShortcut: (() -> Void)?
     var onRotateShortcut: (() -> Void)?
     var onFlipShortcut: (() -> Void)?
     var onZoomCommand: ((EditorCanvasZoomCommand) -> Void)?
@@ -87,6 +88,28 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     var bitmapContext: CGContext?
     /// True after a drag patch owns the bitmap context. Tab switches must refresh the cached image first.
     var hasLivePixels: Bool { bitmapContext != nil }
+
+    /// Cancels any in-progress stroke, selection drag, handle resize, or marquee box.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `true` if an active transient gesture was cancelled.
+    /// - Throws: Never.
+    /// - Example: `if canvasView.cancelActiveGestureIfNeeded() { return }`
+    func cancelActiveGestureIfNeeded() -> Bool {
+        let active = !strokePoints.isEmpty || draggingSelection || resizingHandle != nil || marqueeStart != nil || marqueeRect != nil
+        guard active else { return false }
+        let wasDragging = draggingSelection || resizingHandle != nil
+        strokePoints.removeAll()
+        draggingSelection = false
+        resizingHandle = nil
+        marqueeStart = nil
+        marqueeRect = nil
+        if wasDragging {
+            onEndSelectionDrag?()
+        }
+        needsDisplay = true
+        return true
+    }
 
     /// Creates a canvas view sized to the pixel dimensions of the screenshot plus gallery pedestal padding.
     ///

@@ -573,6 +573,28 @@ extension EditorWindowController {
                 self?.closeTab(id: id)
             }
         }
+        canvasView.onEscapeShortcut = { [weak self] in
+            guard let self else { return }
+            if self.canvasView.subviews.contains(where: { $0 is InlineTextEditorOverlay }) {
+                return
+            }
+            if self.canvasView.cancelActiveGestureIfNeeded() {
+                return
+            }
+            if !self.beautifyPanel.isHidden {
+                self.toggleBeautifyDrawer()
+                return
+            }
+            if let tab = self.activeTab,
+               tab.selectedAnnotationID != nil || !tab.extraSelectedIDs.isEmpty {
+                tab.selectedAnnotationID = nil
+                tab.extraSelectedIDs.removeAll()
+                self.syncCanvasSelection(tab: tab)
+                self.setStatusText(L.tr("editor.status.none_selected"))
+                return
+            }
+            self.window?.performClose(nil)
+        }
         canvasView.onZoomCommand = { [weak self] command in
             self?.applyCanvasZoom(command)
         }

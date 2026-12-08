@@ -602,7 +602,34 @@ unsafe extern "system" fn overlay_wnd_proc(
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             let vk = wparam as u16;
             if vk == VK_ESCAPE {
-                finalize_overlay(hwnd, None);
+                // SAFETY: `GetKeyState` has no preconditions.
+                let shift_down = unsafe { (GetKeyState(i32::from(VK_SHIFT)) as u16 & 0x8000) != 0 };
+                let cleared_selection = if shift_down {
+                    false
+                } else {
+                    CURRENT_OVERLAY.with(|slot| {
+                        let mut guard = slot.borrow_mut();
+                        if let Some(ov) = guard.as_mut()
+                            && ov.state.has_valid_selection()
+                        {
+                            ov.state.pointer_up();
+                            ov.state.set_selection(None);
+                            ov.hovered_btn = None;
+                            ov.pressed_btn = None;
+                            return true;
+                        }
+                        false
+                    })
+                };
+                if cleared_selection {
+                    // SAFETY: Releasing any active capture and repainting the cleared overlay.
+                    unsafe {
+                        ReleaseCapture();
+                        InvalidateRect(hwnd, ptr::null(), 0);
+                    }
+                } else {
+                    finalize_overlay(hwnd, None);
+                }
                 return 0;
             }
             if vk == VK_RETURN {

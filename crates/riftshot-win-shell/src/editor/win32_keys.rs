@@ -60,15 +60,66 @@ pub(super) fn handle_editor_keydown(hwnd: HWND, wparam: WPARAM) -> bool {
         }
     }
 
-    // Esc exits the Editor window (same path as the close button / WM_CLOSE), unless inline
-    // text editing is active, where Esc cancels the text editor instead.
+    // 4-level progressive Escape ladder:
+    // 1) Inline text editor or active stroke/drag/resize gesture
+    // 2) Open Beautify drawer
+    // 3) Active annotation selection
+    // 4) Request window close (WM_CLOSE)
     if !ctrl_down && !alt_down && !shift_down && !win_down && vk == 0x1B {
         if super::inline_text::is_active() {
             return false;
         }
-        // SAFETY: `hwnd` is a live top-level Editor window; posting WM_CLOSE reuses the existing
-        // dirty-confirm + DestroyWindow path in `editor/win32.rs`.
-        unsafe { SendMessageW(hwnd, WM_CLOSE, 0, 0) };
+        enum EscAction {
+            CancelGesture,
+            CloseBeautify,
+            ClearSelection,
+            CloseWindow,
+        }
+        let action = EDITOR.with(|slot| {
+            let mut guard = slot.borrow_mut();
+            let Some(ed) = guard.as_mut().filter(|e| e.hwnd == hwnd) else {
+                return EscAction::CloseWindow;
+            };
+            if !ed.stroke_points.is_empty() || ed.dragging_selection || ed.resizing_handle.is_some()
+            {
+                ed.stroke_points.clear();
+                ed.dragging_selection = false;
+                ed.resizing_handle = None;
+                if let Some(tab) = ed.workspace.active_tab_mut() {
+                    tab.ctrl.session.end_drag_preview();
+                }
+                return EscAction::CancelGesture;
+            }
+            if ed.beautify_drawer_open {
+                return EscAction::CloseBeautify;
+            }
+            if let Some(tab) = ed.workspace.active_tab_mut()
+                && (tab.ctrl.selected_id.is_some() || !tab.ctrl.extra_ids.is_empty())
+            {
+                tab.ctrl.selected_id = None;
+                tab.ctrl.extra_ids.clear();
+                return EscAction::ClearSelection;
+            }
+            EscAction::CloseWindow
+        });
+        match action {
+            EscAction::CancelGesture => {
+                // SAFETY: Releasing any active mouse capture from the aborted gesture.
+                unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture() };
+                refresh_editor_canvas(hwnd, None);
+            }
+            EscAction::CloseBeautify => {
+                execute_editor_target(hwnd, EditorHitTarget::BeautifyToggle);
+            }
+            EscAction::ClearSelection => {
+                refresh_editor_canvas(hwnd, None);
+            }
+            EscAction::CloseWindow => {
+                // SAFETY: `hwnd` is a live top-level Editor window; posting WM_CLOSE reuses the
+                // existing dirty-confirm + DestroyWindow path in `editor/win32.rs`.
+                unsafe { SendMessageW(hwnd, WM_CLOSE, 0, 0) };
+            }
+        }
         return true;
     }
 

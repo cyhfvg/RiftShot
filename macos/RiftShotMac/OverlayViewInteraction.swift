@@ -328,7 +328,19 @@ extension OverlayView {
 
         switch event.keyCode {
         case 53: // Esc
-            onCancel()
+            if hasSelection && !event.modifierFlags.contains(.shift) {
+                pickLocked = false
+                hasSelection = false
+                selection = .zero
+                dragMode = .none
+                if pickMode != .region {
+                    seedPick()
+                }
+                updateActionBarPosition()
+                needsDisplay = true
+            } else {
+                onCancel()
+            }
         case 36, 76: // Return / Enter
             if hasSelection && selection.width >= 1 && selection.height >= 1 {
                 confirmSelection(action: defaultAction)

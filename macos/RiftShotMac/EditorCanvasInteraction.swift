@@ -395,6 +395,10 @@ extension EditorCanvasView {
     /// - Throws: Never.
     /// - Example: Delivered automatically by AppKit.
     override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 && event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty {
+            onEscapeShortcut?()
+            return
+        }
         if event.keyCode == 49 && event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty {
             spacePan = true
             window?.invalidateCursorRects(for: self)
@@ -403,6 +407,17 @@ extension EditorCanvasView {
         if !dispatchEditorShortcut(event) {
             super.keyDown(with: event)
         }
+    }
+
+    /// Routes standard macOS `Escape` (`cancelOperation:`) through the 4-level progressive Escape ladder.
+    ///
+    /// - Parameters:
+    ///   - sender: AppKit action sender.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit on `Esc`.
+    override func cancelOperation(_ sender: Any?) {
+        onEscapeShortcut?()
     }
 
     /// Arms or releases Space-drag panning.

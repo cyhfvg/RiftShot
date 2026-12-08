@@ -716,4 +716,15 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     /// - Example: Triggered by UI controls.
     private func configChanged() { refreshEstimateAndPreview() }
 
+    /// Hides the Stitcher window when `Esc` is pressed outside an active text editor.
+    ///
+    /// - Parameters:
+    ///   - sender: AppKit responder sender.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit on `Esc`.
+    public override func cancelOperation(_ sender: Any?) {
+        window?.orderOut(nil)
+    }
+
 }
