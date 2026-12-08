@@ -71,6 +71,12 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
     let mut stitch_tabs_fg = DesignTokens::INK;
     let save_fg;
     let mut beautify_fg = DesignTokens::INK;
+    let mut beautify_enable_fg = DesignTokens::INK;
+    let mut beautify_shadow_fg = DesignTokens::INK;
+    let mut beautify_pad_val_rc = g.beautify_padding_value;
+    let mut beautify_rad_val_rc = g.beautify_radius_value;
+    let mut beautify_backdrop_txt_rc = g.beautify_backdrop_pill;
+    let mut beautify_aspect_txt_rc = g.beautify_aspect_pill;
 
     {
         let mut surf = dib.surface();
@@ -304,7 +310,7 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
                 ),
                 DesignTokens::HAIRLINE,
             );
-            let _beautify_enable_fg = surf.draw_button(
+            beautify_enable_fg = surf.draw_button(
                 g.beautify_enable,
                 dpi,
                 if panel.enabled {
@@ -314,19 +320,21 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
                 },
                 ed.pressed == Some(EditorHitTarget::BeautifyEnable),
             );
-            let (pad_minus, _pad_value, _pad_plus) = surf.draw_stepper_chip(
+            let (_pad_minus, pad_value, _pad_plus) = surf.draw_stepper_chip(
                 g.beautify_padding_stepper,
                 false,
                 ed.pressed == Some(EditorHitTarget::BeautifyPaddingMinus),
                 ed.pressed == Some(EditorHitTarget::BeautifyPaddingPlus),
             );
-            let (_rad_minus, _rad_value, _rad_plus) = surf.draw_stepper_chip(
+            beautify_pad_val_rc = pad_value;
+            let (_rad_minus, rad_value, _rad_plus) = surf.draw_stepper_chip(
                 g.beautify_radius_stepper,
                 false,
                 ed.pressed == Some(EditorHitTarget::BeautifyRadiusMinus),
                 ed.pressed == Some(EditorHitTarget::BeautifyRadiusPlus),
             );
-            let _beautify_shadow_fg = surf.draw_button(
+            beautify_rad_val_rc = rad_value;
+            beautify_shadow_fg = surf.draw_button(
                 g.beautify_shadow,
                 dpi,
                 ButtonVisualStyle::OptionChip {
@@ -334,19 +342,18 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
                 },
                 ed.pressed == Some(EditorHitTarget::BeautifyShadow),
             );
-            let _backdrop_chip = surf.draw_dropdown_chip(
+            beautify_backdrop_txt_rc = surf.draw_dropdown_chip(
                 g.beautify_backdrop_pill,
                 ed.active_dropdown == Some(EditorDropdown::BeautifyBackdrop),
                 ed.pressed == Some(EditorHitTarget::BeautifyBackdrop),
                 chev_w,
             );
-            let _aspect_chip = surf.draw_dropdown_chip(
+            beautify_aspect_txt_rc = surf.draw_dropdown_chip(
                 g.beautify_aspect_pill,
                 ed.active_dropdown == Some(EditorDropdown::BeautifyAspect),
                 ed.pressed == Some(EditorHitTarget::BeautifyAspect),
                 chev_w,
             );
-            let _ = (pad_minus, _rad_value);
         }
     }
 
@@ -547,24 +554,12 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
                 .unwrap_or_default();
             let pad_label = format!("{}px", panel.padding);
             let rad_label = format!("{}px", panel.corner_radius);
-            draw_left_label(
-                dc,
-                UiRect::new(
-                    g.beautify_drawer.x + scale_for_dpi(10, dpi),
-                    g.beautify_drawer.y + scale_for_dpi(4, dpi),
-                    scale_for_dpi(140, dpi),
-                    scale_for_dpi(18, dpi),
-                ),
-                wtr("editor.beautify.title"),
-                ed.ui_font,
-                DesignTokens::INK,
-            );
             draw_centered_label(
                 dc,
                 g.beautify_enable,
                 wtr("editor.beautify.enable"),
                 ed.status_font,
-                DesignTokens::INK,
+                beautify_enable_fg,
             );
             let pad_lbl_w = scale_for_dpi(
                 estimate_pill_width_96(wtr("editor.beautify.padding"), 8, 48),
@@ -575,13 +570,13 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
                 dpi,
             );
             let pad_lbl_rc = UiRect::new(
-                g.beautify_padding_stepper.x - scale_for_dpi(6, dpi) - pad_lbl_w,
+                g.beautify_padding_stepper.x - scale_for_dpi(8, dpi) - pad_lbl_w,
                 g.beautify_padding_stepper.y,
                 pad_lbl_w,
                 g.beautify_padding_stepper.height,
             );
             let rad_lbl_rc = UiRect::new(
-                g.beautify_radius_stepper.x - scale_for_dpi(6, dpi) - rad_lbl_w,
+                g.beautify_radius_stepper.x - scale_for_dpi(8, dpi) - rad_lbl_w,
                 g.beautify_radius_stepper.y,
                 rad_lbl_w,
                 g.beautify_radius_stepper.height,
@@ -602,14 +597,14 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
             );
             draw_centered_label(
                 dc,
-                g.beautify_padding_value,
+                beautify_pad_val_rc,
                 &pad_label,
                 ed.status_font,
                 DesignTokens::INK,
             );
             draw_centered_label(
                 dc,
-                g.beautify_radius_value,
+                beautify_rad_val_rc,
                 &rad_label,
                 ed.status_font,
                 DesignTokens::INK,
@@ -619,18 +614,18 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
                 g.beautify_shadow,
                 wtr("editor.beautify.shadow"),
                 ed.status_font,
-                DesignTokens::INK,
+                beautify_shadow_fg,
             );
-            draw_centered_label(
+            draw_left_label(
                 dc,
-                g.beautify_backdrop_pill,
+                beautify_backdrop_txt_rc,
                 panel.backdrop.label(),
                 ed.status_font,
                 DesignTokens::INK,
             );
-            draw_centered_label(
+            draw_left_label(
                 dc,
-                g.beautify_aspect_pill,
+                beautify_aspect_txt_rc,
                 panel.aspect.label(),
                 ed.status_font,
                 DesignTokens::INK,

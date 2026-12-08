@@ -11,6 +11,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::WinEditorTool;
+use super::beautify::{WinAspectPreset, WinBackdropPreset};
 use super::win32::EDITOR;
 use crate::state::{wtr, wtr_args};
 use crate::ui::{CanvasProjection, CanvasViewport, UiRect, estimate_pill_width_96, scale_for_dpi};
@@ -148,18 +149,26 @@ impl ModernEditorGeometry {
                 return Some(EditorHitTarget::BeautifyEnable);
             }
             if self.beautify_padding_stepper.contains(mx, my) {
-                let third = self.beautify_padding_stepper.width / 3;
-                if mx < self.beautify_padding_stepper.x + third {
+                let s = self.beautify_padding_stepper;
+                let btn_w = s.height.clamp(24, (s.width / 3).max(1));
+                if mx < s.x + btn_w {
                     return Some(EditorHitTarget::BeautifyPaddingMinus);
                 }
-                return Some(EditorHitTarget::BeautifyPaddingPlus);
+                if mx >= s.right() - btn_w {
+                    return Some(EditorHitTarget::BeautifyPaddingPlus);
+                }
+                return None;
             }
             if self.beautify_radius_stepper.contains(mx, my) {
-                let third = self.beautify_radius_stepper.width / 3;
-                if mx < self.beautify_radius_stepper.x + third {
+                let s = self.beautify_radius_stepper;
+                let btn_w = s.height.clamp(24, (s.width / 3).max(1));
+                if mx < s.x + btn_w {
                     return Some(EditorHitTarget::BeautifyRadiusMinus);
                 }
-                return Some(EditorHitTarget::BeautifyRadiusPlus);
+                if mx >= s.right() - btn_w {
+                    return Some(EditorHitTarget::BeautifyRadiusPlus);
+                }
+                return None;
             }
             if self.beautify_shadow.contains(mx, my) {
                 return Some(EditorHitTarget::BeautifyShadow);
@@ -390,17 +399,13 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
 
     let needed_top_h = callout_style_pill.bottom() + scale_for_dpi(10, dpi);
     let bottom_h = scale_for_dpi(54, dpi);
-    let drawer_h = scale_for_dpi(132, dpi);
+    let drawer_h = scale_for_dpi(78, dpi);
     let reserve = if beautify_open { drawer_h } else { 0 };
     let canvas_h = (ch - needed_top_h - bottom_h - reserve).max(1);
     let top_bar = UiRect::new(0, 0, cw, needed_top_h);
     let canvas = UiRect::new(0, needed_top_h, cw, canvas_h);
-    let bottom_bar = UiRect::new(
-        0,
-        needed_top_h + canvas_h,
-        cw,
-        (ch - needed_top_h - canvas_h).max(0),
-    );
+    let bottom_y = (ch - bottom_h).max(canvas.bottom() + reserve);
+    let bottom_bar = UiRect::new(0, bottom_y, cw, (ch - bottom_y).max(bottom_h));
 
     // 4. Bottom action & export bar (includes Stitch Tabs enabled at >= 2 tabs)
     let by = bottom_bar.y + (bottom_bar.height - pill_h) / 2;
@@ -532,28 +537,40 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
     let status_w = (rx - lx - scale_for_dpi(16, dpi)).max(0);
     let status_rect = UiRect::new(status_x, by, status_w, pill_h);
 
-    // 5. Compact Beautify drawer above the bottom bar (reserved only while open)
+    // 5. Compact Beautify drawer positioned strictly between canvas and bottom_bar
     let beautify_drawer = if beautify_open {
-        UiRect::new(0, bottom_bar.y - drawer_h, cw, drawer_h)
+        UiRect::new(0, canvas.bottom(), cw, drawer_h)
     } else {
         UiRect::default()
     };
     let drawer_pad = scale_for_dpi(10, dpi);
-    let drawer_gap = scale_for_dpi(6, dpi);
-    let drawer_chip_h = scale_for_dpi(24, dpi);
+    let drawer_gap = scale_for_dpi(8, dpi);
+    let drawer_chip_h = scale_for_dpi(26, dpi);
     let stepper_w = scale_for_dpi(120, dpi);
+    let chev_w = scale_for_dpi(20, dpi);
     let enable_w = scale_for_dpi(
-        estimate_pill_width_96(wtr("editor.beautify.enable"), 20, 64),
+        estimate_pill_width_96(wtr("editor.beautify.enable"), 24, 68),
         dpi,
     );
-    let backdrop_w = scale_for_dpi(
-        estimate_pill_width_96(wtr("editor.beautify.backdrop.parchment"), 20, 96),
-        dpi,
-    );
-    let aspect_w = scale_for_dpi(
-        estimate_pill_width_96(wtr("editor.beautify.aspect.none"), 20, 64),
-        dpi,
-    );
+    let backdrop_w = [
+        WinBackdropPreset::Parchment,
+        WinBackdropPreset::White,
+        WinBackdropPreset::Dark,
+    ]
+    .into_iter()
+    .map(|p| scale_for_dpi(estimate_pill_width_96(p.label(), 22, 92), dpi) + chev_w)
+    .max()
+    .unwrap_or_else(|| scale_for_dpi(120, dpi));
+    let aspect_w = [
+        WinAspectPreset::None,
+        WinAspectPreset::Wide,
+        WinAspectPreset::Classic,
+        WinAspectPreset::Square,
+    ]
+    .into_iter()
+    .map(|p| scale_for_dpi(estimate_pill_width_96(p.label(), 22, 72), dpi) + chev_w)
+    .max()
+    .unwrap_or_else(|| scale_for_dpi(96, dpi));
 
     // Row 1: on/off toggle + padding label + padding stepper + radius label + radius stepper
     let enable_rc = UiRect::new(
