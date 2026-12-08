@@ -87,6 +87,7 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         _ = AppStateManager.shared
+        NSApp.appearance = NSAppearance(named: .aqua)
         NSApp.setActivationPolicy(.accessory)
         NSApp.applicationIconImage = AppIcons.applicationIcon()
         rebuildMainMenu()

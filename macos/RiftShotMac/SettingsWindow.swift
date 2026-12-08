@@ -287,8 +287,13 @@ public final class SettingsWindowController: NSWindowController {
         genStack.addArrangedSubview(makeCardDivider())
         genStack.addArrangedSubview(delayRow)
         genStack.addArrangedSubview(makeCardDivider())
-        let browseButton = NSButton(title: L.tr("settings.browse"), target: self, action: #selector(chooseSaveDirectory))
-        browseButton.bezelStyle = .rounded
+        let browseButton = AppleActionButton(
+            title: L.tr("settings.browse"),
+            style: .pearlCapsule,
+            size: .compact
+        ) { [weak self] in
+            self?.chooseSaveDirectory()
+        }
         genStack.addArrangedSubview(buildTextRow(label: saveDirLabel, input: saveDirInput, trailingButton: browseButton))
         genStack.addArrangedSubview(makeCardDivider())
         genStack.addArrangedSubview(buildTextRow(label: templateLabel, input: templateInput))
@@ -472,7 +477,7 @@ public final class SettingsWindowController: NSWindowController {
     /// - Returns: The row view.
     /// - Throws: Never.
     /// - Example: `buildTextRow(label: saveDirLabel, input: saveDirInput)`
-    private func buildTextRow(label: NSTextField, input: ApplePillInputView, trailingButton: NSButton? = nil) -> NSView {
+    private func buildTextRow(label: NSTextField, input: ApplePillInputView, trailingButton: NSView? = nil) -> NSView {
         let row = NSView()
         row.translatesAutoresizingMaskIntoConstraints = false
         label.translatesAutoresizingMaskIntoConstraints = false
@@ -513,7 +518,7 @@ public final class SettingsWindowController: NSWindowController {
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Wired to the Browse button.
-    @objc private func chooseSaveDirectory(_ sender: NSButton) {
+    private func chooseSaveDirectory() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false

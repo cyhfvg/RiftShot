@@ -648,26 +648,37 @@ extension RiftShotAppDelegate {
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.backgroundColor = .clear
+        panel.appearance = NSAppearance(named: .aqua)
         panel.hasShadow = true
 
         let card = NSView(frame: panel.contentView?.bounds ?? .zero)
         card.wantsLayer = true
-        card.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-        card.layer?.cornerRadius = 12
+        card.layer?.backgroundColor = DesignColors.canvas.cgColor
+        card.layer?.cornerRadius = DesignRadius.lg
+        card.layer?.borderWidth = 1.0
+        card.layer?.borderColor = DesignColors.hairline.cgColor
         card.autoresizingMask = [.width, .height]
 
         let title = NSTextField(labelWithString: URL(fileURLWithPath: path).lastPathComponent)
         title.frame = NSRect(x: 16, y: 38, width: 288, height: 20)
         title.font = .systemFont(ofSize: 13, weight: .semibold)
+        title.textColor = DesignColors.ink
         let subtitle = NSTextField(labelWithString: URL(fileURLWithPath: path).deletingLastPathComponent().path)
-        subtitle.frame = NSRect(x: 16, y: 18, width: 220, height: 16)
+        subtitle.frame = NSRect(x: 16, y: 18, width: 208, height: 16)
         subtitle.font = .systemFont(ofSize: 11)
-        subtitle.textColor = .secondaryLabelColor
+        subtitle.textColor = DesignColors.inkMuted48
         subtitle.lineBreakMode = .byTruncatingMiddle
-        let reveal = NSButton(title: L.tr("editor.status.reveal"), target: self, action: #selector(revealSavedFile(_:)))
-        reveal.frame = NSRect(x: 240, y: 14, width: 68, height: 24)
-        reveal.bezelStyle = .inline
-        reveal.identifier = NSUserInterfaceItemIdentifier(path)
+        let reveal = AppleActionButton(
+            title: L.tr("editor.status.reveal"),
+            style: .primary,
+            size: .compact
+        ) { [weak self] in
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+            self?.saveToastWindow?.close()
+            self?.saveToastWindow = nil
+        }
+        reveal.translatesAutoresizingMaskIntoConstraints = true
+        reveal.frame = NSRect(x: 230, y: 12, width: 78, height: 26)
         card.addSubview(title)
         card.addSubview(subtitle)
         card.addSubview(reveal)
