@@ -225,20 +225,34 @@ extension EditorWindowController {
         let bottomSpacer = NSView()
         bottomSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
+        undoBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
+        redoBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
+        copyBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
+        saveBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
+        moreActionsBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
+        moreActionsBtn.onPress = { [weak self] in self?.showMoreActionsMenu() }
+
         let bottomBar = NSStackView(views: [
             undoBtn,
             redoBtn,
             delBtn,
             frontBtn,
             backBtn,
+            moreActionsBtn,
             statusLabel,
             bottomSpacer,
             beautifyBtn,
-            copyBtn,
             stitchBtn,
             stitchTabsBtn,
+            copyBtn,
             saveBtn,
         ])
+        bottomBar.setVisibilityPriority(.detachOnlyIfNecessary, for: backBtn)
+        bottomBar.setVisibilityPriority(.detachOnlyIfNecessary, for: frontBtn)
+        bottomBar.setVisibilityPriority(.detachOnlyIfNecessary, for: delBtn)
+        bottomBar.setVisibilityPriority(.detachOnlyIfNecessary, for: stitchBtn)
+        bottomBar.setVisibilityPriority(.detachOnlyIfNecessary, for: beautifyBtn)
+        bottomBar.setVisibilityPriority(.detachOnlyIfNecessary, for: statusLabel)
         bottomBar.orientation = .horizontal
         bottomBar.alignment = .centerY
         bottomBar.spacing = 6
@@ -472,6 +486,7 @@ extension EditorWindowController {
     /// - Example: `updateWindowTitleAndStitchTabsState()`
     func updateWindowTitleAndStitchTabsState() {
         let canStitchTabs = tabs.count >= 2
+        stitchTabsBtn.isHidden = !canStitchTabs
         stitchTabsBtn.isEnabled = canStitchTabs
         stitchTabsBtn.title = canStitchTabs
             ? L.tr("editor.stitch_tabs_count", ["count": "\(tabs.count)"])
@@ -633,6 +648,41 @@ extension EditorWindowController {
             applyStyleToSelection()
         }
     }
+
+    /// Presents the `⋯` overflow menu for secondary bottom-bar actions on narrow windows.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Wired to `moreActionsBtn`.
+    func showMoreActionsMenu() {
+        let menu = NSMenu()
+        let items: [(String, Selector, Bool)] = [
+            (L.tr("editor.delete"), #selector(overflowDeleteAction), true),
+            (L.tr("editor.front"), #selector(overflowFrontAction), true),
+            (L.tr("editor.back"), #selector(overflowBackAction), true),
+            (L.tr("editor.beautify"), #selector(overflowBeautifyAction), true),
+            (L.tr("editor.send_to_stitch"), #selector(overflowStitchAction), true),
+            (
+                L.tr("editor.stitch_tabs", ["count": "\(tabs.count)"]),
+                #selector(overflowStitchTabsAction),
+                tabs.count >= 2
+            ),
+        ]
+        for (title, sel, include) in items where include {
+            let item = NSMenuItem(title: title, action: sel, keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: moreActionsBtn.bounds.height + 4), in: moreActionsBtn)
+    }
+
+    @objc private func overflowDeleteAction() { deleteSelected() }
+    @objc private func overflowFrontAction() { bringSelectedToFront() }
+    @objc private func overflowBackAction() { sendSelectedToBack() }
+    @objc private func overflowBeautifyAction() { toggleBeautifyDrawer() }
+    @objc private func overflowStitchAction() { sendToStitch() }
+    @objc private func overflowStitchTabsAction() { stitchAllOpenTabs() }
 }
 
 /// Horizontal `NSScrollView` that maps vertical mouse-wheel movement to horizontal scrolling on narrow tool strips.

@@ -67,7 +67,7 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
     let mut front_fg = DesignTokens::INK;
     let mut back_fg = DesignTokens::INK;
     let mut copy_fg = DesignTokens::INK;
-    let stitch_fg;
+    let mut stitch_fg = DesignTokens::INK;
     let mut stitch_tabs_fg = DesignTokens::INK;
     let save_fg;
     let mut beautify_fg = DesignTokens::INK;
@@ -77,6 +77,7 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
     let mut beautify_rad_val_rc = g.beautify_radius_value;
     let mut beautify_backdrop_txt_rc = g.beautify_backdrop_pill;
     let mut beautify_aspect_txt_rc = g.beautify_aspect_pill;
+    let mut more_fg = DesignTokens::INK;
 
     {
         let mut surf = dib.surface();
@@ -246,18 +247,27 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
                 ButtonVisualStyle::PearlCapsule,
             );
         }
+        if g.more_actions_pill.width > 0 {
+            more_fg = mk(
+                g.more_actions_pill,
+                EditorHitTarget::MoreActions,
+                ButtonVisualStyle::PearlCapsule,
+            );
+        }
         if g.copy_pill.width > 0 {
             copy_fg = mk(
                 g.copy_pill,
                 EditorHitTarget::Copy,
+                ButtonVisualStyle::SecondaryPill,
+            );
+        }
+        if g.stitch_pill.width > 0 {
+            stitch_fg = mk(
+                g.stitch_pill,
+                EditorHitTarget::SendToStitch,
                 ButtonVisualStyle::PearlCapsule,
             );
         }
-        stitch_fg = mk(
-            g.stitch_pill,
-            EditorHitTarget::SendToStitch,
-            ButtonVisualStyle::PearlCapsule,
-        );
         if g.stitch_tabs_pill.width > 0 {
             stitch_tabs_fg = mk(
                 g.stitch_tabs_pill,
@@ -518,16 +528,21 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
             );
         }
 
+        if g.more_actions_pill.width > 0 {
+            draw_centered_label(dc, g.more_actions_pill, "⋯", ed.status_font, more_fg);
+        }
         if g.copy_pill.width > 0 {
             draw_centered_label(dc, g.copy_pill, wtr("editor.copy"), ed.status_font, copy_fg);
         }
-        draw_centered_label(
-            dc,
-            g.stitch_pill,
-            wtr("editor.send_to_stitch"),
-            ed.status_font,
-            stitch_fg,
-        );
+        if g.stitch_pill.width > 0 {
+            draw_centered_label(
+                dc,
+                g.stitch_pill,
+                wtr("editor.send_to_stitch"),
+                ed.status_font,
+                stitch_fg,
+            );
+        }
         if g.stitch_tabs_pill.width > 0 {
             draw_centered_label(
                 dc,

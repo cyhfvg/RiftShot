@@ -52,6 +52,7 @@ pub(super) enum EditorHitTarget {
     BeautifyShadow,
     BeautifyBackdrop,
     BeautifyAspect,
+    MoreActions,
 }
 
 /// Computed `DESIGN.md` geometry for the Editor window's light Parchment tab strip, `sub-nav` toolbar, canvas, and bottom bar.
@@ -88,6 +89,8 @@ pub(super) struct ModernEditorGeometry {
     pub(super) beautify_shadow: UiRect,
     pub(super) beautify_backdrop_pill: UiRect,
     pub(super) beautify_aspect_pill: UiRect,
+    pub(super) more_actions_pill: UiRect,
+    pub(super) overflow_targets: Vec<EditorHitTarget>,
 }
 
 impl ModernEditorGeometry {
@@ -138,6 +141,7 @@ impl ModernEditorGeometry {
             (self.stitch_tabs_pill, EditorHitTarget::StitchAllTabs),
             (self.save_pill, EditorHitTarget::Save),
             (self.beautify_pill, EditorHitTarget::BeautifyToggle),
+            (self.more_actions_pill, EditorHitTarget::MoreActions),
         ];
         for (rc, tgt) in pills {
             if rc.contains(mx, my) {
@@ -407,28 +411,54 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
     let beautify_w = scale_for_dpi(estimate_pill_width_96(wtr("editor.beautify"), 22, 66), dpi);
 
     // Greedy two-end layout: undo/redo on the left and stitch/save on the right are always
-    // visible; the middle pills drop from the overlap outward until both sides fit.
+    // Tier 0 (always visible): Undo, Redo, Copy, Save.
+    // Collapsible secondary controls move into the `⋯` overflow menu when narrow.
+    // `Stitch Tabs` is only applicable when `tab_count >= 2`.
+    let has_multi_tabs = tab_count >= 2;
     let mut keep_delete = true;
     let mut keep_front = true;
     let mut keep_back = true;
-    let mut keep_copy = true;
-    let mut keep_stitch_tabs = true;
+    let mut keep_stitch = true;
+    let mut keep_stitch_tabs = has_multi_tabs;
     let mut keep_beautify = true;
 
+    let more_w = scale_for_dpi(36, dpi);
     let mut undo_pill;
     let mut redo_pill;
     let mut delete_pill;
     let mut front_pill;
     let mut back_pill;
+    let mut more_actions_pill;
     let mut copy_pill;
     let mut stitch_pill;
     let mut stitch_tabs_pill;
     let mut save_pill;
     let mut beautify_pill;
+    let mut overflow_targets: Vec<EditorHitTarget>;
     let mut lx;
     let mut rx;
 
     loop {
+        overflow_targets = Vec::new();
+        if !keep_delete {
+            overflow_targets.push(EditorHitTarget::Delete);
+        }
+        if !keep_front {
+            overflow_targets.push(EditorHitTarget::Front);
+        }
+        if !keep_back {
+            overflow_targets.push(EditorHitTarget::Back);
+        }
+        if !keep_beautify {
+            overflow_targets.push(EditorHitTarget::BeautifyToggle);
+        }
+        if !keep_stitch {
+            overflow_targets.push(EditorHitTarget::SendToStitch);
+        }
+        if has_multi_tabs && !keep_stitch_tabs {
+            overflow_targets.push(EditorHitTarget::StitchAllTabs);
+        }
+
         lx = pad;
         undo_pill = UiRect::new(lx, by, undo_w, pill_h);
         lx += undo_w + btn_gap;
@@ -455,11 +485,20 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
         } else {
             UiRect::default()
         };
+        more_actions_pill = if !overflow_targets.is_empty() {
+            let r = UiRect::new(lx, by, more_w, pill_h);
+            lx += more_w + btn_gap;
+            r
+        } else {
+            UiRect::default()
+        };
 
-        // Right group (left-to-right: beautify, copy, stitch, stitch_tabs, save) with save
-        // pinned to the right edge.
+        // Right group (left-to-right: beautify, stitch, stitch_tabs, copy, save)
+        // with Copy (SecondaryPill) and Save (Primary) always pinned on the right.
         save_pill = UiRect::new(cw - pad - save_w, by, save_w, pill_h);
         let mut cursor = save_pill.x - btn_gap;
+        copy_pill = UiRect::new(cursor - copy_w, by, copy_w, pill_h);
+        cursor = copy_pill.x - btn_gap;
         stitch_tabs_pill = if keep_stitch_tabs {
             let r = UiRect::new(cursor - stitch_tabs_w, by, stitch_tabs_w, pill_h);
             cursor = r.x - btn_gap;
@@ -467,10 +506,8 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
         } else {
             UiRect::default()
         };
-        stitch_pill = UiRect::new(cursor - stitch_w, by, stitch_w, pill_h);
-        cursor = stitch_pill.x - btn_gap;
-        copy_pill = if keep_copy {
-            let r = UiRect::new(cursor - copy_w, by, copy_w, pill_h);
+        stitch_pill = if keep_stitch {
+            let r = UiRect::new(cursor - stitch_w, by, stitch_w, pill_h);
             cursor = r.x - btn_gap;
             r
         } else {
@@ -483,29 +520,31 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
         };
         rx = if keep_beautify {
             beautify_pill.x
-        } else if keep_copy {
-            copy_pill.x
+        } else if keep_stitch {
+            stitch_pill.x
         } else if keep_stitch_tabs {
             stitch_tabs_pill.x
         } else {
-            stitch_pill.x
+            copy_pill.x
         };
 
         if rx >= lx + min_gap {
             break;
         }
-        if keep_beautify {
-            keep_beautify = false;
-        } else if keep_copy {
-            keep_copy = false;
-        } else if keep_stitch_tabs {
+        if keep_stitch_tabs {
             keep_stitch_tabs = false;
         } else if keep_back {
             keep_back = false;
         } else if keep_front {
             keep_front = false;
+        } else if keep_stitch {
+            keep_stitch = false;
+        } else if keep_beautify && !beautify_open {
+            keep_beautify = false;
         } else if keep_delete {
             keep_delete = false;
+        } else if keep_beautify {
+            keep_beautify = false;
         } else {
             break;
         }
@@ -660,6 +699,8 @@ pub(super) fn layout_editor_controls(hwnd: HWND) {
                 beautify_shadow: shadow_rc,
                 beautify_backdrop_pill: backdrop_rc,
                 beautify_aspect_pill: aspect_rc,
+                more_actions_pill,
+                overflow_targets,
             };
         }
     });

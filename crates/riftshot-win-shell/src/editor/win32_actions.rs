@@ -518,6 +518,45 @@ pub(super) fn execute_editor_target_inner(
             // Reflow the canvas and drawer immediately; `layout_editor_controls` repaints.
             layout_editor_controls(hwnd);
         }
+        EditorHitTarget::MoreActions => {
+            let popup_info = EDITOR.with(|slot| {
+                slot.borrow().as_ref().filter(|e| e.hwnd == hwnd).map(|ed| {
+                    (
+                        ed.geom.more_actions_pill,
+                        ed.geom.overflow_targets.clone(),
+                        ed.workspace.tabs().len(),
+                        ed.dpi,
+                    )
+                })
+            });
+            if let Some((anchor, targets, tab_count, dpi)) = popup_info
+                && !targets.is_empty()
+            {
+                let labels: Vec<String> = targets
+                    .iter()
+                    .map(|&t| match t {
+                        EditorHitTarget::Delete => wtr("editor.delete").to_string(),
+                        EditorHitTarget::Front => wtr("editor.front").to_string(),
+                        EditorHitTarget::Back => wtr("editor.back").to_string(),
+                        EditorHitTarget::BeautifyToggle => wtr("editor.beautify").to_string(),
+                        EditorHitTarget::SendToStitch => wtr("editor.send_to_stitch").to_string(),
+                        EditorHitTarget::StitchAllTabs => {
+                            wtr_args("editor.stitch_tabs", &[("count", &tab_count.to_string())])
+                        }
+                        _ => String::new(),
+                    })
+                    .collect();
+                // SAFETY: `hwnd` is the live Editor window handle.
+                if let Some(choice) = unsafe {
+                    crate::modern_ui::win32::show_modern_dropdown_menu(
+                        hwnd, anchor, &labels, 0, dpi,
+                    )
+                } && let Some(&chosen) = targets.get(choice)
+                {
+                    execute_editor_target(hwnd, chosen);
+                }
+            }
+        }
         EditorHitTarget::BeautifyEnable => {
             EDITOR.with(|slot| {
                 if let Some(ed) = slot.borrow_mut().as_mut().filter(|e| e.hwnd == hwnd)
