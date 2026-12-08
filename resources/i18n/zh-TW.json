@@ -306,6 +306,8 @@
     "update.btn.update_now": "立即更新",
     "update.btn.release_page": "發佈頁面",
     "update.btn.cancel": "取消",
-    "update.btn.close": "關閉"
+    "update.btn.close": "關閉",
+    "common.on": "開啟",
+    "common.off": "關閉"
   }
 }

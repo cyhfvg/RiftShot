@@ -49,7 +49,7 @@ pub(super) enum SettingsHitTarget {
     SaveQuality(OutputQuality),
     CaptureDelay(u32),
     ShortcutPill(ShortcutAction),
-    LaunchAtLogin,
+    LaunchAtLogin(bool),
     ResetDefaults,
     Cancel,
     SaveApply,
@@ -88,7 +88,8 @@ pub(super) struct SettingsWindowState {
     pub(super) reset_rect: UiRect,
     pub(super) cancel_rect: UiRect,
     pub(super) save_rect: UiRect,
-    pub(super) launch_at_login_rect: UiRect,
+    pub(super) launch_off_rect: UiRect,
+    pub(super) launch_on_rect: UiRect,
     pub(super) dir_edit: HWND,
     pub(super) template_edit: HWND,
 }
@@ -235,7 +236,8 @@ pub fn show_settings_window() -> Result<()> {
             reset_rect: UiRect::default(),
             cancel_rect: UiRect::default(),
             save_rect: UiRect::default(),
-            launch_at_login_rect: UiRect::default(),
+            launch_off_rect: UiRect::default(),
+            launch_on_rect: UiRect::default(),
             dir_edit: create_settings_edit(
                 hwnd,
                 hinstance,
@@ -415,8 +417,11 @@ fn hit_test_settings(s: &SettingsWindowState, mx: i32, my: i32) -> Option<Settin
     if s.save_original_rect.contains(mx, my) {
         return Some(SettingsHitTarget::SaveQuality(OutputQuality::Original));
     }
-    if s.launch_at_login_rect.contains(mx, my) {
-        return Some(SettingsHitTarget::LaunchAtLogin);
+    if s.launch_off_rect.contains(mx, my) {
+        return Some(SettingsHitTarget::LaunchAtLogin(false));
+    }
+    if s.launch_on_rect.contains(mx, my) {
+        return Some(SettingsHitTarget::LaunchAtLogin(true));
     }
     for (idx, rc) in s.delay_chip_rects.iter().enumerate() {
         if rc.contains(mx, my) {
@@ -879,10 +884,10 @@ unsafe extern "system" fn settings_wnd_proc(
                     // SAFETY: Repainting recording pill highlight.
                     unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
                 }
-                Some(SettingsHitTarget::LaunchAtLogin) => {
+                Some(SettingsHitTarget::LaunchAtLogin(enabled)) => {
                     SETTINGS_WIN.with(|slot| {
                         if let Some(s) = slot.borrow_mut().as_mut() {
-                            s.draft.launch_at_login = !s.draft.launch_at_login;
+                            s.draft.launch_at_login = enabled;
                             s.recording = None;
                             s.error_msg = None;
                         }

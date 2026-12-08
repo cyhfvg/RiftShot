@@ -306,6 +306,8 @@
     "update.btn.update_now": "Update Now",
     "update.btn.release_page": "Release Page",
     "update.btn.cancel": "Cancel",
-    "update.btn.close": "Close"
+    "update.btn.close": "Close",
+    "common.on": "On",
+    "common.off": "Off"
   }
 }

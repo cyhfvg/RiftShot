@@ -312,10 +312,16 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         gen_lbl_w,
         gen_row_h,
     );
-    let launch_rect = UiRect::new(
+    let launch_off_rc = UiRect::new(
         right_col_x,
         row6_y + (gen_row_h - pill_h) / 2,
-        pill_w,
+        seg_w,
+        pill_h,
+    );
+    let launch_on_rc = UiRect::new(
+        launch_off_rc.right() + seg_gap,
+        launch_off_rc.y,
+        pill_w - seg_w - seg_gap,
         pill_h,
     );
 
@@ -395,7 +401,8 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     let dir_lbl_rc = shift(dir_lbl_rc);
     let template_lbl_rc = shift(template_lbl_rc);
     let launch_lbl_rc = shift(launch_lbl_rc);
-    let launch_rect = shift(launch_rect);
+    let launch_off_rc = shift(launch_off_rc);
+    let launch_on_rc = shift(launch_on_rc);
     let lang_pill_rc = shift(lang_pill_rc);
     let copy_comp_rc = shift(copy_comp_rc);
     let copy_orig_rc = shift(copy_orig_rc);
@@ -414,7 +421,8 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     s.copy_original_rect = copy_orig_rc;
     s.save_compressed_rect = save_comp_rc;
     s.save_original_rect = save_orig_rc;
-    s.launch_at_login_rect = launch_rect;
+    s.launch_off_rect = launch_off_rc;
+    s.launch_on_rect = launch_on_rc;
     for (idx, raw) in delay_chip_raws.into_iter().enumerate() {
         s.delay_chip_rects[idx] = shift(raw);
     }
@@ -444,7 +452,8 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
     let reset_fg;
     let cancel_fg;
     let save_fg;
-    let launch_fg;
+    let launch_off_fg;
+    let launch_on_fg;
 
     {
         let mut surf = dib.surface();
@@ -567,13 +576,21 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
             },
             s.pressed == Some(SettingsHitTarget::SaveQuality(OutputQuality::Original)),
         );
-        launch_fg = surf.draw_button(
-            launch_rect,
+        launch_off_fg = surf.draw_button(
+            launch_off_rc,
+            dpi,
+            ButtonVisualStyle::OptionChip {
+                selected: !s.draft.launch_at_login,
+            },
+            s.pressed == Some(SettingsHitTarget::LaunchAtLogin(false)),
+        );
+        launch_on_fg = surf.draw_button(
+            launch_on_rc,
             dpi,
             ButtonVisualStyle::OptionChip {
                 selected: s.draft.launch_at_login,
             },
-            s.pressed == Some(SettingsHitTarget::LaunchAtLogin),
+            s.pressed == Some(SettingsHitTarget::LaunchAtLogin(true)),
         );
         for (idx, preset) in CAPTURE_DELAY_PRESETS.iter().enumerate() {
             let rc = s.delay_chip_rects[idx];
@@ -807,7 +824,20 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
             s.body_font,
             DesignTokens::BODY,
         );
-        draw_centered_label(dc, launch_rect, "", s.caption_font, launch_fg);
+        draw_centered_label(
+            dc,
+            launch_off_rc,
+            wtr("common.off"),
+            s.caption_font,
+            launch_off_fg,
+        );
+        draw_centered_label(
+            dc,
+            launch_on_rc,
+            wtr("common.on"),
+            s.caption_font,
+            launch_on_fg,
+        );
 
         draw_left_label(
             dc,
