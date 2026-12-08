@@ -115,9 +115,20 @@ extension EditorWindowController {
             let alert = NSAlert()
             alert.messageText = L.tr("editor.unsaved.title")
             alert.informativeText = L.tr("editor.unsaved.message")
+            alert.addButton(withTitle: L.tr("editor.unsaved.save"))
             alert.addButton(withTitle: L.tr("editor.unsaved.discard"))
-            alert.addButton(withTitle: L.tr("common.cancel"))
-            if alert.runModal() != .alertFirstButtonReturn {
+            alert.addButton(withTitle: L.tr("editor.unsaved.cancel"))
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                if tabs[idx].id != activeTabID {
+                    selectTab(id: tabs[idx].id)
+                }
+                guard saveComposited(allowOptionOverride: false) else {
+                    return
+                }
+            case .alertSecondButtonReturn:
+                break
+            default:
                 return
             }
         }

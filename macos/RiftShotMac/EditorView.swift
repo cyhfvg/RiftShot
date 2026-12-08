@@ -270,9 +270,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         let alert = NSAlert()
         alert.messageText = L.tr("editor.unsaved.title")
         alert.informativeText = L.tr("editor.unsaved.message")
-        alert.addButton(withTitle: L.tr("editor.btn.save"))
+        alert.addButton(withTitle: L.tr("editor.unsaved.save"))
         alert.addButton(withTitle: L.tr("editor.unsaved.discard"))
-        alert.addButton(withTitle: L.tr("settings.btn.cancel"))
+        alert.addButton(withTitle: L.tr("editor.unsaved.cancel"))
         switch alert.runModal() {
         case .alertFirstButtonReturn:
             return saveComposited(allowOptionOverride: false)

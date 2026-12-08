@@ -107,6 +107,38 @@ main() {
         die "one or more Rust source files exceed the 1000-line limit"
     fi
 
+    log "checking literal i18n keys against resources/i18n/en.json"
+    if command -v python3 >/dev/null 2>&1; then
+        python3 - "${PROJECT_ROOT}" <<'PY'
+import json, pathlib, re, sys
+
+root = pathlib.Path(sys.argv[1])
+en = json.loads((root / "resources/i18n/en.json").read_text(encoding="utf-8"))["strings"]
+missing = []
+swift_re = re.compile(r'\bL\.tr\(\s*"([^"]+)"')
+rust_re = re.compile(r'\bwtr(?:_args)?\(\s*"([^"]+)"')
+
+for path in sorted((root / "macos/RiftShotMac").glob("*.swift")):
+    text = path.read_text(encoding="utf-8")
+    for m in swift_re.finditer(text):
+        key = m.group(1)
+        if key not in en:
+            missing.append((str(path.relative_to(root)), key))
+
+for path in sorted((root / "crates").rglob("*.rs")):
+    text = path.read_text(encoding="utf-8")
+    for m in rust_re.finditer(text):
+        key = m.group(1)
+        if key not in en:
+            missing.append((str(path.relative_to(root)), key))
+
+if missing:
+    for rel, key in missing:
+        print(f"[pre_commit] error: missing i18n key '{key}' referenced in {rel}", file=sys.stderr)
+    sys.exit(1)
+PY
+    fi
+
     log "running Clippy"
     cargo clippy --manifest-path "${MANIFEST_PATH}" --locked --all-targets --all-features -- -D warnings
 
