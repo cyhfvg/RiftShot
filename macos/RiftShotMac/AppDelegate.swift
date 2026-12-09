@@ -60,6 +60,7 @@ internal func carbonHotKeyHandler(
 @MainActor
 public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
     var statusItem: NSStatusItem?
+    weak var statusHistorySubmenu: NSMenu?
     var overlayController: MultiDisplayOverlayController?
     /// Bumps on every capture start so a slow ScreenCaptureKit callback cannot open an overlay after a newer hotkey.
     var captureGeneration: UInt64 = 0
@@ -436,19 +437,6 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         settings.history_enabled.toggle()
         try? AppStateManager.shared.saveAndApply(settings: settings)
     }
-    @objc func toggleLaunchAtLogin(_ sender: NSMenuItem) {
-        let next = !LaunchAtLogin.isEnabled
-        do {
-            try LaunchAtLogin.set(next)
-            var settings = AppStateManager.shared.snapshot.settings
-            settings.launch_at_login = next
-            try AppStateManager.shared.saveAndApply(settings: settings)
-            sender.state = next ? .on : .off
-        } catch {
-            NSAlert(error: error).runModal()
-        }
-    }
-
 
     /// Lazily creates or returns the single shared multi-tab annotation editor window controller.
     ///
@@ -559,6 +547,27 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
             for (name, img) in loaded {
                 openEditor(with: img, title: name)
             }
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    /// Imports one or more existing PNG/JPEG/WebP image files directly into the multi-image stitcher queue.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never; decode errors are shown via `NSAlert`.
+    /// - Example: Wired to menu bar and Dock menu items.
+    @objc func importImagesToStitchQueue() {
+        NSApp.activate(ignoringOtherApps: true)
+        do {
+            let loaded = try MacScreenCapture.openImagesInteractive(allowMultiple: true)
+            guard !loaded.isEmpty else { return }
+            let stitcher = ensureStitchController()
+            for (name, img) in loaded {
+                stitcher.appendImage(img, label: name)
+            }
+            presentStandaloneWindow(stitcher.window)
         } catch {
             NSAlert(error: error).runModal()
         }

@@ -5,7 +5,7 @@ use std::ptr;
 use windows_sys::Win32::Foundation::{HWND, POINT};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, DestroyWindow, GetCursorPos, HMENU, MF_CHECKED,
-    MF_POPUP, MF_SEPARATOR, MF_STRING, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD,
+    MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD,
     TrackPopupMenu,
 };
 
@@ -40,9 +40,9 @@ pub(super) fn show_pin_menu(hwnd: HWND) {
     if menu.is_null() {
         return;
     }
-    let (click_through, cur_opacity, shadow, folded, active_tool) = PINS.with(|slot| {
+    let (click_through, cur_opacity, shadow, folded, active_tool, has_markup) = PINS.with(|slot| {
         slot.borrow().get(&(hwnd as isize)).map_or(
-            (false, DEFAULT_OPACITY, false, false, None),
+            (false, DEFAULT_OPACITY, false, false, None, false),
             |p| {
                 (
                     p.click_through,
@@ -50,52 +50,49 @@ pub(super) fn show_pin_menu(hwnd: HWND) {
                     p.shadow,
                     p.folded_rect.is_some(),
                     p.markup.as_ref().filter(|m| m.active).map(|m| m.tool),
+                    p.markup
+                        .as_ref()
+                        .is_some_and(|m| !m.session.items().is_empty()),
                 )
             },
         )
     });
 
-    append_pin_item(menu, PIN_COPY, crate::state::wtr("overlay.copy"), false);
-    append_pin_item(menu, PIN_SAVE, crate::state::wtr("overlay.save"), false);
-    append_pin_item(menu, PIN_EDIT, crate::state::wtr("overlay.edit"), false);
+    append_pin_item(
+        menu,
+        PIN_COPY,
+        crate::state::wtr("overlay.copy"),
+        false,
+        true,
+    );
+    append_pin_item(
+        menu,
+        PIN_SAVE,
+        crate::state::wtr("overlay.save"),
+        false,
+        true,
+    );
+    append_pin_item(
+        menu,
+        PIN_EDIT,
+        crate::state::wtr("overlay.edit"),
+        false,
+        true,
+    );
+    append_pin_item(menu, PIN_FOLD, crate::state::wtr("pin.fold"), folded, true);
+    append_pin_item(
+        menu,
+        PIN_SHADOW,
+        crate::state::wtr("pin.shadow"),
+        shadow,
+        true,
+    );
     append_pin_item(
         menu,
         PIN_CLICK_THROUGH,
         crate::state::wtr("pin.click_through"),
         click_through,
-    );
-    append_pin_item(menu, PIN_SHADOW, crate::state::wtr("pin.shadow"), shadow);
-    append_pin_item(menu, PIN_FOLD, crate::state::wtr("pin.fold"), folded);
-
-    append_pin_item(
-        menu,
-        PIN_MARK_HIGHLIGHT,
-        crate::state::wtr("pin.mark.highlight"),
-        active_tool == Some(PinMarkTool::Highlighter),
-    );
-    append_pin_item(
-        menu,
-        PIN_MARK_RECT,
-        crate::state::wtr("pin.mark.rect"),
-        active_tool == Some(PinMarkTool::Rect),
-    );
-    append_pin_item(
-        menu,
-        PIN_MARK_ARROW,
-        crate::state::wtr("pin.mark.arrow"),
-        active_tool == Some(PinMarkTool::Arrow),
-    );
-    append_pin_item(
-        menu,
-        PIN_MARK_UNDO,
-        crate::state::wtr("pin.mark.undo"),
-        false,
-    );
-    append_pin_item(
-        menu,
-        PIN_MARK_CLEAR,
-        crate::state::wtr("pin.mark.clear"),
-        false,
+        true,
     );
     // SAFETY: Attached submenu destroyed recursively by `DestroyMenu(menu)`.
     let opacity_menu = unsafe { CreatePopupMenu() };
@@ -107,6 +104,7 @@ pub(super) fn show_pin_menu(hwnd: HWND) {
                 PIN_OPACITY_BASE + idx,
                 &label,
                 cur_opacity == alpha,
+                true,
             );
         }
         let wide_opacity = to_wide_null(crate::state::wtr("pin.opacity"));
@@ -118,7 +116,45 @@ pub(super) fn show_pin_menu(hwnd: HWND) {
 
     // SAFETY: `menu` is a live popup menu handle.
     unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
-    append_pin_item(menu, PIN_CLOSE, crate::state::wtr("pin.close"), false);
+    append_pin_item(
+        menu,
+        PIN_MARK_HIGHLIGHT,
+        crate::state::wtr("pin.mark.highlight"),
+        active_tool == Some(PinMarkTool::Highlighter),
+        true,
+    );
+    append_pin_item(
+        menu,
+        PIN_MARK_RECT,
+        crate::state::wtr("pin.mark.rect"),
+        active_tool == Some(PinMarkTool::Rect),
+        true,
+    );
+    append_pin_item(
+        menu,
+        PIN_MARK_ARROW,
+        crate::state::wtr("pin.mark.arrow"),
+        active_tool == Some(PinMarkTool::Arrow),
+        true,
+    );
+    append_pin_item(
+        menu,
+        PIN_MARK_UNDO,
+        crate::state::wtr("pin.mark.undo"),
+        false,
+        has_markup,
+    );
+    append_pin_item(
+        menu,
+        PIN_MARK_CLEAR,
+        crate::state::wtr("pin.mark.clear"),
+        false,
+        has_markup,
+    );
+
+    // SAFETY: `menu` is a live popup menu handle.
+    unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
+    append_pin_item(menu, PIN_CLOSE, crate::state::wtr("pin.close"), false, true);
     titlebar::set_menu_open(hwnd, true);
     let mut pt = POINT { x: 0, y: 0 };
     // SAFETY: `TPM_RETURNCMD` returns the command id. Close therefore runs only after the menu
@@ -185,13 +221,14 @@ pub(super) fn dispatch_pin_command(hwnd: HWND, cmd: usize) {
     }
 }
 
-/// Appends a localized menu item to `menu` with an optional checkmark.
+/// Appends a localized menu item to `menu` with optional checkmark and enabled state.
 ///
 /// # Arguments
 /// * `menu` - Target Win32 popup menu handle.
 /// * `id` - Command identifier delivered via `WM_COMMAND`.
 /// * `label` - UTF-8 menu caption.
 /// * `checked` - Whether to display a checkmark beside the item.
+/// * `enabled` - Whether the item is clickable (`false` applies `MF_GRAYED`).
 ///
 /// # Returns
 /// * `()` - Appends item to `menu`.
@@ -201,11 +238,12 @@ pub(super) fn dispatch_pin_command(hwnd: HWND, cmd: usize) {
 ///
 /// # Examples
 /// ```ignore
-/// append_pin_item(menu, PIN_COPY, "Copy", false);
+/// append_pin_item(menu, PIN_COPY, "Copy", false, true);
 /// ```
-fn append_pin_item(menu: HMENU, id: usize, label: &str, checked: bool) {
+fn append_pin_item(menu: HMENU, id: usize, label: &str, checked: bool, enabled: bool) {
     let wide = to_wide_null(label);
-    let flags = MF_STRING | if checked { MF_CHECKED } else { 0 };
+    let flags =
+        MF_STRING | if checked { MF_CHECKED } else { 0 } | if enabled { 0 } else { MF_GRAYED };
     // SAFETY: `menu` is a live popup and `wide` is NUL-terminated.
     unsafe { AppendMenuW(menu, flags, id, wide.as_ptr()) };
 }

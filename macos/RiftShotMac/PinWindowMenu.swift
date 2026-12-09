@@ -21,10 +21,13 @@ extension PinWindow {
     func presentContextMenu(with event: NSEvent, in anchorView: NSView) {
         guard !isClosedPin else { return }
         let menu = NSMenu()
+        menu.autoenablesItems = false
         menu.addItem(makeMenuItem("overlay.copy", #selector(copyPinMenuAction)))
         menu.addItem(makeMenuItem("overlay.save", #selector(savePinMenuAction)))
         menu.addItem(makeMenuItem("overlay.edit", #selector(editPinMenuAction)))
-        menu.addItem(makeMenuItem("pin.fold", #selector(toggleFoldMenuAction)))
+        let foldItem = makeMenuItem("pin.fold", #selector(toggleFoldMenuAction))
+        foldItem.state = isFoldedPin ? .on : .off
+        menu.addItem(foldItem)
         let shadowItem = makeMenuItem("pin.shadow", #selector(toggleShadowMenuAction))
         shadowItem.state = pinShadowEnabled ? .on : .off
         menu.addItem(shadowItem)
@@ -52,6 +55,7 @@ extension PinWindow {
 
         menu.addItem(.separator())
         let activeMarkup = (annotator?.isActive == true) ? annotator?.tool : nil
+        let hasMarkup = (annotator?.hasMarkup == true)
         let hiItem = makeMenuItem("pin.mark.highlight", #selector(markHighlightMenuAction))
         hiItem.state = (activeMarkup == .highlighter) ? .on : .off
         menu.addItem(hiItem)
@@ -61,9 +65,11 @@ extension PinWindow {
         let arrowItem = makeMenuItem("pin.mark.arrow", #selector(markArrowMenuAction))
         arrowItem.state = (activeMarkup == .arrow) ? .on : .off
         menu.addItem(arrowItem)
-        menu.addItem(makeMenuItem("pin.mark.undo", #selector(markUndoMenuAction)))
+        let undoItem = makeMenuItem("pin.mark.undo", #selector(markUndoMenuAction))
+        undoItem.isEnabled = hasMarkup
+        menu.addItem(undoItem)
         let clearItem = makeMenuItem("pin.mark.clear", #selector(markClearMenuAction))
-        clearItem.isEnabled = (annotator?.hasMarkup == true)
+        clearItem.isEnabled = hasMarkup
         menu.addItem(clearItem)
         menu.addItem(.separator())
         menu.addItem(makeMenuItem("pin.close", #selector(closePinMenuAction)))

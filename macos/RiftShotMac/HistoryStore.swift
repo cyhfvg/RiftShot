@@ -50,6 +50,21 @@ enum HistoryStore {
     /// - Example: `HistoryStore.submenu(target: self, action: #selector(openHistoryItem(_:)))`
     static func submenu(target: AnyObject, action: Selector) -> NSMenu {
         let menu = NSMenu()
+        populate(menu: menu, target: target, action: action)
+        return menu
+    }
+
+    /// Replaces all items in `menu` with the latest saved screenshots and history management controls.
+    ///
+    /// - Parameters:
+    ///   - menu: Target `NSMenu` to refresh in place.
+    ///   - target: Menu item target.
+    ///   - action: Selector that opens the chosen file.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `HistoryStore.populate(menu: menu, target: self, action: #selector(openHistoryItem(_:)))`
+    static func populate(menu: NSMenu, target: AnyObject, action: Selector) {
+        menu.removeAllItems()
         let items = entries()
         if items.isEmpty {
             let empty = NSMenuItem(title: L.tr("menu.history_empty"), action: nil, keyEquivalent: "")
@@ -86,7 +101,6 @@ enum HistoryStore {
         toggle.target = target
         toggle.state = AppStateManager.shared.snapshot.settings.history_enabled ? NSControl.StateValue.on : NSControl.StateValue.off
         menu.addItem(toggle)
-        return menu
     }
 
     /// Loads a history PNG.

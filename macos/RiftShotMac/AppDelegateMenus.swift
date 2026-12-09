@@ -10,7 +10,20 @@ import Foundation
 /// - Returns: Configured `NSMenu` with capture and window actions.
 /// - Throws: Never.
 /// - Example: Queried automatically by macOS Dock.
-extension RiftShotAppDelegate {
+extension RiftShotAppDelegate: NSMenuDelegate {
+    /// Refreshes the status bar History submenu on every open so newly recorded or cleared items appear immediately.
+    ///
+    /// - Parameters:
+    ///   - menu: Menu about to open.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit when the user hovers over History.
+    public func menuWillOpen(_ menu: NSMenu) {
+        if menu === statusHistorySubmenu {
+            HistoryStore.populate(menu: menu, target: self, action: #selector(openHistoryItem(_:)))
+        }
+    }
+
     public func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let mgr = AppStateManager.shared
         let menu = NSMenu()
@@ -50,21 +63,8 @@ extension RiftShotAppDelegate {
         windowItem.target = self
         menu.addItem(windowItem)
 
-        let controlItem = NSMenuItem(
-            title: L.tr("menu.capture_control"),
-            action: #selector(startCaptureControl),
-            keyEquivalent: ""
-        )
-        controlItem.target = self
-        menu.addItem(controlItem)
-
-        menu.addItem(.separator())
-
         let repeatRegionItem = NSMenuItem(
-            title: L.tr(
-                "menu.repeat_region",
-                ["shortcut": mgr.shortcutDisplay("repeat_last_region")]
-            ),
+            title: L.tr("menu.repeat_region"),
             action: #selector(repeatLastRegionCapture),
             keyEquivalent: ""
         )
@@ -79,25 +79,11 @@ extension RiftShotAppDelegate {
         scrollCaptureItem.target = self
         menu.addItem(scrollCaptureItem)
 
-        let quickPinItem = NSMenuItem(
-            title: L.tr("menu.quick_pin"),
-            action: #selector(quickPinCapture),
-            keyEquivalent: ""
-        )
-        quickPinItem.target = self
-        menu.addItem(quickPinItem)
-
-        let pastePinItem = NSMenuItem(
-            title: L.tr("menu.paste_pin"),
-            action: #selector(pasteClipboardPin),
-            keyEquivalent: ""
-        )
-        pastePinItem.target = self
-        menu.addItem(pastePinItem)
-
         let historyParent = NSMenuItem(title: L.tr("menu.history"), action: nil, keyEquivalent: "")
         historyParent.submenu = HistoryStore.submenu(target: self, action: #selector(openHistoryItem(_:)))
         menu.addItem(historyParent)
+
+        menu.addItem(.separator())
 
         let pasteEditorItem = NSMenuItem(
             title: L.tr("menu.paste_editor"),
@@ -114,18 +100,17 @@ extension RiftShotAppDelegate {
         pasteStitchItem.target = self
         menu.addItem(pasteStitchItem)
 
+        let pastePinItem = NSMenuItem(
+            title: L.tr("menu.paste_pin"),
+            action: #selector(pasteClipboardPin),
+            keyEquivalent: ""
+        )
+        pastePinItem.target = self
+        menu.addItem(pastePinItem)
+
         appendPinManagementItems(to: menu)
 
         menu.addItem(.separator())
-        let loginItem = NSMenuItem(
-            title: L.tr("menu.launch_at_login"),
-            action: #selector(toggleLaunchAtLogin(_:)),
-            keyEquivalent: ""
-        )
-        loginItem.target = self
-        loginItem.state = LaunchAtLogin.isEnabled ? .on : .off
-        menu.addItem(loginItem)
-
 
         if let editor = editorController, editor.hasOpenTabs {
             let showEditorItem = NSMenuItem(
@@ -145,6 +130,24 @@ extension RiftShotAppDelegate {
         openStitchItem.target = self
         menu.addItem(openStitchItem)
 
+        let openFileItem = NSMenuItem(
+            title: L.tr("menu.open_editor"),
+            action: #selector(openImageInEditor),
+            keyEquivalent: ""
+        )
+        openFileItem.target = self
+        menu.addItem(openFileItem)
+
+        let importStitchItem = NSMenuItem(
+            title: L.tr("menu.import_to_stitcher"),
+            action: #selector(importImagesToStitchQueue),
+            keyEquivalent: ""
+        )
+        importStitchItem.target = self
+        menu.addItem(importStitchItem)
+
+        menu.addItem(.separator())
+
         let settingsItem = NSMenuItem(
             title: L.tr("menu.settings_shortcuts"),
             action: #selector(openSettingsWindow),
@@ -153,13 +156,13 @@ extension RiftShotAppDelegate {
         settingsItem.target = self
         menu.addItem(settingsItem)
 
-        let updateItem = NSMenuItem(
-            title: L.tr("menu.check_updates"),
-            action: #selector(checkForUpdatesMenuAction),
+        let aboutItem = NSMenuItem(
+            title: L.tr("menu.about"),
+            action: #selector(showAbout),
             keyEquivalent: ""
         )
-        updateItem.target = self
-        menu.addItem(updateItem)
+        aboutItem.target = self
+        menu.addItem(aboutItem)
 
         return menu
     }
@@ -180,14 +183,6 @@ extension RiftShotAppDelegate {
         let aboutItem = NSMenuItem(title: L.tr("menu.about"), action: #selector(showAbout), keyEquivalent: "")
         aboutItem.target = self
         appMenu.addItem(aboutItem)
-
-        let updateAppItem = NSMenuItem(
-            title: L.tr("menu.check_updates"),
-            action: #selector(checkForUpdatesMenuAction),
-            keyEquivalent: ""
-        )
-        updateAppItem.target = self
-        appMenu.addItem(updateAppItem)
         appMenu.addItem(.separator())
 
         let settingsItem = NSMenuItem(
@@ -337,21 +332,8 @@ extension RiftShotAppDelegate {
         windowItem.target = self
         menu.addItem(windowItem)
 
-        let controlItem = NSMenuItem(
-            title: L.tr("menu.capture_control"),
-            action: #selector(startCaptureControl),
-            keyEquivalent: ""
-        )
-        controlItem.target = self
-        menu.addItem(controlItem)
-
-        menu.addItem(.separator())
-
         let repeatRegionItem = NSMenuItem(
-            title: L.tr(
-                "menu.repeat_region",
-                ["shortcut": mgr.shortcutDisplay("repeat_last_region")]
-            ),
+            title: L.tr("menu.repeat_region"),
             action: #selector(repeatLastRegionCapture),
             keyEquivalent: ""
         )
@@ -366,25 +348,14 @@ extension RiftShotAppDelegate {
         scrollCaptureItem.target = self
         menu.addItem(scrollCaptureItem)
 
-        let quickPinItem = NSMenuItem(
-            title: L.tr("menu.quick_pin"),
-            action: #selector(quickPinCapture),
-            keyEquivalent: ""
-        )
-        quickPinItem.target = self
-        menu.addItem(quickPinItem)
-
-        let pastePinItem = NSMenuItem(
-            title: L.tr("menu.paste_pin"),
-            action: #selector(pasteClipboardPin),
-            keyEquivalent: ""
-        )
-        pastePinItem.target = self
-        menu.addItem(pastePinItem)
-
         let historyParent = NSMenuItem(title: L.tr("menu.history"), action: nil, keyEquivalent: "")
-        historyParent.submenu = HistoryStore.submenu(target: self, action: #selector(openHistoryItem(_:)))
+        let historySubmenu = HistoryStore.submenu(target: self, action: #selector(openHistoryItem(_:)))
+        historySubmenu.delegate = self
+        statusHistorySubmenu = historySubmenu
+        historyParent.submenu = historySubmenu
         menu.addItem(historyParent)
+
+        menu.addItem(.separator())
 
         let pasteEditorItem = NSMenuItem(
             title: L.tr("menu.paste_editor"),
@@ -400,6 +371,14 @@ extension RiftShotAppDelegate {
         )
         pasteStitchItem.target = self
         menu.addItem(pasteStitchItem)
+
+        let pastePinItem = NSMenuItem(
+            title: L.tr("menu.paste_pin"),
+            action: #selector(pasteClipboardPin),
+            keyEquivalent: ""
+        )
+        pastePinItem.target = self
+        menu.addItem(pastePinItem)
 
         appendPinManagementItems(to: menu)
 
@@ -430,6 +409,14 @@ extension RiftShotAppDelegate {
         )
         openFileItem.target = self
         menu.addItem(openFileItem)
+
+        let importStitchItem = NSMenuItem(
+            title: L.tr("menu.import_to_stitcher"),
+            action: #selector(importImagesToStitchQueue),
+            keyEquivalent: ""
+        )
+        importStitchItem.target = self
+        menu.addItem(importStitchItem)
 
         menu.addItem(.separator())
 
@@ -468,14 +455,6 @@ extension RiftShotAppDelegate {
         )
         permItem.target = self
         menu.addItem(permItem)
-
-        let checkUpdatesItem = NSMenuItem(
-            title: L.tr("menu.check_updates"),
-            action: #selector(checkForUpdatesMenuAction),
-            keyEquivalent: ""
-        )
-        checkUpdatesItem.target = self
-        menu.addItem(checkUpdatesItem)
 
         let aboutItem = NSMenuItem(
             title: L.tr("menu.about"),

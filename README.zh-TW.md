@@ -43,7 +43,7 @@
   - **原位內嵌文字與氣泡**：選擇**文字**或**氣泡**工具後，直接在畫布落點開啟無邊框多行輸入框（不再是強制回應對話框）；`Enter` 換行，`⌘`/`Ctrl+Enter` 送出，`Esc` 取消，點擊畫布其他位置送出非空文字。氣泡尖角指向你開始拖曳的控制項。
   - **內建 19 種編輯與標註工具**：選取、聚光燈、遮罩、裁剪、矩形、圓角矩形、橢圓、直線、箭頭、鋼筆、橡皮（精準還原底層原圖像素）、螢光筆、自動遞增序號、文字、氣泡、矩形/筆刷馬賽克與模糊，配合垂直/水平拼接與配置前 **OOM 記憶體安全防護**。
 - **純手動軟體更新（macOS 螢幕錄製權限免重授 & 純 Rust SHA-256 校驗）**：
-  - **無任何自動背景偵測或靜默更新**：僅於使用者手動點選「檢查更新...」→「立即更新」（macOS 選單列 / Dock 與 Windows 系統匣）或執行 `RiftShot update --check` / `--apply` 時觸發。
+  - **無任何自動背景偵測或靜默更新**：僅於使用者手動開啟「關於 RiftShot」→「檢查更新...」→「立即更新」（macOS 與 Windows 雙端）或執行 `RiftShot update --check` / `--apply` 時觸發。
   - 使用作業系統原生 HTTPS（macOS `URLSession`、Windows `WinHTTP`）與純 Rust FIPS 180-4 SHA-256 驗證 `SHA256SUMS.txt`，Windows 端內建純 Rust 進程內 ZIP 解壓（不依賴 `PowerShell`/`tar.exe`/`cmd.exe`），支援原路徑原子替換與失敗自動回復，零外部動態連結庫。
   - 在 macOS 端，透過固定 Bundle Designated Requirement（`designated => identifier "dev.csan.riftshot"`）或 Apple Developer ID 簽章搭配原地原子替換 `.app`，升級後自動保留系統 TCC 螢幕錄製權限，無需重新授權。
 - **純 Rust 編解碼、複製/儲存品質偏好與命令列模式（CLI）**：

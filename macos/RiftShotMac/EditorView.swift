@@ -84,6 +84,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     var beautifyDebounceWorkItem: DispatchWorkItem?
 
     let tabBar = EditorTabBarView()
+    let toolFlow = FlowWrapView(
+        horizontalSpacing: 4,
+        verticalSpacing: 6,
+        edgeInsets: NSEdgeInsets(top: 8, left: 12, bottom: 4, right: 12)
+    )
+    let styleFlow = FlowWrapView(
+        horizontalSpacing: 8,
+        verticalSpacing: 6,
+        edgeInsets: NSEdgeInsets(top: 4, left: 12, bottom: 8, right: 12)
+    )
     let scrollView = NSScrollView()
     let canvasView = EditorCanvasView(imageWidth: 640, imageHeight: 400)
     let statusLabel = NSTextField(labelWithString: "")
