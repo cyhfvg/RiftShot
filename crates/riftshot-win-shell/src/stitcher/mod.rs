@@ -622,4 +622,30 @@ mod tests {
         assert!(ctrl.remove_at(1));
         assert_eq!(ctrl.entries_summary(), vec!["1. Capture #2  (200×80)"]);
     }
+
+    #[test]
+    fn clear_resets_stitch_history_for_fresh_session() {
+        crate::state::switch_language("en");
+        let mut ctrl = WinStitchController::new();
+        ctrl.push_labeled(
+            RgbaImage::filled(100, 50, RgbaColor::white()).expect("img"),
+            None,
+        );
+        ctrl.push_labeled(
+            RgbaImage::filled(120, 60, RgbaColor::black()).expect("img"),
+            Some("Old.png".to_string()),
+        );
+        assert_eq!(ctrl.queue().len(), 2);
+
+        ctrl.clear();
+        assert!(ctrl.queue().is_empty());
+        assert!(ctrl.entries_summary().is_empty());
+
+        let idx = ctrl.push_labeled(
+            RgbaImage::filled(80, 40, RgbaColor::white()).expect("img"),
+            None,
+        );
+        assert_eq!(idx, 0);
+        assert_eq!(ctrl.entries_summary(), vec!["1. Capture #1  (80×40)"]);
+    }
 }

@@ -6,13 +6,14 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, GetClientRect, MINMAXINFO, SW_HIDE, ShowWindow, WM_CAPTURECHANGED, WM_CHAR,
-    WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SIZE,
+    DefWindowProcW, GetClientRect, MINMAXINFO, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY,
+    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SIZE,
 };
 
 use super::win32::{
-    STITCHER, ensure_selected_row_visible, refresh_estimate_and_preview, update_stitcher_geometry,
+    STITCHER, close_stitcher_window, ensure_selected_row_visible, refresh_estimate_and_preview,
+    update_stitcher_geometry,
 };
 use super::win32_actions::{
     commit_focused_stepper_buffer, execute_stitch_target, handle_stitch_keydown,
@@ -313,10 +314,7 @@ pub(super) unsafe extern "system" fn stitcher_wnd_proc(
             0
         }
         WM_CLOSE => {
-            commit_focused_stepper_buffer();
-            // Hide instead of destroying so queued captures and parameters stay preserved.
-            // SAFETY: `hwnd` is the live Stitcher window.
-            unsafe { ShowWindow(hwnd, SW_HIDE) };
+            close_stitcher_window(hwnd);
             0
         }
         WM_DESTROY => {

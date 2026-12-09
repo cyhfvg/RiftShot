@@ -88,6 +88,7 @@ extension StitchWindowController {
     /// - Example: Triggered by Clear button.
     func clearQueue() {
         entries.removeAll()
+        previewView.zoomToFit()
         tableView.reloadData()
         refreshQueueCountBadge()
         refreshEstimateAndPreview()

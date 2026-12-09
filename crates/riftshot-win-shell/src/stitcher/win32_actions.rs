@@ -11,10 +11,10 @@ use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, ScreenToClient};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     SetFocus, VK_BACK, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, SW_HIDE, ShowWindow};
+use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 use super::win32::{
-    DARK_GRAY_BG, STITCHER, clear_stitch_queue, ensure_selected_row_visible,
+    DARK_GRAY_BG, STITCHER, clear_stitch_queue, close_stitcher_window, ensure_selected_row_visible,
     refresh_estimate_and_preview,
 };
 use super::win32_geom::{BgPreset, DropdownField, StepperField, StitchHitTarget};
@@ -732,9 +732,8 @@ pub(super) fn handle_stitch_keydown(hwnd: HWND, vk: u16) {
     }
 
     if vk == VK_ESCAPE {
-        // Esc hides the Stitcher window, identical to the close button (WM_CLOSE → SW_HIDE).
-        // SAFETY: `hwnd` is the live Stitcher window on this UI thread.
-        unsafe { ShowWindow(hwnd, SW_HIDE) };
+        // Esc closes the Stitcher session and clears its queue, matching WM_CLOSE.
+        close_stitcher_window(hwnd);
     } else if vk == VK_DELETE || vk == VK_BACK {
         execute_stitch_target(hwnd, StitchHitTarget::Remove);
     } else if vk == VK_UP {

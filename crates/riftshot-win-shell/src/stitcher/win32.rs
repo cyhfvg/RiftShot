@@ -143,6 +143,44 @@ pub fn clear_stitch_queue() {
     refresh_estimate_and_preview();
 }
 
+/// Closes the Stitcher window for the current session, clearing its queued history and hiding `hwnd`.
+///
+/// Commits any in-progress numeric stepper edit, resets transient pointer/selection state,
+/// empties the stitch queue so subsequent `Stitch+` captures start a fresh session, and hides
+/// the window (`SW_HIDE`). Temporary hiding for `Capture+` uses [`hide_stitcher_for_capture`]
+/// instead so queued items remain intact.
+///
+/// # Arguments
+/// * `hwnd` - Live Stitcher window handle on the UI thread.
+///
+/// # Returns
+/// * `()` - Clears stitch history and hides the Stitcher window.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// close_stitcher_window(hwnd);
+/// ```
+pub(super) fn close_stitcher_window(hwnd: HWND) {
+    super::win32_actions::commit_focused_stepper_buffer();
+    STITCHER.with(|slot| {
+        let mut rt = slot.borrow_mut();
+        rt.hovered = None;
+        rt.pressed = None;
+        rt.dragging_row = None;
+        rt.drag_drop_idx = None;
+        rt.active_dropdown = None;
+        rt.focused_stepper = None;
+        rt.stepper_edit_buf.clear();
+        rt.panning_preview = false;
+    });
+    clear_stitch_queue();
+    // SAFETY: `hwnd` is the live Stitcher window on this UI thread.
+    unsafe { ShowWindow(hwnd, SW_HIDE) };
+}
+
 /// Replaces the Stitcher queue with `items`, resets the preview zoom to Fit, and opens/focuses the Stitcher window.
 ///
 /// Used when stitching multiple open panel tabs directly from the single Editor window.

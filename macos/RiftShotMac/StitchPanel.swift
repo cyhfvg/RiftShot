@@ -13,7 +13,7 @@ public struct StitchQueueEntry: Sendable {
 /// `18px` `store-utility-card` containers and `configurator-option-chip` controls paired with a `#272729`
 /// dark-gallery preview canvas and Action Blue (`#0066cc`) primary CTA.
 @MainActor
-public final class StitchWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
+public final class StitchWindowController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
     var entries: [StitchQueueEntry] = []
     let onRequestCapture: () -> Void
     let onOpenInEditor: (CoreImageData) -> Void
@@ -105,6 +105,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
         win.center()
         win.isReleasedWhenClosed = false
         super.init(window: win)
+        win.delegate = self
         setupUI(in: win)
         refreshLocalizedStrings()
         refreshEstimateAndPreview()
@@ -716,7 +717,20 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     /// - Example: Triggered by UI controls.
     private func configChanged() { refreshEstimateAndPreview() }
 
-    /// Hides the Stitcher window when `Esc` is pressed outside an active text editor.
+    /// Clears the stitch queue whenever the Stitcher window closes so the next `Stitch+` session starts fresh.
+    ///
+    /// Temporary hiding during `Capture+` uses `orderOut(nil)` and does not trigger this delegate callback.
+    ///
+    /// - Parameters:
+    ///   - notification: AppKit window-close notification.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit when the user closes the Stitcher window.
+    public func windowWillClose(_ notification: Notification) {
+        clearQueue()
+    }
+
+    /// Closes the Stitcher window and clears its queue when `Esc` is pressed outside an active text editor.
     ///
     /// - Parameters:
     ///   - sender: AppKit responder sender.
@@ -724,7 +738,7 @@ public final class StitchWindowController: NSWindowController, NSTableViewDataSo
     /// - Throws: Never.
     /// - Example: Invoked automatically by AppKit on `Esc`.
     public override func cancelOperation(_ sender: Any?) {
-        window?.orderOut(nil)
+        window?.close()
     }
 
 }
