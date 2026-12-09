@@ -97,11 +97,15 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         || !ed.stroke_points.is_empty()
                         || ed.canvas_panning)
                 {
+                    let was_moving = ed.dragging_selection || ed.resizing_handle.is_some();
                     ed.dragging_selection = false;
                     ed.resizing_handle = None;
                     ed.stroke_points.clear();
                     ed.canvas_panning = false;
                     if let Some(tab) = ed.workspace.active_tab_mut() {
+                        if was_moving {
+                            tab.ctrl.end_move_gesture();
+                        }
                         tab.ctrl.session.end_drag_preview();
                     }
                     needs_repaint = true;
@@ -589,10 +593,10 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             if end_canvas_pan(editor_hwnd) {
                 return 0;
             }
-            // SAFETY: Releasing pointer capture taken on `WM_LBUTTONDOWN`.
-            unsafe { ReleaseCapture() };
 
             let Some(vp) = current_canvas_viewport(editor_hwnd, hwnd) else {
+                // SAFETY: Releasing any active pointer capture when viewport is unavailable.
+                unsafe { ReleaseCapture() };
                 return 0;
             };
             let (ix, iy) = vp.screen_to_image(low_x, low_y);
@@ -684,6 +688,10 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 let next_step = tab.ctrl.next_step_number();
                 Some((res, next_step, active_tool == WinEditorTool::Crop, None))
             });
+
+            // SAFETY: Releasing pointer capture taken on `WM_LBUTTONDOWN`.
+            // `WM_CAPTURECHANGED` runs synchronously before this returns; drag/stroke state is already consumed.
+            unsafe { ReleaseCapture() };
 
             match commit {
                 Some((_, _, _, Some((anchor, tail_tip, font_family, font_size, color, dpi)))) => {
