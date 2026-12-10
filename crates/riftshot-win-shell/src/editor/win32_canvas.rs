@@ -31,7 +31,8 @@ use super::win32_canvas_paint::{
 use super::win32_canvas_scroll::{
     constrain_draw_point, current_canvas_viewport, handle_canvas_scroll,
 };
-use super::win32_geom::sync_canvas_scrollbars;
+use super::win32_geom::scroll_chrome_wheel;
+use super::win32_layout::sync_canvas_scrollbars;
 use crate::modern_ui::win32::{WM_MOUSELEAVE_MSG, track_mouse_leave};
 use crate::state::{wtr, wtr_args};
 use crate::ui::{CanvasProjection, CanvasViewport, scale_for_dpi};
@@ -127,6 +128,12 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
         }
         WM_MOUSEWHEEL => {
             let delta = ((wparam >> 16) & 0xFFFF) as i16;
+            let mut screen_pt = POINT { x: low_x, y: low_y };
+            // SAFETY: `WM_MOUSEWHEEL` `lparam` is in screen coordinates.
+            unsafe { ScreenToClient(editor_hwnd, &mut screen_pt) };
+            if scroll_chrome_wheel(editor_hwnd, screen_pt.x, screen_pt.y, delta) {
+                return 0;
+            }
             // SAFETY: `GetKeyState` has no preconditions.
             let ctrl_down = unsafe { (GetKeyState(i32::from(VK_CONTROL)) as u16 & 0x8000) != 0 };
             if ctrl_down && delta != 0 {

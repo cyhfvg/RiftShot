@@ -9,9 +9,9 @@ use anyhow::{Result, anyhow};
 use riftshot_core::annotate::Point2D;
 use riftshot_core::image_buf::RgbaImage;
 use riftshot_core::settings::ShortcutAction;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, DeleteObject, EndPaint, HFONT, InvalidateRect, PAINTSTRUCT,
+    BeginPaint, DeleteObject, EndPaint, HFONT, InvalidateRect, PAINTSTRUCT, ScreenToClient,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus};
@@ -19,9 +19,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT, GetAncestor, GetClientRect, IDC_ARROW,
     IDC_CROSS, IsIconic, IsWindow, LoadCursorW, MINMAXINFO, RegisterClassW, SW_RESTORE, SW_SHOW,
     SetForegroundWindow, SetWindowTextW, ShowWindow, WM_CAPTURECHANGED, WM_DESTROY, WM_ERASEBKGND,
-    WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCHITTEST,
-    WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN,
-    WS_CLIPSIBLINGS, WS_HSCROLL, WS_OVERLAPPEDWINDOW, WS_VISIBLE, WS_VSCROLL,
+    WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSW, WS_CHILD,
+    WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_HSCROLL, WS_OVERLAPPEDWINDOW, WS_VISIBLE, WS_VSCROLL,
 };
 
 use super::tool::{FONT_SIZE_PRESETS, WINDOWS_FONT_FAMILIES};
@@ -29,7 +29,8 @@ use super::win32_actions::{
     execute_editor_target, handle_editor_keydown, reorder_editor_tab, switch_editor_tab,
 };
 use super::win32_canvas::editor_canvas_wnd_proc;
-use super::win32_geom::{EditorHitTarget, ModernEditorGeometry, layout_editor_controls};
+use super::win32_geom::{EditorHitTarget, ModernEditorGeometry, scroll_chrome_wheel};
+use super::win32_layout::layout_editor_controls;
 use super::win32_paint::paint_modern_editor_bars;
 use super::{WinEditorTool, WinEditorWorkspace};
 use crate::icons::win32::apply_window_icons;
@@ -95,6 +96,12 @@ pub(super) struct EditorWindowState {
     pub(super) tracking_canvas_leave: bool,
     /// True while the compact Beautify drawer is open above the bottom bar.
     pub(super) beautify_drawer_open: bool,
+    /// Horizontal scroll of the tab strip in pixels. `0` shows the first tab.
+    pub(super) tab_scroll_x: i32,
+    /// Horizontal scroll of the single tool row in pixels.
+    pub(super) tool_scroll_x: i32,
+    /// Horizontal scroll of the single style row in pixels.
+    pub(super) style_scroll_x: i32,
 }
 
 thread_local! {
@@ -464,6 +471,9 @@ pub fn open_editor_window(image: RgbaImage, title: Option<String>) -> Result<()>
             hover_image_pt: None,
             tracking_canvas_leave: false,
             beautify_drawer_open: false,
+            tab_scroll_x: 0,
+            tool_scroll_x: 0,
+            style_scroll_x: 0,
         });
     });
 
@@ -648,6 +658,20 @@ unsafe extern "system" fn editor_wnd_proc(
             // SAFETY: Updating cursor inside tab strip / toolbar / bottom-bar client area.
             unsafe { set_interactive_cursor(on_hit) };
             1
+        }
+        WM_MOUSEWHEEL => {
+            let delta = ((wparam >> 16) & 0xFFFF) as i16;
+            let mut pt = POINT {
+                x: (lparam & 0xFFFF) as i16 as i32,
+                y: ((lparam >> 16) & 0xFFFF) as i16 as i32,
+            };
+            // SAFETY: `WM_MOUSEWHEEL` `lparam` is in screen coordinates.
+            unsafe { ScreenToClient(hwnd, &mut pt) };
+            if scroll_chrome_wheel(hwnd, pt.x, pt.y, delta) {
+                return 0;
+            }
+            // SAFETY: The pointer is not over a scrolling strip.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_MOUSEMOVE => {
             // SAFETY: Arming `WM_MOUSELEAVE`.

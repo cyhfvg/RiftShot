@@ -226,6 +226,25 @@ impl WinEditorWorkspace {
         self.tabs.get_mut(self.active_index)
     }
 
+    /// Mutably borrows the panel tab at `index`.
+    ///
+    /// # Arguments
+    /// * `index` - Zero-based tab index.
+    ///
+    /// # Returns
+    /// * `Option<&mut WinEditorTab>` - Mutable tab, or `None` when `index` is out of range.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let _ = workspace.tab_mut(0);
+    /// ```
+    pub fn tab_mut(&mut self, index: usize) -> Option<&mut WinEditorTab> {
+        self.tabs.get_mut(index)
+    }
+
     /// Borrows the active tab's Beautify panel configuration, if a tab is open.
     ///
     /// # Arguments

@@ -250,16 +250,26 @@ extension EditorWindowController {
         }
     }
 
-    /// Saves the active tab's composited image as PNG, JPEG, or WebP via `NSSavePanel` using the effective quality mode.
+    /// Saves one tab's composited image as PNG, JPEG, or WebP via `NSSavePanel`.
+    ///
+    /// `tabID == nil` saves the active tab. A specific id renders that tab and does not call `selectTab`.
     ///
     /// - Parameters:
-    ///   - allowOptionOverride: `true` for button clicks (honors `⌥` one-shot inversion); `false` for shortcuts.
-    /// - Returns: `true` when the file was saved, `false` when cancelled or failed.
+    ///   - tabID: Tab to save. `nil` uses the active tab.
+    ///   - allowOptionOverride: `true` for button clicks (honors `⌥` one-shot inversion); `false` for shortcuts and close.
+    /// - Returns: `true` when the file was saved, `false` when cancelled, missing, or failed.
     /// - Throws: Never.
-    /// - Example: Triggered by Save button or configured Save shortcut.
+    /// - Example: `saveComposited(tabID: id, allowOptionOverride: false)`
     @discardableResult
-    func saveComposited(allowOptionOverride: Bool = false) -> Bool {
-        guard let tab = activeTab else { return false }
+    func saveComposited(tabID: UUID? = nil, allowOptionOverride: Bool = false) -> Bool {
+        let tab: EditorTabItem
+        if let tabID {
+            guard let found = tabs.first(where: { $0.id == tabID }) else { return false }
+            tab = found
+        } else {
+            guard let active = activeTab else { return false }
+            tab = active
+        }
         do {
             let img = try renderFinalTabRGBA(tab)
             let initialQuality = AppStateManager.shared.effectiveSaveQuality(
@@ -267,7 +277,7 @@ extension EditorWindowController {
             )
             if let saved = try MacScreenCapture.saveImageInteractive(
                 img,
-                defaultName: "RiftShot-\(L.tr("editor.annotated_label"))",
+                defaultName: "RiftShot-\(tab.title)",
                 initialQuality: initialQuality,
                 parentWindow: window
             ) {

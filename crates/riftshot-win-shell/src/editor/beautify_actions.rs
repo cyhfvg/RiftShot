@@ -12,7 +12,7 @@ use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
 use super::beautify::clamp_beautify_step;
 use super::win32::{EDITOR, EditorDropdown};
 use super::win32_actions::refresh_editor_canvas;
-use super::win32_geom::sync_canvas_scrollbars;
+use super::win32_layout::sync_canvas_scrollbars;
 use super::{WinAspectPreset, WinBackdropPreset};
 use crate::modern_ui::win32::show_modern_dropdown_menu;
 
@@ -34,10 +34,39 @@ use crate::ui::gdi::show_error_box;
 /// let img = export_active_tab_image(hwnd);
 /// ```
 pub(super) fn export_active_tab_image(hwnd: HWND) -> Option<RgbaImage> {
+    let index = EDITOR.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|e| e.hwnd == hwnd)
+            .map(|ed| ed.workspace.active_index())
+    })?;
+    export_tab_image_at(hwnd, index)
+}
+
+/// Resolves the export image for the tab at `index`, including Beautify when that tab enables it.
+///
+/// Does not change the active tab.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+/// * `index` - Zero-based tab index.
+///
+/// # Returns
+/// * `Option<RgbaImage>` - Raw annotated image, or the framed render when Beautify is enabled.
+///
+/// # Errors / Exceptions
+/// * Beautify render errors are surfaced via [`show_error_box`] and yield `None`.
+/// * Returns `None` when `index` is out of range.
+///
+/// # Examples
+/// ```ignore
+/// let img = export_tab_image_at(hwnd, 1);
+/// ```
+pub(super) fn export_tab_image_at(hwnd: HWND, index: usize) -> Option<RgbaImage> {
     let (raw, panel) = EDITOR.with(|slot| {
         let guard = slot.borrow();
         let ed = guard.as_ref().filter(|e| e.hwnd == hwnd)?;
-        let tab = ed.workspace.active_tab()?;
+        let tab = ed.workspace.tabs().get(index)?;
         Some((tab.ctrl.render(), tab.beautify))
     })?;
     if !panel.enabled {

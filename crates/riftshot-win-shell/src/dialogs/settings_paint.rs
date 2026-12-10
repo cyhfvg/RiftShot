@@ -243,18 +243,27 @@ pub(super) unsafe fn paint_settings_frame(hdc: HDC, s: &mut SettingsWindowState,
         gen_lbl_w,
         gen_row_h,
     );
+    let limit_w = scale_for_dpi(72, dpi);
+    let hist_seg = ((pill_w - limit_w - seg_gap * 2) / 2).max(scale_for_dpi(36, dpi));
     let history_off_rc = UiRect::new(
         right_col_x,
         row7_y + (gen_row_h - pill_h) / 2,
-        seg_w,
+        hist_seg,
         pill_h,
     );
     let history_on_rc = UiRect::new(
         history_off_rc.right() + seg_gap,
         history_off_rc.y,
-        pill_w - seg_w - seg_gap,
+        hist_seg,
         pill_h,
     );
+    let history_limit_rc = UiRect::new(
+        history_on_rc.right() + seg_gap,
+        history_on_rc.y,
+        (right_col_x + pill_w - history_on_rc.right() - seg_gap).max(scale_for_dpi(48, dpi)),
+        pill_h,
+    );
+    let _ = history_limit_rc;
 
     // 3. Global shortcuts card (dynamic count from `ShortcutAction::globals()`)
     let glob_count = ShortcutAction::globals().len();

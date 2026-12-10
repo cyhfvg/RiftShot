@@ -130,6 +130,23 @@ pub(crate) fn show_tray_context_menu(hwnd: HWND, id_lang_base: u16) {
         }
     }
 
+    let launch_label = wtr("menu.launch_at_login");
+    let launch_wide = to_wide_null(&escape_win32_menu_amp(launch_label));
+    let launch_flags = MF_STRING
+        | if current_settings().launch_at_login {
+            MF_CHECKED
+        } else {
+            0
+        };
+    // SAFETY: Valid `hmenu` and NUL-terminated UTF-16 label.
+    unsafe {
+        AppendMenuW(
+            hmenu,
+            launch_flags,
+            usize::from(TrayCommand::ToggleLaunchAtLogin as u16),
+            launch_wide.as_ptr(),
+        );
+    }
     add_item(TrayCommand::About, wtr("menu.about"));
     add_sep();
     add_item(TrayCommand::Quit, wtr("menu.quit"));

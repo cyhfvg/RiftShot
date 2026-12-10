@@ -10,7 +10,7 @@ use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 use windows_sys::Win32::UI::Shell::{NIM_ADD, Shell_NotifyIconW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, DestroyWindow, PostQuitMessage, RegisterWindowMessageW, WM_COMMAND, WM_DESTROY,
-    WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP,
+    WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP,
 };
 
 use riftshot_core::capture_math::LogicalRect;
@@ -473,6 +473,39 @@ pub fn send_image_to_stitcher(image: RgbaImage, label: Option<String>) {
     }
 }
 
+/// Flips launch-at-login and persists `launch_at_login` when registration succeeds.
+///
+/// # Arguments
+/// * `hwnd` - Tray window that owns the error dialog.
+///
+/// # Returns
+/// * `()` - Updates autostart and saved settings, or shows an error and leaves settings unchanged.
+///
+/// # Errors / Exceptions
+/// * Registration and settings-save failures are shown with `show_error_box`.
+///
+/// # Examples
+/// ```ignore
+/// toggle_launch_at_login(hwnd);
+/// ```
+fn toggle_launch_at_login(hwnd: HWND) {
+    let mut settings = current_settings();
+    let next = !settings.launch_at_login;
+    match crate::autostart::set_enabled(next) {
+        Err(err) => {
+            // SAFETY: `hwnd` is the live tray window.
+            unsafe { show_error_box(hwnd, &err.to_string()) };
+        }
+        Ok(()) => {
+            settings.launch_at_login = next;
+            if let Err(err) = crate::state::apply_and_save_settings(settings) {
+                // SAFETY: `hwnd` is the live tray window.
+                unsafe { show_error_box(hwnd, &err.to_string()) };
+            }
+        }
+    }
+}
+
 /// Win32 message procedure for the hidden tray coordinator window.
 ///
 /// # Arguments
@@ -521,7 +554,9 @@ pub(super) unsafe extern "system" fn tray_wnd_proc(
         }
         WM_TRAY_ICON => {
             let mouse_msg = lparam as u32;
-            if mouse_msg == WM_RBUTTONUP || mouse_msg == WM_LBUTTONUP {
+            if mouse_msg == WM_LBUTTONUP || mouse_msg == WM_LBUTTONDBLCLK {
+                start_capture(WinOverlayAction::Edit, true, false);
+            } else if mouse_msg == WM_RBUTTONUP {
                 show_tray_context_menu(hwnd, ID_LANG_BASE);
             }
             0
@@ -637,6 +672,8 @@ pub(super) unsafe extern "system" fn tray_wnd_proc(
                     // SAFETY: `hwnd` is live.
                     unsafe { show_error_box(hwnd, &err.to_string()) };
                 }
+            } else if cmd == TrayCommand::ToggleLaunchAtLogin as u16 {
+                toggle_launch_at_login(hwnd);
             } else if cmd == TrayCommand::About as u16 {
                 if let Err(err) = show_about_window() {
                     // SAFETY: `hwnd` is live.

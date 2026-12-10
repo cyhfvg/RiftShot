@@ -11,20 +11,27 @@ use super::WinEditorTool;
 use super::canvas_zoom::{CanvasZoomCommand, apply_canvas_zoom};
 use super::win32::{EDITOR, update_editor_window_title};
 use super::win32_actions::{
-    close_editor_tab, execute_copy_action, execute_editor_target, execute_editor_target_inner,
-    refresh_editor_canvas, select_editor_tool,
+    close_editor_tab, execute_editor_target, execute_editor_target_inner, refresh_editor_canvas,
+    select_editor_tool,
 };
-use super::win32_geom::{EditorHitTarget, sync_canvas_scrollbars};
+use super::win32_export::execute_copy_action;
+use super::win32_geom::EditorHitTarget;
+use super::win32_layout::sync_canvas_scrollbars;
 use crate::state::current_shortcuts;
 
-/// Processes customizable keyboard shortcuts, `Ctrl+W` tab close, and single-key tool hotkeys.
+/// Processes customizable keyboard shortcuts, `Ctrl+W` tab close, `Ctrl+R` / `Ctrl+F`
+/// rotate and flip, and single-key tool hotkeys.
+///
+/// Returns `false` immediately when an inline text editor is active so letter keys, digits,
+/// `Ctrl+C`, and `Ctrl+W` reach the subclassed `EDIT` control.
 ///
 /// # Arguments
 /// * `hwnd` - Top-level Editor window handle.
 /// * `wparam` - Virtual-key code from `WM_KEYDOWN` / `WM_SYSKEYDOWN`.
 ///
 /// # Returns
-/// * `bool` - `true` if the key press matched an Editor shortcut or tool hotkey.
+/// * `bool` - `false` immediately when inline text is active. Otherwise `true` if the key
+///   press matched an Editor shortcut or tool hotkey.
 ///
 /// # Errors / Exceptions
 /// * None.
@@ -45,6 +52,10 @@ pub(super) fn handle_editor_keydown(hwnd: HWND, wparam: WPARAM) -> bool {
     };
     let vk = wparam as u16;
     let sc = current_shortcuts();
+
+    if super::inline_text::is_active() {
+        return false;
+    }
 
     // Ctrl+W closes the currently active panel tab (or the Editor window if it is the last tab)
     if ctrl_down && !alt_down && !shift_down && !win_down && vk == 0x57 {
@@ -137,7 +148,7 @@ pub(super) fn handle_editor_keydown(hwnd: HWND, wparam: WPARAM) -> bool {
         }
     }
 
-    if !ctrl_down && !alt_down && !shift_down && !win_down && (vk == 0x52 || vk == 0x46) {
+    if ctrl_down && !alt_down && !shift_down && !win_down && (vk == 0x52 || vk == 0x46) {
         let flip = vk == 0x46;
         let transformed = EDITOR.with(|slot| {
             slot.borrow_mut()

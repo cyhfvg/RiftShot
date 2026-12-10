@@ -82,18 +82,16 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     var fontSize: Float = 20.0
     var styleDebounceWorkItem: DispatchWorkItem?
     var beautifyDebounceWorkItem: DispatchWorkItem?
-
     let tabBar = EditorTabBarView()
-    let toolFlow = FlowWrapView(
-        horizontalSpacing: 4,
-        verticalSpacing: 6,
-        edgeInsets: NSEdgeInsets(top: 8, left: 12, bottom: 4, right: 12)
-    )
-    let styleFlow = FlowWrapView(
-        horizontalSpacing: 8,
-        verticalSpacing: 6,
-        edgeInsets: NSEdgeInsets(top: 4, left: 12, bottom: 8, right: 12)
-    )
+
+    let toolScroll = NSScrollView()
+    let toolStack = NSStackView()
+    let styleScroll = NSScrollView()
+    let styleStack = NSStackView()
+    var styleScrollHeight: NSLayoutConstraint?
+    let strokeStyleGroup = NSStackView()
+    let fontStyleGroup = NSStackView()
+    let fontSizeStyleGroup = NSStackView()
     let scrollView = NSScrollView()
     let canvasView = EditorCanvasView(imageWidth: 640, imageHeight: 400)
     let statusLabel = NSTextField(labelWithString: "")
@@ -285,7 +283,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         }
     }
 
-    /// Confirms before closing the Editor window with unsaved annotation edits.
+    /// Saves each dirty tab through its own panel without changing the visible tab.
+    ///
+    /// Cancelling any panel aborts the close. Tabs already saved stay clean.
     ///
     /// - Parameters:
     ///   - sender: Editor window requesting close.
@@ -304,10 +304,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         case .alertFirstButtonReturn:
             let dirtyIDs = tabs.filter(\.isDirty).map(\.id)
             for id in dirtyIDs {
-                if activeTabID != id {
-                    selectTab(id: id)
-                }
-                guard saveComposited(allowOptionOverride: false) else {
+                guard saveComposited(tabID: id, allowOptionOverride: false) else {
                     return false
                 }
             }

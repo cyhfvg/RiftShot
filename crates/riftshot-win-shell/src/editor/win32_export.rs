@@ -1,0 +1,200 @@
+//! Copy and Save commands for the Windows Editor.
+//!
+//! Extracted from `win32_actions` so the editor action dispatcher stays under the 1000-line cap.
+
+use riftshot_core::codec::format_byte_size;
+use windows_sys::Win32::Foundation::HWND;
+
+use super::win32::{EDITOR, show_error_box};
+use super::win32_actions::set_editor_status;
+use crate::screen::win32::{copy_image_to_clipboard, is_alt_key_down, save_image_dialog};
+use crate::state::{
+    current_copy_quality, current_save_quality, quality_short_label, resolve_effective_quality,
+    wtr, wtr_args,
+};
+
+/// Saves the composited image for one tab without changing the visible tab.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+/// * `index` - Zero-based tab index.
+/// * `allow_alt_override` - `true` to honor `Alt` temporary quality inversion.
+///
+/// # Returns
+/// * `bool` - `true` when a file was saved, `false` if cancelled, missing, or failed.
+///
+/// # Errors / Exceptions
+/// * Save failures are surfaced via [`show_error_box`].
+///
+/// # Examples
+/// ```ignore
+/// let saved = execute_save_action_at(hwnd, 1, false);
+/// ```
+pub(super) fn execute_save_action_at(hwnd: HWND, index: usize, allow_alt_override: bool) -> bool {
+    let title = EDITOR.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|e| e.hwnd == hwnd)
+            .and_then(|ed| ed.workspace.tabs().get(index))
+            .map(|tab| tab.title.clone())
+    });
+    let Some(title) = title else {
+        return false;
+    };
+    let Some(rendered) = super::beautify_actions::export_tab_image_at(hwnd, index) else {
+        return false;
+    };
+    let quality = resolve_effective_quality(
+        current_save_quality(),
+        allow_alt_override && is_alt_key_down(),
+    );
+    let default_file = save_dialog_filename(&title);
+    // SAFETY: `hwnd` is the live editor window.
+    match unsafe { save_image_dialog(hwnd, &rendered, &default_file, quality) } {
+        Ok(Some((path, bytes))) => {
+            crate::history_menu::record_exported_history(&rendered);
+            EDITOR.with(|slot| {
+                if let Some(ed) = slot.borrow_mut().as_mut().filter(|e| e.hwnd == hwnd)
+                    && let Some(tab) = ed.workspace.tab_mut(index)
+                {
+                    tab.mark_clean();
+                }
+            });
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+            set_editor_status(
+                hwnd,
+                wtr_args(
+                    "editor.status.saved_detail",
+                    &[
+                        ("mode", quality_short_label(quality)),
+                        ("size", &format_byte_size(bytes)),
+                        ("file", name),
+                    ],
+                ),
+            );
+            true
+        }
+        Ok(None) => false,
+        Err(err) => {
+            // SAFETY: `hwnd` is the live editor window.
+            unsafe { show_error_box(hwnd, &err.to_string()) };
+            false
+        }
+    }
+}
+
+/// Builds the Save dialog's default PNG name from a tab title.
+///
+/// Characters that Windows forbids in file names become `_`. An empty title uses the annotated label.
+///
+/// # Arguments
+/// * `title` - Tab caption.
+///
+/// # Returns
+/// * `String` - `RiftShot-{title}.png`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let name = save_dialog_filename("Capture #1");
+/// ```
+fn save_dialog_filename(title: &str) -> String {
+    let cleaned: String = title
+        .chars()
+        .map(|ch| match ch {
+            '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            other => other,
+        })
+        .collect();
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() {
+        format!("RiftShot-{}.png", wtr("editor.annotated_label"))
+    } else {
+        format!("RiftShot-{cleaned}.png")
+    }
+}
+
+/// Saves the active tab's composited image via the Save dialog and clears its dirty flag on success.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+/// * `allow_alt_override` - `true` to honor `Alt` temporary quality inversion.
+///
+/// # Returns
+/// * `bool` - `true` when a file was saved, `false` if cancelled or failed.
+///
+/// # Errors / Exceptions
+/// * Save failures are surfaced via [`show_error_box`].
+///
+/// # Examples
+/// ```ignore
+/// let saved = execute_save_action(hwnd, true);
+/// ```
+pub(super) fn execute_save_action(hwnd: HWND, allow_alt_override: bool) -> bool {
+    let Some(index) = EDITOR.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|e| e.hwnd == hwnd)
+            .map(|ed| ed.workspace.active_index())
+    }) else {
+        return false;
+    };
+    execute_save_action_at(hwnd, index, allow_alt_override)
+}
+
+/// Copies the active tab composited image to the Windows clipboard and clears its dirty flag.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+/// * `from_shortcut` - `true` when invoked via keyboard shortcut.
+/// * `allow_alt_override` - `true` to honor `Alt` temporary quality inversion.
+///
+/// # Returns
+/// * `()` - Copies image to clipboard and updates status text.
+///
+/// # Errors / Exceptions
+/// * Clipboard errors are reported via [`show_error_box`].
+///
+/// # Examples
+/// ```ignore
+/// execute_copy_action(hwnd, false, true);
+/// ```
+pub(super) fn execute_copy_action(hwnd: HWND, from_shortcut: bool, allow_alt_override: bool) {
+    let _ = from_shortcut;
+    let img = super::beautify_actions::export_active_tab_image(hwnd);
+    if let Some(rendered) = img {
+        let quality = resolve_effective_quality(
+            current_copy_quality(),
+            allow_alt_override && is_alt_key_down(),
+        );
+        // SAFETY: `hwnd` is the live editor window; no `RefCell` borrow held.
+        match unsafe { copy_image_to_clipboard(hwnd, &rendered, quality) } {
+            Ok(bytes) => {
+                crate::history_menu::record_exported_history(&rendered);
+                EDITOR.with(|slot| {
+                    if let Some(ed) = slot.borrow_mut().as_mut().filter(|e| e.hwnd == hwnd)
+                        && let Some(tab) = ed.workspace.active_tab_mut()
+                    {
+                        tab.mark_clean();
+                    }
+                });
+                set_editor_status(
+                    hwnd,
+                    wtr_args(
+                        "editor.status.copied_detail",
+                        &[
+                            ("mode", quality_short_label(quality)),
+                            ("size", &format_byte_size(bytes)),
+                        ],
+                    ),
+                );
+            }
+            Err(err) => {
+                // SAFETY: `hwnd` is the live editor window.
+                unsafe { show_error_box(hwnd, &err.to_string()) };
+            }
+        }
+    }
+}

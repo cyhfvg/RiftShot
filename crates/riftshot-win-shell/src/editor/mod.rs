@@ -18,6 +18,9 @@ pub mod win32;
 #[cfg(windows)]
 mod win32_actions;
 #[cfg(windows)]
+mod win32_export;
+
+#[cfg(windows)]
 mod win32_canvas;
 #[cfg(windows)]
 mod win32_canvas_paint;
@@ -25,6 +28,9 @@ mod win32_canvas_paint;
 mod win32_canvas_scroll;
 #[cfg(windows)]
 mod win32_geom;
+#[cfg(windows)]
+mod win32_layout;
+
 #[cfg(windows)]
 mod win32_keys;
 #[cfg(windows)]

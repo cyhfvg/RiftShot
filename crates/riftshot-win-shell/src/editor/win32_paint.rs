@@ -7,7 +7,9 @@ use super::WinBeautifyPanel;
 use super::WinEditorTool;
 use super::tool::{FONT_SIZE_PRESETS, WINDOWS_FONT_FAMILIES};
 use super::win32::{EditorDropdown, EditorWindowState};
-use super::win32_geom::{EditorHitTarget, STROKE_LABELS, stitch_tabs_button_label};
+use super::win32_geom::{
+    EditorHitTarget, STROKE_LABELS, rects_intersect, stitch_tabs_button_label,
+};
 use crate::modern_ui::win32::{OffscreenDib, draw_left_label};
 use crate::modern_ui::{ButtonVisualStyle, DesignRadius, DesignTokens, scale_rect_centered};
 use crate::state::{
@@ -92,6 +94,9 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
 
         let bw = scale_for_dpi(1, dpi).max(1) as f32;
         for (idx, &(tab_rc, close_rc)) in g.tab_pills.iter().enumerate() {
+            if !rects_intersect(tab_rc, g.tab_bar) && !rects_intersect(close_rc, g.tab_bar) {
+                continue;
+            }
             let is_active = idx == active_tab_idx;
             let is_tab_prs =
                 ed.pressed == Some(EditorHitTarget::Tab(idx)) && ed.dragging_tab.is_none();
@@ -137,6 +142,7 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
         if let (Some(from), Some(to)) = (ed.dragging_tab, ed.drag_tab_target)
             && from != to
             && let Some(&(tab_rc, _)) = g.tab_pills.get(to)
+            && rects_intersect(tab_rc, g.tab_bar)
         {
             let thickness = scale_for_dpi(2, dpi).max(2);
             let line_x = if to > from {
@@ -162,6 +168,9 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
 
         // 2. Full-pill `configurator-option-chip` tool selector (no recessed track)
         for &(tool, rc) in &g.tool_pills {
+            if !rects_intersect(rc, g.tool_row) {
+                continue;
+            }
             let target = EditorHitTarget::Tool(tool);
             let selected = tool == active_tool;
             let fg = surf.draw_button(
@@ -174,43 +183,67 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
         }
 
         // 3. Independent style controls: Color + Stroke + Font Family + Font Size
-        color_txt_rc = surf.draw_color_chip(
-            g.color_pill,
-            dpi,
-            active_color,
-            true,
-            ed.pressed == Some(EditorHitTarget::ColorPicker),
-        );
-        stroke_txt_rc = surf.draw_dropdown_chip(
-            g.stroke_pill,
-            ed.active_dropdown == Some(EditorDropdown::Stroke),
-            ed.pressed == Some(EditorHitTarget::StrokeDropdown),
-            chev_w,
-        );
-        line_style_txt_rc = surf.draw_dropdown_chip(
-            g.line_style_pill,
-            ed.active_dropdown == Some(EditorDropdown::LineStyle),
-            ed.pressed == Some(EditorHitTarget::LineStyleDropdown),
-            chev_w,
-        );
-        font_fam_txt_rc = surf.draw_dropdown_chip(
-            g.font_family_pill,
-            ed.active_dropdown == Some(EditorDropdown::FontFamily),
-            ed.pressed == Some(EditorHitTarget::FontFamilyDropdown),
-            chev_w,
-        );
-        font_sz_txt_rc = surf.draw_dropdown_chip(
-            g.font_size_pill,
-            ed.active_dropdown == Some(EditorDropdown::FontSize),
-            ed.pressed == Some(EditorHitTarget::FontSizeDropdown),
-            chev_w,
-        );
-        callout_style_txt_rc = surf.draw_dropdown_chip(
-            g.callout_style_pill,
-            false,
-            ed.pressed == Some(EditorHitTarget::CalloutStyle),
-            chev_w,
-        );
+        color_txt_rc = if rects_intersect(g.color_pill, g.style_row) {
+            surf.draw_color_chip(
+                g.color_pill,
+                dpi,
+                active_color,
+                true,
+                ed.pressed == Some(EditorHitTarget::ColorPicker),
+            )
+        } else {
+            UiRect::default()
+        };
+        stroke_txt_rc = if rects_intersect(g.stroke_pill, g.style_row) {
+            surf.draw_dropdown_chip(
+                g.stroke_pill,
+                ed.active_dropdown == Some(EditorDropdown::Stroke),
+                ed.pressed == Some(EditorHitTarget::StrokeDropdown),
+                chev_w,
+            )
+        } else {
+            UiRect::default()
+        };
+        line_style_txt_rc = if rects_intersect(g.line_style_pill, g.style_row) {
+            surf.draw_dropdown_chip(
+                g.line_style_pill,
+                ed.active_dropdown == Some(EditorDropdown::LineStyle),
+                ed.pressed == Some(EditorHitTarget::LineStyleDropdown),
+                chev_w,
+            )
+        } else {
+            UiRect::default()
+        };
+        font_fam_txt_rc = if rects_intersect(g.font_family_pill, g.style_row) {
+            surf.draw_dropdown_chip(
+                g.font_family_pill,
+                ed.active_dropdown == Some(EditorDropdown::FontFamily),
+                ed.pressed == Some(EditorHitTarget::FontFamilyDropdown),
+                chev_w,
+            )
+        } else {
+            UiRect::default()
+        };
+        font_sz_txt_rc = if rects_intersect(g.font_size_pill, g.style_row) {
+            surf.draw_dropdown_chip(
+                g.font_size_pill,
+                ed.active_dropdown == Some(EditorDropdown::FontSize),
+                ed.pressed == Some(EditorHitTarget::FontSizeDropdown),
+                chev_w,
+            )
+        } else {
+            UiRect::default()
+        };
+        callout_style_txt_rc = if rects_intersect(g.callout_style_pill, g.style_row) {
+            surf.draw_dropdown_chip(
+                g.callout_style_pill,
+                false,
+                ed.pressed == Some(EditorHitTarget::CalloutStyle),
+                chev_w,
+            )
+        } else {
+            UiRect::default()
+        };
 
         // 4. Bottom action pills (`PearlCapsule` utilities, `SecondaryPill` Stitch Tabs, `Primary` Save)
         let mut mk = |rc: UiRect, tgt: EditorHitTarget, style: ButtonVisualStyle| -> RgbaColor {
@@ -424,49 +457,60 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
             let f = if selected { ed.ui_font } else { ed.status_font };
             draw_centered_label(dc, rc, tool.localized_label(), f, fg);
         }
-        draw_left_label(
-            dc,
-            color_txt_rc,
-            wtr("editor.color"),
-            ed.status_font,
-            DesignTokens::INK,
-        );
-        draw_left_label(
-            dc,
-            stroke_txt_rc,
-            stroke_lbl,
-            ed.status_font,
-            DesignTokens::INK,
-        );
-        draw_left_label(
-            dc,
-            line_style_txt_rc,
-            line_style_lbl,
-            ed.status_font,
-            DesignTokens::INK,
-        );
-        draw_left_label(
-            dc,
-            font_fam_txt_rc,
-            font_fam_lbl,
-            ed.status_font,
-            DesignTokens::INK,
-        );
-        draw_left_label(
-            dc,
-            font_sz_txt_rc,
-            &font_sz_lbl,
-            ed.status_font,
-            DesignTokens::INK,
-        );
-
-        draw_left_label(
-            dc,
-            callout_style_txt_rc,
-            callout_style_lbl,
-            ed.status_font,
-            DesignTokens::INK,
-        );
+        if color_txt_rc.width > 0 {
+            draw_left_label(
+                dc,
+                color_txt_rc,
+                wtr("editor.color"),
+                ed.status_font,
+                DesignTokens::INK,
+            );
+        }
+        if stroke_txt_rc.width > 0 {
+            draw_left_label(
+                dc,
+                stroke_txt_rc,
+                stroke_lbl,
+                ed.status_font,
+                DesignTokens::INK,
+            );
+        }
+        if line_style_txt_rc.width > 0 {
+            draw_left_label(
+                dc,
+                line_style_txt_rc,
+                line_style_lbl,
+                ed.status_font,
+                DesignTokens::INK,
+            );
+        }
+        if font_fam_txt_rc.width > 0 {
+            draw_left_label(
+                dc,
+                font_fam_txt_rc,
+                font_fam_lbl,
+                ed.status_font,
+                DesignTokens::INK,
+            );
+        }
+        if font_sz_txt_rc.width > 0 {
+            draw_left_label(
+                dc,
+                font_sz_txt_rc,
+                &font_sz_lbl,
+                ed.status_font,
+                DesignTokens::INK,
+            );
+        }
+        if callout_style_txt_rc.width > 0 {
+            draw_left_label(
+                dc,
+                callout_style_txt_rc,
+                callout_style_lbl,
+                ed.status_font,
+                DesignTokens::INK,
+            );
+        }
 
         draw_centered_label(dc, g.undo_pill, wtr("editor.undo"), ed.status_font, undo_fg);
         draw_centered_label(dc, g.redo_pill, wtr("editor.redo"), ed.status_font, redo_fg);

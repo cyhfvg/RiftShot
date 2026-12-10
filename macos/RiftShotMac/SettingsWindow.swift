@@ -70,6 +70,13 @@ public final class SettingsWindowController: NSWindowController {
     private let historyTitleLabel = NSTextField(labelWithString: "")
     private let historyOffButton = AppleActionButton(style: .optionChip(selected: false), size: .compact)
     private let historyOnButton = AppleActionButton(style: .optionChip(selected: false), size: .compact)
+    private let historyLimitLabel = NSTextField(labelWithString: "")
+    private let historyLimitHint = NSTextField(wrappingLabelWithString: "")
+    private let historyLimitInput = ApplePillInputView(
+        height: 28,
+        textStyle: .finePrint,
+        pillRadius: true
+    )
 
     private let globalHeaderLabel = NSTextField(labelWithString: "")
     private let editorHeaderLabel = NSTextField(labelWithString: "")
@@ -331,6 +338,10 @@ public final class SettingsWindowController: NSWindowController {
             leftButton: historyOffButton,
             rightButton: historyOnButton
         ))
+        genStack.addArrangedSubview(makeCardDivider())
+        genStack.addArrangedSubview(buildTextRow(label: historyLimitLabel, input: historyLimitInput))
+        historyLimitHint.translatesAutoresizingMaskIntoConstraints = false
+        genStack.addArrangedSubview(historyLimitHint)
 
         generalCard.addSubview(genStack)
         NSLayoutConstraint.activate([
@@ -798,6 +809,17 @@ public final class SettingsWindowController: NSWindowController {
         historyOffButton.buttonStyle = .optionChip(selected: !draftSnapshot.settings.history_enabled)
         historyOnButton.title = L.tr("common.on")
         historyOnButton.buttonStyle = .optionChip(selected: draftSnapshot.settings.history_enabled)
+        historyLimitLabel.attributedStringValue = DesignTextStyle.caption.attributed(
+            L.tr("settings.history_limit"),
+            color: DesignColors.ink
+        )
+        historyLimitHint.attributedStringValue = DesignTextStyle.finePrint.attributed(
+            L.tr("settings.history_limit_hint"),
+            color: DesignColors.inkMuted48
+        )
+        if historyLimitInput.textField.currentEditor() == nil {
+            historyLimitInput.textField.stringValue = "\(draftSnapshot.settings.history_limit)"
+        }
         globalHeaderLabel.attributedStringValue = DesignTextStyle.captionStrong.attributed(
             L.tr("settings.section.global_shortcuts"),
             color: DesignColors.inkMuted80
@@ -931,6 +953,13 @@ public final class SettingsWindowController: NSWindowController {
         recordingActionKey = nil
         draftSnapshot.settings.save_directory = saveDirInput.textField.stringValue
         draftSnapshot.settings.filename_template = templateInput.textField.stringValue
+        let historyRaw = historyLimitInput.textField.stringValue
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let historyLimit = UInt32(historyRaw), historyLimit <= 100 else {
+            setFeedbackMessage(L.tr("settings.history_limit_invalid"))
+            return
+        }
+        draftSnapshot.settings.history_limit = historyLimit
         do {
             try AppStateManager.shared.saveAndApply(settings: draftSnapshot.settings)
             try? LaunchAtLogin.set(draftSnapshot.settings.launch_at_login)

@@ -229,6 +229,18 @@ pub(super) unsafe fn reposition_settings_edits(s: &mut SettingsWindowState, cw: 
         pill_h,
     )
     .inset(scale_for_dpi(12, dpi), scale_for_dpi(5, dpi));
+    let row7_y = row0_y + gen_row_h * 7;
+    let limit_w = scale_for_dpi(72, dpi);
+    let hist_gap = scale_for_dpi(6, dpi);
+    let hist_seg = ((pill_w - limit_w - hist_gap * 2) / 2).max(scale_for_dpi(36, dpi));
+    let history_on_right = right_col_x + hist_seg + hist_gap + hist_seg;
+    let history_limit_inner = UiRect::new(
+        history_on_right + hist_gap,
+        row7_y + (gen_row_h - pill_h) / 2 - scroll,
+        (right_col_x + pill_w - history_on_right - hist_gap).max(scale_for_dpi(48, dpi)),
+        pill_h,
+    )
+    .inset(scale_for_dpi(8, dpi), scale_for_dpi(4, dpi));
 
     /// Moves and viewport-clips a single child `EDIT` handle to `[viewport_top, footer_y]`.
     ///
@@ -283,6 +295,12 @@ pub(super) unsafe fn reposition_settings_edits(s: &mut SettingsWindowState, cw: 
     unsafe {
         place_clipped_edit(s.dir_edit, dir_inner, viewport_top, footer_y);
         place_clipped_edit(s.template_edit, template_inner, viewport_top, footer_y);
+        place_clipped_edit(
+            s.history_limit_edit,
+            history_limit_inner,
+            viewport_top,
+            footer_y,
+        );
     }
     s.last_edit_scroll = s.scroll_y;
     s.last_edit_cw = cw;

@@ -1,9 +1,10 @@
 //! Editor multi-tab commands, font/style pickers, and customizable shortcut dispatch.
+//!
+//! Copy and Save live in `win32_export` so this dispatcher stays under the 1000-line cap.
 
 use riftshot_core::annotate::LayerOrderOp;
 use std::ptr;
 
-use riftshot_core::codec::format_byte_size;
 use riftshot_core::image_buf::RgbaColor;
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
@@ -14,17 +15,13 @@ use super::WinEditorTool;
 use super::win32::{
     EDITOR, EditorDropdown, format_ready_status, show_error_box, update_editor_window_title,
 };
-use super::win32_geom::{EditorHitTarget, layout_editor_controls, sync_canvas_scrollbars};
+use super::win32_export::{execute_copy_action, execute_save_action, execute_save_action_at};
+use super::win32_geom::EditorHitTarget;
 pub(super) use super::win32_keys::handle_editor_keydown;
+use super::win32_layout::{layout_editor_controls, sync_canvas_scrollbars};
 use super::win32_style_menu::{open_style_dropdown, restyle_selected_text_if_any};
-use crate::screen::{
-    rgba_to_bgra,
-    win32::{copy_image_to_clipboard, is_alt_key_down, save_image_dialog},
-};
-use crate::state::{
-    current_copy_quality, current_save_quality, quality_short_label, resolve_effective_quality,
-    wtr, wtr_args,
-};
+use crate::screen::rgba_to_bgra;
+use crate::state::{wtr, wtr_args};
 use crate::ui::gdi::choose_color_dialog;
 
 /// Re-renders the composited image cache for the active tab, updates status text, and repaints.
@@ -209,7 +206,7 @@ pub(super) fn confirm_close_dirty(hwnd: HWND, has_dirty: bool) -> bool {
 /// * `hwnd` - Top-level Editor window handle.
 ///
 /// # Returns
-/// * `bool` - `true` when safe to destroy the window, `false` when closing was cancelled.
+/// * `bool` - `true` when safe to destroy the window, `false` when closing was cancelled. Saving does not switch tabs.
 ///
 /// # Errors / Exceptions
 /// * None.
@@ -249,8 +246,7 @@ pub(super) fn confirm_close_all_dirty(hwnd: HWND) -> bool {
     } {
         crate::dialogs::win32::ConfirmResult::Primary => {
             for idx in dirty_indices {
-                switch_editor_tab(hwnd, idx);
-                if !execute_save_action(hwnd, false) {
+                if !execute_save_action_at(hwnd, idx, false) {
                     return false;
                 }
             }
@@ -415,7 +411,7 @@ pub(super) fn reorder_editor_tab(hwnd: HWND, from: usize, to: usize) {
 /// * `index` - Target zero-based panel tab index.
 ///
 /// # Returns
-/// * `()` - Re-renders the selected tab, syncs scrollbars, updates window title, and repaints.
+/// * `()` - Scrolls the selected tab into the strip, re-renders it, syncs scrollbars, updates the window title, and repaints.
 ///
 /// # Errors / Exceptions
 /// * None.
@@ -438,6 +434,10 @@ pub(super) fn switch_editor_tab(hwnd: HWND, index: usize) {
             ed.rendered_bgra = std::sync::Arc::new(rgba_to_bgra(&tab.render_display_image()));
             ed.status_text = format_ready_status(ed.workspace.tool());
         }
+        let bar_w = ed.geom.tab_bar.width.max(1);
+        let count = ed.workspace.tabs().len();
+        ed.tab_scroll_x =
+            super::win32_geom::tab_scroll_to_reveal(index, count, bar_w, ed.tab_scroll_x, ed.dpi);
         Some(ed.canvas_hwnd)
     });
     if let Some(canvas_hwnd) = canvas_opt {
@@ -832,139 +832,5 @@ pub(super) fn execute_editor_target_inner(
     if let Some(ch) = canvas {
         // SAFETY: Returning keyboard focus to canvas after an action that stays in the Editor.
         unsafe { SetFocus(ch) };
-    }
-}
-
-/// Copies the active tab's composited image to the Windows clipboard, optionally duplicating a
-/// `>= 2` multi-selection first when triggered via the `Ctrl+C` keyboard shortcut.
-///
-/// Clicking the bottom-bar **Copy** button (`from_shortcut == false`) never mutates the canvas.
-///
-/// # Arguments
-/// * `hwnd` - Top-level Editor window handle.
-/// * `from_shortcut` - `true` when invoked via keyboard shortcut; `false` when clicked in UI.
-/// * `allow_alt_override` - `true` to honor `Alt` temporary quality inversion.
-///
-/// # Returns
-/// * `()` - Copies composited image to clipboard and refreshes canvas if multi-selection duplicated.
-///
-/// # Errors / Exceptions
-/// * Clipboard failures are surfaced via [`show_error_box`].
-///
-/// # Examples
-/// ```ignore
-/// execute_copy_action(hwnd, true, false);
-/// ```
-/// Saves the active tab's composited image via the Save dialog and clears its dirty flag on success.
-///
-/// # Arguments
-/// * `hwnd` - Top-level Editor window handle.
-/// * `allow_alt_override` - `true` to honor `Alt` temporary quality inversion.
-///
-/// # Returns
-/// * `bool` - `true` when a file was saved, `false` if cancelled or failed.
-///
-/// # Errors / Exceptions
-/// * Save failures are surfaced via [`show_error_box`].
-///
-/// # Examples
-/// ```ignore
-/// let saved = execute_save_action(hwnd, true);
-/// ```
-pub(super) fn execute_save_action(hwnd: HWND, allow_alt_override: bool) -> bool {
-    let img = super::beautify_actions::export_active_tab_image(hwnd);
-    if let Some(rendered) = img {
-        let quality = resolve_effective_quality(
-            current_save_quality(),
-            allow_alt_override && is_alt_key_down(),
-        );
-        let default_file = format!("RiftShot-{}.png", wtr("editor.annotated_label"));
-        // SAFETY: `hwnd` is the live editor window.
-        match unsafe { save_image_dialog(hwnd, &rendered, &default_file, quality) } {
-            Ok(Some((path, bytes))) => {
-                crate::history_menu::record_exported_history(&rendered);
-                EDITOR.with(|slot| {
-                    if let Some(ed) = slot.borrow_mut().as_mut().filter(|e| e.hwnd == hwnd)
-                        && let Some(tab) = ed.workspace.active_tab_mut()
-                    {
-                        tab.mark_clean();
-                    }
-                });
-                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-                set_editor_status(
-                    hwnd,
-                    wtr_args(
-                        "editor.status.saved_detail",
-                        &[
-                            ("mode", quality_short_label(quality)),
-                            ("size", &format_byte_size(bytes)),
-                            ("file", name),
-                        ],
-                    ),
-                );
-                return true;
-            }
-            Ok(None) => {}
-            Err(err) => {
-                // SAFETY: `hwnd` is the live editor window.
-                unsafe { show_error_box(hwnd, &err.to_string()) };
-            }
-        }
-    }
-    false
-}
-
-/// Copies the active tab composited image to the Windows clipboard and clears its dirty flag.
-///
-/// # Arguments
-/// * `hwnd` - Top-level Editor window handle.
-/// * `from_shortcut` - `true` when invoked via keyboard shortcut.
-/// * `allow_alt_override` - `true` to honor `Alt` temporary quality inversion.
-///
-/// # Returns
-/// * `()` - Copies image to clipboard and updates status text.
-///
-/// # Errors / Exceptions
-/// * Clipboard errors are reported via [`show_error_box`].
-///
-/// # Examples
-/// ```ignore
-/// execute_copy_action(hwnd, false, true);
-/// ```
-pub(super) fn execute_copy_action(hwnd: HWND, from_shortcut: bool, allow_alt_override: bool) {
-    let _ = from_shortcut;
-    let img = super::beautify_actions::export_active_tab_image(hwnd);
-    if let Some(rendered) = img {
-        let quality = resolve_effective_quality(
-            current_copy_quality(),
-            allow_alt_override && is_alt_key_down(),
-        );
-        // SAFETY: `hwnd` is the live editor window; no `RefCell` borrow held.
-        match unsafe { copy_image_to_clipboard(hwnd, &rendered, quality) } {
-            Ok(bytes) => {
-                crate::history_menu::record_exported_history(&rendered);
-                EDITOR.with(|slot| {
-                    if let Some(ed) = slot.borrow_mut().as_mut().filter(|e| e.hwnd == hwnd)
-                        && let Some(tab) = ed.workspace.active_tab_mut()
-                    {
-                        tab.mark_clean();
-                    }
-                });
-                set_editor_status(
-                    hwnd,
-                    wtr_args(
-                        "editor.status.copied_detail",
-                        &[
-                            ("mode", quality_short_label(quality)),
-                            ("size", &format_byte_size(bytes)),
-                        ],
-                    ),
-                );
-            }
-            Err(err) => {
-                // SAFETY: `hwnd` is the live editor window.
-                unsafe { show_error_box(hwnd, &err.to_string()) };
-            }
-        }
     }
 }

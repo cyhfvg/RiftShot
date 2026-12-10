@@ -452,7 +452,9 @@ extension EditorCanvasView {
         super.keyUp(with: event)
     }
 
-    /// Matches and executes a configured editor shortcut or `⌘W` tab close for `event`.
+    /// Matches and executes a configured editor shortcut, `⌘W` tab close, `⌘R` rotate, or `⌘F` flip.
+    ///
+    /// Bare `R` and `F` are not shortcuts. Rotate and flip require Command with no Option, Control, or Shift.
     ///
     /// - Parameters:
     ///   - event: Incoming AppKit key event.
@@ -508,11 +510,11 @@ extension EditorCanvasView {
             onDeleteShortcut?()
             return true
         }
-        if mods.isEmpty && event.charactersIgnoringModifiers?.lowercased() == "r" {
+        if mods == .command && event.charactersIgnoringModifiers?.lowercased() == "r" {
             onRotateShortcut?()
             return true
         }
-        if mods.isEmpty && event.charactersIgnoringModifiers?.lowercased() == "f" {
+        if mods == .command && event.charactersIgnoringModifiers?.lowercased() == "f" {
             onFlipShortcut?()
             return true
         }

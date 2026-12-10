@@ -488,7 +488,8 @@ unsafe extern "system" fn scroll_hud_wnd_proc(
                     surf.clear(crate::modern_ui::DesignTokens::SURFACE_TILE_1);
                 }
                 let frames = SCROLL_HUD_FRAMES.load(std::sync::atomic::Ordering::Relaxed);
-                let label = format!("Scrolling ({frames}) · Click / Esc");
+                let label =
+                    crate::state::wtr_args("scroll.hud.status", &[("frames", &frames.to_string())]);
                 let font = crate::ui::gdi::create_ui_font_weighted(
                     13,
                     crate::ui::gdi::UiFontWeight::Semibold,

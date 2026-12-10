@@ -12,24 +12,32 @@ public enum MacUpdateError: LocalizedError, Sendable {
     case signingFailed(String)
     case installFailed(String)
 
+    /// Returns the localized software-update failure shown in the update window.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Translated `update.error.*` text, or `nil` if none applies.
+    /// - Throws: Never.
+    /// - Example: `updateWindow.setStatusText(error.localizedDescription)`
     public var errorDescription: String? {
-        switch self {
-        case .invalidEndpoint(let url):
-            return "Invalid update endpoint URL: \(url)"
-        case .httpStatus(let code):
-            return "GitHub Releases returned HTTP \(code)"
-        case .missingAsset:
-            return "No compatible macOS archive asset was found in this release."
-        case .missingChecksums:
-            return "SHA256SUMS.txt manifest is missing from this release; refusing unverified install."
-        case .extractionFailed(let msg):
-            return "Failed to extract update archive: \(msg)"
-        case .missingExtractedBundle:
-            return "Downloaded archive did not contain RiftShot.app."
-        case .signingFailed(let msg):
-            return "Failed to verify or stabilize macOS bundle code signature: \(msg)"
-        case .installFailed(let msg):
-            return "Failed to replace installed RiftShot cleanly: \(msg)"
+        MainActor.assumeIsolated {
+            switch self {
+            case .invalidEndpoint(let url):
+                return L.tr("update.error.invalid_endpoint", ["url": url])
+            case .httpStatus(let code):
+                return L.tr("update.error.http_status", ["code": String(code)])
+            case .missingAsset:
+                return L.tr("update.error.missing_asset")
+            case .missingChecksums:
+                return L.tr("update.error.missing_checksums")
+            case .extractionFailed(let detail):
+                return L.tr("update.error.extract", ["detail": detail])
+            case .missingExtractedBundle:
+                return L.tr("update.error.missing_bundle")
+            case .signingFailed(let detail):
+                return L.tr("update.error.signing", ["detail": detail])
+            case .installFailed(let detail):
+                return L.tr("update.error.install", ["detail": detail])
+            }
         }
     }
 }

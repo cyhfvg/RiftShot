@@ -43,6 +43,8 @@ pub enum TrayCommand {
     ScrollCapture = 1019,
     /// Pin the clipboard image without capturing.
     PasteClipboardPin = 1021,
+    /// Flip launch-at-login and persist `launch_at_login`.
+    ToggleLaunchAtLogin = 1022,
     /// Terminate `RiftShot` cleanly.
     Quit = 1099,
 }

@@ -6,7 +6,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
 
 use super::win32::EDITOR;
 use super::win32_actions::set_editor_status;
-use super::win32_geom::sync_canvas_scrollbars;
+use super::win32_layout::sync_canvas_scrollbars;
 use crate::state::wtr_args;
 use crate::ui::{CanvasProjection, CanvasViewport, scale_for_dpi};
 

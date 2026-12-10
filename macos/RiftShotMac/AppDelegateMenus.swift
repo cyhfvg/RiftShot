@@ -156,6 +156,8 @@ extension RiftShotAppDelegate: NSMenuDelegate {
         settingsItem.target = self
         menu.addItem(settingsItem)
 
+        menu.addItem(launchAtLoginMenuItem())
+
         let aboutItem = NSMenuItem(
             title: L.tr("menu.about"),
             action: #selector(showAbout),
@@ -448,6 +450,8 @@ extension RiftShotAppDelegate: NSMenuDelegate {
         langParentItem.submenu = langSubmenu
         menu.addItem(langParentItem)
 
+        menu.addItem(launchAtLoginMenuItem())
+
         let permItem = NSMenuItem(
             title: L.tr("menu.check_permission"),
             action: #selector(checkPermissionMenuAction),
@@ -475,6 +479,44 @@ extension RiftShotAppDelegate: NSMenuDelegate {
         menu.addItem(quitItem)
 
         item.menu = menu
+    }
+
+    /// Builds the checkable Launch at Login item shared by the menu bar and Dock menu.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Menu item whose state matches `LaunchAtLogin.isEnabled`.
+    /// - Throws: Never.
+    /// - Example: `menu.addItem(launchAtLoginMenuItem())`
+    private func launchAtLoginMenuItem() -> NSMenuItem {
+        let item = NSMenuItem(
+            title: L.tr("menu.launch_at_login"),
+            action: #selector(toggleLaunchAtLoginMenu),
+            keyEquivalent: ""
+        )
+        item.target = self
+        item.state = LaunchAtLogin.isEnabled ? .on : .off
+        return item
+    }
+
+    /// Flips launch at login, stores `launch_at_login`, and rebuilds the menu bar.
+    ///
+    /// On `LaunchAtLogin.set` failure the stored setting is left unchanged.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never. Failures are shown with `NSAlert`.
+    /// - Example: Wired to the Launch at Login menu item.
+    @objc private func toggleLaunchAtLoginMenu() {
+        let next = !LaunchAtLogin.isEnabled
+        do {
+            try LaunchAtLogin.set(next)
+            var settings = AppStateManager.shared.snapshot.settings
+            settings.launch_at_login = next
+            try AppStateManager.shared.saveAndApply(settings: settings)
+            rebuildStatusBarMenu()
+        } catch {
+            NSAlert(error: error).runModal()
+        }
     }
 
     /// Shows the live `ScreenCaptureKit` authorization status or opens System Settings guidance.

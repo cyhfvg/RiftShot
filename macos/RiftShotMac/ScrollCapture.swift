@@ -136,6 +136,8 @@ private final class ScrollCaptureHUD {
 
     /// Creates and displays the floating HUD pill anchored near the top-center of the primary screen.
     ///
+    /// The stop button title is `scroll.hud.finish`. The counter stays `menu.scroll_capture`.
+    ///
     /// - Parameters:
     ///   - onStop: Callback invoked when the user presses `Esc` or clicks the Finish button.
     /// - Returns: Presented `ScrollCaptureHUD`.
@@ -166,7 +168,7 @@ private final class ScrollCaptureHUD {
         lbl.translatesAutoresizingMaskIntoConstraints = false
 
         let btn = AppleActionButton(style: .primary, size: .compact)
-        btn.title = "\(L.tr("overlay.edit")) (Esc)"
+        btn.title = L.tr("scroll.hud.finish")
         btn.onPress = { onStop() }
         btn.translatesAutoresizingMaskIntoConstraints = false
 

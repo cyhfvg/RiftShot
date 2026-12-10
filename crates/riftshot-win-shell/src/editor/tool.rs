@@ -220,6 +220,81 @@ impl WinEditorTool {
     }
 }
 
+/// Style control shown beside the active annotation tool.
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StyleKind {
+    /// Stroke and fill color.
+    Color,
+    /// Stroke width.
+    Stroke,
+    /// Solid or dashed stroke.
+    LineStyle,
+    /// Text font family.
+    FontFamily,
+    /// Text font size.
+    FontSize,
+    /// Callout text-box preset.
+    CalloutStyle,
+}
+
+/// Returns the style controls that apply to `tool`, in toolbar order.
+///
+/// Select and Crop show nothing. Hidden kinds are omitted so the style row lays out only the
+/// active tool's controls.
+///
+/// # Arguments
+/// * `tool` - Active [`WinEditorTool`].
+///
+/// # Returns
+/// * `&'static [StyleKind]` - Visible style kinds. Empty for Select and Crop.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// assert!(style_kinds(WinEditorTool::Select).is_empty());
+/// assert_eq!(style_kinds(WinEditorTool::Eraser), &[StyleKind::Stroke]);
+/// ```
+#[cfg(windows)]
+#[must_use]
+pub(super) fn style_kinds(tool: WinEditorTool) -> &'static [StyleKind] {
+    const NONE: &[StyleKind] = &[];
+    const STROKE: &[StyleKind] = &[StyleKind::Stroke];
+    const COLOR: &[StyleKind] = &[StyleKind::Color];
+    const STEP: &[StyleKind] = &[StyleKind::Color, StyleKind::FontSize];
+    const TEXT: &[StyleKind] = &[StyleKind::Color, StyleKind::FontFamily, StyleKind::FontSize];
+    const CALLOUT: &[StyleKind] = &[
+        StyleKind::Color,
+        StyleKind::FontFamily,
+        StyleKind::FontSize,
+        StyleKind::CalloutStyle,
+    ];
+    const BRUSH: &[StyleKind] = &[StyleKind::Color, StyleKind::Stroke];
+    const SHAPE: &[StyleKind] = &[StyleKind::Color, StyleKind::Stroke, StyleKind::LineStyle];
+    match tool {
+        WinEditorTool::Select | WinEditorTool::Crop => NONE,
+        WinEditorTool::Eraser => STROKE,
+        WinEditorTool::Spotlight
+        | WinEditorTool::Mask
+        | WinEditorTool::MosaicRect
+        | WinEditorTool::BlurRect => COLOR,
+        WinEditorTool::StepNumber => STEP,
+        WinEditorTool::Text => TEXT,
+        WinEditorTool::Callout => CALLOUT,
+        WinEditorTool::Highlighter
+        | WinEditorTool::Pen
+        | WinEditorTool::MosaicBrush
+        | WinEditorTool::BlurBrush => BRUSH,
+        WinEditorTool::Rect
+        | WinEditorTool::RoundedRect
+        | WinEditorTool::Ellipse
+        | WinEditorTool::Line
+        | WinEditorTool::Arrow => SHAPE,
+    }
+}
+
 /// Crops the session to the drag rectangle and clears the selection.
 ///
 /// # Arguments
@@ -285,4 +360,29 @@ pub(super) fn apply_editor_transform(
     editor.selected_id = None;
     editor.extra_ids.clear();
     Ok(())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::{StyleKind, WinEditorTool, style_kinds};
+
+    #[test]
+    fn style_kinds_follow_the_active_tool() {
+        assert!(style_kinds(WinEditorTool::Select).is_empty());
+        assert!(style_kinds(WinEditorTool::Crop).is_empty());
+        assert_eq!(style_kinds(WinEditorTool::Eraser), &[StyleKind::Stroke]);
+        assert_eq!(
+            style_kinds(WinEditorTool::Callout),
+            &[
+                StyleKind::Color,
+                StyleKind::FontFamily,
+                StyleKind::FontSize,
+                StyleKind::CalloutStyle
+            ]
+        );
+        assert_eq!(
+            style_kinds(WinEditorTool::Rect),
+            &[StyleKind::Color, StyleKind::Stroke, StyleKind::LineStyle]
+        );
+    }
 }

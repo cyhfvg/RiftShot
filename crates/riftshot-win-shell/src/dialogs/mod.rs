@@ -21,6 +21,9 @@ mod settings_helpers;
 #[cfg(windows)]
 mod settings_paint;
 #[cfg(windows)]
+mod settings_proc;
+
+#[cfg(windows)]
 mod settings_win;
 #[cfg(windows)]
 mod update_paint;

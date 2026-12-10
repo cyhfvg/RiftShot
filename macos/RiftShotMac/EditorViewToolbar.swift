@@ -1,9 +1,19 @@
 import AppKit
 import Foundation
 
+/// Style control shown for the active annotation tool.
+private enum EditorStyleKind {
+    case color
+    case stroke
+    case lineStyle
+    case fontFamily
+    case fontSize
+    case calloutStyle
+}
+
 extension EditorWindowController {
-    /// Builds the light Parchment tab bar, Parchment `sub-nav` tool/style surface, `#f5f5f7` Parchment canvas,
-    /// and Parchment `floating-sticky-bar` bottom action bar.
+    /// Builds the light Parchment tab bar, one scrolling tool row, one style row for the active tool,
+    /// the `#f5f5f7` Parchment canvas, and the Parchment bottom action bar.
     ///
     /// - Parameters:
     ///   - win: Target `NSWindow`.
@@ -18,7 +28,7 @@ extension EditorWindowController {
 
         tabBar.translatesAutoresizingMaskIntoConstraints = false
 
-        // Row 2: Parchment `sub-nav` hosting responsive flow-wrapping tool chips + independent style controls
+        // One horizontal tool row and one style row. Neither wraps.
         let subNavTile = AppleTileView(
             backgroundColor: DesignColors.canvasParchment,
             bottomHairline: DesignColors.hairline
@@ -38,7 +48,6 @@ extension EditorWindowController {
             toolButtons[tool] = btn
             orderedTools.append(btn)
         }
-        toolFlow.setArrangedSubviews(orderedTools)
 
         colorWell.color = activeColor
         colorWell.target = self
@@ -113,39 +122,55 @@ extension EditorWindowController {
             self.window?.makeFirstResponder(self.canvasView)
         }
 
-        let makeStyleGroup: ([NSView]) -> NSStackView = { views in
-            let stack = NSStackView(views: views)
+        func fillGroup(_ stack: NSStackView, _ views: [NSView]) {
             stack.orientation = .horizontal
             stack.alignment = .centerY
             stack.spacing = 6
             stack.translatesAutoresizingMaskIntoConstraints = false
-            return stack
+            for view in views {
+                stack.addArrangedSubview(view)
+            }
         }
-        let strokeGroup = makeStyleGroup([strokeLabel, strokeDropdown])
-        let fontGroup = makeStyleGroup([fontLabel, fontFamilyDropdown])
-        let fontSizeGroup = makeStyleGroup([fontSizeLabel, fontSizeDropdown, fontSizeInput])
+        fillGroup(strokeStyleGroup, [strokeLabel, strokeDropdown])
+        fillGroup(fontStyleGroup, [fontLabel, fontFamilyDropdown])
+        fillGroup(fontSizeStyleGroup, [fontSizeLabel, fontSizeDropdown, fontSizeInput])
 
-        styleFlow.setArrangedSubviews([
-            colorWell,
-            strokeGroup,
-            lineStyleDropdown,
-            fontGroup,
-            fontSizeGroup,
-            calloutStyleDropdown,
-        ])
+        configureChipRow(
+            toolScroll,
+            stack: toolStack,
+            spacing: 4,
+            insets: NSEdgeInsets(top: 8, left: 12, bottom: 4, right: 12)
+        )
+        configureChipRow(
+            styleScroll,
+            stack: styleStack,
+            spacing: 8,
+            insets: NSEdgeInsets(top: 4, left: 12, bottom: 8, right: 12)
+        )
+        for view in orderedTools {
+            toolStack.addArrangedSubview(view)
+        }
+        for view: NSView in [
+            colorWell, strokeStyleGroup, lineStyleDropdown, fontStyleGroup, fontSizeStyleGroup, calloutStyleDropdown,
+        ] {
+            styleStack.addArrangedSubview(view)
+        }
 
-        subNavTile.addSubview(toolFlow)
-        subNavTile.addSubview(styleFlow)
-
+        subNavTile.addSubview(toolScroll)
+        subNavTile.addSubview(styleScroll)
+        let styleHeight = styleScroll.heightAnchor.constraint(equalToConstant: 38)
+        styleScrollHeight = styleHeight
         NSLayoutConstraint.activate([
-            toolFlow.topAnchor.constraint(equalTo: subNavTile.topAnchor),
-            toolFlow.leadingAnchor.constraint(equalTo: subNavTile.leadingAnchor),
-            toolFlow.trailingAnchor.constraint(equalTo: subNavTile.trailingAnchor),
+            toolScroll.topAnchor.constraint(equalTo: subNavTile.topAnchor),
+            toolScroll.leadingAnchor.constraint(equalTo: subNavTile.leadingAnchor),
+            toolScroll.trailingAnchor.constraint(equalTo: subNavTile.trailingAnchor),
+            toolScroll.heightAnchor.constraint(equalToConstant: 38),
 
-            styleFlow.topAnchor.constraint(equalTo: toolFlow.bottomAnchor),
-            styleFlow.leadingAnchor.constraint(equalTo: subNavTile.leadingAnchor),
-            styleFlow.trailingAnchor.constraint(equalTo: subNavTile.trailingAnchor),
-            styleFlow.bottomAnchor.constraint(equalTo: subNavTile.bottomAnchor),
+            styleScroll.topAnchor.constraint(equalTo: toolScroll.bottomAnchor),
+            styleScroll.leadingAnchor.constraint(equalTo: subNavTile.leadingAnchor),
+            styleScroll.trailingAnchor.constraint(equalTo: subNavTile.trailingAnchor),
+            styleScroll.bottomAnchor.constraint(equalTo: subNavTile.bottomAnchor),
+            styleHeight,
         ])
 
         // Center Parchment Studio Canvas (`#f5f5f7`)
@@ -281,6 +306,7 @@ extension EditorWindowController {
             bottomBar.centerYAnchor.constraint(equalTo: bottomTile.centerYAnchor),
         ])
 
+        updateStyleVisibility()
         win.contentView = root
     }
 
@@ -374,8 +400,7 @@ extension EditorWindowController {
 
         updateWindowTitleAndStitchTabsState()
         refreshReadyStatusLabel()
-        toolFlow.reflow()
-        styleFlow.reflow()
+        updateStyleVisibility()
     }
 
     /// Toggles the compact Beautify drawer above the bottom bar.
@@ -596,7 +621,99 @@ extension EditorWindowController {
         }
     }
 
-    /// Switches the active annotation tool and updates `configurator-option-chip` selected states.
+    /// Shows only the style controls that apply to the active tool.
+    ///
+    /// Hidden groups leave the horizontal stack. Font size keeps both the dropdown and the text field.
+    /// When no control applies, the style scroller height is `0`.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called from `selectTool`, `setupUI`, and `refreshLocalizedStrings`.
+    func updateStyleVisibility() {
+        let kinds = visibleStyleKinds(for: activeTool)
+        colorWell.isHidden = !kinds.contains(.color)
+        strokeStyleGroup.isHidden = !kinds.contains(.stroke)
+        lineStyleDropdown.isHidden = !kinds.contains(.lineStyle)
+        fontStyleGroup.isHidden = !kinds.contains(.fontFamily)
+        fontSizeStyleGroup.isHidden = !kinds.contains(.fontSize)
+        calloutStyleDropdown.isHidden = !kinds.contains(.calloutStyle)
+        let any = !kinds.isEmpty
+        styleScroll.isHidden = !any
+        styleScrollHeight?.constant = any ? 38 : 0
+    }
+
+    /// Returns the style controls that apply to `tool`.
+    ///
+    /// - Parameters:
+    ///   - tool: Active annotation tool.
+    /// - Returns: Visible style kinds. Empty for Select and Crop.
+    /// - Throws: Never.
+    /// - Example: `visibleStyleKinds(for: .text)`
+    private func visibleStyleKinds(for tool: EditorTool) -> Set<EditorStyleKind> {
+        switch tool {
+        case .select, .crop:
+            return []
+        case .eraser:
+            return [.stroke]
+        case .spotlight, .mask, .mosaicRect, .blurRect:
+            return [.color]
+        case .stepNumber:
+            return [.color, .fontSize]
+        case .text:
+            return [.color, .fontFamily, .fontSize]
+        case .callout:
+            return [.color, .fontFamily, .fontSize, .calloutStyle]
+        case .highlighter, .pen, .mosaicBrush, .blurBrush:
+            return [.color, .stroke]
+        case .rect, .roundedRect, .ellipse, .line, .arrow:
+            return [.color, .stroke, .lineStyle]
+        }
+    }
+
+    /// Pins `stack` as the one-row document view of a horizontal chip scroller.
+    ///
+    /// - Parameters:
+    ///   - scroll: Horizontal `NSScrollView` with no visible scroller.
+    ///   - stack: Document stack of chips.
+    ///   - spacing: Gap between arranged views.
+    ///   - insets: Padding inside the row.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `configureChipRow(toolScroll, stack: toolStack, spacing: 4, insets: insets)`
+    private func configureChipRow(
+        _ scroll: NSScrollView,
+        stack: NSStackView,
+        spacing: CGFloat,
+        insets: NSEdgeInsets
+    ) {
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = false
+        scroll.hasVerticalScroller = false
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        scroll.horizontalScrollElasticity = .allowed
+        scroll.verticalScrollElasticity = .none
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = spacing
+        stack.edgeInsets = insets
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.setContentHuggingPriority(.required, for: .horizontal)
+        stack.setContentCompressionResistancePriority(.required, for: .horizontal)
+        scroll.documentView = stack
+        let clip = scroll.contentView
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: clip.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            stack.bottomAnchor.constraint(equalTo: clip.bottomAnchor),
+            stack.heightAnchor.constraint(equalTo: clip.heightAnchor),
+            stack.widthAnchor.constraint(greaterThanOrEqualTo: clip.widthAnchor),
+        ])
+    }
+
+    /// Switches the active annotation tool, updates chip selection, and shows that tool's style controls.
     ///
     /// - Parameters:
     ///   - tool: Newly chosen `EditorTool`.
@@ -612,6 +729,7 @@ extension EditorWindowController {
             btn.buttonStyle = .optionChip(selected: t == tool)
         }
         setStatusText(L.tr("editor.status.tool", ["tool": L.tr(tool.i18nKey)]))
+        updateStyleVisibility()
         window?.makeFirstResponder(canvasView)
     }
 
@@ -667,154 +785,3 @@ extension EditorWindowController {
     @objc private func overflowStitchTabsAction() { stitchAllOpenTabs() }
 }
 
-/// Responsive horizontal flow-wrap container that arranges subviews left-to-right and wraps
-/// them onto additional rows whenever the container narrows along the X-axis.
-@MainActor
-final class FlowWrapView: NSView {
-    private struct Item {
-        let view: NSView
-        let leading: NSLayoutConstraint
-        let top: NSLayoutConstraint
-    }
-
-    private var items: [Item] = []
-    private let horizontalSpacing: CGFloat
-    private let verticalSpacing: CGFloat
-    private let edgeInsets: NSEdgeInsets
-    private var cachedHeight: CGFloat = 36
-
-    /// Uses top-left flipped coordinates so `topAnchor` constants flow downward naturally.
-    override var isFlipped: Bool { true }
-
-    /// Reports the computed wrapped height to Auto Layout while keeping horizontal width flexible.
-    override var intrinsicContentSize: NSSize {
-        NSSize(width: NSView.noIntrinsicMetric, height: max(cachedHeight, 1))
-    }
-
-    /// Creates a responsive flow-wrap view with configurable spacing and padding.
-    ///
-    /// - Parameters:
-    ///   - horizontalSpacing: Gap between adjacent items on the same row.
-    ///   - verticalSpacing: Gap between wrapped rows.
-    ///   - edgeInsets: Outer padding around the wrapped grid.
-    /// - Returns: Initialized `FlowWrapView`.
-    /// - Throws: Never.
-    /// - Example: `let flow = FlowWrapView(horizontalSpacing: 4, verticalSpacing: 6)`
-    init(
-        horizontalSpacing: CGFloat = 4,
-        verticalSpacing: CGFloat = 6,
-        edgeInsets: NSEdgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
-    ) {
-        self.horizontalSpacing = horizontalSpacing
-        self.verticalSpacing = verticalSpacing
-        self.edgeInsets = edgeInsets
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-        setContentHuggingPriority(.required, for: .vertical)
-        setContentCompressionResistancePriority(.required, for: .vertical)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        nil
-    }
-
-    /// Replaces the arranged subviews managed by this flow-wrap container.
-    ///
-    /// - Parameters:
-    ///   - views: Ordered subviews to lay out left-to-right with automatic wrapping.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: `toolFlow.setArrangedSubviews(orderedTools)`
-    func setArrangedSubviews(_ views: [NSView]) {
-        for item in items {
-            item.view.removeFromSuperview()
-        }
-        items.removeAll()
-        for view in views {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(view)
-            let leading = view.leadingAnchor.constraint(equalTo: leadingAnchor, constant: edgeInsets.left)
-            let top = view.topAnchor.constraint(equalTo: topAnchor, constant: edgeInsets.top)
-            NSLayoutConstraint.activate([leading, top])
-            items.append(Item(view: view, leading: leading, top: top))
-        }
-        reflow()
-    }
-
-    /// Triggers a fresh wrap calculation (for example after localized button titles change).
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: `toolFlow.reflow()`
-    func reflow() {
-        if bounds.width > 1 {
-            updateWrappedLayout(forWidth: bounds.width)
-        }
-        needsLayout = true
-    }
-
-    /// Recomputes wrapped row coordinates whenever container bounds change.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Invoked automatically by AppKit during window resize.
-    override func layout() {
-        if bounds.width > 1 {
-            updateWrappedLayout(forWidth: bounds.width)
-        }
-        super.layout()
-    }
-
-    /// Computes wrapped `(x, y)` positions for all arranged items within `width` and updates `cachedHeight`.
-    ///
-    /// - Parameters:
-    ///   - width: Available container width in points.
-    /// - Returns: None.
-    /// - Throws: Never.
-    /// - Example: Called from `layout()` and `reflow()`.
-    private func updateWrappedLayout(forWidth width: CGFloat) {
-        let maxX = max(edgeInsets.left + 40, width - edgeInsets.right)
-        var x = edgeInsets.left
-        var y = edgeInsets.top
-        var rowHeight: CGFloat = 0
-        var rowEntries: [(item: Item, x: CGFloat, height: CGFloat)] = []
-
-        func flushRow() {
-            for entry in rowEntries {
-                entry.item.leading.constant = entry.x
-                entry.item.top.constant = y + floor((rowHeight - entry.height) / 2.0)
-            }
-            rowEntries.removeAll(keepingCapacity: true)
-        }
-
-        for item in items {
-            let fit = item.view.fittingSize
-            let intr = item.view.intrinsicContentSize
-            let itemW = ceil(fit.width > 0 ? fit.width : max(intr.width, 0))
-            let itemH = ceil(fit.height > 0 ? fit.height : max(intr.height, 0))
-
-            if !rowEntries.isEmpty && x + itemW > maxX {
-                flushRow()
-                x = edgeInsets.left
-                y += rowHeight + verticalSpacing
-                rowHeight = 0
-            }
-            rowEntries.append((item, x, itemH))
-            rowHeight = max(rowHeight, itemH)
-            x += itemW + horizontalSpacing
-        }
-        if !rowEntries.isEmpty {
-            flushRow()
-            y += rowHeight
-        }
-
-        let totalHeight = max(1, y + edgeInsets.bottom)
-        if abs(totalHeight - cachedHeight) > 0.5 {
-            cachedHeight = totalHeight
-            invalidateIntrinsicContentSize()
-        }
-    }
-}

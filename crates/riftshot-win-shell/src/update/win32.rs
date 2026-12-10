@@ -201,7 +201,10 @@ where
         )
     };
     if got_status == 0 || !(200..=299).contains(&status_code) {
-        return Err(anyhow!("server returned HTTP {status_code}"));
+        return Err(anyhow!(crate::state::wtr_args(
+            "update.error.http_status",
+            &[("code", &status_code.to_string())],
+        )));
     }
 
     let mut total_bytes: u64 = 0;
@@ -288,9 +291,10 @@ pub fn check_for_updates_sync(api_url_override: Option<&str>) -> Result<UpdateCh
         .filter(|value| !value.is_empty())
     {
         if !is_safe_update_url(custom) {
-            return Err(anyhow!(
-                "refusing unsafe update URL '{custom}' (requires https://, http://127.0.0.1, or http://localhost)"
-            ));
+            return Err(anyhow!(crate::state::wtr_args(
+                "update.error.invalid_endpoint",
+                &[("url", custom)],
+            )));
         }
         custom.to_string()
     } else {
@@ -347,13 +351,23 @@ where
     let asset = update
         .asset
         .as_ref()
-        .ok_or_else(|| anyhow!("no compatible Windows release archive found"))?;
+        .ok_or_else(|| anyhow!(crate::state::wtr("update.error.missing_asset")))?;
     let checksums_url = update
         .checksums_url
         .as_deref()
-        .ok_or_else(|| anyhow!("SHA256SUMS.txt manifest missing; refusing unverified update"))?;
+        .ok_or_else(|| anyhow!(crate::state::wtr("update.error.missing_checksums")))?;
     if !is_safe_update_url(&asset.download_url) || !is_safe_update_url(checksums_url) {
-        return Err(anyhow!("refusing unsafe update download URL"));
+        return Err(anyhow!(crate::state::wtr_args(
+            "update.error.invalid_endpoint",
+            &[(
+                "url",
+                if !is_safe_update_url(&asset.download_url) {
+                    asset.download_url.as_str()
+                } else {
+                    checksums_url
+                },
+            )],
+        )));
     }
 
     let ua = format!("RiftShot/{APP_VERSION}");
@@ -405,11 +419,21 @@ where
         return Err(anyhow!("update cancelled"));
     }
     on_event(UpdateWorkerEvent::Installing);
-    let new_exe_bytes =
-        extract_exe_from_zip_bytes(&archive_bytes, MAX_UPDATE_ARCHIVE_BYTES as u64)?;
+    let new_exe_bytes = extract_exe_from_zip_bytes(&archive_bytes, MAX_UPDATE_ARCHIVE_BYTES as u64)
+        .map_err(|err| {
+            anyhow!(crate::state::wtr_args(
+                "update.error.extract",
+                &[("detail", &err.to_string())],
+            ))
+        })?;
     let target_exe = std::env::current_exe().context("failed to locate running RiftShot.exe")?;
-    let _backup_exe = atomic_replace_executable(&target_exe, &new_exe_bytes, std::process::id())?;
-
+    let _backup_exe = atomic_replace_executable(&target_exe, &new_exe_bytes, std::process::id())
+        .map_err(|err| {
+            anyhow!(crate::state::wtr_args(
+                "update.error.install",
+                &[("detail", &err.to_string())],
+            ))
+        })?;
     Ok(InstalledUpdate {
         target_exe,
         sha256: verified_hex,
