@@ -1,5 +1,7 @@
 //! Standalone entry point for the Windows native thin shell (`riftshot-win-shell`).
 
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use std::process::ExitCode;
 
 /// Runs the standalone Windows thin shell binary and maps fatal startup errors to a non-zero exit code.
@@ -18,6 +20,9 @@ use std::process::ExitCode;
 /// riftshot-win-shell.exe
 /// ```
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    riftshot_win_shell::attach_parent_console();
+
     let _ = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .try_init();

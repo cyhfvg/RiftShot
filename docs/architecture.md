@@ -69,6 +69,7 @@ RiftShot adopts a **"Thin Native Shell + Shared Pure-Rust Core Library"** archit
    - `otool -L target/release/RiftShot` depends exclusively on built-in macOS `/System/Library/Frameworks/*` and `/usr/lib/*`.
 4. **Windows (`x86_64-pc-windows-msvc`)**:
    - `riftshot-win-shell` and `riftshot-core` link statically into one standalone `RiftShot.exe`, depending exclusively on built-in Windows OS DLLs (`user32`, `gdi32`, `shell32`, `comdlg32`, `dwmapi`, `winhttp`, `api-ms-win-shcore-scaling-l1-1-1`).
+   - `RiftShot.exe` is a GUI-subsystem binary. Parent-console attach rebinds only stdio handles that are missing or still console buffers, so redirected pipes and files (shell redirection and `Command` capture) keep CLI JSON on stdout.
 
 ## 4. Compile-Time `i18n` Catalog & Future Language Reservation
 

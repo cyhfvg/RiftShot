@@ -1,6 +1,7 @@
 //! Unified single-file `RiftShot` binary entry point.
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod cli;
 mod macos_bridge;
@@ -27,6 +28,9 @@ use clap::Parser;
 /// RiftShot --help
 /// ```
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    riftshot_win_shell::attach_parent_console();
+
     let _ = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .try_init();

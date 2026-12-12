@@ -489,8 +489,10 @@ pub mod win32 {
     /// Runs the persistent Windows `RiftShot` thin shell (Per-Monitor DPI v2, embedded app icon, `i18n`,
     /// customizable global & editor hotkeys, overlay, modern editor, stitcher, About, and Settings).
     ///
-    /// Detaches any inherited console window via `FreeConsole` so double-clicking `RiftShot.exe`
-    /// in Explorer runs cleanly in the system tray without leaving an empty console window open.
+    /// The binary is a Windows GUI subsystem executable, so Explorer and autostart launches do not
+    /// allocate a console. `FreeConsole` only detaches a parent console previously attached by
+    /// [`attach_parent_console`](crate::attach_parent_console) (for example `RiftShot` or
+    /// `RiftShot gui` started from a terminal).
     ///
     /// # Arguments
     /// * None.

@@ -25,7 +25,7 @@ open /Applications/RiftShot.app
 Release asset: `RiftShot-vX.Y.Z-x86_64-pc-windows-msvc.zip` (portable single-file `RiftShot.exe` with embedded multi-DPI application icon).
 
 1. Unzip to any directory (e.g. `C:\Tools\RiftShot`). No installer or external DLLs are needed.
-2. Double-click `RiftShot.exe` to start in the Windows system tray (console detaches automatically).
+2. Double-click `RiftShot.exe` to start in the Windows system tray with no console window. CLI subcommands from an existing terminal still print in that terminal.
 3. Optional: add the directory to `PATH` to invoke `RiftShot.exe` CLI subcommands, or create a shortcut in `shell:startup` (`Win+R` → `shell:startup`) to launch automatically at Windows login.
 
 ## 2. Launching from a Local Build

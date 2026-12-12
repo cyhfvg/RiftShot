@@ -8,6 +8,8 @@ pub mod autostart;
 #[cfg(windows)]
 pub mod capture_delay;
 mod clipboard_file;
+#[cfg(windows)]
+pub mod console;
 pub mod dialogs;
 pub mod editor;
 #[cfg(windows)]
@@ -27,6 +29,9 @@ pub mod tray;
 mod tray_menu;
 pub mod ui;
 pub mod update;
+
+#[cfg(windows)]
+pub use console::attach_parent_console;
 
 use anyhow::Result;
 
