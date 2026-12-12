@@ -161,6 +161,8 @@ pub(super) fn select_editor_tool(editor_hwnd: HWND, tool: WinEditorTool) {
 /// Shows the app's modern custom three-button dialog instead of the native `MessageBoxW`:
 /// Primary = Save (returns `execute_save_action(hwnd, false)`; a cancelled save keeps the editor
 /// open), Secondary = Discard (proceeds to close), Cancel = abort.
+/// A fresh Esc inside the dialog returns `Secondary` (discard and continue closing).
+/// Dialog `WM_CLOSE` still returns `Cancel`.
 ///
 /// # Arguments
 /// * `hwnd` - Top-level Editor window handle.
@@ -201,6 +203,8 @@ pub(super) fn confirm_close_dirty(hwnd: HWND, has_dirty: bool) -> bool {
 ///
 /// If the user chooses **Save**, iterates through every dirty tab in order, activating each tab so
 /// the user sees what is being saved, and aborts closing if any save dialog is cancelled.
+/// A fresh Esc inside the dialog returns `Secondary` (discard and continue closing).
+/// Dialog `WM_CLOSE` still returns `Cancel`.
 ///
 /// # Arguments
 /// * `hwnd` - Top-level Editor window handle.

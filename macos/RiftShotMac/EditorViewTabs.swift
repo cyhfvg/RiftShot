@@ -104,6 +104,8 @@ extension EditorWindowController {
 
     /// Closes the panel tab identified by `id`; closes the Editor window when the last tab is closed.
     ///
+    /// A fresh Escape on the unsaved alert discards that tab. The editor window closes only when it was the last tab.
+    ///
     /// - Parameters:
     ///   - id: Tab UUID to close.
     /// - Returns: None.
@@ -112,13 +114,7 @@ extension EditorWindowController {
     func closeTab(id: UUID) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
         if tabs[idx].isDirty {
-            let alert = NSAlert()
-            alert.messageText = L.tr("editor.unsaved.title")
-            alert.informativeText = L.tr("editor.unsaved.message")
-            alert.addButton(withTitle: L.tr("editor.unsaved.save"))
-            alert.addButton(withTitle: L.tr("editor.unsaved.discard"))
-            alert.addButton(withTitle: L.tr("editor.unsaved.cancel"))
-            switch alert.runModal() {
+            switch runUnsavedAnnotationsAlert() {
             case .alertFirstButtonReturn:
                 if tabs[idx].id != activeTabID {
                     selectTab(id: tabs[idx].id)

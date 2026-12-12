@@ -283,9 +283,40 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         }
     }
 
+    /// Presents the unsaved-annotations alert.
+    ///
+    /// A fresh unmodified Escape selects Discard (`.alertSecondButtonReturn`).
+    /// Auto-repeated Escape is swallowed so the key-down that opened the alert cannot discard.
+    /// Return still activates Save. The Cancel button still returns `.alertThirdButtonReturn`.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `.alertFirstButtonReturn` for Save, `.alertSecondButtonReturn` for Discard or Escape,
+    ///   `.alertThirdButtonReturn` or `.cancel` for Cancel.
+    /// - Throws: Never.
+    /// - Example: `if runUnsavedAnnotationsAlert() == .alertSecondButtonReturn { return true }`
+    func runUnsavedAnnotationsAlert() -> NSApplication.ModalResponse {
+        let alert = NSAlert()
+        alert.messageText = L.tr("editor.unsaved.title")
+        alert.informativeText = L.tr("editor.unsaved.message")
+        alert.addButton(withTitle: L.tr("editor.unsaved.save"))
+        alert.addButton(withTitle: L.tr("editor.unsaved.discard"))
+        alert.addButton(withTitle: L.tr("editor.unsaved.cancel"))
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.keyCode == 53,
+                  event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty
+            else { return event }
+            if event.isARepeat { return nil }
+            NSApp.stopModal(withCode: .alertSecondButtonReturn)
+            return nil
+        }
+        defer { if let monitor { NSEvent.removeMonitor(monitor) } }
+        return alert.runModal()
+    }
+
     /// Saves each dirty tab through its own panel without changing the visible tab.
     ///
     /// Cancelling any panel aborts the close. Tabs already saved stay clean.
+    /// A fresh Escape on the unsaved alert discards every dirty tab and returns `true`.
     ///
     /// - Parameters:
     ///   - sender: Editor window requesting close.
@@ -294,13 +325,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// - Example: Invoked automatically by AppKit.
     public func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard tabs.contains(where: \.isDirty) else { return true }
-        let alert = NSAlert()
-        alert.messageText = L.tr("editor.unsaved.title")
-        alert.informativeText = L.tr("editor.unsaved.message")
-        alert.addButton(withTitle: L.tr("editor.unsaved.save"))
-        alert.addButton(withTitle: L.tr("editor.unsaved.discard"))
-        alert.addButton(withTitle: L.tr("editor.unsaved.cancel"))
-        switch alert.runModal() {
+        switch runUnsavedAnnotationsAlert() {
         case .alertFirstButtonReturn:
             let dirtyIDs = tabs.filter(\.isDirty).map(\.id)
             for id in dirtyIDs {

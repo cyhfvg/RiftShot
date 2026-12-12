@@ -45,7 +45,8 @@ pub enum ConfirmResult {
     Primary,
     /// The secondary (middle) button was chosen.
     Secondary,
-    /// The cancel (left-most) button, `Esc`, or `WM_CLOSE` was chosen.
+    /// The cancel (left-most) button or dialog `WM_CLOSE` was chosen.
+    /// A fresh `Esc` does not produce this variant; it selects [`ConfirmResult::Secondary`].
     Cancel,
 }
 
@@ -90,6 +91,8 @@ thread_local! {
 ///
 /// # Returns
 /// * [`ConfirmResult`] - The chosen button (`Primary`, `Secondary`, or `Cancel`).
+///   A fresh `Esc` selects `Secondary`. Auto-repeat is ignored. Dialog `WM_CLOSE` and
+///   window-creation failure select `Cancel`.
 ///
 /// # Safety
 /// * `owner` must be null or a valid live Win32 `HWND` on the current UI thread.
@@ -300,6 +303,44 @@ fn hit_button(s: &ConfirmState, mx: i32, my: i32) -> Option<ConfirmResult> {
     }
 }
 
+/// Maps a confirmation-dialog key to a button choice.
+///
+/// # Arguments
+/// * `vk` - Virtual-key code from `WM_KEYDOWN`.
+/// * `is_repeat` - `true` when `lparam` bit 30 (`KF_REPEAT`) is set.
+/// * `focused` - Button activated by Return or Space.
+///
+/// # Returns
+/// * `Some(ConfirmResult::Secondary)` for a fresh Escape (discard).
+/// * `Some(focused)` for a fresh Return or Space.
+/// * `None` when the key is a repeat, or when it is not Escape, Return, or Space.
+///   Tab and arrows stay the caller's focus cycle.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let choice = confirm_keydown_choice(0x1B, false, ConfirmResult::Primary);
+/// assert_eq!(choice, Some(ConfirmResult::Secondary));
+/// ```
+fn confirm_keydown_choice(
+    vk: u16,
+    is_repeat: bool,
+    focused: ConfirmResult,
+) -> Option<ConfirmResult> {
+    if is_repeat {
+        return None;
+    }
+    if vk == VK_ESCAPE {
+        Some(ConfirmResult::Secondary)
+    } else if vk == VK_RETURN || vk == VK_SPACE {
+        Some(focused)
+    } else {
+        None
+    }
+}
+
 /// Win32 window procedure for the modern confirmation dialog.
 ///
 /// # Arguments
@@ -419,17 +460,16 @@ unsafe extern "system" fn confirm_wnd_proc(
         WM_KEYDOWN => {
             // Ignore auto-repeated key-down events (KF_REPEAT bit 30) so holding Esc or Enter
             // before the modal dialog opened cannot accidentally dismiss it.
-            if (lparam & (1 << 30)) != 0 {
+            let vk = wparam as u16;
+            let is_repeat = (lparam & (1 << 30)) != 0;
+            if is_repeat {
                 return 0;
             }
-            let vk = wparam as u16;
             let mut repaint = false;
             CONFIRM_WIN.with(|slot| {
                 if let Some(s) = slot.borrow_mut().as_mut() {
-                    if vk == VK_ESCAPE {
-                        s.choice = Some(ConfirmResult::Cancel);
-                    } else if vk == VK_RETURN || vk == VK_SPACE {
-                        s.choice = Some(s.focused);
+                    if let Some(choice) = confirm_keydown_choice(vk, false, s.focused) {
+                        s.choice = Some(choice);
                     } else if vk == VK_TAB || vk == VK_RIGHT || vk == VK_LEFT {
                         // SAFETY: Querying Shift key high-order pressed state.
                         let shift = unsafe { (GetKeyState(i32::from(VK_SHIFT)) & (1 << 15)) != 0 };
@@ -632,5 +672,47 @@ unsafe extern "system" fn confirm_wnd_proc(
             // SAFETY: Default handler.
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ConfirmResult, confirm_keydown_choice};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_SPACE, VK_TAB};
+
+    #[test]
+    fn fresh_escape_selects_discard() {
+        assert_eq!(
+            confirm_keydown_choice(VK_ESCAPE, false, ConfirmResult::Primary),
+            Some(ConfirmResult::Secondary)
+        );
+    }
+
+    #[test]
+    fn repeated_escape_selects_nothing() {
+        assert_eq!(
+            confirm_keydown_choice(VK_ESCAPE, true, ConfirmResult::Primary),
+            None
+        );
+    }
+
+    #[test]
+    fn return_and_space_select_focused_button() {
+        assert_eq!(
+            confirm_keydown_choice(VK_RETURN, false, ConfirmResult::Primary),
+            Some(ConfirmResult::Primary)
+        );
+        assert_eq!(
+            confirm_keydown_choice(VK_SPACE, false, ConfirmResult::Cancel),
+            Some(ConfirmResult::Cancel)
+        );
+    }
+
+    #[test]
+    fn tab_is_not_a_choice() {
+        assert_eq!(
+            confirm_keydown_choice(VK_TAB, false, ConfirmResult::Primary),
+            None
+        );
     }
 }
