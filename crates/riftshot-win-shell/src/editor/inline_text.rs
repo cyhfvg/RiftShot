@@ -388,11 +388,13 @@ unsafe extern "system" fn inline_text_edit_subclass(
             });
             let orig =
                 INLINE_TEXT_EDIT.with(|slot| slot.borrow().as_ref().and_then(|s| s.orig_edit_proc));
-            // SAFETY: Forwarding `WM_KILLFOCUS` so the `EDIT` control flushes its buffer
-            // before the text is read. Destruction is deferred to `WM_INLINE_TEXT_COMMIT`.
+            // Forward `WM_KILLFOCUS` so the `EDIT` control flushes its buffer before the
+            // deferred commit reads the text. Destruction happens in `WM_INLINE_TEXT_COMMIT`.
             let result = if let Some(proc_fn) = orig {
+                // SAFETY: `proc_fn` is the original `EDIT` procedure captured when the overlay started.
                 unsafe { CallWindowProcW(Some(proc_fn), hwnd, msg, wparam, lparam) }
             } else {
+                // SAFETY: No original procedure was stored; `DefWindowProcW` is the Win32 fallback.
                 unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
             };
             if !reentered {
