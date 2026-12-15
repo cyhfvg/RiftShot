@@ -692,6 +692,10 @@ pub(super) unsafe fn paint_modern_editor_bars(hdc: HDC, ed: &EditorWindowState, 
                 DesignTokens::INK,
             );
         }
-        dib.present(hdc);
+        // Simple rectangles avoid a full-client `BitBlt` through the canvas child's clip hole,
+        // which leaves the style row partially unpainted until a later zoom or resize.
+        dib.present_rect(hdc, g.top_bar);
+        dib.present_rect(hdc, g.bottom_bar);
+        dib.present_rect(hdc, g.beautify_drawer);
     }
 }

@@ -622,6 +622,10 @@ unsafe extern "system" fn editor_wnd_proc(
 
     match msg {
         WM_ERASEBKGND => 1,
+        super::inline_text::WM_INLINE_TEXT_COMMIT => {
+            super::inline_text::finish(true);
+            0
+        }
         WM_SIZE => {
             layout_editor_controls(hwnd);
             0

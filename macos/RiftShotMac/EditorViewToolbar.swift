@@ -624,7 +624,8 @@ extension EditorWindowController {
     /// Shows only the style controls that apply to the active tool.
     ///
     /// Hidden groups leave the horizontal stack. Font size keeps both the dropdown and the text field.
-    /// When no control applies, the style scroller height is `0`.
+    /// When no control applies, the style scroller height is `0`. After the visibility change the
+    /// stack is laid out immediately and the clip origin is pulled back onto the visible chips.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -641,6 +642,35 @@ extension EditorWindowController {
         let any = !kinds.isEmpty
         styleScroll.isHidden = !any
         styleScrollHeight?.constant = any ? 38 : 0
+        relayoutStyleRow()
+    }
+
+    /// Lays out the style chip row and keeps its scroll origin on the visible chips.
+    ///
+    /// Hidden arranged views are detached. When the row fits in the clip view the origin returns
+    /// to zero. When it does not, the origin is clamped so the row is not scrolled into empty space.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called at the end of `updateStyleVisibility`.
+    private func relayoutStyleRow() {
+        styleStack.detachesHiddenViews = true
+        styleScroll.layoutSubtreeIfNeeded()
+        let clip = styleScroll.contentView
+        let fitted = styleStack.fittingSize.width
+        let visible = clip.bounds.width
+        let originX: CGFloat
+        if fitted <= visible + 0.5 {
+            originX = 0
+        } else {
+            let maxX = fitted - visible
+            originX = min(max(0, clip.bounds.origin.x), maxX)
+        }
+        if abs(originX - clip.bounds.origin.x) > 0.5 {
+            clip.scroll(to: NSPoint(x: originX, y: 0))
+            styleScroll.reflectScrolledClipView(clip)
+        }
     }
 
     /// Returns the style controls that apply to `tool`.
@@ -700,6 +730,7 @@ extension EditorWindowController {
         stack.spacing = spacing
         stack.edgeInsets = insets
         stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.detachesHiddenViews = true
         stack.setContentHuggingPriority(.required, for: .horizontal)
         stack.setContentCompressionResistancePriority(.required, for: .horizontal)
         scroll.documentView = stack

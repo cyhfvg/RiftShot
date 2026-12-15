@@ -213,6 +213,49 @@ impl OffscreenDib {
             );
         }
     }
+
+    /// Blits one axis-aligned rectangle of the offscreen frame to the same place on `target_hdc`.
+    ///
+    /// Empty rectangles are skipped. Use this for editor chrome that must not be copied through a
+    /// complex clip region (the canvas child punches a hole in the parent update region).
+    ///
+    /// # Arguments
+    /// * `&self` - Completed offscreen buffer.
+    /// * `target_hdc` - Destination paint `HDC`.
+    /// * `rect` - Source and destination rectangle in client pixels.
+    ///
+    /// # Returns
+    /// * `()` - Copies `rect` via `BitBlt`, or does nothing when `rect` is empty.
+    ///
+    /// # Safety
+    /// * `target_hdc` must be a valid live GDI device context.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// unsafe { dib.present_rect(hdc, top_bar) };
+    /// ```
+    pub unsafe fn present_rect(&self, target_hdc: HDC, rect: UiRect) {
+        if rect.width <= 0 || rect.height <= 0 {
+            return;
+        }
+        // SAFETY: Both DCs are live. `rect` is clipped by the destination window.
+        unsafe {
+            BitBlt(
+                target_hdc,
+                rect.x,
+                rect.y,
+                rect.width,
+                rect.height,
+                self.mem_dc,
+                rect.x,
+                rect.y,
+                SRCCOPY,
+            );
+        }
+    }
 }
 
 impl Drop for OffscreenDib {
