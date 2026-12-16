@@ -3,10 +3,12 @@
 //! Clicking the canvas with the `Text` or `Callout` tool mounts a borderless multi-line
 //! `EDIT` child window of the canvas at the click point instead of opening a modal prompt.
 //! `Enter` inserts a newline, `Esc` cancels, `Ctrl+Enter` commits, and losing focus commits
-//! non-empty text (an empty box is cancelled). On commit the text is rasterized with the
-//! existing GDI system-font rasterizer and burned into the annotation session.
+//! non-empty text (an empty box is cancelled). Focus loss finishes IME composition, then posts
+//! the commit so the `EDIT` window is not destroyed inside `WM_KILLFOCUS`. On commit the text
+//! is rasterized with the GDI system-font rasterizer and burned into the annotation session.
+//! A failed raster still commits the string so the core stroke font can draw it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ptr;
 
 use riftshot_core::annotate::Point2D;
@@ -17,13 +19,17 @@ use windows_sys::Win32::Graphics::Gdi::{
     CreateSolidBrush, DeleteObject, HBRUSH, HDC, HFONT, SetBkColor, SetTextColor,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Input::Ime::{
+    CPS_COMPLETE, ImmGetContext, ImmNotifyIME, ImmReleaseContext, NI_COMPOSITIONSTR,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONTROL};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, ES_AUTOVSCROLL, ES_MULTILINE,
-    ES_WANTRETURN, GWLP_WNDPROC, GetClientRect, SetWindowLongPtrW, WS_CHILD, WS_TABSTOP,
-    WS_VISIBLE,
+    ES_WANTRETURN, GA_ROOT, GWLP_WNDPROC, GetAncestor, GetClientRect, PostMessageW,
+    SetWindowLongPtrW, WM_APP, WS_CHILD, WS_TABSTOP, WS_VISIBLE,
 };
 
+use super::WinEditorTool;
 use super::win32::{EDITOR, show_error_box};
 use super::win32_actions::refresh_editor_canvas;
 use crate::modern_ui::DesignTokens;
@@ -45,9 +51,14 @@ const VK_ESCAPE: u16 = 0x1B;
 /// Virtual key code for `Enter`.
 const VK_RETURN: u16 = 0x0D;
 
+/// Posted to the editor window after focus loss so the overlay is committed outside `WM_KILLFOCUS`.
+pub(crate) const WM_INLINE_TEXT_COMMIT: u32 = WM_APP + 30;
+
 thread_local! {
     // Single active inline editor overlay, if the user is currently typing on the canvas.
     static INLINE_TEXT_EDIT: RefCell<Option<InlineTextState>> = const { RefCell::new(None) };
+    // Prevents `WM_KILLFOCUS` re-entry while the original `EDIT` procedure runs.
+    static INLINE_KILLFOCUS_GUARD: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Everything the inline editor needs to mount one text or callout annotation.
@@ -367,8 +378,31 @@ unsafe extern "system" fn inline_text_edit_subclass(
                 .is_some_and(|state| state.edit_hwnd == hwnd)
         });
         if is_overlay {
-            finish(true);
-            return 0;
+            let reentered = INLINE_KILLFOCUS_GUARD.with(|guard| {
+                if guard.get() {
+                    true
+                } else {
+                    guard.set(true);
+                    false
+                }
+            });
+            let orig =
+                INLINE_TEXT_EDIT.with(|slot| slot.borrow().as_ref().and_then(|s| s.orig_edit_proc));
+            // Forward `WM_KILLFOCUS` so the `EDIT` control flushes its buffer before the
+            // deferred commit reads the text. Destruction happens in `WM_INLINE_TEXT_COMMIT`.
+            let result = if let Some(proc_fn) = orig {
+                // SAFETY: `proc_fn` is the original `EDIT` procedure captured when the overlay started.
+                unsafe { CallWindowProcW(Some(proc_fn), hwnd, msg, wparam, lparam) }
+            } else {
+                // SAFETY: No original procedure was stored; `DefWindowProcW` is the Win32 fallback.
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+            };
+            if !reentered {
+                complete_ime_composition(hwnd);
+                schedule_inline_text_commit(hwnd);
+                INLINE_KILLFOCUS_GUARD.with(|guard| guard.set(false));
+            }
+            return result;
         }
     }
     let orig = INLINE_TEXT_EDIT.with(|slot| slot.borrow().as_ref().and_then(|s| s.orig_edit_proc));
@@ -378,6 +412,71 @@ unsafe extern "system" fn inline_text_edit_subclass(
     } else {
         // SAFETY: Default Win32 fallback.
         unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    }
+}
+
+/// Ends any in-progress IME composition so the following text read includes confirmed characters.
+///
+/// # Arguments
+/// * `edit_hwnd` - Inline `EDIT` control that owns the composition.
+///
+/// # Returns
+/// * `()` - Composition is completed when an input context exists.
+///
+/// # Safety
+/// * `edit_hwnd` must be a live window on the UI thread. `ImmGetContext` is paired with
+///   `ImmReleaseContext`.
+///
+/// # Errors / Exceptions
+/// * None. A missing input context leaves the control unchanged.
+///
+/// # Examples
+/// ```ignore
+/// complete_ime_composition(edit_hwnd);
+/// ```
+fn complete_ime_composition(edit_hwnd: HWND) {
+    // SAFETY: `edit_hwnd` is the live inline editor. The context is released before return.
+    unsafe {
+        let himc = ImmGetContext(edit_hwnd);
+        if !himc.is_null() {
+            ImmNotifyIME(himc, NI_COMPOSITIONSTR, CPS_COMPLETE, 0);
+            ImmReleaseContext(edit_hwnd, himc);
+        }
+    }
+}
+
+/// Queues [`finish`] on the editor window so the overlay is not destroyed inside `WM_KILLFOCUS`.
+///
+/// # Arguments
+/// * `edit_hwnd` - Inline `EDIT` control that lost focus.
+///
+/// # Returns
+/// * `()` - Posts [`WM_INLINE_TEXT_COMMIT`] when the editor root window can be resolved.
+///
+/// # Safety
+/// * `edit_hwnd` must be a live window. `GetAncestor` and `PostMessageW` are thread-safe for
+///   windows created on this thread.
+///
+/// # Errors / Exceptions
+/// * None. A missing root window leaves the overlay in place until the next commit or cancel.
+///
+/// # Examples
+/// ```ignore
+/// schedule_inline_text_commit(edit_hwnd);
+/// ```
+fn schedule_inline_text_commit(edit_hwnd: HWND) {
+    // SAFETY: The inline editor is a descendant of the top-level editor window.
+    let root = unsafe { GetAncestor(edit_hwnd, GA_ROOT) };
+    let editor_hwnd = if root.is_null() {
+        EDITOR.with(|slot| slot.borrow().as_ref().map(|ed| ed.hwnd))
+    } else {
+        Some(root)
+    };
+    if let Some(hwnd) = editor_hwnd.filter(|hwnd| !hwnd.is_null()) {
+        // SAFETY: `hwnd` is the live editor window on this thread.
+        unsafe {
+            PostMessageW(hwnd, WM_INLINE_TEXT_COMMIT, 0, 0);
+        }
     }
 }
 
@@ -420,7 +519,13 @@ pub(crate) fn finish(accept: bool) {
     };
 
     if let Some(text) = entered {
+        // `None` still commits: the core stroke font draws the string when GDI rasterization fails.
         let bmp = rasterize_text_gdi(&text, st.font_family.as_deref(), st.font_size, st.color);
+        let kind_tool = if st.tail_anchor.is_some() {
+            WinEditorTool::Callout
+        } else {
+            WinEditorTool::Text
+        };
         let commit_res: Option<(CoreResult<Option<u64>>, u32)> = EDITOR.with(|slot| {
             let mut guard = slot.borrow_mut();
             let ed = guard.as_mut().filter(|e| !e.hwnd.is_null())?;
@@ -430,11 +535,16 @@ pub(crate) fn finish(accept: bool) {
                 st.anchor.x.clamp(0.0, (iw as f32 - 1.0).max(0.0)),
                 st.anchor.y.clamp(0.0, (ih as f32 - 1.0).max(0.0)),
             );
+            // Focus loss can land after the user already switched tools. Commit as text or
+            // callout, then restore the tool the click selected.
+            let prev_tool = tab.ctrl.tool();
+            tab.ctrl.set_tool(kind_tool);
             let res = if let Some(tip) = st.tail_anchor {
                 tab.ctrl.commit_stroke(&[tip, bubble], Some(text), bmp)
             } else {
                 tab.ctrl.commit_stroke(&[bubble], Some(text), bmp)
             };
+            tab.ctrl.set_tool(prev_tool);
             let next_step = tab.ctrl.next_step_number();
             Some((res, next_step))
         });

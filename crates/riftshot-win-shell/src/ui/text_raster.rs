@@ -159,12 +159,16 @@ pub fn rasterize_text_gdi(
         return None;
     }
 
-    // SAFETY: Selecting `hbmp` into `mem_dc` and zeroing DIB memory to opaque black.
+    // SAFETY: Selecting `hbmp` into `mem_dc`. GDI text on a 32bpp DIB blends against
+    // the destination alpha. A zeroed buffer (alpha 0) drops the glyphs, so the
+    // background is opaque black (`0xFF000000` in BGRA) before `DrawTextW`.
     let old_bmp = unsafe { SelectObject(mem_dc, hbmp) };
     let byte_len = (bmp_w as usize) * (bmp_h as usize) * 4;
-    // SAFETY: `bits_ptr` points to `byte_len` writable bytes owned by `hbmp`.
+    let pixel_count = (bmp_w as usize) * (bmp_h as usize);
+    // SAFETY: `bits_ptr` points to `pixel_count` writable BGRA pixels owned by `hbmp`.
     unsafe {
-        ptr::write_bytes(bits_ptr.cast::<u8>(), 0, byte_len);
+        let pixels = std::slice::from_raw_parts_mut(bits_ptr.cast::<u32>(), pixel_count);
+        pixels.fill(0xFF00_0000);
         SetBkMode(mem_dc, TRANSPARENT as i32);
         SetTextColor(mem_dc, 0x00FF_FFFF); // Pure white glyphs over black background
         let mut draw_rc = RECT {

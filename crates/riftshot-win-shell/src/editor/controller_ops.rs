@@ -53,6 +53,84 @@ impl WinEditorController {
             })
     }
 
+    /// Returns color, stroke width, and dash of the primary selected shape.
+    ///
+    /// Rect, ellipse, line, and arrow include their dash style. Pen and highlighter report
+    /// color and width with `line_style = None` because they have no dash.
+    ///
+    /// # Arguments
+    /// * `&self` - Controller reference.
+    ///
+    /// # Returns
+    /// * `Option<(RgbaColor, f32, Option<LineStyle>)>` - `(color, stroke_width, line_style)` when
+    ///   the primary selection is a stroked mark. `None` for text, callout, or an empty selection.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::annotate::{LineStyle, Point2D};
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_win_shell::editor::{WinEditorController, WinEditorTool};
+    ///
+    /// let mut ctrl = WinEditorController::new(RgbaImage::filled(120, 80, RgbaColor::white()).unwrap());
+    /// ctrl.set_tool(WinEditorTool::Rect);
+    /// ctrl.set_color(RgbaColor::rgb(1, 2, 3));
+    /// ctrl.set_stroke_width(8.0);
+    /// ctrl.set_line_style(LineStyle::Dashed);
+    /// ctrl.commit_drag(Point2D::new(10.0, 10.0), Point2D::new(40.0, 30.0), None).unwrap();
+    /// let (color, width, style) = ctrl.selected_shape_style().unwrap();
+    /// assert_eq!(color, RgbaColor::rgb(1, 2, 3));
+    /// assert_eq!(width, 8.0);
+    /// assert_eq!(style, Some(LineStyle::Dashed));
+    /// ```
+    #[must_use]
+    pub fn selected_shape_style(&self) -> Option<(RgbaColor, f32, Option<LineStyle>)> {
+        let sel_id = self.selected_id?;
+        self.session
+            .items()
+            .iter()
+            .find(|it| it.id == sel_id)
+            .and_then(|it| match &it.kind {
+                AnnotationKind::Rect {
+                    stroke_color,
+                    stroke_width,
+                    line_style,
+                    ..
+                }
+                | AnnotationKind::Ellipse {
+                    stroke_color,
+                    stroke_width,
+                    line_style,
+                    ..
+                } => Some((*stroke_color, *stroke_width, Some(*line_style))),
+                AnnotationKind::Line {
+                    color,
+                    stroke_width,
+                    line_style,
+                    ..
+                }
+                | AnnotationKind::Arrow {
+                    color,
+                    stroke_width,
+                    line_style,
+                    ..
+                } => Some((*color, *stroke_width, Some(*line_style))),
+                AnnotationKind::Pen {
+                    color,
+                    stroke_width,
+                    ..
+                }
+                | AnnotationKind::Highlighter {
+                    color,
+                    stroke_width,
+                    ..
+                } => Some((*color, *stroke_width, None)),
+                _ => None,
+            })
+    }
+
     /// Updates the currently selected [`AnnotationKind::Text`] item with the controller's active font family,
     /// font size, color, and freshly rasterized glyph bitmap, recording an undo step.
     ///

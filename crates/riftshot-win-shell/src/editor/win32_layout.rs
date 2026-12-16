@@ -606,3 +606,43 @@ pub(super) fn sync_canvas_scrollbars(editor_hwnd: HWND) {
         InvalidateRect(canvas_hwnd, ptr::null(), 0);
     }
 }
+
+/// Invalidates only the editor top bar so the style row repaints as one simple rectangle.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+///
+/// # Returns
+/// * `()` - Marks [`ModernEditorGeometry::top_bar`] dirty, or does nothing when the editor is gone.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// invalidate_editor_top_bar(editor_hwnd);
+/// ```
+pub(super) fn invalidate_editor_top_bar(hwnd: HWND) {
+    let rect = EDITOR.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|ed| ed.hwnd == hwnd)
+            .map(|ed| ed.geom.top_bar)
+    });
+    let Some(rect) = rect else {
+        return;
+    };
+    if rect.width <= 0 || rect.height <= 0 {
+        return;
+    }
+    let rc = RECT {
+        left: rect.x,
+        top: rect.y,
+        right: rect.right(),
+        bottom: rect.bottom(),
+    };
+    // SAFETY: `hwnd` is the live editor window. `rc` is a simple client rectangle above the canvas.
+    unsafe {
+        InvalidateRect(hwnd, &rc, 0);
+    }
+}

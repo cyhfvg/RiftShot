@@ -2,7 +2,7 @@
 
 use std::ptr;
 
-use riftshot_core::annotate::Point2D;
+use riftshot_core::annotate::{LineStyle, Point2D};
 use riftshot_core::image_buf::RgbaColor;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -31,8 +31,8 @@ use super::win32_canvas_paint::{
 use super::win32_canvas_scroll::{
     constrain_draw_point, current_canvas_viewport, handle_canvas_scroll,
 };
-use super::win32_geom::scroll_chrome_wheel;
-use super::win32_layout::sync_canvas_scrollbars;
+use super::win32_geom::{scroll_chrome_wheel, stroke_index_for};
+use super::win32_layout::{invalidate_editor_top_bar, sync_canvas_scrollbars};
 use crate::modern_ui::win32::{WM_MOUSELEAVE_MSG, track_mouse_leave};
 use crate::state::{wtr, wtr_args};
 use crate::ui::{CanvasProjection, CanvasViewport, scale_for_dpi};
@@ -272,6 +272,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         ed.resizing_handle = handle;
                         ed.last_resize_pt = pt;
                         let sel_text_style = tab.ctrl.selected_text_style();
+                        let sel_shape_style = tab.ctrl.selected_shape_style();
                         let selected_count = tab.ctrl.selected_count();
                         ed.dragging_selection = hit.is_some() && handle.is_none();
                         ed.last_select_pt = pt;
@@ -288,6 +289,16 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                             ed.workspace.set_font_family(fam);
                             ed.workspace.set_font_size(sz);
                             ed.workspace.set_color(col);
+                            toolbar_dirty = true;
+                        }
+                        if let Some((col, width, dash)) = sel_shape_style {
+                            ed.stroke_idx = stroke_index_for(width);
+                            ed.workspace.set_color(col);
+                            ed.workspace.set_stroke_width(width);
+                            if let Some(style) = dash {
+                                ed.line_style_idx = usize::from(style == LineStyle::Dashed);
+                                ed.workspace.set_line_style(style);
+                            }
                             toolbar_dirty = true;
                         }
                         if let Some(id) = hit {
@@ -373,9 +384,9 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     // SAFETY: Repainting selection indicator on canvas and optional synced toolbar controls.
                     unsafe {
                         InvalidateRect(hwnd, ptr::null(), 0);
-                        if toolbar_dirty {
-                            InvalidateRect(editor_hwnd, ptr::null(), 0);
-                        }
+                    }
+                    if toolbar_dirty {
+                        invalidate_editor_top_bar(editor_hwnd);
                     }
                     set_editor_status(editor_hwnd, status);
                 }

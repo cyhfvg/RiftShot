@@ -12,6 +12,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow;
 
 use super::WinEditorTool;
+use super::tool::style_kinds;
 use super::win32::{
     EDITOR, EditorDropdown, format_ready_status, show_error_box, update_editor_window_title,
 };
@@ -124,6 +125,10 @@ pub(super) fn select_editor_tool(editor_hwnd: HWND, tool: WinEditorTool) {
     let handles = EDITOR.with(|slot| {
         let mut guard = slot.borrow_mut();
         let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
+        let prev = ed.workspace.tool();
+        if style_kinds(prev) != style_kinds(tool) {
+            ed.style_scroll_x = 0;
+        }
         ed.workspace.set_tool(tool);
         ed.stroke_points.clear();
         ed.dragging_selection = false;
@@ -131,9 +136,10 @@ pub(super) fn select_editor_tool(editor_hwnd: HWND, tool: WinEditorTool) {
         Some(ed.canvas_hwnd)
     });
     if let Some(canvas_hwnd) = handles {
-        // SAFETY: Repainting modern segmented bar, canvas selection/eraser overlays, and returning focus.
+        // Reflow style chips for the new tool and move the canvas below that row.
+        layout_editor_controls(editor_hwnd);
+        // SAFETY: Repainting the canvas selection/eraser overlay and returning focus.
         unsafe {
-            InvalidateRect(editor_hwnd, ptr::null(), 0);
             InvalidateRect(canvas_hwnd, ptr::null(), 0);
             SetFocus(canvas_hwnd);
         }

@@ -15,6 +15,35 @@ pub(super) const STROKE_PRESETS: [f32; 6] = [2.0, 3.0, 5.0, 8.0, 14.0, 22.0];
 pub(super) const LINE_STYLE_KEYS: [&str; 2] =
     ["editor.line_style.solid", "editor.line_style.dashed"];
 
+/// Maps a stroke width in pixels to the nearest index in [`STROKE_PRESETS`].
+///
+/// # Arguments
+/// * `width` - Stroke thickness in pixels.
+///
+/// # Returns
+/// * `usize` - Closest preset index.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// assert_eq!(stroke_index_for(8.0), 3);
+/// ```
+#[must_use]
+pub(super) fn stroke_index_for(width: f32) -> usize {
+    let mut best_idx = 0usize;
+    let mut best_diff = f32::MAX;
+    for (idx, &preset) in STROKE_PRESETS.iter().enumerate() {
+        let diff = (preset - width).abs();
+        if diff < best_diff {
+            best_diff = diff;
+            best_idx = idx;
+        }
+    }
+    best_idx
+}
+
 /// Interactive tab, toolbar, style, and bottom-bar hit targets inside the Editor window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum EditorHitTarget {

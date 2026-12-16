@@ -349,3 +349,23 @@ fn editor_layout_accommodates_all_toolbar_buttons_at_wide_and_narrow_widths() {
     assert_eq!(narrow.canvas.y, 76);
     assert_eq!(narrow.bottom_bar.bottom(), 500);
 }
+
+#[test]
+fn selected_shape_style_reports_color_width_and_dash() {
+    use riftshot_core::annotate::LineStyle;
+
+    let base = RgbaImage::filled(120, 80, RgbaColor::white()).expect("valid");
+    let mut editor = WinEditorController::new(base);
+    editor.set_tool(WinEditorTool::Rect);
+    editor.set_color(RgbaColor::rgb(1, 2, 3));
+    editor.set_stroke_width(8.0);
+    editor.set_line_style(LineStyle::Dashed);
+    editor
+        .commit_drag(Point2D::new(10.0, 10.0), Point2D::new(40.0, 30.0), None)
+        .expect("commit")
+        .expect("id");
+    let (color, width, style) = editor.selected_shape_style().expect("shape style");
+    assert_eq!(color, RgbaColor::rgb(1, 2, 3));
+    assert_eq!(width, 8.0);
+    assert_eq!(style, Some(LineStyle::Dashed));
+}
