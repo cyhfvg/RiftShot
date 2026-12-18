@@ -163,11 +163,17 @@ fn mosaic_and_blur_burn_irreversibly_into_output_pixels() {
         .expect("blur ok");
 
     let out = session.render_composited();
-    // Mosaic cell averages black (0) and white (255) -> uniform gray ~127
+    // A cell is one opaque tile. An 8×8 black/white checkerboard averages to
+    // gray 127; the tile must not be that content-derived average.
     let m0 = out.pixel(0, 0).expect("px");
     let m1 = out.pixel(1, 0).expect("px");
     assert_eq!(m0, m1);
-    assert!(m0.r > 100 && m0.r < 155);
+    assert_eq!(m0.a, 255);
+    assert_ne!(m0, RgbaColor::rgb(127, 127, 127));
+    assert_ne!(m0, RgbaColor::rgb(120, 120, 120));
+    let next_cell = out.pixel(8, 0).expect("px");
+    assert_ne!(m0, next_cell);
+    assert_eq!(next_cell.a, 255);
 
     // Blur region averages high-contrast checkerboard -> gray ~127
     let b = out.pixel(24, 24).expect("px");
