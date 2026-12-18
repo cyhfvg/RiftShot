@@ -353,7 +353,10 @@ pub enum AnnotationKind {
         raster_bitmap: Option<RasterTextBitmap>,
     },
 
-    /// Rectangular mosaic (pixelation) redaction burned irreversibly into pixels on export.
+    /// Rectangular mosaic redaction burned irreversibly into pixels on export.
+    ///
+    /// Each cell is an opaque tile from a fixed grid pattern. The tile does not
+    /// depend on the pixels under the cell.
     MosaicRect {
         /// Left X in pixels.
         x: f32,
@@ -367,7 +370,9 @@ pub enum AnnotationKind {
         block_size: u32,
     },
 
-    /// Freehand brush mosaic (pixelation) redaction along a stroke path.
+    /// Freehand brush mosaic redaction along a stroke path.
+    ///
+    /// Covered pixels take the same content-independent tile as `MosaicRect`.
     MosaicBrush {
         /// Polyline brush centers in pixels.
         points: Vec<Point2D>,

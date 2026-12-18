@@ -110,7 +110,8 @@ impl AnnotationSession {
     /// Returns the cached composite. Mutations keep that frame current.
     ///
     /// Sensitive redactions (`MosaicRect`, `MosaicBrush`, `BlurRect`, `BlurBrush`) overwrite
-    /// underlying pixels irreversibly in the returned bitmap.
+    /// underlying pixels irreversibly in the returned bitmap. Mosaic cells are opaque
+    /// tiles from a fixed grid pattern, not a statistic of the pixels they cover.
     ///
     /// # Arguments
     /// * `&self` - Session reference.
