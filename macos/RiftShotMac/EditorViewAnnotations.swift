@@ -668,6 +668,9 @@ extension EditorWindowController {
 
     /// Syncs toolbar color, stroke, and dash controls to the selected shape annotation.
     ///
+    /// Highlighter nib widths are not reversed onto the stroke chip: both the 2px and 3px
+    /// presets store a 14px nib, so rewriting the chip would change later drawing.
+    ///
     /// - Parameters:
     ///   - tab: Active editor tab.
     ///   - id: Newly selected annotation ID.
@@ -699,9 +702,8 @@ extension EditorWindowController {
             activeColor = nsCol
             colorWell.color = nsCol
         }
-        if let width = (kind["stroke_width"] as? NSNumber)?.floatValue {
-            let toolbarWidth = type == "highlighter" ? max(2.0, width / 4.5) : width
-            let idx = Self.nearestStrokePresetIndex(for: toolbarWidth)
+        if type != "highlighter", let width = (kind["stroke_width"] as? NSNumber)?.floatValue {
+            let idx = Self.nearestStrokePresetIndex(for: width)
             strokeSize = Self.strokePresets[idx]
             strokeDropdown.select(index: idx)
             canvasView.eraserNibDiameter = CoreBridge.eraserNibDiameter(for: strokeSize)
@@ -710,6 +712,18 @@ extension EditorWindowController {
             activeLineStyle = style
             lineStyleDropdown.select(index: style == "dashed" ? 1 : 0)
         }
+    }
+
+    /// Syncs the shared toolbar to the active tab's current text or shape selection.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called after `reloadActiveTabCanvas` restores another tab's selection.
+    func syncToolbarToActiveSelection() {
+        guard let tab = activeTab, let id = tab.selectedAnnotationID else { return }
+        syncStyleControlsIfTextSelected(tab: tab, id: id)
+        syncStyleControlsIfShapeSelected(tab: tab, id: id)
     }
 
     /// Returns the index in `strokePresets` closest to `size`.

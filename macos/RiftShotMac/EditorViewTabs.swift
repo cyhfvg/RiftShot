@@ -209,6 +209,7 @@ extension EditorWindowController {
             contentSize: NSSize(width: max(1, srcW), height: max(1, srcH))
         )
         syncCanvasSelection(tab: tab)
+        syncToolbarToActiveSelection()
         scrollView.magnification = tab.magnification
         scrollView.contentView.scroll(to: tab.scrollOrigin)
         scrollView.reflectScrolledClipView(scrollView.contentView)
