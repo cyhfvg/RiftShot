@@ -12,9 +12,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow;
 
 use super::WinEditorTool;
-use super::selection::{
-    apply_callout_style_to_selected, primary_callout_style, sync_selected_callout_style,
-};
+use super::selection::{apply_callout_style_to_selected, primary_callout_style};
 use super::tool::style_kinds;
 use super::win32::{
     EDITOR, EditorDropdown, format_ready_status, show_error_box, update_editor_window_title,
@@ -321,7 +319,7 @@ pub(super) fn close_editor_tab(hwnd: HWND, index: usize) {
             ed.rendered_bgra = std::sync::Arc::new(rgba_to_bgra(&tab.render_display_image()));
             ed.status_text = format_ready_status(ed.workspace.tool());
         }
-        let _ = sync_selected_callout_style(&mut ed.workspace);
+        let _ = super::win32_style_menu::sync_toolbar_from_selection(ed);
         (Some(Some(ed.canvas_hwnd)), release_capture)
     });
     if release_capture {
@@ -390,7 +388,7 @@ fn finish_history_step(hwnd: HWND, redo: bool) {
                 tab.ctrl.undo()
             }
         });
-        let chip = sync_selected_callout_style(&mut ed.workspace);
+        let chip = super::win32_style_menu::sync_toolbar_from_selection(ed);
         Some((changed, chip))
     });
     let (changed, chip) = stepped.unwrap_or((false, false));
@@ -497,7 +495,7 @@ pub(super) fn switch_editor_tab(hwnd: HWND, index: usize) {
             ed.rendered_bgra = std::sync::Arc::new(rgba_to_bgra(&tab.render_display_image()));
             ed.status_text = format_ready_status(ed.workspace.tool());
         }
-        let _ = sync_selected_callout_style(&mut ed.workspace);
+        let _ = super::win32_style_menu::sync_toolbar_from_selection(ed);
         let bar_w = ed.geom.tab_bar.width.max(1);
         let count = ed.workspace.tabs().len();
         ed.tab_scroll_x =

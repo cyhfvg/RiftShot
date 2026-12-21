@@ -9,12 +9,66 @@ use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 
 use super::tool::{FONT_SIZE_PRESETS, WINDOWS_FONT_FAMILIES};
-use super::win32::{EDITOR, EditorDropdown, show_error_box};
+use super::win32::{
+    EDITOR, EditorDropdown, EditorWindowState, font_family_index_for, font_size_index_for,
+    show_error_box,
+};
 use super::win32_actions::refresh_editor_canvas;
-use super::win32_geom::{LINE_STYLE_KEYS, STROKE_LABELS, STROKE_PRESETS};
+use super::win32_geom::{LINE_STYLE_KEYS, STROKE_LABELS, STROKE_PRESETS, stroke_index_for};
 use crate::modern_ui::win32::show_modern_dropdown_menu;
 use crate::state::{wtr, wtr_args};
 use crate::ui::gdi::rasterize_text_gdi;
+
+/// Copies the primary selection onto the style chips and their painted indices.
+///
+/// # Arguments
+/// * `ed` - Live editor window state.
+///
+/// # Returns
+/// * `bool` - `true` when a chip or its index changed.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let changed = sync_toolbar_from_selection(ed);
+/// ```
+pub(super) fn sync_toolbar_from_selection(ed: &mut EditorWindowState) -> bool {
+    let text = ed
+        .workspace
+        .active_tab()
+        .and_then(|tab| tab.ctrl.selected_text_style());
+    let shape = ed
+        .workspace
+        .active_tab()
+        .and_then(|tab| tab.ctrl.selected_shape_style());
+    let mut changed = ed.workspace.sync_shared_styles_from_selection();
+    if let Some((_, fam, size, _)) = text {
+        let fam_idx = font_family_index_for(fam.as_deref());
+        let size_idx = font_size_index_for(size);
+        if ed.font_family_idx != fam_idx || ed.font_size_idx != size_idx {
+            ed.font_family_idx = fam_idx;
+            ed.font_size_idx = size_idx;
+            changed = true;
+        }
+    }
+    if let Some((_, width, dash)) = shape {
+        let stroke_idx = stroke_index_for(width);
+        if ed.stroke_idx != stroke_idx {
+            ed.stroke_idx = stroke_idx;
+            changed = true;
+        }
+        if let Some(style) = dash {
+            let line_idx = usize::from(style == LineStyle::Dashed);
+            if ed.line_style_idx != line_idx {
+                ed.line_style_idx = line_idx;
+                changed = true;
+            }
+        }
+    }
+    changed
+}
 
 /// Re-rasterizes the selected text or callout at its current size after a handle resize.
 ///

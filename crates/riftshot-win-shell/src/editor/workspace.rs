@@ -873,6 +873,72 @@ impl WinEditorWorkspace {
         self.font_size
     }
 
+    /// Copies the primary selection's font, size, color, stroke, dash, and callout preset
+    /// onto the shared style chips.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable workspace.
+    ///
+    /// # Returns
+    /// * `bool` - `true` when a chip value changed.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let changed = workspace.sync_shared_styles_from_selection();
+    /// ```
+    pub fn sync_shared_styles_from_selection(&mut self) -> bool {
+        let text = self
+            .active_tab()
+            .and_then(|tab| tab.ctrl.selected_text_style());
+        let shape = self
+            .active_tab()
+            .and_then(|tab| tab.ctrl.selected_shape_style());
+        let callout = self
+            .active_tab()
+            .and_then(|tab| super::selection::primary_callout_style(&tab.ctrl));
+        let mut changed = false;
+        if let Some((_, fam, size, color)) = text {
+            if self.font_family.as_deref() != fam.as_deref() {
+                self.set_font_family(fam);
+                changed = true;
+            }
+            if self.font_size != size {
+                self.set_font_size(size);
+                changed = true;
+            }
+            if self.color != color {
+                self.set_color(color);
+                changed = true;
+            }
+        }
+        if let Some((color, width, dash)) = shape {
+            if self.color != color {
+                self.set_color(color);
+                changed = true;
+            }
+            if self.stroke_width != width {
+                self.set_stroke_width(width);
+                changed = true;
+            }
+            if let Some(style) = dash
+                && self.line_style() != style
+            {
+                self.set_line_style(style);
+                changed = true;
+            }
+        }
+        if let Some(style) = callout
+            && self.callout_style != style
+        {
+            self.set_callout_style(style);
+            changed = true;
+        }
+        changed
+    }
+
     /// Propagates workspace-wide tool and style settings into the active tab's [`WinEditorController`].
     ///
     /// # Arguments
