@@ -360,10 +360,7 @@ extension EditorWindowController {
     /// - Example: `if editTextOrCallout(at: pt) { return }`
     func editTextOrCallout(at pt: CGPoint) -> Bool {
         if !selectExistingTextOrCallout(at: pt) {
-            guard activeTool != .select,
-                  undoClickCommit(near: pt),
-                  selectExistingTextOrCallout(at: pt)
-            else {
+            guard activeTool != .select, undoClickCommitCoveringText(near: pt) else {
                 return false
             }
         }
@@ -372,26 +369,48 @@ extension EditorWindowController {
         return true
     }
 
-    /// Undoes the click-sized annotation created by the first click of a double-click.
+    /// Returns the session undo depth stored in the current snapshot.
+    ///
+    /// - Parameters:
+    ///   - session: Session whose history counts are read.
+    /// - Returns: Undo count, or `0` when the snapshot cannot be parsed.
+    /// - Throws: Never.
+    /// - Example: `sessionUndoCount(tab.session)`
+    func sessionUndoCount(_ session: AnnotationSessionBridge) -> Int {
+        guard let data = try? session.snapshotJSON(),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let count = (root["undo_count"] as? NSNumber)?.intValue
+        else { return 0 }
+        return count
+    }
+
+    /// Undoes a click-sized annotation only when it is covering text that the double-click should reopen.
     ///
     /// - Parameters:
     ///   - pt: Double-click location in image pixels.
-    /// - Returns: `true` when that click commit was undone.
+    /// - Returns: `true` when the covering click was undone and the text or callout was selected.
     /// - Throws: Never.
-    /// - Example: `if undoClickCommit(near: pt) { ... }`
-    func undoClickCommit(near pt: CGPoint) -> Bool {
+    /// - Example: `if undoClickCommitCoveringText(near: pt) { ... }`
+    func undoClickCommitCoveringText(near pt: CGPoint) -> Bool {
         guard let tab = activeTab, let commit = lastClickCommit else { return false }
-        guard hypot(commit.point.x - pt.x, commit.point.y - pt.y) <= 6 else { return false }
-        guard tab.selectedAnnotationID == commit.id else {
-            lastClickCommit = nil
-            return false
-        }
+        let mag = max(canvasView.enclosingScrollView?.magnification ?? 1.0, 0.01)
+        let tol = min(32.0, max(3.0, 8.0 / mag))
+        guard hypot(commit.point.x - pt.x, commit.point.y - pt.y) <= tol else { return false }
+        guard tab.id == commit.tabID,
+              tab.selectedAnnotationID == commit.id,
+              sessionUndoCount(tab.session) == commit.undoCount,
+              (try? tab.session.hitTest(x: Float(pt.x), y: Float(pt.y), tolerance: Float(tol))) == commit.id
+        else { return false }
         do {
             _ = try tab.session.undo()
-            lastClickCommit = nil
+            if selectExistingTextOrCallout(at: pt) {
+                lastClickCommit = nil
+                return true
+            }
+            _ = try tab.session.redo()
             clearSelectionIfAnnotationGone()
             refreshRenderedImage()
-            return true
+            return false
         } catch {
             lastClickCommit = nil
             return false

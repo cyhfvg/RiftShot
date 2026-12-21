@@ -123,40 +123,89 @@ pub(super) fn select_existing_text_or_callout(
     true
 }
 
-/// Undoes the click-sized annotation created by the first click of a double-click.
+/// Selects the text or callout that a double-click should reopen.
+///
+/// If the first click of the double-click placed a click-sized annotation on top of existing
+/// text, that placement is undone only when the text is still underneath and no later edit
+/// has changed the tab history.
 ///
 /// # Arguments
 /// * `ed` - Mutable editor window state.
 /// * `ix` - Double-click X in image pixels.
 /// * `iy` - Double-click Y in image pixels.
+/// * `scale` - Canvas zoom (`zoom_millis / 1000`).
 ///
 /// # Returns
-/// * `bool` - `true` when that click commit was undone.
+/// * `bool` - `true` when a Text or Callout annotation was selected for re-edit.
 ///
 /// # Errors / Exceptions
 /// * None.
 ///
 /// # Examples
 /// ```ignore
-/// if undo_click_commit_near(ed, ix, iy) { /* hit-test text again */ }
+/// if select_text_for_reedit(ed, ix, iy, scale) { /* open inline editor */ }
 /// ```
-pub(super) fn undo_click_commit_near(ed: &mut EditorWindowState, ix: f32, iy: f32) -> bool {
-    let Some((id, pt)) = ed.last_click_commit else {
+pub(super) fn select_text_for_reedit(
+    ed: &mut EditorWindowState,
+    ix: f32,
+    iy: f32,
+    scale: f32,
+) -> bool {
+    let tool = ed.workspace.tool();
+    {
+        let Some(tab) = ed.workspace.active_tab_mut() else {
+            return false;
+        };
+        if select_existing_text_or_callout(&mut tab.ctrl, ix, iy, scale) {
+            ed.last_click_commit = None;
+            return true;
+        }
+    }
+    if tool == WinEditorTool::Select {
+        return false;
+    }
+    let Some((tab_id, id, pt, undo_count)) = ed.last_click_commit else {
         return false;
     };
-    if (pt.x - ix).hypot(pt.y - iy) > 6.0 {
+    let tol = outline_hit_tolerance(scale);
+    if (pt.x - ix).hypot(pt.y - iy) > tol {
         return false;
     }
     let Some(tab) = ed.workspace.active_tab_mut() else {
         return false;
     };
-    if tab.ctrl.selected_id() != Some(id) {
-        ed.last_click_commit = None;
+    if tab.id != tab_id
+        || tab.ctrl.selected_id() != Some(id)
+        || tab.ctrl.session.snapshot().undo_count != undo_count
+        || tab.ctrl.session.hit_test(ix, iy, tol) != Some(id)
+    {
         return false;
     }
-    let undone = tab.ctrl.undo();
+    let text_id = tab.ctrl.session.items().iter().rev().find_map(|item| {
+        if item.id == id
+            || !matches!(
+                item.kind,
+                AnnotationKind::Text { .. } | AnnotationKind::Callout { .. }
+            )
+        {
+            return None;
+        }
+        tab.ctrl
+            .session
+            .selection_outline(item.id)
+            .is_some_and(|outline| outline.hit_test(ix, iy, tol))
+            .then_some(item.id)
+    });
+    let Some(text_id) = text_id else {
+        return false;
+    };
+    if !tab.ctrl.undo() {
+        return false;
+    }
     ed.last_click_commit = None;
-    undone
+    tab.ctrl.extra_ids.clear();
+    tab.ctrl.selected_id = Some(text_id);
+    true
 }
 
 /// Updates hover chrome for handles, selected outlines, and unselected previews.

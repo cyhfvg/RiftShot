@@ -235,7 +235,7 @@ extension EditorWindowController {
                 try commitNewAnnotationJSON(json, in: tab)
                 let click = activeTool == .stepNumber || hypot(last.x - first.x, last.y - first.y) < 4
                 if click, let id = tab.selectedAnnotationID {
-                    lastClickCommit = (id, first)
+                    lastClickCommit = (tab.id, id, first, sessionUndoCount(tab.session))
                 } else {
                     lastClickCommit = nil
                 }

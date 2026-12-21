@@ -223,18 +223,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 ed.dragging_selection = false;
                 let (ix, iy) = vp.screen_to_image(low_x, low_y);
                 let scale = (vp.zoom_millis as f32 / 1000.0).max(0.01);
-                if ed.workspace.tool() != WinEditorTool::Select {
-                    let _ = super::win32_canvas_chrome::undo_click_commit_near(ed, ix, iy);
-                }
-                let Some(tab) = ed.workspace.active_tab_mut() else {
-                    return false;
-                };
-                super::win32_canvas_chrome::select_existing_text_or_callout(
-                    &mut tab.ctrl,
-                    ix,
-                    iy,
-                    scale,
-                )
+                super::win32_canvas_chrome::select_text_for_reedit(ed, ix, iy, scale)
             });
             if hit_text {
                 refresh_editor_canvas(editor_hwnd, None);
@@ -858,7 +847,9 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         .is_some_and(|end| (end.x - start.x).hypot(end.y - start.y) < 4.0);
                 let res = tab.ctrl.commit_stroke(&pts, None, None);
                 ed.last_click_commit = match &res {
-                    Ok(Some(id)) if click => Some((*id, start)),
+                    Ok(Some(id)) if click => {
+                        Some((tab.id, *id, start, tab.ctrl.session.snapshot().undo_count))
+                    }
                     _ => None,
                 };
                 let next_step = tab.ctrl.next_step_number();
