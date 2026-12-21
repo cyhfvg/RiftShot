@@ -269,13 +269,15 @@ extension EditorWindowController {
         guard let tab = activeTab else { return false }
         let extend = NSApp.currentEvent?.modifierFlags.contains(.shift) == true
         do {
-            var hit = try tab.session.hitTest(x: Float(pt.x), y: Float(pt.y), tolerance: 8.0)
+            let mag = max(canvasView.enclosingScrollView?.magnification ?? 1.0, 0.01)
+            let hitTol = Float(min(32.0, max(3.0, 8.0 / mag)))
+            var hit = try tab.session.hitTest(x: Float(pt.x), y: Float(pt.y), tolerance: hitTol)
             if hit == nil {
                 // Allow dragging any currently selected annotation by its dashed selection outline.
                 let selectedList = (tab.selectedAnnotationID.map { [$0] } ?? []) + tab.extraSelectedIDs
                 for id in selectedList {
                     guard let outline = try? tab.session.selectionOutline(id: id) else { continue }
-                    if Self.outlineMatchesPoint(outline, pt: pt, tolerance: 8.0) {
+                    if Self.outlineMatchesPoint(outline, pt: pt, tolerance: CGFloat(hitTol)) {
                         hit = id
                         break
                     }
@@ -603,7 +605,12 @@ extension EditorWindowController {
                 selected.append(id)
             }
         }
-        if selected.isEmpty { return }
+        if selected.isEmpty {
+            tab.selectedAnnotationID = nil
+            tab.extraSelectedIDs.removeAll()
+            syncCanvasSelection(tab: tab)
+            return
+        }
         tab.selectedAnnotationID = selected[0]
         tab.extraSelectedIDs = Array(selected.dropFirst())
         syncCanvasSelection(tab: tab)
@@ -637,6 +644,63 @@ extension EditorWindowController {
             NSAlert(error: error).runModal()
         }
         syncCanvasSelection(tab: tab)
+    }
+
+    /// Returns a view-space dashed preview for the unselected annotation under `pt`.
+    ///
+    /// - Parameters:
+    ///   - pt: Pointer location in image pixels.
+    /// - Returns: View-space outline, or `nil` when nothing unselected is under the pointer.
+    /// - Throws: Never.
+    /// - Example: Called from `EditorCanvasView.updateSelectionHover`.
+    func hoverPreviewOutline(at pt: CGPoint) -> CanvasSelectionOutline? {
+        guard let tab = activeTab else { return nil }
+        let mag = max(canvasView.enclosingScrollView?.magnification ?? 1.0, 0.01)
+        let hitTol = Float(min(32.0, max(3.0, 8.0 / mag)))
+        guard let id = try? tab.session.hitTest(x: Float(pt.x), y: Float(pt.y), tolerance: hitTol)
+        else { return nil }
+        let selected = (tab.selectedAnnotationID.map { [$0] } ?? []) + tab.extraSelectedIDs
+        if selected.contains(id) { return nil }
+        guard let outline = try? tab.session.selectionOutline(id: id) else { return nil }
+        let origin = canvasView.contentOrigin
+        switch outline {
+        case let .rect(x, y, w, h):
+            return .rect(NSRect(
+                x: origin.x + CGFloat(x),
+                y: origin.y + CGFloat(y),
+                width: CGFloat(w),
+                height: CGFloat(h)
+            ))
+        case let .line(start, end):
+            return .line(
+                NSPoint(x: origin.x + CGFloat(start.x), y: origin.y + CGFloat(start.y)),
+                NSPoint(x: origin.x + CGFloat(end.x), y: origin.y + CGFloat(end.y))
+            )
+        }
+    }
+
+    /// Nudges the current selection by `(dx, dy)` image pixels as one undo step.
+    ///
+    /// - Parameters:
+    ///   - dx: Horizontal nudge in image pixels.
+    ///   - dy: Vertical nudge in image pixels.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called from arrow-key handling on the canvas.
+    func nudgeSelected(dx: CGFloat, dy: CGFloat) {
+        guard let tab = activeTab else { return }
+        let ids = (tab.selectedAnnotationID.map { [$0] } ?? []) + tab.extraSelectedIDs
+        guard !ids.isEmpty else { return }
+        do {
+            try tab.session.beginGesture()
+            for id in ids {
+                try tab.session.move(id: id, dx: Float(dx), dy: Float(dy))
+            }
+            try tab.session.endGesture()
+            refreshRenderedImage()
+        } catch {
+            NSAlert(error: error).runModal()
+        }
     }
 
     /// Re-rasterizes a resized text or callout at the final font size, then closes the undo group.

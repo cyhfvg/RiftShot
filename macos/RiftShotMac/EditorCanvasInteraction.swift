@@ -80,9 +80,10 @@ extension EditorCanvasView {
         if hoverImagePoint != nil {
             updateHoverEraserPoint(nil)
         }
-        if hoverHandle != nil || hoverOutline {
+        if hoverHandle != nil || hoverOutline || hoverPreviewOutline != nil {
             hoverHandle = nil
             hoverOutline = false
+            hoverPreviewOutline = nil
             needsDisplay = true
         }
         super.mouseExited(with: event)
@@ -404,30 +405,43 @@ extension EditorCanvasView {
     /// - Example: `updateSelectionHover(at: pt)`
     func updateSelectionHover(at pt: CGPoint) {
         let nextHandle = activeTool == .select ? handleHit(at: pt) : nil
-        let nextOutline: Bool
-        if activeTool == .select, nextHandle == nil, selectedOutlines.count == 1, let outline = selectedOutlines.first {
+        var nextOutline = false
+        if activeTool == .select, nextHandle == nil {
             let origin = contentOrigin
             let viewPt = CGPoint(x: pt.x + origin.x, y: pt.y + origin.y)
             let mag = enclosingScrollView?.magnification ?? 1.0
             let tol = 8.0 / max(mag, 0.01)
-            switch outline {
-            case let .rect(rect):
-                let outer = rect.insetBy(dx: -tol, dy: -tol)
-                let inner = rect.insetBy(dx: tol, dy: tol)
-                nextOutline = outer.contains(viewPt) && !(inner.width > 0 && inner.height > 0 && inner.contains(viewPt))
-            case let .line(start, end):
-                let dx = end.x - start.x
-                let dy = end.y - start.y
-                let lenSq = dx * dx + dy * dy
-                let t = lenSq > 1e-6 ? max(0, min(1, ((viewPt.x - start.x) * dx + (viewPt.y - start.y) * dy) / lenSq)) : 0
-                nextOutline = hypot(viewPt.x - (start.x + t * dx), viewPt.y - (start.y + t * dy)) <= tol
+            for outline in selectedOutlines {
+                switch outline {
+                case let .rect(rect):
+                    let outer = rect.insetBy(dx: -tol, dy: -tol)
+                    let inner = rect.insetBy(dx: tol, dy: tol)
+                    if outer.contains(viewPt) && !(inner.width > 0 && inner.height > 0 && inner.contains(viewPt)) {
+                        nextOutline = true
+                        break
+                    }
+                case let .line(start, end):
+                    let dx = end.x - start.x
+                    let dy = end.y - start.y
+                    let lenSq = dx * dx + dy * dy
+                    let t = lenSq > 1e-6 ? max(0, min(1, ((viewPt.x - start.x) * dx + (viewPt.y - start.y) * dy) / lenSq)) : 0
+                    if hypot(viewPt.x - (start.x + t * dx), viewPt.y - (start.y + t * dy)) <= tol {
+                        nextOutline = true
+                        break
+                    }
+                }
             }
-        } else {
-            nextOutline = false
         }
-        if hoverHandle != nextHandle || hoverOutline != nextOutline {
+        let nextPreview: CanvasSelectionOutline?
+        if activeTool == .select, nextHandle == nil, !nextOutline {
+            nextPreview = onHoverPreview?(pt)
+        } else {
+            nextPreview = nil
+        }
+        if hoverHandle != nextHandle || hoverOutline != nextOutline || hoverPreviewOutline != nextPreview {
             hoverHandle = nextHandle
             hoverOutline = nextOutline
+            hoverPreviewOutline = nextPreview
             needsDisplay = true
             window?.invalidateCursorRects(for: self)
         }
@@ -501,6 +515,22 @@ extension EditorCanvasView {
             spacePan = true
             window?.invalidateCursorRects(for: self)
             return
+        }
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if mods.subtracting(.shift).isEmpty {
+            let step: CGFloat = mods.contains(.shift) ? 10.0 : 1.0
+            let delta: (CGFloat, CGFloat)?
+            switch event.keyCode {
+            case 123: delta = (-step, 0)
+            case 124: delta = (step, 0)
+            case 126: delta = (0, -step)
+            case 125: delta = (0, step)
+            default: delta = nil
+            }
+            if let (dx, dy) = delta {
+                onNudgeSelected?(dx, dy)
+                return
+            }
         }
         if !dispatchEditorShortcut(event) {
             super.keyDown(with: event)

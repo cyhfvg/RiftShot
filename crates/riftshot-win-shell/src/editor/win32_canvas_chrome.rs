@@ -11,8 +11,78 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use super::WinEditorTool;
 use super::inline_text;
-use super::win32::EDITOR;
+use super::selection::selected_ids;
+use super::win32::{EDITOR, EditorWindowState};
 use crate::ui::CanvasViewport;
+
+/// Updates Select-tool hover chrome for handles, selected outlines, and unselected previews.
+///
+/// # Arguments
+/// * `ed` - Mutable editor window state.
+/// * `ix` - Pointer X in image pixels.
+/// * `iy` - Pointer Y in image pixels.
+/// * `scale` - Canvas zoom (`zoom_millis / 1000`).
+///
+/// # Returns
+/// * `bool` - `true` when the hover handle, outline, or preview changed.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// if refresh_select_hover(ed, ix, iy, scale) { /* repaint */ }
+/// ```
+pub(super) fn refresh_select_hover(
+    ed: &mut EditorWindowState,
+    ix: f32,
+    iy: f32,
+    scale: f32,
+) -> bool {
+    let outline_tol = (8.0 / scale).clamp(2.0, 48.0);
+    let Some(tab) = ed.workspace.active_tab() else {
+        let changed =
+            ed.hover_handle.is_some() || ed.hover_outline || ed.hover_preview_outline.is_some();
+        ed.hover_handle = None;
+        ed.hover_outline = false;
+        ed.hover_preview_outline = None;
+        return changed;
+    };
+    let ids = selected_ids(&tab.ctrl);
+    let handle = if ids.len() == 1 {
+        tab.ctrl.session.hit_test_handle(ids[0], ix, iy, scale)
+    } else {
+        None
+    };
+    let outline = handle.is_none()
+        && ids.iter().any(|id| {
+            tab.ctrl
+                .session
+                .selection_outline(*id)
+                .is_some_and(|item| item.hit_test(ix, iy, outline_tol))
+        });
+    let preview = if handle.is_none() && !outline {
+        tab.ctrl
+            .session
+            .hit_test(ix, iy, outline_tol)
+            .and_then(|id| {
+                if ids.contains(&id) {
+                    None
+                } else {
+                    tab.ctrl.session.selection_outline(id)
+                }
+            })
+    } else {
+        None
+    };
+    let changed = ed.hover_handle != handle
+        || ed.hover_outline != outline
+        || ed.hover_preview_outline != preview;
+    ed.hover_handle = handle;
+    ed.hover_outline = outline;
+    ed.hover_preview_outline = preview;
+    changed
+}
 
 /// Opens the inline editor on the selected text or callout annotation.
 ///
@@ -53,17 +123,26 @@ pub(super) fn edit_selected_text_annotation(
                 font_family,
                 font_size,
                 text_color,
+                raster_bitmap,
+                padding,
                 ..
-            } => Some(inline_text::InlineTextSpec {
-                anchor: Point2D::new(*x, *y),
-                tail_anchor: None,
-                font_family: font_family.clone(),
-                font_size: *font_size,
-                color: *text_color,
-                dpi: ed.dpi,
-                editing_id: Some(id),
-                initial_text: Some(text.clone()),
-            }),
+            } => {
+                let (bw, bh) = raster_bitmap
+                    .as_ref()
+                    .map_or((0, 0), |bmp| (bmp.width, bmp.height));
+                Some(inline_text::InlineTextSpec {
+                    anchor: Point2D::new(*x, *y),
+                    tail_anchor: None,
+                    font_family: font_family.clone(),
+                    font_size: *font_size,
+                    color: *text_color,
+                    dpi: ed.dpi,
+                    editing_id: Some(id),
+                    initial_text: Some(text.clone()),
+                    min_width: (bw as f32 + padding * 2.0).max(*font_size * 4.0),
+                    min_height: (bh as f32 + padding * 2.0).max(*font_size + 8.0),
+                })
+            }
             AnnotationKind::Callout {
                 x,
                 y,
@@ -72,17 +151,26 @@ pub(super) fn edit_selected_text_annotation(
                 font_size,
                 text_color,
                 tail_tip,
+                raster_bitmap,
+                padding,
                 ..
-            } => Some(inline_text::InlineTextSpec {
-                anchor: Point2D::new(*x, *y),
-                tail_anchor: Some(*tail_tip),
-                font_family: font_family.clone(),
-                font_size: *font_size,
-                color: *text_color,
-                dpi: ed.dpi,
-                editing_id: Some(id),
-                initial_text: Some(text.clone()),
-            }),
+            } => {
+                let (bw, bh) = raster_bitmap
+                    .as_ref()
+                    .map_or((0, 0), |bmp| (bmp.width, bmp.height));
+                Some(inline_text::InlineTextSpec {
+                    anchor: Point2D::new(*x, *y),
+                    tail_anchor: Some(*tail_tip),
+                    font_family: font_family.clone(),
+                    font_size: *font_size,
+                    color: *text_color,
+                    dpi: ed.dpi,
+                    editing_id: Some(id),
+                    initial_text: Some(text.clone()),
+                    min_width: (bw as f32 + padding * 2.0).max(*font_size * 4.0),
+                    min_height: (bh as f32 + padding * 2.0).max(*font_size + 8.0),
+                })
+            }
             _ => None,
         }
     });

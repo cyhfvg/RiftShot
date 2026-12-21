@@ -100,7 +100,7 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
         case .solidPill:
             layer?.backgroundColor = color.cgColor
         case .transparentHalo:
-            layer?.backgroundColor = NSColor.black.withAlphaComponent(0.06).cgColor
+            layer?.backgroundColor = NSColor.white.withAlphaComponent(0.92).cgColor
         }
         autoresizingMask = []
         setupTextView(color: color, style: style)
@@ -158,7 +158,10 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
         )
         host.addSubview(self)
         if !initialText.isEmpty {
+            layer?.backgroundColor = NSColor.white.cgColor
+            layer?.isOpaque = true
             textView.string = initialText
+            textDidChange(Notification(name: NSText.didChangeNotification))
         }
         host.window?.makeFirstResponder(textView)
         textView.scrollToVisible(.zero)

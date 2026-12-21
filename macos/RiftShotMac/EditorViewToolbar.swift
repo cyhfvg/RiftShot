@@ -584,6 +584,12 @@ extension EditorWindowController {
         canvasView.onMarqueeSelect = { [weak self] rect in
             self?.selectAnnotations(in: rect)
         }
+        canvasView.onHoverPreview = { [weak self] pt in
+            self?.hoverPreviewOutline(at: pt)
+        }
+        canvasView.onNudgeSelected = { [weak self] dx, dy in
+            self?.nudgeSelected(dx: dx, dy: dy)
+        }
         canvasView.onUndoShortcut = { [weak self] in self?.performUndo() }
         canvasView.onRedoShortcut = { [weak self] in self?.performRedo() }
         canvasView.onDeleteShortcut = { [weak self] in self?.deleteSelected() }

@@ -418,3 +418,41 @@ fn selected_shape_style_reports_color_width_and_dash() {
     assert_eq!(width, 8.0);
     assert_eq!(style, Some(LineStyle::Dashed));
 }
+
+#[test]
+fn rewrite_text_annotation_keeps_the_overlay_style() {
+    let base = RgbaImage::filled(120, 80, RgbaColor::white()).expect("valid");
+    let mut editor = WinEditorController::new(base);
+    editor.set_tool(WinEditorTool::Text);
+    editor.set_font_family(Some("Arial".to_string()));
+    editor.set_font_size(28.0);
+    editor.set_color(RgbaColor::rgb(10, 20, 30));
+    let id = editor
+        .commit_drag(
+            Point2D::new(20.0, 20.0),
+            Point2D::new(20.0, 20.0),
+            Some("Hello".into()),
+        )
+        .expect("commit")
+        .expect("id");
+    editor.set_font_family(Some("Georgia".to_string()));
+    editor.set_font_size(16.0);
+    editor.set_color(RgbaColor::rgb(200, 0, 0));
+    assert!(
+        editor
+            .rewrite_text_annotation(
+                id,
+                "Hi".into(),
+                Some("Arial".to_string()),
+                28.0,
+                RgbaColor::rgb(10, 20, 30),
+                None,
+            )
+            .expect("rewrite")
+    );
+    let (txt, fam, size, col) = editor.selected_text_style().expect("rewritten text");
+    assert_eq!(txt, "Hi");
+    assert_eq!(fam.as_deref(), Some("Arial"));
+    assert_eq!(size, 28.0);
+    assert_eq!(col, RgbaColor::rgb(10, 20, 30));
+}

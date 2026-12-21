@@ -664,6 +664,14 @@ pub(super) fn handle_stitch_mouse_wheel(hwnd: HWND, delta: i16) {
         return;
     }
 
+    let over_queue = STITCHER.with(|slot| {
+        let rt = slot.borrow();
+        rt.geom.queue_well.contains(pt.x, pt.y)
+    });
+    if !over_queue {
+        return;
+    }
+
     let scrolled = STITCHER.with(|slot| {
         let mut rt = slot.borrow_mut();
         let total_h = (rt.ctrl.queue().len() as i32) * rt.geom.row_h;

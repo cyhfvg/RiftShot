@@ -6,7 +6,7 @@ use crate::text_render::{dist_point_to_segment, glyph_ink_pad, measure_text};
 use super::AnnotationKind;
 use super::geometry::{arrow_head_corners, polyline_distance, sdf_triangle, step_visual_reach};
 use super::raster::sdf_rounded_rect;
-use super::session_style::{ResizeHandlePoint, outline_for_kind};
+use super::session_style::{ResizeHandlePoint, callout_bubble_outline, outline_for_kind};
 use super::{Point2D, SelectionOutline};
 
 /// Returns the resize handles that should be drawn for `kind`.
@@ -51,7 +51,7 @@ pub(super) fn resize_handle_points(kind: &AnnotationKind) -> Vec<ResizeHandlePoi
                 handle: ResizeHandle::LineStart,
                 point: *tail_tip,
             }];
-            handles.extend(box_handle_points(outline_for_kind(kind)));
+            handles.extend(box_handle_points(callout_bubble_outline(kind)));
             handles
         }
         _ => box_handle_points(outline_for_kind(kind)),
@@ -447,5 +447,40 @@ mod tests {
             session.hit_test_handle(callout_id, 8.0, 70.0, 1.0),
             Some(ResizeHandle::LineStart)
         );
+        let outline = session
+            .selection_outline(callout_id)
+            .expect("callout outline");
+        match outline {
+            SelectionOutline::Rect { x, y, w, h } => {
+                assert!(
+                    (x as f32) <= 8.0 && (y as f32) <= 70.0,
+                    "tail tip must sit inside the callout outline, got {x},{y} {w}x{h}"
+                );
+                assert!(
+                    (x + w) as f32 >= 8.0 && (y + h) as f32 >= 70.0,
+                    "tail tip must sit inside the callout outline, got {x},{y} {w}x{h}"
+                );
+            }
+            other => panic!("expected rect outline, got {other:?}"),
+        }
+        let bubble_tl = session
+            .resize_handles(callout_id)
+            .expect("handles")
+            .into_iter()
+            .find(|h| h.handle == ResizeHandle::TopLeft)
+            .expect("bubble top-left");
+        assert!(
+            bubble_tl.point.y < 70.0,
+            "bubble handles stay on the bubble above the tail tip"
+        );
+        match outline {
+            SelectionOutline::Rect { y, h, .. } => {
+                assert!(
+                    (y + h) as f32 > bubble_tl.point.y + 8.0,
+                    "union outline extends past the bubble to cover the tail"
+                );
+            }
+            other => panic!("expected rect outline, got {other:?}"),
+        }
     }
 }

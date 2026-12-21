@@ -59,7 +59,7 @@ extension EditorCanvasView {
             path.stroke()
         }
 
-        if activeTool == .select, !selectedOutlines.isEmpty {
+        if activeTool == .select, hoverPreviewOutline != nil || !selectedOutlines.isEmpty {
             drawSelectionHighlight(in: ctx, invMag: invMag)
         }
 
@@ -168,6 +168,22 @@ extension EditorCanvasView {
         let halo = DesignColors.surfaceBlack.withAlphaComponent(0.18).cgColor
         let dashInk = DesignColors.surfaceBlack.withAlphaComponent(0.62).cgColor
         let dashPattern: [CGFloat] = [4.0 * invMag, 3.0 * invMag]
+
+        if let preview = hoverPreviewOutline {
+            ctx.saveGState()
+            ctx.setLineCap(.butt)
+            ctx.setLineJoin(.miter)
+            ctx.setLineDash(phase: 0, lengths: dashPattern)
+            ctx.setLineWidth(1.8 * invMag)
+            ctx.setStrokeColor(DesignColors.surfaceBlack.withAlphaComponent(0.38).cgColor)
+            switch preview {
+            case let .rect(rect):
+                ctx.stroke(rect)
+            case let .line(start, end):
+                ctx.strokeLineSegments(between: [start, end])
+            }
+            ctx.restoreGState()
+        }
 
         for outline in selectedOutlines {
             ctx.saveGState()

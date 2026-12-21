@@ -44,6 +44,8 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     var hoverHandle: String?
     /// True when the pointer is over a selected dashed outline.
     var hoverOutline = false
+    /// View-space dashed preview of the unselected annotation under the pointer.
+    var hoverPreviewOutline: CanvasSelectionOutline?
 
     var onToolGestureFinished: (([CGPoint]) -> Void)?
     var onSelectHitTest: ((CGPoint) -> Bool)?
@@ -54,6 +56,8 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     var onResizeSelected: ((String, CGFloat, CGFloat) -> Void)?
     var onDoubleClick: (() -> Void)?
     var onMarqueeSelect: ((NSRect) -> Void)?
+    var onHoverPreview: ((CGPoint) -> CanvasSelectionOutline?)?
+    var onNudgeSelected: ((CGFloat, CGFloat) -> Void)?
     var onExportDragFile: (() -> URL?)?
     var onUndoShortcut: (() -> Void)?
     var onRedoShortcut: (() -> Void)?

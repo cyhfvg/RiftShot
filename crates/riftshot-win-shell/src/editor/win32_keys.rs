@@ -2,7 +2,7 @@
 
 use windows_sys::Win32::Foundation::{HWND, WPARAM};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    GetKeyState, VK_CONTROL, VK_DOWN, VK_LEFT, VK_LWIN, VK_MENU, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_UP,
 };
 
 use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_CLOSE};
@@ -216,6 +216,20 @@ pub(super) fn handle_editor_keydown(hwnd: HWND, wparam: WPARAM) -> bool {
         return true;
     }
 
+    if !ctrl_down && !alt_down && !win_down {
+        let step = if shift_down { 10.0 } else { 1.0 };
+        let delta = match vk {
+            v if v == VK_LEFT => Some((-step, 0.0)),
+            v if v == VK_RIGHT => Some((step, 0.0)),
+            v if v == VK_UP => Some((0.0, -step)),
+            v if v == VK_DOWN => Some((0.0, step)),
+            _ => None,
+        };
+        if let Some((dx, dy)) = delta {
+            return nudge_selected_annotations(hwnd, dx, dy);
+        }
+    }
+
     if ctrl_down || alt_down || shift_down || win_down {
         return false;
     }
@@ -267,4 +281,44 @@ pub(super) fn handle_editor_keydown(hwnd: HWND, wparam: WPARAM) -> bool {
         }
         _ => false,
     }
+}
+
+/// Moves the current annotation selection by `(dx, dy)` image pixels as one undo step.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+/// * `dx` - Horizontal nudge in image pixels.
+/// * `dy` - Vertical nudge in image pixels.
+///
+/// # Returns
+/// * `bool` - `true` when a selection existed and the key was consumed.
+///
+/// # Errors / Exceptions
+/// * None. A failed move is ignored and the canvas is left unchanged.
+///
+/// # Examples
+/// ```ignore
+/// nudge_selected_annotations(hwnd, 1.0, 0.0);
+/// ```
+fn nudge_selected_annotations(hwnd: HWND, dx: f32, dy: f32) -> bool {
+    let moved = EDITOR.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let Some(ed) = guard.as_mut().filter(|e| e.hwnd == hwnd) else {
+            return false;
+        };
+        let Some(tab) = ed.workspace.active_tab_mut() else {
+            return false;
+        };
+        if tab.ctrl.selected_count() == 0 {
+            return false;
+        }
+        tab.ctrl.begin_move_gesture();
+        let ok = tab.ctrl.move_selected(dx, dy).unwrap_or(false);
+        tab.ctrl.end_move_gesture();
+        ok
+    });
+    if moved {
+        refresh_editor_canvas(hwnd, None);
+    }
+    moved
 }

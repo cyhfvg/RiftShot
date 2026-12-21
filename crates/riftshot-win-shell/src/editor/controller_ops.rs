@@ -238,6 +238,9 @@ impl WinEditorController {
     /// * `&mut self` - Mutable controller.
     /// * `id` - Annotation identifier.
     /// * `text` - Replacement UTF-8 string.
+    /// * `next_font_family` - Font family used to rasterize `raster_bitmap`.
+    /// * `next_font_size` - Font size used to rasterize `raster_bitmap`.
+    /// * `next_text_color` - Ink color used to rasterize `raster_bitmap`.
     /// * `raster_bitmap` - Fresh native glyph bitmap, if rasterization succeeded.
     ///
     /// # Returns
@@ -248,12 +251,15 @@ impl WinEditorController {
     ///
     /// # Examples
     /// ```ignore
-    /// ctrl.rewrite_text_annotation(1, "Hello".into(), bmp)?;
+    /// ctrl.rewrite_text_annotation(1, "Hello".into(), None, 20.0, RgbaColor::black(), bmp)?;
     /// ```
     pub fn rewrite_text_annotation(
         &mut self,
         id: u64,
         text: String,
+        next_font_family: Option<String>,
+        next_font_size: f32,
+        next_text_color: RgbaColor,
         raster_bitmap: Option<RasterTextBitmap>,
     ) -> CoreResult<bool> {
         let Some(mut kind) = self
@@ -283,9 +289,9 @@ impl WinEditorController {
                 ..
             } => {
                 *slot = text;
-                *font_family = self.font_family.clone();
-                *font_size = self.font_size;
-                *text_color = self.color;
+                *font_family = next_font_family;
+                *font_size = next_font_size;
+                *text_color = next_text_color;
                 *bmp = raster_bitmap;
             }
             _ => return Ok(false),

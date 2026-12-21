@@ -36,6 +36,7 @@ pub(super) struct CanvasPaintSnapshot {
     pub(super) selected_handles: Vec<ResizeHandlePoint>,
     pub(super) hover_handle: Option<ResizeHandle>,
     pub(super) hover_outline: bool,
+    pub(super) hover_preview_outline: Option<SelectionOutline>,
     pub(super) hover_image_pt: Option<Point2D>,
 }
 
@@ -274,9 +275,37 @@ pub(super) unsafe fn paint_editor_canvas(
                 }
             }
 
-            if s.active_tool == WinEditorTool::Select && !s.selected_outlines.is_empty() {
+            if s.active_tool == WinEditorTool::Select {
                 let dash_len = scale_for_dpi(4, s.dpi).max(3) as f32;
                 let gap_len = scale_for_dpi(3, s.dpi).max(2) as f32;
+                if let Some(preview) = s.hover_preview_outline {
+                    match preview {
+                        SelectionOutline::Rect { x, y, w, h } if w > 0 && h > 0 => {
+                            let (x0, y0) = s.vp.image_to_screen(x as f32, y as f32);
+                            let (x1, y1) = s.vp.image_to_screen((x + w) as f32, (y + h) as f32);
+                            let left = x0.min(x1);
+                            let top = y0.min(y1);
+                            surf.draw_dashed_rect(
+                                UiRect::new(
+                                    left,
+                                    top,
+                                    (x0.max(x1) - left).max(1),
+                                    (y0.max(y1) - top).max(1),
+                                ),
+                                dash_len,
+                                gap_len,
+                            );
+                        }
+                        SelectionOutline::Line { start, end } => {
+                            let (x0, y0) = s.vp.image_to_screen(start.x, start.y);
+                            let (x1, y1) = s.vp.image_to_screen(end.x, end.y);
+                            surf.draw_dashed_line(
+                                x0 as f32, y0 as f32, x1 as f32, y1 as f32, dash_len, gap_len,
+                            );
+                        }
+                        SelectionOutline::Rect { .. } => {}
+                    }
+                }
                 for outline in &s.selected_outlines {
                     match *outline {
                         SelectionOutline::Rect { x, y, w, h } => {

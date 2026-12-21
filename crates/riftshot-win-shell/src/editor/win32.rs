@@ -96,6 +96,8 @@ pub(super) struct EditorWindowState {
     pub(super) hover_handle: Option<riftshot_core::capture_math::ResizeHandle>,
     /// True when the pointer is over a selected annotation's dashed outline.
     pub(super) hover_outline: bool,
+    /// Dashed preview of the unselected annotation under the pointer in Select mode.
+    pub(super) hover_preview_outline: Option<riftshot_core::annotate::SelectionOutline>,
     /// True after `TrackMouseEvent(TME_LEAVE)` has been armed for `canvas_hwnd`.
     pub(super) tracking_canvas_leave: bool,
     /// True while the compact Beautify drawer is open above the bottom bar.
@@ -475,6 +477,7 @@ pub fn open_editor_window(image: RgbaImage, title: Option<String>) -> Result<()>
             hover_image_pt: None,
             hover_handle: None,
             hover_outline: false,
+            hover_preview_outline: None,
             tracking_canvas_leave: false,
             beautify_drawer_open: false,
             tab_scroll_x: 0,

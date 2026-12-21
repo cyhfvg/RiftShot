@@ -438,6 +438,8 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                             dpi,
                             editing_id: None,
                             initial_text: None,
+                            min_width: 0.0,
+                            min_height: 0.0,
                         },
                     ) {
                         tracing::warn!("unable to mount the inline text editor overlay");
@@ -542,32 +544,15 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 let mut hover_changed = false;
                 if active_tool == WinEditorTool::Select {
                     let scale = (vp.zoom_millis as f32 / 1000.0).max(0.01);
-                    let outline_tol = (8.0 / scale).clamp(2.0, 48.0);
-                    let (next_handle, next_outline) =
-                        ed.workspace
-                            .active_tab()
-                            .map(|tab| {
-                                if tab.ctrl.selected_count() != 1 {
-                                    return (None, false);
-                                }
-                                let Some(id) = tab.ctrl.selected_id() else {
-                                    return (None, false);
-                                };
-                                let handle = tab.ctrl.session.hit_test_handle(id, ix, iy, scale);
-                                let outline = handle.is_none()
-                                    && tab.ctrl.session.selection_outline(id).is_some_and(
-                                        |outline| outline.hit_test(ix, iy, outline_tol),
-                                    );
-                                (handle, outline)
-                            })
-                            .unwrap_or((None, false));
                     hover_changed =
-                        ed.hover_handle != next_handle || ed.hover_outline != next_outline;
-                    ed.hover_handle = next_handle;
-                    ed.hover_outline = next_outline;
-                } else if ed.hover_handle.is_some() || ed.hover_outline {
+                        super::win32_canvas_chrome::refresh_select_hover(ed, ix, iy, scale);
+                } else if ed.hover_handle.is_some()
+                    || ed.hover_outline
+                    || ed.hover_preview_outline.is_some()
+                {
                     ed.hover_handle = None;
                     ed.hover_outline = false;
+                    ed.hover_preview_outline = None;
                     hover_changed = true;
                 }
 
@@ -657,6 +642,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     ed.tracking_canvas_leave = false;
                     ed.hover_handle = None;
                     ed.hover_outline = false;
+                    ed.hover_preview_outline = None;
                     ed.hover_image_pt = None;
                 }
             });
@@ -806,6 +792,8 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                             dpi,
                             editing_id: None,
                             initial_text: None,
+                            min_width: 0.0,
+                            min_height: 0.0,
                         },
                     ) {
                         tracing::warn!("unable to mount the inline callout editor overlay");
@@ -900,6 +888,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     },
                     hover_handle: ed.hover_handle,
                     hover_outline: ed.hover_outline,
+                    hover_preview_outline: ed.hover_preview_outline,
                     hover_image_pt: ed.hover_image_pt,
                 })
             });

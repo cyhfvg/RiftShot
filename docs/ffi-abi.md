@@ -71,7 +71,7 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 - `RiftShotResult riftshot_session_resize(RiftShotSessionHandle *handle, uint64_t id, const char *handle_json, float dx, float dy)`
 - `RiftShotResult riftshot_session_reorder(RiftShotSessionHandle *handle, uint64_t id, const char *op_json)`
 - `RiftShotResult riftshot_session_hit_test(const RiftShotSessionHandle *handle, float x, float y, float tolerance)`
-- `RiftShotResult riftshot_session_selection_outline(const RiftShotSessionHandle *handle, uint64_t id)` — Returns padded pixel bounds `{"x": i32, "y": i32, "w": i32, "h": i32}` (or `AnnotationNotFound` if `id` does not exist). Callout outlines cover the bubble body; the tail is a separate resize handle.
+- `RiftShotResult riftshot_session_selection_outline(const RiftShotSessionHandle *handle, uint64_t id)` — Returns padded pixel bounds `{"x": i32, "y": i32, "w": i32, "h": i32}` (or `AnnotationNotFound` if `id` does not exist). Callout outlines cover the bubble and tail; bubble resize handles still sit on the bubble, and the tail is a separate handle.
 - `RiftShotResult riftshot_session_resize_handles(const RiftShotSessionHandle *handle, uint64_t id)` — Returns JSON `[{"handle":"top_left","point":{"x":f32,"y":f32}}, ...]` for the handles native shells draw and hit-test.
 - `RiftShotResult riftshot_session_snapshot_json(const RiftShotSessionHandle *handle)`
 - `RiftShotResult riftshot_session_undo(RiftShotSessionHandle *handle)`

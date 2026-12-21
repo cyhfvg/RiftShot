@@ -12,6 +12,9 @@ extension EditorWindowController {
     ///   - width: Preferred editable width in pixels.
     ///   - height: Preferred editable height in pixels.
     ///   - style: `TextBoxStyleBridge` for the committed annotation.
+    ///   - initialText: Prefill string when re-editing an existing annotation.
+    ///   - fontFamily: Optional font family override; `nil` uses the toolbar family.
+    ///   - fontSize: Optional font size override; `nil` uses the toolbar size.
     ///   - commit: Async closure persisting the annotation from typed text, family, and size.
     /// - Returns: None.
     /// - Throws: Never; commit errors are presented in an `NSAlert`.
@@ -22,11 +25,13 @@ extension EditorWindowController {
         height: CGFloat,
         style: TextBoxStyleBridge,
         initialText: String = "",
+        fontFamily: String? = nil,
+        fontSize: Float? = nil,
         commit: @escaping (String, String?, Float) throws -> Void
     ) {
         let overlay = InlineTextEditorOverlay(
-            fontFamily: activeFontFamily,
-            fontSize: CGFloat(fontSize),
+            fontFamily: fontFamily ?? activeFontFamily,
+            fontSize: CGFloat(fontSize ?? self.fontSize),
             color: activeColor,
             style: style
         )
@@ -349,12 +354,29 @@ extension EditorWindowController {
             return CGPoint(x: tx, y: ty)
         }()
         let style = textBoxStyleBridge(for: styleStr)
+        let bitmap = kind["raster_bitmap"] as? [String: Any]
+        let bmpW = CGFloat((bitmap?["width"] as? NSNumber)?.doubleValue ?? 0)
+        let bmpH = CGFloat((bitmap?["height"] as? NSNumber)?.doubleValue ?? 0)
+        let outline = try? tab.session.selectionOutline(id: id)
+        let outlineW: CGFloat
+        let outlineH: CGFloat
+        if case let .rect(_, _, w, h) = outline {
+            outlineW = CGFloat(w)
+            outlineH = CGFloat(h)
+        } else {
+            outlineW = 0
+            outlineH = 0
+        }
+        let bubbleW = type == "callout" ? bmpW + 12 : max(bmpW + 12, outlineW)
+        let bubbleH = type == "callout" ? bmpH + 12 : max(bmpH + 12, outlineH)
         presentInlineTextEditor(
             anchor: CGPoint(x: CGFloat(x), y: CGFloat(y)),
-            width: 220,
-            height: max(24, CGFloat(size) + 12),
+            width: max(220, bubbleW),
+            height: max(CGFloat(size) + 12, bubbleH),
             style: type == "callout" ? style : .transparentHalo,
-            initialText: text
+            initialText: text,
+            fontFamily: family,
+            fontSize: size
         ) { [weak self] newText, newFamily, newSize in
             guard let self,
                   !newText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

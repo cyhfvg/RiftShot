@@ -18,6 +18,7 @@ mod session_history;
 mod session_style;
 #[cfg(test)]
 mod tests;
+mod text_resize;
 mod transform;
 
 pub use crop::crop_session;

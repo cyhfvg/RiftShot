@@ -622,6 +622,11 @@ fn resizing_raster_text_scales_the_bitmap() {
             let bmp = raster_bitmap.as_ref().expect("bitmap kept");
             assert!(bmp.width > 8);
             assert!(bmp.height > 8);
+            assert!(
+                (bmp.height as f32 - 48.0).abs() <= 2.0,
+                "bottom-right drag of 40px on an 8px bitmap should grow height toward 48, got {}",
+                bmp.height
+            );
         }
         other => panic!("expected text, got {other:?}"),
     }
