@@ -181,31 +181,15 @@ pub(super) fn select_text_for_reedit(
     {
         return false;
     }
-    let text_id = tab.ctrl.session.items().iter().rev().find_map(|item| {
-        if item.id == id
-            || !matches!(
-                item.kind,
-                AnnotationKind::Text { .. } | AnnotationKind::Callout { .. }
-            )
-        {
-            return None;
-        }
-        tab.ctrl
-            .session
-            .selection_outline(item.id)
-            .is_some_and(|outline| outline.hit_test(ix, iy, tol))
-            .then_some(item.id)
-    });
-    let Some(text_id) = text_id else {
-        return false;
-    };
     if !tab.ctrl.undo() {
         return false;
     }
-    ed.last_click_commit = None;
-    tab.ctrl.extra_ids.clear();
-    tab.ctrl.selected_id = Some(text_id);
-    true
+    if select_existing_text_or_callout(&mut tab.ctrl, ix, iy, scale) {
+        ed.last_click_commit = None;
+        return true;
+    }
+    let _ = tab.ctrl.redo();
+    false
 }
 
 /// Updates hover chrome for handles, selected outlines, and unselected previews.
