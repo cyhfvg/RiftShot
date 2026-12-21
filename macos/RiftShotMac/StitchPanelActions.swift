@@ -49,11 +49,27 @@ extension StitchWindowController {
                 entries.append(StitchQueueEntry(label: name, image: img))
             }
             tableView.reloadData()
+            selectLastQueueRow()
             refreshQueueCountBadge()
             refreshEstimateAndPreview()
         } catch {
             NSAlert(error: error).runModal()
         }
+    }
+
+    /// Selects the last queue row so Delete, Up, and Down act on a visible selection.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called after appending, importing, or replacing stitch images.
+    func selectLastQueueRow() {
+        guard !entries.isEmpty else {
+            tableView.deselectAll(nil)
+            return
+        }
+        tableView.selectRowIndexes(IndexSet(integer: entries.count - 1), byExtendingSelection: false)
+        tableView.scrollRowToVisible(entries.count - 1)
     }
 
     /// Moves the currently selected queue row up one slot.

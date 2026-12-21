@@ -161,16 +161,12 @@ pub(super) fn hit_test_kind(kind: &AnnotationKind, px: f32, py: f32, tol: f32) -
             width,
             height,
             stroke_width,
-            fill_color,
             corner_radius,
             ..
         } => {
             let sd = sdf_rounded_rect(px, py, *x, *y, *width, *height, *corner_radius);
-            if fill_color.is_some() {
-                sd <= *stroke_width * 0.5 + tol
-            } else {
-                sd.abs() <= *stroke_width * 0.5 + tol
-            }
+            // Hollow rectangles still select from the interior so a click inside the dashed box hits the shape.
+            sd <= *stroke_width * 0.5 + tol
         }
         AnnotationKind::Ellipse {
             x,
@@ -178,7 +174,6 @@ pub(super) fn hit_test_kind(kind: &AnnotationKind, px: f32, py: f32, tol: f32) -
             width,
             height,
             stroke_width,
-            fill_color,
             ..
         } => {
             let rx = (*width * 0.5).max(0.5);
@@ -190,11 +185,7 @@ pub(super) fn hit_test_kind(kind: &AnnotationKind, px: f32, py: f32, tol: f32) -
             let dist = (nx * nx + ny * ny).sqrt();
             let avg_r = (rx + ry) * 0.5;
             let approx_px_dist = (dist - 1.0) * avg_r;
-            if fill_color.is_some() {
-                approx_px_dist <= *stroke_width * 0.5 + tol
-            } else {
-                approx_px_dist.abs() <= *stroke_width * 0.5 + tol
-            }
+            approx_px_dist <= *stroke_width * 0.5 + tol
         }
         AnnotationKind::Line {
             start,

@@ -332,7 +332,9 @@ fn all_primitives_render_and_hit_test() {
         .expect("text");
 
     assert_eq!(session.hit_test(10.0, 25.0, 4.0), Some(rect_id));
+    assert_eq!(session.hit_test(40.0, 30.0, 4.0), Some(rect_id));
     assert_eq!(session.hit_test(120.0, 10.0, 4.0), Some(ellipse_id));
+    assert_eq!(session.hit_test(120.0, 30.0, 4.0), Some(ellipse_id));
     assert_eq!(session.hit_test(50.0, 80.0, 4.0), Some(arrow_id));
     assert_eq!(session.hit_test(80.0, 83.0, 0.0), Some(arrow_id));
     assert_eq!(session.hit_test(50.0, 110.0, 4.0), Some(hi_id));

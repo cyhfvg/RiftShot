@@ -91,6 +91,7 @@ extension EditorWindowController {
                     "line_style": activeLineStyle,
                 ])
             case .line:
+                guard hypot(last.x - first.x, last.y - first.y) >= 1.5 else { return }
                 jsonPayload = try encodeDict([
                     "type": "line",
                     "start": ["x": Float(first.x), "y": Float(first.y)],
@@ -100,6 +101,7 @@ extension EditorWindowController {
                     "line_style": activeLineStyle,
                 ])
             case .arrow:
+                guard hypot(last.x - first.x, last.y - first.y) >= 1.5 else { return }
                 jsonPayload = try encodeDict([
                     "type": "arrow",
                     "start": ["x": Float(first.x), "y": Float(first.y)],
