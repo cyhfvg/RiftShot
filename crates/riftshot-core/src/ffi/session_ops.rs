@@ -82,6 +82,41 @@ pub unsafe extern "C" fn riftshot_session_selection_outline(
     })
 }
 
+/// Returns the resize-handle centers for one annotation by `id` as JSON.
+///
+/// # Arguments
+/// * `handle` - Session handle.
+/// * `id` - Annotation identifier.
+///
+/// # Returns
+/// * [`RiftShotResult`] - JSON array of `{"handle":"top_left","point":{"x":f32,"y":f32}}`.
+///
+/// # Safety
+/// * `handle` must be a live handle from [`riftshot_session_create`].
+///
+/// # Errors / Exceptions
+/// * Returns [`FfiErrorCode::NullPointer`] if `handle` is null, or
+///   [`FfiErrorCode::AnnotationNotFound`] when `id` is absent.
+///
+/// # Examples
+/// ```ignore
+/// let res = unsafe { riftshot_session_resize_handles(handle, 1) };
+/// ```
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn riftshot_session_resize_handles(
+    handle: *const RiftShotSessionHandle,
+    id: u64,
+) -> RiftShotResult {
+    ffi_guard_result(|| {
+        // SAFETY: Caller guarantees valid shared session pointer.
+        let session = unsafe { session_ref(handle) }?;
+        let Some(handles) = session.resize_handles(id) else {
+            return Err(crate::error::CoreError::AnnotationNotFound { id });
+        };
+        Ok(serde_json::to_vec(&handles)?)
+    })
+}
+
 /// Returns the full JSON [`crate::annotate::SessionSnapshot`] of an active session.
 ///
 /// # Arguments

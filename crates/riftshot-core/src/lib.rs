@@ -31,7 +31,7 @@ pub mod virtual_desktop;
 
 pub use annotate::{
     AnnotationItem, AnnotationKind, AnnotationSession, DEFAULT_MAX_HISTORY, LayerOrderOp, Point2D,
-    RasterTextBitmap, SessionSnapshot, render_annotations,
+    RasterTextBitmap, ResizeHandlePoint, SessionSnapshot, render_annotations,
 };
 pub use capture_math::{
     DisplayGeometry, LogicalRect, PhysicalRect, ResizeHandle, apply_handle_resize,

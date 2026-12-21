@@ -92,6 +92,10 @@ pub(super) struct EditorWindowState {
     pub(super) pan_last_y: i32,
     /// Hovered image-space coordinate on the canvas (used for the feathered Eraser brush circle).
     pub(super) hover_image_pt: Option<Point2D>,
+    /// Resize handle currently under the pointer in Select mode, if any.
+    pub(super) hover_handle: Option<riftshot_core::capture_math::ResizeHandle>,
+    /// True when the pointer is over a selected annotation's dashed outline.
+    pub(super) hover_outline: bool,
     /// True after `TrackMouseEvent(TME_LEAVE)` has been armed for `canvas_hwnd`.
     pub(super) tracking_canvas_leave: bool,
     /// True while the compact Beautify drawer is open above the bottom bar.
@@ -469,6 +473,8 @@ pub fn open_editor_window(image: RgbaImage, title: Option<String>) -> Result<()>
             pan_last_x: 0,
             pan_last_y: 0,
             hover_image_pt: None,
+            hover_handle: None,
+            hover_outline: false,
             tracking_canvas_leave: false,
             beautify_drawer_open: false,
             tab_scroll_x: 0,

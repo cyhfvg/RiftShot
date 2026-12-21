@@ -97,19 +97,47 @@ pub(super) unsafe extern "system" fn stitcher_wnd_proc(
             if unsafe { set_resize_cursor((lparam & 0xFFFF) as u32) } {
                 return 1;
             }
-            let hand = STITCHER.with(|slot| {
+            let mut cursor_pt = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+            // SAFETY: Querying the screen cursor and mapping it into stitcher client space.
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut cursor_pt);
+                windows_sys::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut cursor_pt);
+            }
+            let (hand, pan_cursor) = STITCHER.with(|slot| {
                 let rt = slot.borrow();
-                rt.panning_preview
-                    || rt.hovered.is_some_and(|tgt| {
-                        !matches!(
-                            tgt,
-                            StitchHitTarget::ZoomOut
-                                | StitchHitTarget::ZoomIn
-                                | StitchHitTarget::ZoomFit
-                                | StitchHitTarget::ZoomActual
-                        ) || rt.preview_bgra.is_some()
-                    })
+                let preview_pan = rt.panning_preview
+                    || rt.preview_bgra.as_ref().is_some_and(|(iw, ih, _)| {
+                        rt.geom.preview_card.contains(cursor_pt.x, cursor_pt.y)
+                            && rt.preview_zoom.can_pan(
+                                rt.geom.preview_card,
+                                *iw,
+                                *ih,
+                                scale_for_dpi(16, rt.dpi),
+                            )
+                    });
+                let hand = rt.hovered.is_some_and(|tgt| {
+                    !matches!(
+                        tgt,
+                        StitchHitTarget::ZoomOut
+                            | StitchHitTarget::ZoomIn
+                            | StitchHitTarget::ZoomFit
+                            | StitchHitTarget::ZoomActual
+                    )
+                });
+                (hand, preview_pan)
             });
+            if pan_cursor {
+                // SAFETY: Showing a move cursor over a zoomed, pannable stitch preview.
+                unsafe {
+                    windows_sys::Win32::UI::WindowsAndMessaging::SetCursor(
+                        windows_sys::Win32::UI::WindowsAndMessaging::LoadCursorW(
+                            ptr::null_mut(),
+                            windows_sys::Win32::UI::WindowsAndMessaging::IDC_SIZEALL,
+                        ),
+                    );
+                }
+                return 1;
+            }
             // SAFETY: Updating interactive pointer cursor.
             unsafe { set_interactive_cursor(hand) };
             1

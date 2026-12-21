@@ -350,6 +350,12 @@ public struct HitTestResultDTO: Codable, Sendable {
     public let id: UInt64?
 }
 
+/// One resize handle returned by `riftshot_session_resize_handles`.
+public struct ResizeHandlePointDTO: Codable, Sendable, Equatable {
+    public let handle: String
+    public let point: Point2DDTO
+}
+
 /// JSON DTO matching `HistoryActionResponse` returned by undo/redo FFI calls.
 public struct HistoryActionResultDTO: Codable, Sendable {
     public let changed: Bool

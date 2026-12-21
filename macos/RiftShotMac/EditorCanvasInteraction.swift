@@ -58,10 +58,14 @@ extension EditorCanvasView {
     /// - Throws: Never.
     /// - Example: Delivered automatically by AppKit via `NSTrackingArea`.
     override func mouseMoved(with event: NSEvent) {
+        let rawPt = imagePoint(from: event, clampToImage: false)
         if activeTool == .eraser {
-            let rawPt = imagePoint(from: event, clampToImage: false)
             updateHoverEraserPoint(rawPt)
+        } else if hoverImagePoint != nil {
+            updateHoverEraserPoint(nil)
         }
+        updateSelectionHover(at: rawPt)
+        updateCanvasCursor(at: rawPt)
         super.mouseMoved(with: event)
     }
 
@@ -75,6 +79,11 @@ extension EditorCanvasView {
     override func mouseExited(with event: NSEvent) {
         if hoverImagePoint != nil {
             updateHoverEraserPoint(nil)
+        }
+        if hoverHandle != nil || hoverOutline {
+            hoverHandle = nil
+            hoverOutline = false
+            needsDisplay = true
         }
         super.mouseExited(with: event)
     }
@@ -376,7 +385,7 @@ extension EditorCanvasView {
         } else {
             switch activeTool {
             case .select:
-                cursor = .arrow
+                cursor = selectionCursor()
             case .text, .callout:
                 cursor = .iBeam
             default:
@@ -384,6 +393,81 @@ extension EditorCanvasView {
             }
         }
         addCursorRect(bounds, cursor: cursor)
+    }
+
+    /// Updates hovered handle/outline state so the selection chrome can enlarge under the pointer.
+    ///
+    /// - Parameters:
+    ///   - pt: Pointer location in image pixels.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `updateSelectionHover(at: pt)`
+    func updateSelectionHover(at pt: CGPoint) {
+        let nextHandle = activeTool == .select ? handleHit(at: pt) : nil
+        let nextOutline: Bool
+        if activeTool == .select, nextHandle == nil, selectedOutlines.count == 1, let outline = selectedOutlines.first {
+            let origin = contentOrigin
+            let viewPt = CGPoint(x: pt.x + origin.x, y: pt.y + origin.y)
+            let mag = enclosingScrollView?.magnification ?? 1.0
+            let tol = 8.0 / max(mag, 0.01)
+            switch outline {
+            case let .rect(rect):
+                let outer = rect.insetBy(dx: -tol, dy: -tol)
+                let inner = rect.insetBy(dx: tol, dy: tol)
+                nextOutline = outer.contains(viewPt) && !(inner.width > 0 && inner.height > 0 && inner.contains(viewPt))
+            case let .line(start, end):
+                let dx = end.x - start.x
+                let dy = end.y - start.y
+                let lenSq = dx * dx + dy * dy
+                let t = lenSq > 1e-6 ? max(0, min(1, ((viewPt.x - start.x) * dx + (viewPt.y - start.y) * dy) / lenSq)) : 0
+                nextOutline = hypot(viewPt.x - (start.x + t * dx), viewPt.y - (start.y + t * dy)) <= tol
+            }
+        } else {
+            nextOutline = false
+        }
+        if hoverHandle != nextHandle || hoverOutline != nextOutline {
+            hoverHandle = nextHandle
+            hoverOutline = nextOutline
+            needsDisplay = true
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+
+    /// Applies the live Select-tool cursor for the current hover handle or outline.
+    ///
+    /// - Parameters:
+    ///   - pt: Pointer location in image pixels.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `updateCanvasCursor(at: pt)`
+    func updateCanvasCursor(at pt: CGPoint) {
+        _ = pt
+        if handPanning {
+            NSCursor.closedHand.set()
+        } else if spacePan {
+            NSCursor.openHand.set()
+        } else if activeTool == .select {
+            selectionCursor().set()
+        }
+    }
+
+    /// Returns the Select-tool cursor matching the hovered handle or outline.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Resize, move, or arrow cursor.
+    /// - Throws: Never.
+    /// - Example: `selectionCursor().set()`
+    func selectionCursor() -> NSCursor {
+        switch hoverHandle {
+        case "top", "bottom":
+            return .resizeUpDown
+        case "left", "right":
+            return .resizeLeftRight
+        case "top_left", "top_right", "bottom_left", "bottom_right", "line_start", "line_end":
+            return .crosshair
+        default:
+            return hoverOutline ? .openHand : .arrow
+        }
     }
 
     /// Intercepts configured editor shortcuts (`⌘C`, `⌘Z`, `⇧⌘Z`, `⌘S`, `⌘T`, etc.) before `NSApp.mainMenu`

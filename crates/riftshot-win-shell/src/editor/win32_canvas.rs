@@ -14,7 +14,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, GetClientRect, WM_CAPTURECHANGED, WM_CTLCOLOREDIT, WM_ERASEBKGND, WM_HSCROLL,
     WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SYSKEYDOWN, WM_VSCROLL,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR, WM_SYSKEYDOWN, WM_VSCROLL,
 };
 
 use super::WinEditorTool;
@@ -244,7 +244,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         // SAFETY: `GetKeyState` has no preconditions.
                         let shift = unsafe { GetKeyState(i32::from(VK_SHIFT)) } < 0;
                         let scale = (vp.zoom_millis as f32 / 1000.0).max(0.01);
-                        let existing_handle = if !shift {
+                        let existing_handle = if !shift && tab.ctrl.selected_count() == 1 {
                             tab.ctrl.selected_id().and_then(|id| {
                                 tab.ctrl
                                     .session
@@ -265,8 +265,13 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                                 shift,
                                 outline_tol,
                             );
-                            let h = h_id
-                                .and_then(|id| tab.ctrl.session.hit_test_handle(id, ix, iy, scale));
+                            let h = if tab.ctrl.selected_count() == 1 {
+                                h_id.and_then(|id| {
+                                    tab.ctrl.session.hit_test_handle(id, ix, iy, scale)
+                                })
+                            } else {
+                                None
+                            };
                             (h_id, h)
                         };
                         ed.resizing_handle = handle;
@@ -509,8 +514,42 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 };
                 let prev_hover = ed.hover_image_pt;
                 ed.hover_image_pt = hover_next;
+                let mut hover_changed = false;
+                if active_tool == WinEditorTool::Select {
+                    let scale = (vp.zoom_millis as f32 / 1000.0).max(0.01);
+                    let outline_tol = (8.0 / scale).clamp(2.0, 48.0);
+                    let (next_handle, next_outline) =
+                        ed.workspace
+                            .active_tab()
+                            .map(|tab| {
+                                if tab.ctrl.selected_count() != 1 {
+                                    return (None, false);
+                                }
+                                let Some(id) = tab.ctrl.selected_id() else {
+                                    return (None, false);
+                                };
+                                let handle = tab.ctrl.session.hit_test_handle(id, ix, iy, scale);
+                                let outline = handle.is_none()
+                                    && tab.ctrl.session.selection_outline(id).is_some_and(
+                                        |outline| outline.hit_test(ix, iy, outline_tol),
+                                    );
+                                (handle, outline)
+                            })
+                            .unwrap_or((None, false));
+                    hover_changed =
+                        ed.hover_handle != next_handle || ed.hover_outline != next_outline;
+                    ed.hover_handle = next_handle;
+                    ed.hover_outline = next_outline;
+                } else if ed.hover_handle.is_some() || ed.hover_outline {
+                    ed.hover_handle = None;
+                    ed.hover_outline = false;
+                    hover_changed = true;
+                }
 
                 if ed.stroke_points.is_empty() {
+                    if hover_changed {
+                        return DragPaint::Full;
+                    }
                     return match (prev_hover, hover_next) {
                         (Some(a), Some(b)) => DragPaint::DirtyRect(union_win_rects(
                             eraser_circle_dirty_rect(&vp, a, stroke_width),
@@ -588,24 +627,22 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             0
         }
         WM_MOUSELEAVE_MSG => {
-            let vp_opt = current_canvas_viewport(editor_hwnd, hwnd);
-            let clear_rc = EDITOR.with(|slot| {
-                let mut guard = slot.borrow_mut();
-                let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
-                ed.tracking_canvas_leave = false;
-                let prev = ed.hover_image_pt.take()?;
-                let vp = vp_opt?;
-                Some(eraser_circle_dirty_rect(
-                    &vp,
-                    prev,
-                    ed.workspace.stroke_width(),
-                ))
+            EDITOR.with(|slot| {
+                if let Some(ed) = slot.borrow_mut().as_mut().filter(|e| e.hwnd == editor_hwnd) {
+                    ed.tracking_canvas_leave = false;
+                    ed.hover_handle = None;
+                    ed.hover_outline = false;
+                    ed.hover_image_pt = None;
+                }
             });
-            if let Some(rc) = clear_rc {
-                // SAFETY: Clearing hovered Eraser circle when cursor exits canvas.
-                unsafe { InvalidateRect(hwnd, &rc, 0) };
-            }
+            // SAFETY: Clearing hovered Eraser circle and selection-handle highlight.
+            unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
             0
+        }
+        WM_SETCURSOR => {
+            // SAFETY: Updating the canvas cursor from the active tool and hovered selection chrome.
+            unsafe { set_editor_canvas_cursor(editor_hwnd, hwnd) };
+            1
         }
         WM_LBUTTONUP => {
             if end_canvas_pan(editor_hwnd) {
@@ -807,6 +844,16 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     stroke_width: ed.workspace.stroke_width(),
                     vp,
                     selected_outlines,
+                    selected_handles: if selected_ids.len() == 1 {
+                        selected_ids
+                            .first()
+                            .and_then(|id| tab.ctrl.session.resize_handles(*id))
+                            .unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    },
+                    hover_handle: ed.hover_handle,
+                    hover_outline: ed.hover_outline,
                     hover_image_pt: ed.hover_image_pt,
                 })
             });
@@ -822,5 +869,63 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             // SAFETY: Default Win32 message forwarding.
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
+    }
+}
+
+/// Sets the editor canvas cursor from the active tool and hovered selection handle or outline.
+///
+/// # Arguments
+/// * `editor_hwnd` - Owning top-level Editor window.
+/// * `canvas_hwnd` - Canvas child window under the pointer.
+///
+/// # Returns
+/// * `()` - Updates the current Win32 cursor.
+///
+/// # Safety
+/// * Call from the canvas `WM_SETCURSOR` handler on the UI thread.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// unsafe { set_editor_canvas_cursor(editor_hwnd, canvas_hwnd) };
+/// ```
+unsafe fn set_editor_canvas_cursor(editor_hwnd: HWND, canvas_hwnd: HWND) {
+    use riftshot_core::capture_math::ResizeHandle;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IDC_ARROW, IDC_CROSS, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE,
+        IDC_SIZEWE, LoadCursorW, SetCursor,
+    };
+
+    let cursor = EDITOR.with(|slot| {
+        let guard = slot.borrow();
+        let Some(ed) = guard.as_ref().filter(|e| e.hwnd == editor_hwnd) else {
+            return IDC_ARROW;
+        };
+        if ed.canvas_panning {
+            return IDC_SIZEALL;
+        }
+        match ed.workspace.tool() {
+            WinEditorTool::Select => match ed.hover_handle {
+                Some(ResizeHandle::TopLeft | ResizeHandle::BottomRight) => IDC_SIZENWSE,
+                Some(ResizeHandle::TopRight | ResizeHandle::BottomLeft) => IDC_SIZENESW,
+                Some(ResizeHandle::Top | ResizeHandle::Bottom) => IDC_SIZENS,
+                Some(ResizeHandle::Left | ResizeHandle::Right) => IDC_SIZEWE,
+                Some(ResizeHandle::LineStart | ResizeHandle::LineEnd | ResizeHandle::Move) => {
+                    IDC_SIZEALL
+                }
+                _ if ed.hover_outline => IDC_SIZEALL,
+                _ => IDC_ARROW,
+            },
+            WinEditorTool::Text | WinEditorTool::Callout => IDC_IBEAM,
+            WinEditorTool::Eraser => IDC_CROSS,
+            _ => IDC_CROSS,
+        }
+    });
+    let _ = canvas_hwnd;
+    // SAFETY: Loading a stock system cursor on the UI thread.
+    unsafe {
+        SetCursor(LoadCursorW(ptr::null_mut(), cursor));
     }
 }

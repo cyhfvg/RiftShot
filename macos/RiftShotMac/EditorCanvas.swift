@@ -38,6 +38,12 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     }
     /// View-space FastStone-style selection outlines for selected annotations.
     var selectedOutlines: [CanvasSelectionOutline] = []
+    /// View-space resize handles for a single selected annotation.
+    var selectedHandles: [(String, CGPoint)] = []
+    /// Handle name currently under the pointer, if any.
+    var hoverHandle: String?
+    /// True when the pointer is over a selected dashed outline.
+    var hoverOutline = false
 
     var onToolGestureFinished: (([CGPoint]) -> Void)?
     var onSelectHitTest: ((CGPoint) -> Bool)?

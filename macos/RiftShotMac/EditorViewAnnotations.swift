@@ -368,6 +368,19 @@ extension EditorWindowController {
             }
         }
         canvasView.selectedOutlines = outlines
+        var handles: [(String, CGPoint)] = []
+        if ids.count == 1, let id = ids.first, let points = try? tab.session.resizeHandles(id: id) {
+            handles = points.map { item in
+                (
+                    item.handle,
+                    CGPoint(
+                        x: origin.x + CGFloat(item.point.x),
+                        y: origin.y + CGFloat(item.point.y)
+                    )
+                )
+            }
+        }
+        canvasView.selectedHandles = handles
         canvasView.needsDisplay = true
     }
 
