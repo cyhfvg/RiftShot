@@ -494,3 +494,30 @@ fn restyle_highlighter_keeps_width_until_toolbar_stroke_changes() {
         other => panic!("expected highlighter, got {other:?}"),
     }
 }
+
+#[test]
+fn stroke_or_dash_restyle_does_not_rewrite_selected_text() {
+    use riftshot_core::annotate::LineStyle;
+
+    let base = RgbaImage::filled(160, 80, RgbaColor::white()).expect("valid");
+    let mut editor = WinEditorController::new(base);
+    editor.set_tool(WinEditorTool::Text);
+    editor.set_font_size(20.0);
+    editor.set_color(RgbaColor::rgb(10, 20, 30));
+    editor
+        .commit_drag(
+            Point2D::new(12.0, 12.0),
+            Point2D::new(12.0, 12.0),
+            Some("Hi".into()),
+        )
+        .expect("commit")
+        .expect("id");
+    let before = editor.selected_text_style().expect("text");
+    let changed = editor
+        .restyle_selected_from_toolbar(RgbaColor::rgb(255, 0, 0), 22.0, LineStyle::Dashed)
+        .expect("stroke");
+    assert!(!changed);
+    assert_eq!(editor.selected_text_style().expect("still text"), before);
+    assert!(editor.undo());
+    assert!(editor.selected_text_style().is_none());
+}
