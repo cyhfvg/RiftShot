@@ -14,9 +14,9 @@ use std::ptr;
 use riftshot_core::annotate::Point2D;
 use riftshot_core::error::CoreResult;
 use riftshot_core::image_buf::RgbaColor;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateSolidBrush, DeleteObject, HBRUSH, HDC, HFONT, SetBkColor, SetTextColor,
+    CreateSolidBrush, DeleteObject, HBRUSH, HDC, HFONT, ScreenToClient, SetBkColor, SetTextColor,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::Ime::{
@@ -219,9 +219,17 @@ fn fit_inline_edit_to_text(edit_hwnd: HWND, canvas_hwnd: HWND, display_px: i32) 
         }
         GetClientRect(canvas_hwnd, &mut canvas_rc);
     }
+    let mut origin = POINT {
+        x: edit_rc.left,
+        y: edit_rc.top,
+    };
+    // SAFETY: Converting the overlay origin from screen space into canvas client coordinates.
+    unsafe {
+        ScreenToClient(canvas_hwnd, &mut origin);
+    }
     let cur_h = (edit_rc.bottom - edit_rc.top).max(1);
-    let max_h = canvas_rc.bottom.max(needed_h);
-    let next_h = needed_h.min(max_h).max(cur_h);
+    let max_h = (canvas_rc.bottom - origin.y).max(1);
+    let next_h = needed_h.min(max_h).max(cur_h.min(max_h));
     if next_h == cur_h {
         return;
     }

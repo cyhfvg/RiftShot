@@ -409,8 +409,8 @@ extension EditorCanvasView {
         if activeTool == .select, nextHandle == nil {
             let origin = contentOrigin
             let viewPt = CGPoint(x: pt.x + origin.x, y: pt.y + origin.y)
-            let mag = enclosingScrollView?.magnification ?? 1.0
-            let tol = 8.0 / max(mag, 0.01)
+            let mag = max(enclosingScrollView?.magnification ?? 1.0, 0.01)
+            let tol = min(32.0, max(3.0, 8.0 / mag))
             for outline in selectedOutlines {
                 switch outline {
                 case let .rect(rect):
@@ -516,7 +516,9 @@ extension EditorCanvasView {
             window?.invalidateCursorRects(for: self)
             return
         }
-        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let mods = event.modifierFlags
+            .intersection(.deviceIndependentFlagsMask)
+            .subtracting([.function, .numericPad, .capsLock])
         if mods.subtracting(.shift).isEmpty {
             let step: CGFloat = mods.contains(.shift) ? 10.0 : 1.0
             let delta: (CGFloat, CGFloat)?

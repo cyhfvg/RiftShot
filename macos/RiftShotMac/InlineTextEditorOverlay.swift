@@ -61,6 +61,7 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
     private var isCommitted = false
     private var fontFamily: String?
     private var fontSize: CGFloat
+    private let style: TextBoxStyleBridge
     private var minimumHeight: CGFloat = InlineTextEditorOverlay.lineGrowthStep + InlineTextEditorOverlay.annotationPadding * 2
     private nonisolated(unsafe) var mouseDownMonitor: Any?
 
@@ -88,6 +89,7 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
     ) {
         self.fontFamily = fontFamily
         self.fontSize = max(8.0, min(200.0, fontSize))
+        self.style = style
         super.init(frame: .zero)
         wantsLayer = true
         layer?.isOpaque = false
@@ -158,8 +160,11 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
         )
         host.addSubview(self)
         if !initialText.isEmpty {
-            layer?.backgroundColor = NSColor.white.cgColor
-            layer?.isOpaque = true
+            // Cover the original glyphs. Solid-pill callouts keep their fill so light ink stays readable.
+            if style != .solidPill {
+                layer?.backgroundColor = NSColor.white.cgColor
+                layer?.isOpaque = true
+            }
             textView.string = initialText
             textDidChange(Notification(name: NSText.didChangeNotification))
         }
