@@ -21,6 +21,7 @@ extension EditorWindowController {
         width: CGFloat,
         height: CGFloat,
         style: TextBoxStyleBridge,
+        initialText: String = "",
         commit: @escaping (String, String?, Float) throws -> Void
     ) {
         let overlay = InlineTextEditorOverlay(
@@ -40,7 +41,13 @@ extension EditorWindowController {
         overlay.onCancel = { [weak self] in
             self?.setStatusText(L.tr("editor.status.none_selected"))
         }
-        overlay.start(on: canvasView, anchor: anchor, width: width, height: height)
+        overlay.start(
+            on: canvasView,
+            anchor: anchor,
+            width: width,
+            height: height,
+            initialText: initialText
+        )
     }
 
     /// Synchronizes toolbar font family & font size controls after confirming text input.
@@ -341,42 +348,42 @@ extension EditorWindowController {
             else { return nil }
             return CGPoint(x: tx, y: ty)
         }()
-        guard let prompt = EditorTextPromptPanel.runModal(
-            installedFontFamilies: installedFontFamilies,
-            initialFontFamily: family,
-            initialFontSize: size,
-            textColor: activeColor,
+        let style = textBoxStyleBridge(for: styleStr)
+        presentInlineTextEditor(
+            anchor: CGPoint(x: CGFloat(x), y: CGFloat(y)),
+            width: 220,
+            height: max(24, CGFloat(size) + 12),
+            style: type == "callout" ? style : .transparentHalo,
             initialText: text
-        ) else { return }
-        syncToolbarAfterTextPrompt(fontFamily: prompt.fontFamily, fontSize: prompt.fontSize)
-        do {
+        ) { [weak self] newText, newFamily, newSize in
+            guard let self,
+                  !newText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { return }
             let json: String
             if type == "callout", let tip = tailTip {
-                json = try buildCalloutAnnotationJSON(
+                json = try self.buildCalloutAnnotationJSON(
                     x: x,
                     y: y,
-                    text: prompt.text,
-                    fontFamily: prompt.fontFamily,
-                    fontSize: prompt.fontSize,
-                    color: activeColor,
+                    text: newText,
+                    fontFamily: newFamily ?? family,
+                    fontSize: newSize,
+                    color: self.activeColor,
                     tailTip: tip,
                     style: styleStr
                 )
             } else {
-                json = try buildTextAnnotationJSON(
+                json = try self.buildTextAnnotationJSON(
                     x: x,
                     y: y,
-                    text: prompt.text,
-                    fontFamily: prompt.fontFamily,
-                    fontSize: prompt.fontSize,
-                    color: activeColor
+                    text: newText,
+                    fontFamily: newFamily ?? family,
+                    fontSize: newSize,
+                    color: self.activeColor
                 )
             }
             try tab.session.updateAnnotationJSON(id: id, kindJSON: json)
-            tabBar.reload(tabs: tabs, activeTabID: activeTabID)
-            refreshRenderedImage()
-        } catch {
-            NSAlert(error: error).runModal()
+            self.tabBar.reload(tabs: self.tabs, activeTabID: self.activeTabID)
+            self.refreshRenderedImage()
         }
     }
 

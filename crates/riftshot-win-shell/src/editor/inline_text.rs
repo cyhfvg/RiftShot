@@ -75,6 +75,10 @@ pub(crate) struct InlineTextSpec {
     pub color: RgbaColor,
     /// Effective DPI of the editor window.
     pub dpi: u32,
+    /// Existing annotation to rewrite, or `None` when creating a new text/callout.
+    pub editing_id: Option<u64>,
+    /// Prefill text when re-editing an existing annotation.
+    pub initial_text: Option<String>,
 }
 
 /// Window procedure signature shared by the `EDIT` control and its subclass.
@@ -100,6 +104,8 @@ struct InlineTextState {
     font: HFONT,
     /// Cached solid parchment brush returned by `WM_CTLCOLOREDIT` (deleted on teardown).
     bg_brush: HBRUSH,
+    /// Existing annotation rewritten on commit, if this overlay is re-editing.
+    editing_id: Option<u64>,
 }
 
 /// Returns whether an inline text editor overlay is currently mounted on the canvas.
@@ -198,6 +204,8 @@ pub(crate) fn start(canvas_hwnd: HWND, vp: &CanvasViewport, spec: InlineTextSpec
         font_size,
         color,
         dpi,
+        editing_id,
+        initial_text,
     } = spec;
     if is_active() {
         finish(true);
@@ -246,6 +254,13 @@ pub(crate) fn start(canvas_hwnd: HWND, vp: &CanvasViewport, spec: InlineTextSpec
     if edit_hwnd.is_null() {
         return false;
     }
+    if let Some(text) = initial_text.as_deref().filter(|text| !text.is_empty()) {
+        let wide = to_wide_null(text);
+        // SAFETY: Prefilling the live `EDIT` control with the existing annotation text.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::SetWindowTextW(edit_hwnd, wide.as_ptr());
+        }
+    }
 
     let monospace = font_family.as_deref().is_some_and(|face| {
         face.eq_ignore_ascii_case("Consolas") || face.eq_ignore_ascii_case("Courier New")
@@ -285,6 +300,7 @@ pub(crate) fn start(canvas_hwnd: HWND, vp: &CanvasViewport, spec: InlineTextSpec
             color,
             font,
             bg_brush,
+            editing_id,
         });
     });
 
@@ -539,7 +555,11 @@ pub(crate) fn finish(accept: bool) {
             // callout, then restore the tool the click selected.
             let prev_tool = tab.ctrl.tool();
             tab.ctrl.set_tool(kind_tool);
-            let res = if let Some(tip) = st.tail_anchor {
+            let res = if let Some(id) = st.editing_id {
+                tab.ctrl
+                    .rewrite_text_annotation(id, text, bmp)
+                    .map(|updated| updated.then_some(id))
+            } else if let Some(tip) = st.tail_anchor {
                 tab.ctrl.commit_stroke(&[tip, bubble], Some(text), bmp)
             } else {
                 tab.ctrl.commit_stroke(&[bubble], Some(text), bmp)

@@ -132,7 +132,13 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: `overlay.start(on: canvasView, anchor: pt, width: 220, height: 60)`
-    public func start(on host: NSView, anchor: CGPoint, width: CGFloat, height: CGFloat) {
+    public func start(
+        on host: NSView,
+        anchor: CGPoint,
+        width: CGFloat,
+        height: CGFloat,
+        initialText: String = ""
+    ) {
         let origin: CGPoint
         if let canvas = host as? EditorCanvasView {
             origin = canvas.contentOrigin
@@ -151,6 +157,9 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
             height: boxH
         )
         host.addSubview(self)
+        if !initialText.isEmpty {
+            textView.string = initialText
+        }
         host.window?.makeFirstResponder(textView)
         textView.scrollToVisible(.zero)
         textView.setSelectedRange(NSRange(location: 0, length: 0))

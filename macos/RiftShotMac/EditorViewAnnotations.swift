@@ -639,6 +639,70 @@ extension EditorWindowController {
         syncCanvasSelection(tab: tab)
     }
 
+    /// Re-rasterizes a resized text or callout at the final font size, then closes the undo group.
+    ///
+    /// Handle drags bilinear-scale the previous bitmap for live preview. Replacing that bitmap on
+    /// mouse-up keeps repeated resizes sharp.
+    ///
+    /// - Parameters:
+    ///   - handle: Snake-case handle that was dragged.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called from `EditorCanvasView.mouseUp` after a handle drag.
+    func finishSelectedTextResize(handle: String) {
+        guard let tab = activeTab, let id = tab.selectedAnnotationID,
+              var kind = findAnnotationKindDict(in: tab.session, id: id),
+              let type = kind["type"] as? String,
+              type == "text" || type == "callout",
+              let text = kind["text"] as? String
+        else {
+            endSelectionDrag()
+            return
+        }
+        let family = kind["font_family"] as? String
+        let size = (kind["font_size"] as? NSNumber)?.floatValue ?? fontSize
+        let color: NSColor = {
+            guard let col = kind["text_color"] as? [String: Any],
+                  let r = (col["r"] as? NSNumber)?.doubleValue,
+                  let g = (col["g"] as? NSNumber)?.doubleValue,
+                  let b = (col["b"] as? NSNumber)?.doubleValue,
+                  let a = (col["a"] as? NSNumber)?.doubleValue
+            else { return activeColor }
+            return NSColor(srgbRed: r / 255.0, green: g / 255.0, blue: b / 255.0, alpha: a / 255.0)
+        }()
+        if let bmp = MacScreenCapture.rasterizeNativeText(
+            text,
+            fontFamily: family,
+            fontSize: CGFloat(size),
+            color: color
+        ) {
+            let oldW = ((kind["raster_bitmap"] as? [String: Any])?["width"] as? NSNumber)?.floatValue
+                ?? Float(bmp.width)
+            let oldH = ((kind["raster_bitmap"] as? [String: Any])?["height"] as? NSNumber)?.floatValue
+                ?? Float(bmp.height)
+            var x = (kind["x"] as? NSNumber)?.floatValue ?? 0
+            var y = (kind["y"] as? NSNumber)?.floatValue ?? 0
+            if handle == "top_left" || handle == "left" || handle == "bottom_left" {
+                x -= Float(bmp.width) - oldW
+            }
+            if handle == "top_left" || handle == "top" || handle == "top_right" {
+                y -= Float(bmp.height) - oldH
+            }
+            kind["x"] = x
+            kind["y"] = y
+            kind["raster_bitmap"] = [
+                "width": bmp.width,
+                "height": bmp.height,
+                "rgba": bmp.rgba.base64EncodedString(),
+            ]
+            if let json = try? encodeDict(kind) {
+                try? tab.session.updateAnnotationJSONCoalesced(id: id, kindJSON: json)
+            }
+        }
+        endSelectionDrag()
+        refreshRenderedImage()
+    }
+
     /// Parses and applies a user-entered font size string (such as `"24"` or `"24px"`) clamped to `8...200`.
     ///
     /// - Parameters:

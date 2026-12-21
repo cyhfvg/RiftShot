@@ -196,6 +196,55 @@ fn text_font_family_and_size_are_independent_of_stroke_and_restyle_selected_text
 }
 
 #[test]
+fn selected_callout_style_and_resize_bitmap_replace_keep_the_anchor() {
+    use riftshot_core::annotate::RasterTextBitmap;
+    use riftshot_core::capture_math::ResizeHandle;
+
+    let base = RgbaImage::filled(160, 120, RgbaColor::white()).expect("valid");
+    let mut editor = WinEditorController::new(base);
+    editor.set_tool(WinEditorTool::Callout);
+    editor
+        .commit_stroke(
+            &[Point2D::new(20.0, 80.0), Point2D::new(40.0, 30.0)],
+            Some("Note".to_string()),
+            Some(RasterTextBitmap {
+                width: 20,
+                height: 10,
+                rgba: std::sync::Arc::from([255, 0, 0, 255].repeat(200)),
+            }),
+        )
+        .expect("commit callout");
+    let (txt, _, _, _) = editor.selected_text_style().expect("callout style");
+    assert_eq!(txt, "Note");
+
+    editor.begin_move_gesture();
+    editor
+        .resize_selected(ResizeHandle::TopLeft, -4.0, -4.0)
+        .expect("resize");
+    let replaced = editor
+        .replace_selected_text_bitmap(
+            ResizeHandle::TopLeft,
+            RasterTextBitmap {
+                width: 24,
+                height: 12,
+                rgba: std::sync::Arc::from([0, 255, 0, 255].repeat(288)),
+            },
+        )
+        .expect("replace bitmap");
+    editor.end_move_gesture();
+    assert!(replaced);
+    match &editor.session.items()[0].kind {
+        riftshot_core::annotate::AnnotationKind::Callout {
+            raster_bitmap: Some(bmp),
+            ..
+        } => {
+            assert_eq!((bmp.width, bmp.height), (24, 12));
+        }
+        other => panic!("expected callout, got {other:?}"),
+    }
+}
+
+#[test]
 fn multi_tab_editor_workspace_isolates_history_and_exports_tabs_for_stitching() {
     crate::state::switch_language("en");
     let mut ws = WinEditorWorkspace::new();

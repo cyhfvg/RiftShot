@@ -50,6 +50,7 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     var onMoveSelected: ((CGFloat, CGFloat) -> Void)?
     var onBeginSelectionDrag: (() -> Void)?
     var onEndSelectionDrag: (() -> Void)?
+    var onFinishResize: ((String) -> Void)?
     var onResizeSelected: ((String, CGFloat, CGFloat) -> Void)?
     var onDoubleClick: (() -> Void)?
     var onMarqueeSelect: ((NSRect) -> Void)?

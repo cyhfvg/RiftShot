@@ -23,6 +23,8 @@ mod win32_export;
 #[cfg(windows)]
 mod win32_canvas;
 #[cfg(windows)]
+mod win32_canvas_chrome;
+#[cfg(windows)]
 mod win32_canvas_paint;
 #[cfg(windows)]
 mod win32_canvas_scroll;

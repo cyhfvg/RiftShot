@@ -365,7 +365,7 @@ pub fn open_editor_window(image: RgbaImage, title: Option<String>) -> Result<()>
         lpszClassName: main_cls.as_ptr(),
     };
     let wc_canvas = WNDCLASSW {
-        style: 0,
+        style: windows_sys::Win32::UI::WindowsAndMessaging::CS_DBLCLKS,
         lpfnWndProc: Some(editor_canvas_wnd_proc),
         cbClsExtra: 0,
         cbWndExtra: 0,

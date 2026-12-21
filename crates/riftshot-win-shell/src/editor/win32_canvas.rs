@@ -13,8 +13,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, GetClientRect, WM_CAPTURECHANGED, WM_CTLCOLOREDIT, WM_ERASEBKGND, WM_HSCROLL,
-    WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR, WM_SYSKEYDOWN, WM_VSCROLL,
+    WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+    WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR, WM_SYSKEYDOWN, WM_VSCROLL,
 };
 
 use super::WinEditorTool;
@@ -90,6 +90,17 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
         }
         WM_CAPTURECHANGED => {
             let mut needs_repaint = false;
+            let lost_resize = EDITOR.with(|slot| {
+                let ed = slot.borrow_mut();
+                let ed = ed.as_ref().filter(|ed| ed.canvas_hwnd == hwnd)?;
+                ed.resizing_handle
+            });
+            if let Some(handle) = lost_resize {
+                let _ = super::win32_style_menu::rerasterize_selected_text_after_resize(
+                    editor_hwnd,
+                    handle,
+                );
+            }
             EDITOR.with(|slot| {
                 if let Some(ed) = slot.borrow_mut().as_mut()
                     && ed.canvas_hwnd == hwnd
@@ -186,6 +197,18 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             }
             // SAFETY: Default Win32 handling for controls that are not the inline editor.
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        WM_LBUTTONDBLCLK => {
+            if inline_text::is_active() {
+                return 0;
+            }
+            let Some(vp) = current_canvas_viewport(editor_hwnd, hwnd) else {
+                return 0;
+            };
+            if super::win32_canvas_chrome::edit_selected_text_annotation(editor_hwnd, hwnd, &vp) {
+                return 0;
+            }
+            0
         }
         WM_LBUTTONDOWN => {
             if inline_text::is_active() {
@@ -413,6 +436,8 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                             font_size,
                             color,
                             dpi,
+                            editing_id: None,
+                            initial_text: None,
                         },
                     ) {
                         tracing::warn!("unable to mount the inline text editor overlay");
@@ -641,7 +666,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
         }
         WM_SETCURSOR => {
             // SAFETY: Updating the canvas cursor from the active tool and hovered selection chrome.
-            unsafe { set_editor_canvas_cursor(editor_hwnd, hwnd) };
+            unsafe { super::win32_canvas_chrome::set_editor_canvas_cursor(editor_hwnd, hwnd) };
             1
         }
         WM_LBUTTONUP => {
@@ -656,17 +681,36 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             };
             let (ix, iy) = vp.screen_to_image(low_x, low_y);
 
+            let finished_resize = EDITOR.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
+                let handle = ed.resizing_handle.take()?;
+                if let Some(tab) = ed.workspace.active_tab_mut() {
+                    tab.ctrl.session.end_drag_preview();
+                }
+                Some(handle)
+            });
+            if let Some(handle) = finished_resize {
+                let _ = super::win32_style_menu::rerasterize_selected_text_after_resize(
+                    editor_hwnd,
+                    handle,
+                );
+                EDITOR.with(|slot| {
+                    if let Some(ed) = slot.borrow_mut().as_mut().filter(|e| e.hwnd == editor_hwnd)
+                        && let Some(tab) = ed.workspace.active_tab_mut()
+                    {
+                        tab.ctrl.end_move_gesture();
+                    }
+                });
+                // SAFETY: Releasing pointer capture taken while resizing.
+                unsafe { ReleaseCapture() };
+                refresh_editor_canvas(editor_hwnd, None);
+                return 0;
+            }
+
             let commit = EDITOR.with(|slot| {
                 let mut guard = slot.borrow_mut();
                 let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
-                if ed.resizing_handle.is_some() {
-                    ed.resizing_handle = None;
-                    if let Some(tab) = ed.workspace.active_tab_mut() {
-                        tab.ctrl.end_move_gesture();
-                        tab.ctrl.session.end_drag_preview();
-                    }
-                    return None;
-                }
                 if ed.dragging_selection {
                     ed.dragging_selection = false;
                     if let Some(tab) = ed.workspace.active_tab_mut() {
@@ -760,6 +804,8 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                             font_size,
                             color,
                             dpi,
+                            editing_id: None,
+                            initial_text: None,
                         },
                     ) {
                         tracing::warn!("unable to mount the inline callout editor overlay");
@@ -869,63 +915,5 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             // SAFETY: Default Win32 message forwarding.
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
-    }
-}
-
-/// Sets the editor canvas cursor from the active tool and hovered selection handle or outline.
-///
-/// # Arguments
-/// * `editor_hwnd` - Owning top-level Editor window.
-/// * `canvas_hwnd` - Canvas child window under the pointer.
-///
-/// # Returns
-/// * `()` - Updates the current Win32 cursor.
-///
-/// # Safety
-/// * Call from the canvas `WM_SETCURSOR` handler on the UI thread.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// unsafe { set_editor_canvas_cursor(editor_hwnd, canvas_hwnd) };
-/// ```
-unsafe fn set_editor_canvas_cursor(editor_hwnd: HWND, canvas_hwnd: HWND) {
-    use riftshot_core::capture_math::ResizeHandle;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        IDC_ARROW, IDC_CROSS, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE,
-        IDC_SIZEWE, LoadCursorW, SetCursor,
-    };
-
-    let cursor = EDITOR.with(|slot| {
-        let guard = slot.borrow();
-        let Some(ed) = guard.as_ref().filter(|e| e.hwnd == editor_hwnd) else {
-            return IDC_ARROW;
-        };
-        if ed.canvas_panning {
-            return IDC_SIZEALL;
-        }
-        match ed.workspace.tool() {
-            WinEditorTool::Select => match ed.hover_handle {
-                Some(ResizeHandle::TopLeft | ResizeHandle::BottomRight) => IDC_SIZENWSE,
-                Some(ResizeHandle::TopRight | ResizeHandle::BottomLeft) => IDC_SIZENESW,
-                Some(ResizeHandle::Top | ResizeHandle::Bottom) => IDC_SIZENS,
-                Some(ResizeHandle::Left | ResizeHandle::Right) => IDC_SIZEWE,
-                Some(ResizeHandle::LineStart | ResizeHandle::LineEnd | ResizeHandle::Move) => {
-                    IDC_SIZEALL
-                }
-                _ if ed.hover_outline => IDC_SIZEALL,
-                _ => IDC_ARROW,
-            },
-            WinEditorTool::Text | WinEditorTool::Callout => IDC_IBEAM,
-            WinEditorTool::Eraser => IDC_CROSS,
-            _ => IDC_CROSS,
-        }
-    });
-    let _ = canvas_hwnd;
-    // SAFETY: Loading a stock system cursor on the UI thread.
-    unsafe {
-        SetCursor(LoadCursorW(ptr::null_mut(), cursor));
     }
 }

@@ -7,7 +7,7 @@ use riftshot_core::image_buf::{RgbaColor, RgbaImage};
 use super::{WinEditorController, selection};
 
 impl WinEditorController {
-    /// Returns text content & style metadata if the currently selected annotation is an [`AnnotationKind::Text`].
+    /// Returns text content and style metadata if the selected annotation is text or a callout.
     ///
     /// # Arguments
     /// * `&self` - Controller reference.
@@ -43,6 +43,13 @@ impl WinEditorController {
             .find(|it| it.id == sel_id)
             .and_then(|it| match &it.kind {
                 AnnotationKind::Text {
+                    text,
+                    font_family,
+                    font_size,
+                    text_color,
+                    ..
+                }
+                | AnnotationKind::Callout {
                     text,
                     font_family,
                     font_size,
@@ -165,46 +172,207 @@ impl WinEditorController {
         let Some(sel_id) = self.selected_id else {
             return Ok(false);
         };
-        let existing = self
+        let Some(existing) = self
             .session
             .items()
             .iter()
             .find(|it| it.id == sel_id)
-            .and_then(|it| match &it.kind {
-                AnnotationKind::Text {
-                    x,
-                    y,
-                    text,
-                    background_color,
-                    padding,
-                    corner_radius,
-                    ..
-                } => Some((
-                    *x,
-                    *y,
-                    text.clone(),
-                    *background_color,
-                    *padding,
-                    *corner_radius,
-                )),
-                _ => None,
-            });
-        let Some((x, y, text, background_color, padding, corner_radius)) = existing else {
+            .map(|it| it.kind.clone())
+        else {
             return Ok(false);
         };
-        let updated = AnnotationKind::Text {
-            x,
-            y,
-            text,
-            font_family: self.font_family.clone(),
-            font_size: self.font_size,
-            text_color: self.color,
-            background_color,
-            padding,
-            corner_radius,
-            raster_bitmap,
+        let updated = match existing {
+            AnnotationKind::Text {
+                x,
+                y,
+                text,
+                background_color,
+                padding,
+                corner_radius,
+                ..
+            } => AnnotationKind::Text {
+                x,
+                y,
+                text,
+                font_family: self.font_family.clone(),
+                font_size: self.font_size,
+                text_color: self.color,
+                background_color,
+                padding,
+                corner_radius,
+                raster_bitmap,
+            },
+            AnnotationKind::Callout {
+                x,
+                y,
+                text,
+                background_color,
+                padding,
+                corner_radius,
+                style,
+                tail_tip,
+                ..
+            } => AnnotationKind::Callout {
+                x,
+                y,
+                text,
+                font_family: self.font_family.clone(),
+                font_size: self.font_size,
+                text_color: self.color,
+                background_color,
+                padding,
+                corner_radius,
+                style,
+                tail_tip,
+                raster_bitmap,
+            },
+            _ => return Ok(false),
         };
         self.session.update_item(sel_id, updated)?;
+        Ok(true)
+    }
+
+    /// Rewrites the text and bitmap of an existing text or callout annotation.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable controller.
+    /// * `id` - Annotation identifier.
+    /// * `text` - Replacement UTF-8 string.
+    /// * `raster_bitmap` - Fresh native glyph bitmap, if rasterization succeeded.
+    ///
+    /// # Returns
+    /// * `CoreResult<bool>` - `true` when `id` is a text or callout annotation.
+    ///
+    /// # Errors / Exceptions
+    /// * Returns [`riftshot_core::error::CoreError`] when the annotation is missing or invalid.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// ctrl.rewrite_text_annotation(1, "Hello".into(), bmp)?;
+    /// ```
+    pub fn rewrite_text_annotation(
+        &mut self,
+        id: u64,
+        text: String,
+        raster_bitmap: Option<RasterTextBitmap>,
+    ) -> CoreResult<bool> {
+        let Some(mut kind) = self
+            .session
+            .items()
+            .iter()
+            .find(|it| it.id == id)
+            .map(|it| it.kind.clone())
+        else {
+            return Ok(false);
+        };
+        match &mut kind {
+            AnnotationKind::Text {
+                text: slot,
+                font_family,
+                font_size,
+                text_color,
+                raster_bitmap: bmp,
+                ..
+            }
+            | AnnotationKind::Callout {
+                text: slot,
+                font_family,
+                font_size,
+                text_color,
+                raster_bitmap: bmp,
+                ..
+            } => {
+                *slot = text;
+                *font_family = self.font_family.clone();
+                *font_size = self.font_size;
+                *text_color = self.color;
+                *bmp = raster_bitmap;
+            }
+            _ => return Ok(false),
+        }
+        self.session.update_item(id, kind)?;
+        self.selected_id = Some(id);
+        Ok(true)
+    }
+
+    /// Replaces the selected text or callout bitmap after a handle resize and keeps the anchored corner.
+    ///
+    /// Handle drags bilinear-scale the previous bitmap for live preview. This writes a freshly
+    /// rasterized bitmap at the final `font_size` so repeated resizes stay sharp.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable controller.
+    /// * `handle` - Handle that was dragged, used to keep the opposite corner fixed.
+    /// * `raster_bitmap` - Fresh native glyph bitmap at the current font size.
+    ///
+    /// # Returns
+    /// * `CoreResult<bool>` - `true` when a selected text or callout bitmap was replaced.
+    ///
+    /// # Errors / Exceptions
+    /// * Returns [`riftshot_core::error::CoreError`] when the updated annotation fails validation.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// ctrl.replace_selected_text_bitmap(ResizeHandle::TopLeft, bmp)?;
+    /// ```
+    pub fn replace_selected_text_bitmap(
+        &mut self,
+        handle: riftshot_core::capture_math::ResizeHandle,
+        raster_bitmap: RasterTextBitmap,
+    ) -> CoreResult<bool> {
+        let Some(sel_id) = self.selected_id else {
+            return Ok(false);
+        };
+        let Some(mut kind) = self
+            .session
+            .items()
+            .iter()
+            .find(|it| it.id == sel_id)
+            .map(|it| it.kind.clone())
+        else {
+            return Ok(false);
+        };
+        let (x, y, old_w, old_h, slot) = match &mut kind {
+            AnnotationKind::Text {
+                x,
+                y,
+                raster_bitmap: slot,
+                ..
+            }
+            | AnnotationKind::Callout {
+                x,
+                y,
+                raster_bitmap: slot,
+                ..
+            } => {
+                let (old_w, old_h) = slot.as_ref().map_or(
+                    (raster_bitmap.width as f32, raster_bitmap.height as f32),
+                    |bmp| (bmp.width as f32, bmp.height as f32),
+                );
+                (x, y, old_w, old_h, slot)
+            }
+            _ => return Ok(false),
+        };
+        let new_w = raster_bitmap.width as f32;
+        let new_h = raster_bitmap.height as f32;
+        if matches!(
+            handle,
+            riftshot_core::capture_math::ResizeHandle::TopLeft
+                | riftshot_core::capture_math::ResizeHandle::Left
+                | riftshot_core::capture_math::ResizeHandle::BottomLeft
+        ) {
+            *x -= new_w - old_w;
+        }
+        if matches!(
+            handle,
+            riftshot_core::capture_math::ResizeHandle::TopLeft
+                | riftshot_core::capture_math::ResizeHandle::Top
+                | riftshot_core::capture_math::ResizeHandle::TopRight
+        ) {
+            *y -= new_h - old_h;
+        }
+        *slot = Some(raster_bitmap);
+        self.session.update_item_coalesced(sel_id, kind)?;
         Ok(true)
     }
 

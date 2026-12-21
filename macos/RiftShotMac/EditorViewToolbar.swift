@@ -572,6 +572,9 @@ extension EditorWindowController {
         canvasView.onEndSelectionDrag = { [weak self] in
             self?.endSelectionDrag()
         }
+        canvasView.onFinishResize = { [weak self] handle in
+            self?.finishSelectedTextResize(handle: handle)
+        }
         canvasView.onResizeSelected = { [weak self] handle, dx, dy in
             self?.handleResizeSelected(handle: handle, dx: dx, dy: dy)
         }

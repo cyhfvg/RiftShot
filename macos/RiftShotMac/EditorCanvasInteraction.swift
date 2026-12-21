@@ -222,9 +222,9 @@ extension EditorCanvasView {
             return
         }
         if activeTool == .select {
-            if resizingHandle != nil {
+            if let handle = resizingHandle {
                 resizingHandle = nil
-                onEndSelectionDrag?()
+                onFinishResize?(handle)
             } else if draggingSelection {
                 onEndSelectionDrag?()
             } else if let marquee = marqueeRect {
