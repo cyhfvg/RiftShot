@@ -284,46 +284,79 @@ extension EditorWindowController {
                   self.activeTab?.id == targetTab.id,
                   targetTab.selectedAnnotationID == targetID
             else { return }
-            do {
-                try targetTab.session.beginGesture()
-                let updatedJSON: String
-                if type == "callout", let tip = tailTip {
-                    updatedJSON = try self.buildCalloutAnnotationJSON(
-                        x: x,
-                        y: y,
-                        text: text,
-                        fontFamily: self.activeFontFamily,
-                        fontSize: self.fontSize,
-                        color: self.activeColor,
-                        tailTip: tip,
-                        style: self.activeCalloutStyle
-                    )
-                } else {
-                    updatedJSON = try self.buildTextAnnotationJSON(
-                        x: x,
-                        y: y,
-                        text: text,
-                        fontFamily: self.activeFontFamily,
-                        fontSize: self.fontSize,
-                        color: self.activeColor
-                    )
-                }
-                try targetTab.session.updateAnnotationJSONCoalesced(id: targetID, kindJSON: updatedJSON)
-                try targetTab.session.endGesture()
-                self.tabBar.reload(tabs: self.tabs, activeTabID: self.activeTabID)
-                self.refreshRenderedImage()
-                let fontName = self.activeFontFamily ?? L.tr("editor.font_default")
-                self.setStatusText(
-                    L.tr("editor.status.text_updated", ["font": fontName, "size": "\(Int(self.fontSize.rounded()))"])
-                )
-            } catch {
-                NSAlert(error: error).runModal()
-            }
+            self.applySelectedTextStyleNow(
+                tab: targetTab,
+                id: targetID,
+                type: type,
+                text: text,
+                x: x,
+                y: y,
+                tailTip: tailTip
+            )
         }
         styleDebounceWorkItem?.cancel()
         let workItem = DispatchWorkItem(block: apply)
         styleDebounceWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: workItem)
+    }
+
+    /// Writes the current toolbar text style onto one selected text or callout annotation.
+    ///
+    /// - Parameters:
+    ///   - tab: Tab that owns the annotation.
+    ///   - id: Annotation identifier.
+    ///   - type: `"text"` or `"callout"`.
+    ///   - text: Current annotation string.
+    ///   - x: Annotation origin X in image pixels.
+    ///   - y: Annotation origin Y in image pixels.
+    ///   - tailTip: Callout tail tip, or `nil` for plain text.
+    /// - Returns: None.
+    /// - Throws: Never; session errors are shown in an alert.
+    /// - Example: Called by the delayed text-style debounce and by `flushPendingTextStyleIfNeeded`.
+    func applySelectedTextStyleNow(
+        tab: EditorTabItem,
+        id: UInt64,
+        type: String,
+        text: String,
+        x: Float,
+        y: Float,
+        tailTip: CGPoint?
+    ) {
+        do {
+            try tab.session.beginGesture()
+            let updatedJSON: String
+            if type == "callout", let tip = tailTip {
+                updatedJSON = try buildCalloutAnnotationJSON(
+                    x: x,
+                    y: y,
+                    text: text,
+                    fontFamily: activeFontFamily,
+                    fontSize: fontSize,
+                    color: activeColor,
+                    tailTip: tip,
+                    style: activeCalloutStyle
+                )
+            } else {
+                updatedJSON = try buildTextAnnotationJSON(
+                    x: x,
+                    y: y,
+                    text: text,
+                    fontFamily: activeFontFamily,
+                    fontSize: fontSize,
+                    color: activeColor
+                )
+            }
+            try tab.session.updateAnnotationJSONCoalesced(id: id, kindJSON: updatedJSON)
+            try tab.session.endGesture()
+            tabBar.reload(tabs: tabs, activeTabID: activeTabID)
+            refreshRenderedImage()
+            let fontName = activeFontFamily ?? L.tr("editor.font_default")
+            setStatusText(
+                L.tr("editor.status.text_updated", ["font": fontName, "size": "\(Int(fontSize.rounded()))"])
+            )
+        } catch {
+            NSAlert(error: error).runModal()
+        }
     }
 
 

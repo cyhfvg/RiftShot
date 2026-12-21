@@ -720,10 +720,35 @@ extension EditorWindowController {
     /// - Throws: Never.
     /// - Example: Called before switching tabs so a pending font change is not lost.
     func flushPendingTextStyleIfNeeded() {
-        guard let item = styleDebounceWorkItem else { return }
-        item.cancel()
+        guard styleDebounceWorkItem != nil else { return }
+        styleDebounceWorkItem?.cancel()
         styleDebounceWorkItem = nil
-        item.perform()
+        guard let tab = activeTab,
+              let id = tab.selectedAnnotationID,
+              let kind = findAnnotationKindDict(in: tab.session, id: id),
+              let type = kind["type"] as? String,
+              type == "text" || type == "callout",
+              let text = kind["text"] as? String,
+              let x = (kind["x"] as? NSNumber)?.floatValue,
+              let y = (kind["y"] as? NSNumber)?.floatValue
+        else { return }
+        let tailTip: CGPoint? = {
+            guard type == "callout",
+                  let tip = kind["tail_tip"] as? [String: Any],
+                  let tx = (tip["x"] as? NSNumber)?.doubleValue,
+                  let ty = (tip["y"] as? NSNumber)?.doubleValue
+            else { return nil }
+            return CGPoint(x: tx, y: ty)
+        }()
+        applySelectedTextStyleNow(
+            tab: tab,
+            id: id,
+            type: type,
+            text: text,
+            x: x,
+            y: y,
+            tailTip: tailTip
+        )
     }
 
     /// Syncs the shared toolbar to the active tab's current text or shape selection.

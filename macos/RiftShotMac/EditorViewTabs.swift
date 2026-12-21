@@ -115,6 +115,9 @@ extension EditorWindowController {
     /// - Example: `closeTab(id: tab.id)`
     func closeTab(id: UUID) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
+        if tabs[idx].id == activeTabID {
+            flushPendingTextStyleIfNeeded()
+        }
         if tabs[idx].isDirty {
             switch runUnsavedAnnotationsAlert() {
             case .alertFirstButtonReturn:
@@ -138,7 +141,6 @@ extension EditorWindowController {
             return
         }
         if closingActive {
-            flushPendingTextStyleIfNeeded()
             let nextIdx = min(idx, tabs.count - 1)
             activeTabID = tabs[nextIdx].id
             reloadActiveTabCanvas(reRender: false)
@@ -160,13 +162,13 @@ extension EditorWindowController {
     /// - Example: `moveTab(id: tab.id, to: 0)`
     func moveTab(id: UUID, to index: Int) {
         guard let from = tabs.firstIndex(where: { $0.id == id }) else { return }
+        flushPendingTextStyleIfNeeded()
         storeLiveCompositeIfNeeded()
         if from != index, tabs.indices.contains(index) {
             let item = tabs.remove(at: from)
             tabs.insert(item, at: index)
         }
         if activeTabID != id {
-            flushPendingTextStyleIfNeeded()
             saveCurrentTabScrollOrigin()
             activeTabID = id
             reloadActiveTabCanvas(reRender: false)
