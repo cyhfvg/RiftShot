@@ -66,7 +66,7 @@ extension EditorWindowController {
             let clamped = max(0, min(Self.strokePresets.count - 1, idx))
             self.strokeSize = Self.strokePresets[clamped]
             self.canvasView.eraserNibDiameter = CoreBridge.eraserNibDiameter(for: self.strokeSize)
-            self.applyStyleToSelection()
+            self.applyStyleToSelection(remapStroke: true)
         }
 
         populateLineStyleDropdown()

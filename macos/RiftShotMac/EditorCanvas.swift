@@ -111,7 +111,7 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     /// - Throws: Never.
     /// - Example: `if canvasView.cancelActiveGestureIfNeeded() { return }`
     func cancelActiveGestureIfNeeded() -> Bool {
-        let active = !strokePoints.isEmpty || draggingSelection || resizingHandle != nil || marqueeStart != nil || marqueeRect != nil
+        let active = !strokePoints.isEmpty || draggingSelection || resizingHandle != nil || marqueeStart != nil || marqueeRect != nil || fileDragArmed
         guard active else { return false }
         let wasDragging = draggingSelection || resizingHandle != nil
         strokePoints.removeAll()
@@ -119,6 +119,7 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         resizingHandle = nil
         marqueeStart = nil
         marqueeRect = nil
+        fileDragArmed = false
         if wasDragging {
             onEndSelectionDrag?()
         }

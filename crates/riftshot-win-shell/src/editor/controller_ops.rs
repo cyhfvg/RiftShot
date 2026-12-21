@@ -545,10 +545,13 @@ impl WinEditorController {
 
     /// Restyles the current selection with the active color, stroke width, and line style.
     ///
+    /// Highlighter marks keep their current nib width. Use [`Self::restyle_selected_from_toolbar`]
+    /// when the stroke dropdown itself changed.
+    ///
     /// # Arguments
     /// * `&mut self` - Mutable controller.
     /// * `color` - New stroke or fill color.
-    /// * `stroke_width` - New stroke width in image pixels.
+    /// * `stroke_width` - New stroke width in image pixels for non-highlighter marks.
     /// * `line_style` - Solid or dashed stroke style.
     ///
     /// # Returns
@@ -568,6 +571,33 @@ impl WinEditorController {
         line_style: LineStyle,
     ) -> CoreResult<bool> {
         selection::restyle_selected(self, color, stroke_width, line_style)
+    }
+
+    /// Restyles the current selection and maps a toolbar stroke preset onto highlighter width.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable controller.
+    /// * `color` - New stroke or fill color.
+    /// * `stroke_width` - Toolbar stroke preset in image pixels.
+    /// * `line_style` - Solid or dashed stroke style.
+    ///
+    /// # Returns
+    /// * `CoreResult<bool>` - `true` when at least one selected item changed.
+    ///
+    /// # Errors / Exceptions
+    /// * Returns an error when a selected item cannot be restyled.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// ctrl.restyle_selected_from_toolbar(RgbaColor::red(), 8.0, LineStyle::Solid)?;
+    /// ```
+    pub fn restyle_selected_from_toolbar(
+        &mut self,
+        color: RgbaColor,
+        stroke_width: f32,
+        line_style: LineStyle,
+    ) -> CoreResult<bool> {
+        selection::restyle_selected_from_toolbar(self, color, stroke_width, line_style)
     }
 
     /// Opens a pointer-drag undo group for the active annotation session.

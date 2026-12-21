@@ -36,6 +36,7 @@ extension EditorCanvasView {
         if activeTool == .select {
             draggingSelection = onSelectHitTest?(rawPt) ?? false
             lastSelectDragPt = rawPt
+            fileDragArmed = false
             if draggingSelection {
                 onBeginSelectionDrag?()
             } else if event.modifierFlags.contains(.option) {
@@ -250,6 +251,7 @@ extension EditorCanvasView {
             marqueeStart = nil
             marqueeRect = nil
             draggingSelection = false
+            fileDragArmed = false
             return
         }
         let committed = strokePoints

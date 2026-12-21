@@ -700,6 +700,35 @@ pub fn eraser_nib_diameter(stroke_size: f32) -> f32 {
     (stroke_size * 1.8).max(4.0)
 }
 
+/// Computes the highlighter nib width in image pixels from a toolbar stroke preset.
+///
+/// Drawing a highlighter uses `max(14, stroke_size * 4.5)`. Restyling a selected highlighter
+/// from the stroke dropdown must apply the same mapping so the mark stays a wide tint.
+///
+/// # Arguments
+/// * `stroke_size` - Selected toolbar stroke width in pixels.
+///
+/// # Returns
+/// * `f32` - Highlighter nib width in image pixels (`>= 14.0`).
+///
+/// # Errors / Exceptions
+/// * None. Non-finite inputs fall back to `14.0`.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::annotate::highlighter_nib_width;
+///
+/// assert_eq!(highlighter_nib_width(2.0), 14.0);
+/// assert!((highlighter_nib_width(8.0) - 36.0).abs() < 1e-4);
+/// ```
+#[must_use]
+pub fn highlighter_nib_width(stroke_size: f32) -> f32 {
+    if !stroke_size.is_finite() {
+        return 14.0;
+    }
+    (stroke_size * 4.5).max(14.0)
+}
+
 /// Serializable summary snapshot of an [`AnnotationSession`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionSnapshot {
