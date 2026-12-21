@@ -668,7 +668,7 @@ pub(super) fn execute_editor_target_inner(
                         .map(|tab| tab.ctrl.restyle_selected(style.0, style.1, style.2));
                     Some(ed.canvas_hwnd)
                 });
-                let _ = restyle_selected_text_if_any(hwnd);
+                let _ = restyle_selected_text_if_any(hwnd, false);
                 if let Some(ch) = canvas {
                     // SAFETY: Repainting color swatch pill and restoring focus to canvas.
                     unsafe {

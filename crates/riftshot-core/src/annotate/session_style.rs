@@ -148,7 +148,10 @@ impl super::AnnotationSession {
         ))
     }
 
-    /// Applies a new stroke/text color, stroke width, and line style to one annotation item.
+    /// Applies a new stroke color, stroke width, and line style to one shape annotation.
+    ///
+    /// Text and callout items are left unchanged. Their glyphs are re-rasterized by the shell
+    /// when the user changes font or color, and a stroke or dash edit must not rewrite them.
     ///
     /// # Arguments
     /// * `kind` - Annotation variant to update.
@@ -230,29 +233,6 @@ impl super::AnnotationSession {
                 *fill_color = color;
                 *text_color = RgbaColor::white();
                 *border_color = Some(RgbaColor::white());
-            }
-            AnnotationKind::Text {
-                text_color,
-                raster_bitmap,
-                ..
-            }
-            | AnnotationKind::Callout {
-                text_color,
-                raster_bitmap,
-                ..
-            } => {
-                *text_color = color;
-                if let Some(bmp) = raster_bitmap {
-                    let mut tinted = bmp.rgba.to_vec();
-                    for px in tinted.chunks_exact_mut(4) {
-                        if px[3] > 0 {
-                            px[0] = color.r;
-                            px[1] = color.g;
-                            px[2] = color.b;
-                        }
-                    }
-                    bmp.rgba = std::sync::Arc::from(tinted);
-                }
             }
             AnnotationKind::Mask { mask_color, .. } => {
                 *mask_color = color;
@@ -370,5 +350,36 @@ mod tests {
             }
             other => panic!("expected highlighter, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn restyle_leaves_text_and_callout_unchanged() {
+        let base = RgbaImage::filled(80, 40, RgbaColor::white()).expect("valid");
+        let mut session = AnnotationSession::new(base, 8);
+        let text_id = session
+            .add_item(AnnotationKind::Text {
+                x: 4.0,
+                y: 4.0,
+                text: "Hi".into(),
+                font_family: Some("Arial".into()),
+                font_size: 18.0,
+                text_color: RgbaColor::rgb(10, 20, 30),
+                background_color: None,
+                padding: 6.0,
+                corner_radius: 4.0,
+                raster_bitmap: None,
+            })
+            .expect("text");
+        let original = session
+            .items()
+            .iter()
+            .find(|item| item.id == text_id)
+            .expect("item")
+            .kind
+            .clone();
+        let restyled = session
+            .update_selected_style(text_id, RgbaColor::rgb(255, 0, 0), 22.0, LineStyle::Dashed)
+            .expect("restyle");
+        assert_eq!(restyled, original);
     }
 }

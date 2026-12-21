@@ -226,6 +226,7 @@ fn restyle_selected_with_width(
         return Ok(false);
     }
     editor.session.begin_gesture();
+    let mut changed = false;
     for id in ids {
         let item_width = editor
             .session
@@ -246,13 +247,23 @@ fn restyle_selected_with_width(
                 _ => stroke_width,
             })
             .unwrap_or(stroke_width);
+        let current = editor
+            .session
+            .items()
+            .iter()
+            .find(|item| item.id == id)
+            .map(|item| item.kind.clone());
         let kind = editor
             .session
             .update_selected_style(id, color, item_width, line_style)?;
+        if current.as_ref() == Some(&kind) {
+            continue;
+        }
         editor.session.update_item_coalesced(id, kind)?;
+        changed = true;
     }
     editor.session.end_gesture();
-    Ok(true)
+    Ok(changed)
 }
 
 /// Hit-tests `(x, y)` and replaces or toggles membership in the multi-selection set when `extend` is `true`.

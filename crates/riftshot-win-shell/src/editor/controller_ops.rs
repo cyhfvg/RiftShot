@@ -181,55 +181,137 @@ impl WinEditorController {
         else {
             return Ok(false);
         };
-        let updated = match existing {
-            AnnotationKind::Text {
-                x,
-                y,
-                text,
-                background_color,
-                padding,
-                corner_radius,
-                ..
-            } => AnnotationKind::Text {
-                x,
-                y,
-                text,
-                font_family: self.font_family.clone(),
-                font_size: self.font_size,
-                text_color: self.color,
-                background_color,
-                padding,
-                corner_radius,
-                raster_bitmap,
-            },
-            AnnotationKind::Callout {
-                x,
-                y,
-                text,
-                background_color,
-                padding,
-                corner_radius,
-                style,
-                tail_tip,
-                ..
-            } => AnnotationKind::Callout {
-                x,
-                y,
-                text,
-                font_family: self.font_family.clone(),
-                font_size: self.font_size,
-                text_color: self.color,
-                background_color,
-                padding,
-                corner_radius,
-                style,
-                tail_tip,
-                raster_bitmap,
-            },
-            _ => return Ok(false),
+        let Some(updated) = restyle_text_kind(
+            existing,
+            self.font_family.clone(),
+            self.font_size,
+            self.color,
+            raster_bitmap,
+        ) else {
+            return Ok(false);
         };
         self.session.update_item(sel_id, updated)?;
         Ok(true)
+    }
+
+    /// Returns each selected text or callout with the font stored on that annotation.
+    ///
+    /// # Arguments
+    /// * `&self` - Controller reference.
+    ///
+    /// # Returns
+    /// * `Vec<(u64, String, Option<String>, f32, RgbaColor)>` - `(id, text, font_family, font_size, color)`.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let texts = ctrl.selected_text_contents();
+    /// ```
+    #[must_use]
+    pub fn selected_text_contents(&self) -> Vec<(u64, String, Option<String>, f32, RgbaColor)> {
+        selection::selected_ids(self)
+            .into_iter()
+            .filter_map(|id| {
+                let kind = self
+                    .session
+                    .items()
+                    .iter()
+                    .find(|item| item.id == id)
+                    .map(|item| item.kind.clone())?;
+                match kind {
+                    AnnotationKind::Text {
+                        text,
+                        font_family,
+                        font_size,
+                        text_color,
+                        ..
+                    }
+                    | AnnotationKind::Callout {
+                        text,
+                        font_family,
+                        font_size,
+                        text_color,
+                        ..
+                    } => Some((id, text, font_family, font_size, text_color)),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+
+    /// Restyles every listed text or callout as one undo step.
+    ///
+    /// `toolbar_font` uses the controller font and keeps each annotation's color.
+    /// Otherwise the new controller color is applied and each annotation keeps its own font.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable controller.
+    /// * `rasters` - `(id, bitmap)` pairs rasterized with the font and color that will be stored.
+    /// * `toolbar_font` - `true` for a font-family or font-size edit. `false` for a color edit.
+    ///
+    /// # Returns
+    /// * `CoreResult<bool>` - `true` when at least one text or callout was updated.
+    ///
+    /// # Errors / Exceptions
+    /// * Returns [`riftshot_core::error::CoreError::InvalidAnnotation`] if an updated annotation fails validation.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// ctrl.apply_style_to_text_ids(&[(id, None)], false)?;
+    /// ```
+    pub fn apply_style_to_text_ids(
+        &mut self,
+        rasters: &[(u64, Option<RasterTextBitmap>)],
+        toolbar_font: bool,
+    ) -> CoreResult<bool> {
+        if rasters.is_empty() {
+            return Ok(false);
+        }
+        self.session.begin_gesture();
+        let mut changed = false;
+        for (id, raster) in rasters {
+            let Some(existing) = self
+                .session
+                .items()
+                .iter()
+                .find(|item| item.id == *id)
+                .map(|item| item.kind.clone())
+            else {
+                continue;
+            };
+            let (font_family, font_size, color) = match &existing {
+                AnnotationKind::Text {
+                    font_family,
+                    font_size,
+                    text_color,
+                    ..
+                }
+                | AnnotationKind::Callout {
+                    font_family,
+                    font_size,
+                    text_color,
+                    ..
+                } => {
+                    if toolbar_font {
+                        (self.font_family.clone(), self.font_size, *text_color)
+                    } else {
+                        (font_family.clone(), *font_size, self.color)
+                    }
+                }
+                _ => continue,
+            };
+            let Some(updated) =
+                restyle_text_kind(existing, font_family, font_size, color, raster.clone())
+            else {
+                continue;
+            };
+            self.session.update_item_coalesced(*id, updated)?;
+            changed = true;
+        }
+        self.session.end_gesture();
+        Ok(changed)
     }
 
     /// Rewrites the text and bitmap of an existing text or callout annotation.
@@ -830,5 +912,80 @@ impl WinEditorController {
     #[must_use]
     pub fn render(&self) -> RgbaImage {
         self.session.render_composited()
+    }
+}
+
+/// Rewrites font, size, color, and the glyph bitmap on a text or callout annotation.
+///
+/// # Arguments
+/// * `kind` - Existing annotation.
+/// * `font_family` - Font family to store.
+/// * `font_size` - Font size in pixels.
+/// * `color` - Text color.
+/// * `raster_bitmap` - Fresh glyph bitmap for this annotation's own string.
+///
+/// # Returns
+/// * `Option<AnnotationKind>` - Updated kind, or `None` when `kind` is not text or a callout.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let updated = restyle_text_kind(kind, None, 20.0, RgbaColor::black(), None);
+/// ```
+fn restyle_text_kind(
+    kind: AnnotationKind,
+    font_family: Option<String>,
+    font_size: f32,
+    color: RgbaColor,
+    raster_bitmap: Option<RasterTextBitmap>,
+) -> Option<AnnotationKind> {
+    match kind {
+        AnnotationKind::Text {
+            x,
+            y,
+            text,
+            background_color,
+            padding,
+            corner_radius,
+            ..
+        } => Some(AnnotationKind::Text {
+            x,
+            y,
+            text,
+            font_family,
+            font_size,
+            text_color: color,
+            background_color,
+            padding,
+            corner_radius,
+            raster_bitmap,
+        }),
+        AnnotationKind::Callout {
+            x,
+            y,
+            text,
+            background_color,
+            padding,
+            corner_radius,
+            style,
+            tail_tip,
+            ..
+        } => Some(AnnotationKind::Callout {
+            x,
+            y,
+            text,
+            font_family,
+            font_size,
+            text_color: color,
+            background_color,
+            padding,
+            corner_radius,
+            style,
+            tail_tip,
+            raster_bitmap,
+        }),
+        _ => None,
     }
 }

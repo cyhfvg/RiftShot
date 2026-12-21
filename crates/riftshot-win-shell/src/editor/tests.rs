@@ -494,3 +494,105 @@ fn restyle_highlighter_keeps_width_until_toolbar_stroke_changes() {
         other => panic!("expected highlighter, got {other:?}"),
     }
 }
+
+#[test]
+fn stroke_or_dash_restyle_does_not_rewrite_selected_text() {
+    use riftshot_core::annotate::LineStyle;
+
+    let base = RgbaImage::filled(160, 80, RgbaColor::white()).expect("valid");
+    let mut editor = WinEditorController::new(base);
+    editor.set_tool(WinEditorTool::Text);
+    editor.set_font_size(20.0);
+    editor.set_color(RgbaColor::rgb(10, 20, 30));
+    editor
+        .commit_drag(
+            Point2D::new(12.0, 12.0),
+            Point2D::new(12.0, 12.0),
+            Some("Hi".into()),
+        )
+        .expect("commit")
+        .expect("id");
+    let before = editor.selected_text_style().expect("text");
+    let changed = editor
+        .restyle_selected_from_toolbar(RgbaColor::rgb(255, 0, 0), 22.0, LineStyle::Dashed)
+        .expect("stroke");
+    assert!(!changed);
+    assert_eq!(editor.selected_text_style().expect("still text"), before);
+    assert!(editor.undo());
+    assert!(editor.selected_text_style().is_none());
+}
+
+#[test]
+fn color_restyle_updates_every_selected_text() {
+    let base = RgbaImage::filled(200, 80, RgbaColor::white()).expect("valid");
+    let mut editor = WinEditorController::new(base);
+    editor.set_tool(WinEditorTool::Text);
+    editor.set_color(RgbaColor::rgb(10, 20, 30));
+    let primary = editor
+        .commit_drag(
+            Point2D::new(8.0, 8.0),
+            Point2D::new(8.0, 8.0),
+            Some("A".into()),
+        )
+        .expect("commit")
+        .expect("id");
+    editor.selected_id = None;
+    let extra = editor
+        .commit_drag(
+            Point2D::new(80.0, 8.0),
+            Point2D::new(80.0, 8.0),
+            Some("B".into()),
+        )
+        .expect("commit")
+        .expect("id");
+    editor.selected_id = Some(primary);
+    editor.extra_ids.push(extra);
+    editor.set_font_family(Some("Consolas".to_string()));
+    editor.set_font_size(48.0);
+    editor.set_color(RgbaColor::rgb(0, 90, 200));
+    let before: Vec<_> = editor
+        .selected_text_contents()
+        .into_iter()
+        .map(|(id, _, family, size, _)| (id, family, size))
+        .collect();
+    let rasters: Vec<_> = before.iter().map(|(id, _, _)| (*id, None)).collect();
+    assert_eq!(rasters.len(), 2);
+    assert!(
+        editor
+            .apply_style_to_text_ids(&rasters, false)
+            .expect("recolor both")
+    );
+    for (id, family, size) in &before {
+        let item = editor
+            .session
+            .items()
+            .iter()
+            .find(|item| item.id == *id)
+            .expect("text");
+        match &item.kind {
+            riftshot_core::annotate::AnnotationKind::Text {
+                text_color,
+                font_family,
+                font_size,
+                ..
+            } => {
+                assert_eq!(*text_color, RgbaColor::rgb(0, 90, 200));
+                assert_eq!(font_family, family);
+                assert_eq!(*font_size, *size);
+            }
+            other => panic!("expected text, got {other:?}"),
+        }
+    }
+    assert!(editor.undo());
+    let restored = editor
+        .session
+        .items()
+        .iter()
+        .find(|item| item.id == extra)
+        .and_then(|item| match &item.kind {
+            riftshot_core::annotate::AnnotationKind::Text { text_color, .. } => Some(*text_color),
+            _ => None,
+        })
+        .expect("extra text");
+    assert_eq!(restored, RgbaColor::rgb(10, 20, 30));
+}
