@@ -91,10 +91,12 @@ extension EditorWindowController {
     /// - Example: `selectTab(id: tab.id)`
     func selectTab(id: UUID) {
         guard id != activeTabID, tabs.contains(where: { $0.id == id }) else { return }
+        flushPendingTextStyleIfNeeded()
         storeLiveCompositeIfNeeded()
         saveCurrentTabScrollOrigin()
         activeTabID = id
         reloadActiveTabCanvas(reRender: false)
+        syncToolbarToActiveSelection()
         tabBar.reload(tabs: tabs, activeTabID: activeTabID)
         updateWindowTitleAndStitchTabsState()
         refreshReadyStatusLabel()
@@ -136,9 +138,11 @@ extension EditorWindowController {
             return
         }
         if closingActive {
+            flushPendingTextStyleIfNeeded()
             let nextIdx = min(idx, tabs.count - 1)
             activeTabID = tabs[nextIdx].id
             reloadActiveTabCanvas(reRender: false)
+            syncToolbarToActiveSelection()
         }
         tabBar.reload(tabs: tabs, activeTabID: activeTabID)
         updateWindowTitleAndStitchTabsState()
@@ -162,9 +166,11 @@ extension EditorWindowController {
             tabs.insert(item, at: index)
         }
         if activeTabID != id {
+            flushPendingTextStyleIfNeeded()
             saveCurrentTabScrollOrigin()
             activeTabID = id
             reloadActiveTabCanvas(reRender: false)
+            syncToolbarToActiveSelection()
         }
         tabBar.reload(tabs: tabs, activeTabID: activeTabID)
         updateWindowTitleAndStitchTabsState()
@@ -209,7 +215,6 @@ extension EditorWindowController {
             contentSize: NSSize(width: max(1, srcW), height: max(1, srcH))
         )
         syncCanvasSelection(tab: tab)
-        syncToolbarToActiveSelection()
         scrollView.magnification = tab.magnification
         scrollView.contentView.scroll(to: tab.scrollOrigin)
         scrollView.reflectScrolledClipView(scrollView.contentView)

@@ -684,7 +684,6 @@ extension EditorWindowController {
         let colorKey: String? = switch type {
         case "rect", "ellipse": "stroke_color"
         case "step_number": "fill_color"
-        case "mask": "mask_color"
         case "line", "arrow", "pen", "highlighter": "color"
         default: nil
         }
@@ -714,12 +713,25 @@ extension EditorWindowController {
         }
     }
 
+    /// Applies any delayed text or callout restyle immediately.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called before switching tabs so a pending font change is not lost.
+    func flushPendingTextStyleIfNeeded() {
+        guard let item = styleDebounceWorkItem else { return }
+        item.cancel()
+        styleDebounceWorkItem = nil
+        item.perform()
+    }
+
     /// Syncs the shared toolbar to the active tab's current text or shape selection.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Called after `reloadActiveTabCanvas` restores another tab's selection.
+    /// - Example: Called after switching tabs restores another tab's selection.
     func syncToolbarToActiveSelection() {
         guard let tab = activeTab, let id = tab.selectedAnnotationID else { return }
         syncStyleControlsIfTextSelected(tab: tab, id: id)
