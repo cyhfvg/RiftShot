@@ -521,3 +521,69 @@ fn stroke_or_dash_restyle_does_not_rewrite_selected_text() {
     assert!(editor.undo());
     assert!(editor.selected_text_style().is_none());
 }
+
+#[test]
+fn color_restyle_updates_every_selected_text() {
+    let base = RgbaImage::filled(200, 80, RgbaColor::white()).expect("valid");
+    let mut editor = WinEditorController::new(base);
+    editor.set_tool(WinEditorTool::Text);
+    editor.set_color(RgbaColor::rgb(10, 20, 30));
+    let primary = editor
+        .commit_drag(
+            Point2D::new(8.0, 8.0),
+            Point2D::new(8.0, 8.0),
+            Some("A".into()),
+        )
+        .expect("commit")
+        .expect("id");
+    editor.selected_id = None;
+    let extra = editor
+        .commit_drag(
+            Point2D::new(80.0, 8.0),
+            Point2D::new(80.0, 8.0),
+            Some("B".into()),
+        )
+        .expect("commit")
+        .expect("id");
+    editor.selected_id = Some(primary);
+    editor.extra_ids.push(extra);
+    editor.set_color(RgbaColor::rgb(0, 90, 200));
+    let rasters: Vec<_> = editor
+        .selected_text_contents()
+        .into_iter()
+        .map(|(id, _)| (id, None))
+        .collect();
+    assert_eq!(rasters.len(), 2);
+    assert!(
+        editor
+            .apply_style_to_text_ids(&rasters)
+            .expect("recolor both")
+    );
+    for id in [primary, extra] {
+        let color = editor
+            .session
+            .items()
+            .iter()
+            .find(|item| item.id == id)
+            .and_then(|item| match &item.kind {
+                riftshot_core::annotate::AnnotationKind::Text { text_color, .. } => {
+                    Some(*text_color)
+                }
+                _ => None,
+            })
+            .expect("text");
+        assert_eq!(color, RgbaColor::rgb(0, 90, 200));
+    }
+    assert!(editor.undo());
+    let restored = editor
+        .session
+        .items()
+        .iter()
+        .find(|item| item.id == extra)
+        .and_then(|item| match &item.kind {
+            riftshot_core::annotate::AnnotationKind::Text { text_color, .. } => Some(*text_color),
+            _ => None,
+        })
+        .expect("extra text");
+    assert_eq!(restored, RgbaColor::rgb(10, 20, 30));
+}

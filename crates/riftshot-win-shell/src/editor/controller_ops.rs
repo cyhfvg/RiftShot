@@ -232,6 +232,93 @@ impl WinEditorController {
         Ok(true)
     }
 
+    /// Returns the text of every selected text or callout annotation.
+    ///
+    /// # Arguments
+    /// * `&self` - Controller reference.
+    ///
+    /// # Returns
+    /// * `Vec<(u64, String)>` - `(id, text)` for the primary selection, then extras.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let texts = ctrl.selected_text_contents();
+    /// ```
+    #[must_use]
+    pub fn selected_text_contents(&self) -> Vec<(u64, String)> {
+        selection::selected_ids(self)
+            .into_iter()
+            .filter_map(|id| {
+                let kind = self
+                    .session
+                    .items()
+                    .iter()
+                    .find(|item| item.id == id)
+                    .map(|item| item.kind.clone())?;
+                match kind {
+                    AnnotationKind::Text { text, .. } | AnnotationKind::Callout { text, .. } => {
+                        Some((id, text))
+                    }
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+
+    /// Applies the controller font, size, and color to every listed text or callout as one undo step.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable controller.
+    /// * `rasters` - `(id, bitmap)` pairs. The bitmap is the glyph image for that annotation's own text.
+    ///
+    /// # Returns
+    /// * `CoreResult<bool>` - `true` when at least one text or callout was updated.
+    ///
+    /// # Errors / Exceptions
+    /// * Returns [`riftshot_core::error::CoreError::InvalidAnnotation`] if an updated annotation fails validation.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// ctrl.apply_style_to_text_ids(&[(id, None)])?;
+    /// ```
+    pub fn apply_style_to_text_ids(
+        &mut self,
+        rasters: &[(u64, Option<RasterTextBitmap>)],
+    ) -> CoreResult<bool> {
+        if rasters.is_empty() {
+            return Ok(false);
+        }
+        self.session.begin_gesture();
+        let mut changed = false;
+        for (id, raster) in rasters {
+            let Some(existing) = self
+                .session
+                .items()
+                .iter()
+                .find(|item| item.id == *id)
+                .map(|item| item.kind.clone())
+            else {
+                continue;
+            };
+            let Some(updated) = restyle_text_kind(
+                existing,
+                self.font_family.clone(),
+                self.font_size,
+                self.color,
+                raster.clone(),
+            ) else {
+                continue;
+            };
+            self.session.update_item_coalesced(*id, updated)?;
+            changed = true;
+        }
+        self.session.end_gesture();
+        Ok(changed)
+    }
+
     /// Rewrites the text and bitmap of an existing text or callout annotation.
     ///
     /// # Arguments
@@ -830,5 +917,80 @@ impl WinEditorController {
     #[must_use]
     pub fn render(&self) -> RgbaImage {
         self.session.render_composited()
+    }
+}
+
+/// Rewrites font, size, color, and the glyph bitmap on a text or callout annotation.
+///
+/// # Arguments
+/// * `kind` - Existing annotation.
+/// * `font_family` - Font family to store.
+/// * `font_size` - Font size in pixels.
+/// * `color` - Text color.
+/// * `raster_bitmap` - Fresh glyph bitmap for this annotation's own string.
+///
+/// # Returns
+/// * `Option<AnnotationKind>` - Updated kind, or `None` when `kind` is not text or a callout.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let updated = restyle_text_kind(kind, None, 20.0, RgbaColor::black(), None);
+/// ```
+fn restyle_text_kind(
+    kind: AnnotationKind,
+    font_family: Option<String>,
+    font_size: f32,
+    color: RgbaColor,
+    raster_bitmap: Option<RasterTextBitmap>,
+) -> Option<AnnotationKind> {
+    match kind {
+        AnnotationKind::Text {
+            x,
+            y,
+            text,
+            background_color,
+            padding,
+            corner_radius,
+            ..
+        } => Some(AnnotationKind::Text {
+            x,
+            y,
+            text,
+            font_family,
+            font_size,
+            text_color: color,
+            background_color,
+            padding,
+            corner_radius,
+            raster_bitmap,
+        }),
+        AnnotationKind::Callout {
+            x,
+            y,
+            text,
+            background_color,
+            padding,
+            corner_radius,
+            style,
+            tail_tip,
+            ..
+        } => Some(AnnotationKind::Callout {
+            x,
+            y,
+            text,
+            font_family,
+            font_size,
+            text_color: color,
+            background_color,
+            padding,
+            corner_radius,
+            style,
+            tail_tip,
+            raster_bitmap,
+        }),
+        _ => None,
     }
 }

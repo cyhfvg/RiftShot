@@ -65,14 +65,13 @@ pub(super) fn rerasterize_selected_text_after_resize(
     }
 }
 
-/// Re-rasterizes and updates the currently selected Text annotation (if any) using the workspace's
-/// active font family, font size, and color.
+/// Re-rasterizes every selected text or callout using the workspace font, size, and color.
 ///
 /// # Arguments
 /// * `editor_hwnd` - Top-level Editor window handle.
 ///
 /// # Returns
-/// * `bool` - `true` if a selected Text annotation was restyled and redrawn.
+/// * `bool` - `true` if at least one selected text or callout was restyled and redrawn.
 ///
 /// # Errors / Exceptions
 /// * Validation errors are displayed via [`show_error_box`].
@@ -86,23 +85,29 @@ pub(super) fn restyle_selected_text_if_any(editor_hwnd: HWND) -> bool {
         let guard = slot.borrow();
         let ed = guard.as_ref().filter(|e| e.hwnd == editor_hwnd)?;
         let tab = ed.workspace.active_tab()?;
-        let (text, _, _, _) = tab.ctrl.selected_text_style()?;
+        let texts = tab.ctrl.selected_text_contents();
+        if texts.is_empty() {
+            return None;
+        }
         Some((
-            text,
+            texts,
             ed.workspace.font_family().map(str::to_string),
             ed.workspace.font_size(),
             ed.workspace.color(),
         ))
     });
-    let Some((text, fam, size, color)) = style_ctx else {
+    let Some((texts, fam, size, color)) = style_ctx else {
         return false;
     };
-    let bmp = rasterize_text_gdi(&text, fam.as_deref(), size, color);
+    let rasters: Vec<_> = texts
+        .iter()
+        .map(|(id, text)| (*id, rasterize_text_gdi(text, fam.as_deref(), size, color)))
+        .collect();
     let res = EDITOR.with(|slot| {
         let mut guard = slot.borrow_mut();
         let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
         let tab = ed.workspace.active_tab_mut()?;
-        Some(tab.ctrl.apply_style_to_selected_text(bmp))
+        Some(tab.ctrl.apply_style_to_text_ids(&rasters))
     });
     match res {
         Some(Ok(true)) => {
