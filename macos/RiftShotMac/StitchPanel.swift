@@ -146,6 +146,7 @@ public final class StitchWindowController: NSWindowController, NSWindowDelegate,
         let name = label ?? L.tr("stitch.capture_item", ["index": "\(entries.count + 1)"])
         entries.append(StitchQueueEntry(label: name, image: image))
         tableView.reloadData()
+        selectLastQueueRow()
         refreshQueueCountBadge()
         refreshEstimateAndPreview()
     }
@@ -162,6 +163,7 @@ public final class StitchWindowController: NSWindowController, NSWindowDelegate,
         entries = items.map { StitchQueueEntry(label: $0.label, image: $0.image) }
         previewView.zoomToFit()
         tableView.reloadData()
+        selectLastQueueRow()
         refreshQueueCountBadge()
         refreshEstimateAndPreview()
     }

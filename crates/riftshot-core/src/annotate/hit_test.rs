@@ -161,16 +161,12 @@ pub(super) fn hit_test_kind(kind: &AnnotationKind, px: f32, py: f32, tol: f32) -
             width,
             height,
             stroke_width,
-            fill_color,
             corner_radius,
             ..
         } => {
             let sd = sdf_rounded_rect(px, py, *x, *y, *width, *height, *corner_radius);
-            if fill_color.is_some() {
-                sd <= *stroke_width * 0.5 + tol
-            } else {
-                sd.abs() <= *stroke_width * 0.5 + tol
-            }
+            // Hollow rectangles still select from the interior so a click inside the dashed box hits the shape.
+            sd <= *stroke_width * 0.5 + tol
         }
         AnnotationKind::Ellipse {
             x,
@@ -178,7 +174,6 @@ pub(super) fn hit_test_kind(kind: &AnnotationKind, px: f32, py: f32, tol: f32) -
             width,
             height,
             stroke_width,
-            fill_color,
             ..
         } => {
             let rx = (*width * 0.5).max(0.5);
@@ -190,11 +185,7 @@ pub(super) fn hit_test_kind(kind: &AnnotationKind, px: f32, py: f32, tol: f32) -
             let dist = (nx * nx + ny * ny).sqrt();
             let avg_r = (rx + ry) * 0.5;
             let approx_px_dist = (dist - 1.0) * avg_r;
-            if fill_color.is_some() {
-                approx_px_dist <= *stroke_width * 0.5 + tol
-            } else {
-                approx_px_dist.abs() <= *stroke_width * 0.5 + tol
-            }
+            approx_px_dist <= *stroke_width * 0.5 + tol
         }
         AnnotationKind::Line {
             start,
@@ -361,6 +352,65 @@ pub(super) fn hit_test_kind(kind: &AnnotationKind, px: f32, py: f32, tol: f32) -
             stroke_width,
             ..
         } => polyline_distance(points, px, py) <= *stroke_width * 0.5 + tol,
+    }
+}
+
+/// Returns whether `(px, py)` hits only the empty interior of a hollow rectangle or ellipse.
+///
+/// Stroke hits are excluded so a later frame does not hide a more specific annotation drawn inside it.
+///
+/// # Arguments
+/// * `kind` - Annotation primitive.
+/// * `px` - Query X in image pixels.
+/// * `py` - Query Y in image pixels.
+/// * `tol` - Extra hit tolerance in pixels.
+///
+/// # Returns
+/// * `bool` - `true` when the point is inside the hollow shape and not on its stroke.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let interior = hollow_interior_only(&kind, 40.0, 30.0, 4.0);
+/// ```
+pub(super) fn hollow_interior_only(kind: &AnnotationKind, px: f32, py: f32, tol: f32) -> bool {
+    match kind {
+        AnnotationKind::Rect {
+            x,
+            y,
+            width,
+            height,
+            stroke_width,
+            fill_color: None,
+            corner_radius,
+            ..
+        } => {
+            let sd = sdf_rounded_rect(px, py, *x, *y, *width, *height, *corner_radius);
+            sd < -(*stroke_width * 0.5 + tol)
+        }
+        AnnotationKind::Ellipse {
+            x,
+            y,
+            width,
+            height,
+            stroke_width,
+            fill_color: None,
+            ..
+        } => {
+            let rx = (*width * 0.5).max(0.5);
+            let ry = (*height * 0.5).max(0.5);
+            let cx = *x + rx;
+            let cy = *y + ry;
+            let nx = (px - cx) / rx;
+            let ny = (py - cy) / ry;
+            let dist = (nx * nx + ny * ny).sqrt();
+            let avg_r = (rx + ry) * 0.5;
+            let approx_px_dist = (dist - 1.0) * avg_r;
+            approx_px_dist < -(*stroke_width * 0.5 + tol)
+        }
+        _ => false,
     }
 }
 

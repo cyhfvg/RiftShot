@@ -7,7 +7,7 @@ use crate::text_render::{dist_point_to_segment, glyph_ink_pad, measure_text};
 use super::text_resize::{TextResizeTarget, resize_text_box};
 use super::{AnnotationKind, Point2D};
 
-pub(super) use super::hit_test::{hit_test_handle, hit_test_kind};
+pub(super) use super::hit_test::{hit_test_handle, hit_test_kind, hollow_interior_only};
 
 /// Validates geometry and parameter invariants on an [`AnnotationKind`].
 ///

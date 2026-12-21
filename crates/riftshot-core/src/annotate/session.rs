@@ -9,7 +9,8 @@ use crate::image_buf::RgbaImage;
 use super::composite::{self, CompositeFrame};
 use super::drag::DragPreview;
 use super::geometry::{
-    hit_test_handle, hit_test_kind, resize_kind, translate_kind, validate_annotation,
+    hit_test_handle, hit_test_kind, hollow_interior_only, resize_kind, translate_kind,
+    validate_annotation,
 };
 use super::{AnnotationItem, AnnotationKind, DEFAULT_MAX_HISTORY, LayerOrderOp, SessionSnapshot};
 
@@ -702,7 +703,7 @@ impl AnnotationSession {
     /// * `tolerance` - Extra hit tolerance in pixels (clamped to `>= 2.0`).
     ///
     /// # Returns
-    /// * `Option<u64>` - Identifier of the top-most annotation hit, or `None`.
+    /// * `Option<u64>` - Identifier of the top-most specific hit, or the top-most hollow interior if nothing more specific is under the point.
     ///
     /// # Errors / Exceptions
     /// * None. Infallible geometric query.
@@ -724,12 +725,20 @@ impl AnnotationSession {
     #[must_use]
     pub fn hit_test(&self, x: f32, y: f32, tolerance: f32) -> Option<u64> {
         let tol = tolerance.max(2.0);
+        let mut hollow_hit = None;
         for item in self.items.iter().rev() {
-            if hit_test_kind(&item.kind, x, y, tol) {
-                return Some(item.id);
+            if !hit_test_kind(&item.kind, x, y, tol) {
+                continue;
             }
+            if hollow_interior_only(&item.kind, x, y, tol) {
+                if hollow_hit.is_none() {
+                    hollow_hit = Some(item.id);
+                }
+                continue;
+            }
+            return Some(item.id);
         }
-        None
+        hollow_hit
     }
 
     /// Returns the resize handle under `(x, y)` for the selected annotation.

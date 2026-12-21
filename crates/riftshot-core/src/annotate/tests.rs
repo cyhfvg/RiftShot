@@ -332,11 +332,29 @@ fn all_primitives_render_and_hit_test() {
         .expect("text");
 
     assert_eq!(session.hit_test(10.0, 25.0, 4.0), Some(rect_id));
+    assert_eq!(session.hit_test(40.0, 30.0, 4.0), Some(rect_id));
     assert_eq!(session.hit_test(120.0, 10.0, 4.0), Some(ellipse_id));
+    assert_eq!(session.hit_test(120.0, 30.0, 4.0), Some(ellipse_id));
     assert_eq!(session.hit_test(50.0, 80.0, 4.0), Some(arrow_id));
     assert_eq!(session.hit_test(80.0, 83.0, 0.0), Some(arrow_id));
     assert_eq!(session.hit_test(50.0, 110.0, 4.0), Some(hi_id));
     assert_eq!(session.hit_test(125.0, 98.0, 4.0), Some(text_id));
+
+    let frame_id = session
+        .add_item(AnnotationKind::Rect {
+            x: 100.0,
+            y: 85.0,
+            width: 90.0,
+            height: 50.0,
+            stroke_color: RgbaColor::rgb(0, 0, 0),
+            stroke_width: 2.0,
+            fill_color: None,
+            line_style: LineStyle::Solid,
+            corner_radius: 0.0,
+        })
+        .expect("frame");
+    assert_eq!(session.hit_test(125.0, 98.0, 4.0), Some(text_id));
+    assert_eq!(session.hit_test(188.0, 130.0, 2.0), Some(frame_id));
 
     let rendered = session.render_composited();
     // Arrow shaft pixel is blue
