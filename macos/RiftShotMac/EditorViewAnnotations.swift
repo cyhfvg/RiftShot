@@ -301,6 +301,7 @@ extension EditorWindowController {
             let selectedCount = (tab.selectedAnnotationID == nil ? 0 : 1) + tab.extraSelectedIDs.count
             if let id = tab.selectedAnnotationID {
                 syncStyleControlsIfTextSelected(tab: tab, id: id)
+                syncStyleControlsIfShapeSelected(tab: tab, id: id)
                 setStatusText(
                     selectedCount > 1
                         ? L.tr("editor.status.selected_multi", ["id": "\(id)", "count": "\(selectedCount)"])
@@ -516,17 +517,24 @@ extension EditorWindowController {
     /// - Throws: Never. A closed session is reported with an alert.
     /// - Example: Called from `EditorCanvasView.mouseDown`.
 
-    /// Applies the active color, stroke width, and line style to every selected stylable annotation.
+    /// Applies one style-bar change to every selected stylable annotation.
     ///
-    /// Highlighter marks keep their translucent tint alpha. Their nib width stays unchanged unless
-    /// `remapStroke` is true, in which case it follows `max(14, strokeSize * 4.5)`.
+    /// Color, stroke, and line style are independent: a color-only edit keeps each mark's current
+    /// width and dash. Highlighter marks keep their translucent tint alpha. Their nib width stays
+    /// unchanged unless `remapStroke` is true, in which case it follows `max(14, strokeSize * 4.5)`.
     ///
     /// - Parameters:
+    ///   - recolor: When `true`, rewrite stroke, fill, or text colors from the toolbar well.
     ///   - remapStroke: When `true`, rewrite stroke and highlighter nib widths from the toolbar chip.
+    ///   - remapLineStyle: When `true`, rewrite solid or dashed style from the toolbar chip.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: `applyStyleToSelection(remapStroke: true)` after changing the stroke chip.
-    func applyStyleToSelection(remapStroke: Bool = false) {
+    /// - Example: `applyStyleToSelection(recolor: false, remapStroke: true)` after changing the stroke chip.
+    func applyStyleToSelection(
+        recolor: Bool = true,
+        remapStroke: Bool = false,
+        remapLineStyle: Bool = false
+    ) {
         guard let tab = activeTab else { return }
         var ids = tab.selectedAnnotationID.map { [$0] } ?? []
         ids.append(contentsOf: tab.extraSelectedIDs)
@@ -544,7 +552,8 @@ extension EditorWindowController {
                 case "line", "arrow", "pen", "highlighter": "color"
                 default: nil
                 }
-                if let colorKey {
+                var changed = false
+                if recolor, let colorKey {
                     var dto = RgbaColorDTO.from(nsColor: activeColor)
                     if type == "highlighter" {
                         let existingAlpha = ((kind["color"] as? [String: Any])?["a"] as? NSNumber)?
@@ -557,8 +566,9 @@ extension EditorWindowController {
                         )
                     }
                     kind[colorKey] = colorDict(dto)
+                    changed = true
                 }
-                if (type == "text" || type == "callout"),
+                if recolor, (type == "text" || type == "callout"),
                    let text = kind["text"] as? String
                 {
                     let fam = kind["font_family"] as? String
@@ -574,20 +584,28 @@ extension EditorWindowController {
                             "height": bmp.height,
                             "rgba": bmp.rgba.base64EncodedString(),
                         ]
+                        changed = true
                     }
                 }
                 if type == "rect" || type == "ellipse" || type == "line" || type == "arrow" {
                     if remapStroke {
                         kind["stroke_width"] = strokeSize
+                        changed = true
                     }
-                    kind["line_style"] = activeLineStyle
+                    if remapLineStyle {
+                        kind["line_style"] = activeLineStyle
+                        changed = true
+                    }
                 }
                 if remapStroke, type == "pen" {
                     kind["stroke_width"] = strokeSize
+                    changed = true
                 }
                 if remapStroke, type == "highlighter" {
                     kind["stroke_width"] = max(14, strokeSize * 4.5)
+                    changed = true
                 }
+                guard changed else { continue }
                 let json = try encodeDict(kind)
                 try tab.session.updateAnnotationJSONCoalesced(id: id, kindJSON: json)
             }
@@ -642,6 +660,76 @@ extension EditorWindowController {
         tab.selectedAnnotationID = selected[0]
         tab.extraSelectedIDs = Array(selected.dropFirst())
         syncCanvasSelection(tab: tab)
+        if let id = tab.selectedAnnotationID {
+            syncStyleControlsIfTextSelected(tab: tab, id: id)
+            syncStyleControlsIfShapeSelected(tab: tab, id: id)
+        }
+    }
+
+    /// Syncs toolbar color, stroke, and dash controls to the selected shape annotation.
+    ///
+    /// - Parameters:
+    ///   - tab: Active editor tab.
+    ///   - id: Newly selected annotation ID.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called from `handleSelectHit(at:)` after a shape is selected.
+    func syncStyleControlsIfShapeSelected(tab: EditorTabItem, id: UInt64) {
+        guard let kind = findAnnotationKindDict(in: tab.session, id: id),
+              let type = kind["type"] as? String
+        else { return }
+        let colorKey: String? = switch type {
+        case "rect", "ellipse": "stroke_color"
+        case "step_number": "fill_color"
+        case "mask": "mask_color"
+        case "line", "arrow", "pen", "highlighter": "color"
+        default: nil
+        }
+        guard let colorKey else { return }
+
+        suppressStyleCallbacks = true
+        defer { suppressStyleCallbacks = false }
+
+        if let col = kind[colorKey] as? [String: Any],
+           let r = (col["r"] as? NSNumber)?.doubleValue,
+           let g = (col["g"] as? NSNumber)?.doubleValue,
+           let b = (col["b"] as? NSNumber)?.doubleValue
+        {
+            let nsCol = NSColor(srgbRed: r / 255.0, green: g / 255.0, blue: b / 255.0, alpha: 1.0)
+            activeColor = nsCol
+            colorWell.color = nsCol
+        }
+        if let width = (kind["stroke_width"] as? NSNumber)?.floatValue {
+            let toolbarWidth = type == "highlighter" ? max(2.0, width / 4.5) : width
+            let idx = Self.nearestStrokePresetIndex(for: toolbarWidth)
+            strokeSize = Self.strokePresets[idx]
+            strokeDropdown.select(index: idx)
+            canvasView.eraserNibDiameter = CoreBridge.eraserNibDiameter(for: strokeSize)
+        }
+        if let style = kind["line_style"] as? String, style == "solid" || style == "dashed" {
+            activeLineStyle = style
+            lineStyleDropdown.select(index: style == "dashed" ? 1 : 0)
+        }
+    }
+
+    /// Returns the index in `strokePresets` closest to `size`.
+    ///
+    /// - Parameters:
+    ///   - size: Toolbar stroke width in pixels.
+    /// - Returns: Closest preset index.
+    /// - Throws: Never.
+    /// - Example: `EditorWindowController.nearestStrokePresetIndex(for: 8)` -> `3`
+    static func nearestStrokePresetIndex(for size: Float) -> Int {
+        var bestIdx = 0
+        var bestDiff = Float.greatestFiniteMagnitude
+        for (idx, preset) in strokePresets.enumerated() {
+            let diff = abs(preset - size)
+            if diff < bestDiff {
+                bestDiff = diff
+                bestIdx = idx
+            }
+        }
+        return bestIdx
     }
 
     func beginSelectionDrag() {

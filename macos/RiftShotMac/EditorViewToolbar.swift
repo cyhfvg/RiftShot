@@ -62,19 +62,19 @@ extension EditorWindowController {
         )
         strokeDropdown.widthAnchor.constraint(equalToConstant: 72).isActive = true
         strokeDropdown.onSelect = { [weak self] idx, _ in
-            guard let self else { return }
+            guard let self, !self.suppressStyleCallbacks else { return }
             let clamped = max(0, min(Self.strokePresets.count - 1, idx))
             self.strokeSize = Self.strokePresets[clamped]
             self.canvasView.eraserNibDiameter = CoreBridge.eraserNibDiameter(for: self.strokeSize)
-            self.applyStyleToSelection(remapStroke: true)
+            self.applyStyleToSelection(recolor: false, remapStroke: true)
         }
 
         populateLineStyleDropdown()
         lineStyleDropdown.widthAnchor.constraint(equalToConstant: 96).isActive = true
         lineStyleDropdown.onSelect = { [weak self] idx, _ in
-            guard let self else { return }
+            guard let self, !self.suppressStyleCallbacks else { return }
             self.activeLineStyle = idx == 1 ? "dashed" : "solid"
-            self.applyStyleToSelection()
+            self.applyStyleToSelection(recolor: false, remapLineStyle: true)
         }
 
         fontFamilyDropdown.widthAnchor.constraint(equalToConstant: 184).isActive = true
@@ -787,11 +787,12 @@ extension EditorWindowController {
     /// - Throws: Never.
     /// - Example: Wired to `colorWell`.
     @objc func colorChanged(_ sender: NSColorWell) {
+        guard !suppressStyleCallbacks else { return }
         activeColor = sender.color
         if isSelectedTextOrCallout() {
             updateSelectedTextAnnotationIfNeeded()
         } else {
-            applyStyleToSelection()
+            applyStyleToSelection(recolor: true)
         }
     }
 
