@@ -65,10 +65,13 @@ pub(super) fn rerasterize_selected_text_after_resize(
     }
 }
 
-/// Re-rasterizes every selected text or callout using the workspace font, size, and color.
+/// Re-rasterizes every selected text or callout.
+///
+/// A color edit keeps each annotation's own font. A font edit keeps each annotation's own color.
 ///
 /// # Arguments
 /// * `editor_hwnd` - Top-level Editor window handle.
+/// * `toolbar_font` - `true` when the font family or size chip changed.
 ///
 /// # Returns
 /// * `bool` - `true` if at least one selected text or callout was restyled and redrawn.
@@ -78,9 +81,9 @@ pub(super) fn rerasterize_selected_text_after_resize(
 ///
 /// # Examples
 /// ```ignore
-/// let updated = restyle_selected_text_if_any(hwnd);
+/// let updated = restyle_selected_text_if_any(hwnd, false);
 /// ```
-pub(super) fn restyle_selected_text_if_any(editor_hwnd: HWND) -> bool {
+pub(super) fn restyle_selected_text_if_any(editor_hwnd: HWND, toolbar_font: bool) -> bool {
     let style_ctx = EDITOR.with(|slot| {
         let guard = slot.borrow();
         let ed = guard.as_ref().filter(|e| e.hwnd == editor_hwnd)?;
@@ -96,29 +99,38 @@ pub(super) fn restyle_selected_text_if_any(editor_hwnd: HWND) -> bool {
             ed.workspace.color(),
         ))
     });
-    let Some((texts, fam, size, color)) = style_ctx else {
+    let Some((texts, toolbar_family, toolbar_size, toolbar_color)) = style_ctx else {
         return false;
     };
     let rasters: Vec<_> = texts
         .iter()
-        .map(|(id, text)| (*id, rasterize_text_gdi(text, fam.as_deref(), size, color)))
+        .map(|(id, text, own_family, own_size, own_color)| {
+            let (family, size, color) = if toolbar_font {
+                (toolbar_family.as_deref(), toolbar_size, *own_color)
+            } else {
+                (own_family.as_deref(), *own_size, toolbar_color)
+            };
+            (*id, rasterize_text_gdi(text, family, size, color))
+        })
         .collect();
     let res = EDITOR.with(|slot| {
         let mut guard = slot.borrow_mut();
         let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
         let tab = ed.workspace.active_tab_mut()?;
-        Some(tab.ctrl.apply_style_to_text_ids(&rasters))
+        Some(tab.ctrl.apply_style_to_text_ids(&rasters, toolbar_font))
     });
     match res {
         Some(Ok(true)) => {
-            let font_label = fam.as_deref().unwrap_or_else(|| wtr("editor.font_default"));
+            let font_label = toolbar_family
+                .as_deref()
+                .unwrap_or_else(|| wtr("editor.font_default"));
             refresh_editor_canvas(
                 editor_hwnd,
                 Some(wtr_args(
                     "editor.status.text_updated",
                     &[
                         ("font", font_label),
-                        ("size", &(size.round() as u32).to_string()),
+                        ("size", &(toolbar_size.round() as u32).to_string()),
                     ],
                 )),
             );
@@ -283,7 +295,7 @@ pub(super) fn open_style_dropdown(hwnd: HWND, dropdown: EditorDropdown) {
     });
 
     if should_restyle_text {
-        let _ = restyle_selected_text_if_any(hwnd);
+        let _ = restyle_selected_text_if_any(hwnd, true);
     }
     // SAFETY: Repainting closed dropdown pill, canvas (e.g. Eraser nib circle), and returning focus.
     unsafe {

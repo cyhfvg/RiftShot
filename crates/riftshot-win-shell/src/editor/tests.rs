@@ -547,32 +547,41 @@ fn color_restyle_updates_every_selected_text() {
         .expect("id");
     editor.selected_id = Some(primary);
     editor.extra_ids.push(extra);
+    editor.set_font_family(Some("Consolas".to_string()));
+    editor.set_font_size(48.0);
     editor.set_color(RgbaColor::rgb(0, 90, 200));
-    let rasters: Vec<_> = editor
+    let before: Vec<_> = editor
         .selected_text_contents()
         .into_iter()
-        .map(|(id, _)| (id, None))
+        .map(|(id, _, family, size, _)| (id, family, size))
         .collect();
+    let rasters: Vec<_> = before.iter().map(|(id, _, _)| (*id, None)).collect();
     assert_eq!(rasters.len(), 2);
     assert!(
         editor
-            .apply_style_to_text_ids(&rasters)
+            .apply_style_to_text_ids(&rasters, false)
             .expect("recolor both")
     );
-    for id in [primary, extra] {
-        let color = editor
+    for (id, family, size) in &before {
+        let item = editor
             .session
             .items()
             .iter()
-            .find(|item| item.id == id)
-            .and_then(|item| match &item.kind {
-                riftshot_core::annotate::AnnotationKind::Text { text_color, .. } => {
-                    Some(*text_color)
-                }
-                _ => None,
-            })
+            .find(|item| item.id == *id)
             .expect("text");
-        assert_eq!(color, RgbaColor::rgb(0, 90, 200));
+        match &item.kind {
+            riftshot_core::annotate::AnnotationKind::Text {
+                text_color,
+                font_family,
+                font_size,
+                ..
+            } => {
+                assert_eq!(*text_color, RgbaColor::rgb(0, 90, 200));
+                assert_eq!(font_family, family);
+                assert_eq!(*font_size, *size);
+            }
+            other => panic!("expected text, got {other:?}"),
+        }
     }
     assert!(editor.undo());
     let restored = editor
