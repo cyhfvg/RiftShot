@@ -12,7 +12,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow;
 
 use super::WinEditorTool;
-use super::selection::apply_callout_style_to_selected;
+use super::selection::{apply_callout_style_to_selected, primary_callout_style};
 use super::tool::style_kinds;
 use super::win32::{
     EDITOR, EditorDropdown, format_ready_status, show_error_box, update_editor_window_title,
@@ -640,6 +640,12 @@ pub(super) fn execute_editor_target_inner(
             let changed = EDITOR.with(|slot| {
                 let mut guard = slot.borrow_mut();
                 let ed = guard.as_mut().filter(|e| e.hwnd == hwnd)?;
+                let selected = ed
+                    .workspace
+                    .active_tab()
+                    .and_then(|tab| primary_callout_style(&tab.ctrl));
+                let base = selected.unwrap_or_else(|| ed.workspace.callout_style());
+                ed.workspace.set_callout_style(base);
                 let style = ed.workspace.cycle_callout_style();
                 let tab = ed.workspace.active_tab_mut()?;
                 apply_callout_style_to_selected(&mut tab.ctrl, style).ok()

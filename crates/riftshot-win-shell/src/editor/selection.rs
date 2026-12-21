@@ -382,6 +382,85 @@ fn hit_test_selected_outline(
     None
 }
 
+/// Returns the bubble preset stored on the primary selected callout.
+///
+/// # Arguments
+/// * `editor` - Editor controller.
+///
+/// # Returns
+/// * `Option<TextBoxStyle>` - The primary callout's style, or `None` when the primary selection is not a callout.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let style = primary_callout_style(&ctrl);
+/// ```
+#[must_use]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(super) fn primary_callout_style(editor: &WinEditorController) -> Option<TextBoxStyle> {
+    let id = editor.selected_id?;
+    editor
+        .session
+        .items()
+        .iter()
+        .find(|item| item.id == id)
+        .and_then(|item| match &item.kind {
+            AnnotationKind::Callout { style, .. } => Some(*style),
+            _ => None,
+        })
+}
+
+/// Returns the next Callout bubble preset after `style`.
+///
+/// # Arguments
+/// * `style` - Current bubble preset.
+///
+/// # Returns
+/// * `TextBoxStyle` - The preset that follows `style`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// assert_eq!(next_callout_style(TextBoxStyle::LightCard), TextBoxStyle::TransparentHalo);
+/// ```
+#[must_use]
+pub(super) fn next_callout_style(style: TextBoxStyle) -> TextBoxStyle {
+    match style {
+        TextBoxStyle::TransparentHalo => TextBoxStyle::SolidPill,
+        TextBoxStyle::SolidPill => TextBoxStyle::LightCard,
+        TextBoxStyle::LightCard => TextBoxStyle::TransparentHalo,
+    }
+}
+
+/// Copies the primary selected callout's preset onto the workspace style chip.
+///
+/// # Arguments
+/// * `workspace` - Editor workspace whose active tab is inspected.
+///
+/// # Returns
+/// * `()` - Updates the chip when the primary selection is a callout.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// sync_selected_callout_style(&mut workspace);
+/// ```
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(super) fn sync_selected_callout_style(workspace: &mut super::WinEditorWorkspace) {
+    let style = workspace
+        .active_tab()
+        .and_then(|tab| primary_callout_style(&tab.ctrl));
+    if let Some(style) = style {
+        workspace.set_callout_style(style);
+    }
+}
+
 /// Writes `style` onto every selected callout as one undo step.
 ///
 /// Text and other shapes are left unchanged. The glyph bitmap stays in place because the

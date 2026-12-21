@@ -236,10 +236,13 @@ fn callout_style_chip_updates_selected_callouts_only() {
         .expect("id");
     editor.selected_id = Some(first);
     editor.extra_ids = vec![second];
+    editor.set_callout_style(TextBoxStyle::SolidPill);
+    let current = super::selection::primary_callout_style(&editor).expect("callout");
+    assert_eq!(current, TextBoxStyle::LightCard);
     assert!(
         super::selection::apply_callout_style_to_selected(
             &mut editor,
-            TextBoxStyle::TransparentHalo,
+            super::selection::next_callout_style(current),
         )
         .expect("style")
     );

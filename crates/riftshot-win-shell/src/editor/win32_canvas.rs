@@ -353,6 +353,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                             ed.workspace.set_font_family(fam);
                             ed.workspace.set_font_size(sz);
                             ed.workspace.set_color(col);
+                            super::selection::sync_selected_callout_style(&mut ed.workspace);
                             toolbar_dirty = true;
                         }
                         if let Some((col, width, dash)) = sel_shape_style {
@@ -410,6 +411,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                                 ed.workspace.set_font_size(sz);
                                 ed.workspace.set_color(col);
                             }
+                            super::selection::sync_selected_callout_style(&mut ed.workspace);
                             return DownAction::SelectStatus {
                                 status: wtr("editor.status.selected").to_string(),
                                 toolbar_dirty: true,
@@ -442,6 +444,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                                 ed.workspace.set_font_size(sz);
                                 ed.workspace.set_color(col);
                             }
+                            super::selection::sync_selected_callout_style(&mut ed.workspace);
                             return DownAction::SelectStatus {
                                 status: wtr("editor.status.selected").to_string(),
                                 toolbar_dirty: true,

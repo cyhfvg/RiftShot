@@ -704,13 +704,34 @@ impl WinEditorWorkspace {
     /// assert_eq!(ws.cycle_callout_style(), TextBoxStyle::TransparentHalo);
     /// ```
     pub fn cycle_callout_style(&mut self) -> TextBoxStyle {
-        self.callout_style = match self.callout_style {
-            TextBoxStyle::TransparentHalo => TextBoxStyle::SolidPill,
-            TextBoxStyle::SolidPill => TextBoxStyle::LightCard,
-            TextBoxStyle::LightCard => TextBoxStyle::TransparentHalo,
-        };
-        self.sync_active_tab_styles();
+        self.set_callout_style(super::selection::next_callout_style(self.callout_style));
         self.callout_style
+    }
+
+    /// Sets the Callout bubble preset used for new callouts and for the style chip.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable workspace.
+    /// * `style` - Bubble preset to show and apply to the next callout.
+    ///
+    /// # Returns
+    /// * `()` - Updates the workspace and the active tab controller.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::annotate::TextBoxStyle;
+    /// use riftshot_win_shell::editor::WinEditorWorkspace;
+    ///
+    /// let mut ws = WinEditorWorkspace::new();
+    /// ws.set_callout_style(TextBoxStyle::SolidPill);
+    /// assert_eq!(ws.callout_style(), TextBoxStyle::SolidPill);
+    /// ```
+    pub fn set_callout_style(&mut self, style: TextBoxStyle) {
+        self.callout_style = style;
+        self.sync_active_tab_styles();
     }
 
     /// Reads the current pen / eraser stroke width.
