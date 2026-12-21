@@ -227,10 +227,10 @@ pub(super) fn open_style_dropdown(hwnd: HWND, dropdown: EditorDropdown) {
                             STROKE_PRESETS[clamped],
                             ed.workspace.line_style(),
                         );
-                        let _ = ed
-                            .workspace
-                            .active_tab_mut()
-                            .map(|tab| tab.ctrl.restyle_selected(style.0, style.1, style.2));
+                        let _ = ed.workspace.active_tab_mut().map(|tab| {
+                            tab.ctrl
+                                .restyle_selected_from_toolbar(style.0, style.1, style.2)
+                        });
                     }
                     EditorDropdown::LineStyle => {
                         let style = if idx == 0 {

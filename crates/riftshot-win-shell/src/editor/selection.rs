@@ -139,10 +139,12 @@ pub(super) fn resize_selected(
 
 /// Restyles every selected annotation with the active color, stroke width, and line style.
 ///
+/// Highlighter marks keep their current nib width so a color-only change does not shrink the tint.
+///
 /// # Arguments
 /// * `editor` - Mutable editor controller.
 /// * `color` - New stroke or fill color.
-/// * `stroke_width` - New stroke width in image pixels.
+/// * `stroke_width` - New stroke width in image pixels for non-highlighter marks.
 /// * `line_style` - Solid or dashed stroke style.
 ///
 /// # Returns
@@ -161,15 +163,92 @@ pub(super) fn restyle_selected(
     stroke_width: f32,
     line_style: riftshot_core::annotate::LineStyle,
 ) -> CoreResult<bool> {
+    restyle_selected_with_width(editor, color, stroke_width, line_style, false)
+}
+
+/// Restyles the selection and maps a toolbar stroke preset onto highlighter nib width.
+///
+/// # Arguments
+/// * `editor` - Mutable editor controller.
+/// * `color` - New stroke or fill color.
+/// * `stroke_width` - Toolbar stroke preset in image pixels.
+/// * `line_style` - Solid or dashed stroke style.
+///
+/// # Returns
+/// * `CoreResult<bool>` - `true` when at least one selected item was restyled.
+///
+/// # Errors / Exceptions
+/// * Returns [`riftshot_core::error::CoreError`] when a selected item cannot be restyled.
+///
+/// # Examples
+/// ```ignore
+/// let changed = restyle_selected_from_toolbar(&mut ctrl, RgbaColor::red(), 8.0, LineStyle::Solid)?;
+/// ```
+pub(super) fn restyle_selected_from_toolbar(
+    editor: &mut WinEditorController,
+    color: RgbaColor,
+    stroke_width: f32,
+    line_style: riftshot_core::annotate::LineStyle,
+) -> CoreResult<bool> {
+    restyle_selected_with_width(editor, color, stroke_width, line_style, true)
+}
+
+/// Restyles selected items, optionally remapping highlighter width from a toolbar preset.
+///
+/// # Arguments
+/// * `editor` - Mutable editor controller.
+/// * `color` - New stroke or fill color.
+/// * `stroke_width` - Stroke width or toolbar preset in image pixels.
+/// * `line_style` - Solid or dashed stroke style.
+/// * `map_highlighter_from_toolbar` - When `true`, highlighter width becomes [`riftshot_core::annotate::highlighter_nib_width`].
+///
+/// # Returns
+/// * `CoreResult<bool>` - `true` when at least one selected item was restyled.
+///
+/// # Errors / Exceptions
+/// * Returns [`riftshot_core::error::CoreError`] when a selected item cannot be restyled.
+///
+/// # Examples
+/// ```ignore
+/// restyle_selected_with_width(&mut ctrl, RgbaColor::red(), 8.0, LineStyle::Solid, true)?;
+/// ```
+fn restyle_selected_with_width(
+    editor: &mut WinEditorController,
+    color: RgbaColor,
+    stroke_width: f32,
+    line_style: riftshot_core::annotate::LineStyle,
+    map_highlighter_from_toolbar: bool,
+) -> CoreResult<bool> {
+    use riftshot_core::annotate::{AnnotationKind, highlighter_nib_width};
+
     let ids = selected_ids(editor);
     if ids.is_empty() {
         return Ok(false);
     }
     editor.session.begin_gesture();
     for id in ids {
+        let item_width = editor
+            .session
+            .items()
+            .iter()
+            .find(|item| item.id == id)
+            .map(|item| match &item.kind {
+                AnnotationKind::Highlighter {
+                    stroke_width: current,
+                    ..
+                } => {
+                    if map_highlighter_from_toolbar {
+                        highlighter_nib_width(stroke_width)
+                    } else {
+                        *current
+                    }
+                }
+                _ => stroke_width,
+            })
+            .unwrap_or(stroke_width);
         let kind = editor
             .session
-            .update_selected_style(id, color, stroke_width, line_style)?;
+            .update_selected_style(id, color, item_width, line_style)?;
         editor.session.update_item_coalesced(id, kind)?;
     }
     editor.session.end_gesture();

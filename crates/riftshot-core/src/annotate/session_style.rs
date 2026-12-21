@@ -115,7 +115,7 @@ impl super::AnnotationSession {
     /// * `&self` - Session reference.
     /// * `id` - Target annotation identifier.
     /// * `color` - New stroke or fill color.
-    /// * `stroke_width` - New stroke width in pixels.
+    /// * `stroke_width` - New stroke width in pixels. For a highlighter this is the stored nib width.
     /// * `line_style` - Solid or dashed stroke style.
     ///
     /// # Returns
@@ -153,7 +153,7 @@ impl super::AnnotationSession {
     /// # Arguments
     /// * `kind` - Annotation variant to update.
     /// * `color` - Replacement RGBA8 foreground/stroke color.
-    /// * `stroke_width` - Replacement stroke thickness in pixels.
+    /// * `stroke_width` - Replacement stroke thickness in pixels. Highlighter callers pass the nib width.
     /// * `line_style` - Replacement solid or dashed stroke pattern.
     ///
     /// # Returns
@@ -209,13 +209,16 @@ impl super::AnnotationSession {
                 color: c,
                 stroke_width: sw,
                 ..
+            } => {
+                *c = color;
+                *sw = stroke_width;
             }
-            | AnnotationKind::Highlighter {
+            AnnotationKind::Highlighter {
                 color: c,
                 stroke_width: sw,
                 ..
             } => {
-                *c = color;
+                *c = RgbaColor::new(color.r, color.g, color.b, c.a);
                 *sw = stroke_width;
             }
             AnnotationKind::StepNumber {
@@ -334,5 +337,38 @@ impl super::AnnotationSession {
             .iter()
             .find(|item| item.id == id)
             .map(|item| super::hit_test::resize_handle_points(&item.kind))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::annotate::{AnnotationKind, AnnotationSession, LineStyle, Point2D};
+    use crate::image_buf::{RgbaColor, RgbaImage};
+
+    #[test]
+    fn restyle_highlighter_keeps_tint_alpha() {
+        let base = RgbaImage::filled(40, 20, RgbaColor::white()).expect("valid");
+        let mut session = AnnotationSession::new(base, 8);
+        let id = session
+            .add_item(AnnotationKind::Highlighter {
+                points: vec![Point2D::new(4.0, 8.0), Point2D::new(30.0, 8.0)],
+                color: RgbaColor::new(255, 220, 0, 145),
+                stroke_width: 14.0,
+            })
+            .expect("highlighter");
+        let restyled = session
+            .update_selected_style(id, RgbaColor::rgb(0, 120, 255), 18.0, LineStyle::Solid)
+            .expect("restyle");
+        match restyled {
+            AnnotationKind::Highlighter {
+                color,
+                stroke_width,
+                ..
+            } => {
+                assert_eq!(color, RgbaColor::new(0, 120, 255, 145));
+                assert_eq!(stroke_width, 18.0);
+            }
+            other => panic!("expected highlighter, got {other:?}"),
+        }
     }
 }

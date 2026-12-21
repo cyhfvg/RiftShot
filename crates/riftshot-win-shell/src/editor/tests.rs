@@ -456,3 +456,41 @@ fn rewrite_text_annotation_keeps_the_overlay_style() {
     assert_eq!(size, 28.0);
     assert_eq!(col, RgbaColor::rgb(10, 20, 30));
 }
+
+#[test]
+fn restyle_highlighter_keeps_width_until_toolbar_stroke_changes() {
+    use riftshot_core::annotate::{AnnotationKind, LineStyle, highlighter_nib_width};
+
+    let base = RgbaImage::filled(120, 80, RgbaColor::white()).expect("valid");
+    let mut editor = WinEditorController::new(base);
+    editor.set_tool(WinEditorTool::Highlighter);
+    editor.set_color(RgbaColor::rgb(255, 220, 0));
+    editor.set_stroke_width(3.0);
+    editor
+        .commit_drag(Point2D::new(10.0, 20.0), Point2D::new(80.0, 20.0), None)
+        .expect("commit")
+        .expect("id");
+    editor
+        .restyle_selected(RgbaColor::rgb(0, 120, 255), 3.0, LineStyle::Solid)
+        .expect("color restyle");
+    match &editor.session.items()[0].kind {
+        AnnotationKind::Highlighter {
+            color,
+            stroke_width,
+            ..
+        } => {
+            assert_eq!(*color, RgbaColor::new(0, 120, 255, 145));
+            assert_eq!(*stroke_width, highlighter_nib_width(3.0));
+        }
+        other => panic!("expected highlighter, got {other:?}"),
+    }
+    editor
+        .restyle_selected_from_toolbar(RgbaColor::rgb(0, 120, 255), 8.0, LineStyle::Solid)
+        .expect("stroke restyle");
+    match &editor.session.items()[0].kind {
+        AnnotationKind::Highlighter { stroke_width, .. } => {
+            assert_eq!(*stroke_width, highlighter_nib_width(8.0));
+        }
+        other => panic!("expected highlighter, got {other:?}"),
+    }
+}

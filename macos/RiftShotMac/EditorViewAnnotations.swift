@@ -518,6 +518,9 @@ extension EditorWindowController {
 
     /// Applies the active color, stroke width, and line style to every selected stylable annotation.
     ///
+    /// Highlighter marks keep their translucent tint alpha, and their nib width follows
+    /// `max(14, strokeSize * 4.5)` so a style change does not shrink the mark to a pen stroke.
+    ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
@@ -541,7 +544,18 @@ extension EditorWindowController {
                 default: nil
                 }
                 if let colorKey {
-                    kind[colorKey] = colorDict(RgbaColorDTO.from(nsColor: activeColor))
+                    var dto = RgbaColorDTO.from(nsColor: activeColor)
+                    if type == "highlighter" {
+                        let existingAlpha = ((kind["color"] as? [String: Any])?["a"] as? NSNumber)?
+                            .uint8Value ?? 145
+                        dto = RgbaColorDTO(
+                            r: dto.r,
+                            g: dto.g,
+                            b: dto.b,
+                            a: existingAlpha == 0 ? 145 : existingAlpha
+                        )
+                    }
+                    kind[colorKey] = colorDict(dto)
                 }
                 if (type == "text" || type == "callout"),
                    let text = kind["text"] as? String
@@ -565,8 +579,11 @@ extension EditorWindowController {
                     kind["stroke_width"] = strokeSize
                     kind["line_style"] = activeLineStyle
                 }
-                if type == "pen" || type == "highlighter" {
+                if type == "pen" {
                     kind["stroke_width"] = strokeSize
+                }
+                if type == "highlighter" {
+                    kind["stroke_width"] = max(14, strokeSize * 4.5)
                 }
                 let json = try encodeDict(kind)
                 try tab.session.updateAnnotationJSONCoalesced(id: id, kindJSON: json)

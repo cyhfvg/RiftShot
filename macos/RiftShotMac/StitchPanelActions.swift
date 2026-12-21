@@ -302,8 +302,11 @@ extension StitchWindowController {
 
         let moved = entries.remove(at: srcRow)
         let target = srcRow < row ? row - 1 : row
-        entries.insert(moved, at: max(0, min(entries.count, target)))
+        let dest = max(0, min(entries.count, target))
+        entries.insert(moved, at: dest)
         tableView.reloadData()
+        tableView.selectRowIndexes(IndexSet(integer: dest), byExtendingSelection: false)
+        tableView.scrollRowToVisible(dest)
         refreshEstimateAndPreview()
         return true
     }
