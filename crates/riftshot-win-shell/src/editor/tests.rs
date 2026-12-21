@@ -196,6 +196,156 @@ fn text_font_family_and_size_are_independent_of_stroke_and_restyle_selected_text
 }
 
 #[test]
+fn callout_chip_follows_selection_after_tab_switch_and_undo() {
+    use riftshot_core::annotate::RasterTextBitmap;
+    use riftshot_core::annotate::TextBoxStyle;
+
+    let bmp = RasterTextBitmap {
+        width: 8,
+        height: 8,
+        rgba: std::sync::Arc::from([0, 0, 0, 255].repeat(64)),
+    };
+    let mut ws = WinEditorWorkspace::new();
+    ws.open_tab(
+        RgbaImage::filled(220, 120, RgbaColor::white()).expect("img"),
+        Some("A".into()),
+    );
+    ws.set_tool(WinEditorTool::Callout);
+    ws.active_tab_mut()
+        .expect("tab")
+        .ctrl
+        .commit_stroke(
+            &[Point2D::new(10.0, 80.0), Point2D::new(40.0, 20.0)],
+            Some("Card".into()),
+            Some(bmp.clone()),
+        )
+        .expect("callout")
+        .expect("id");
+    ws.set_callout_style(TextBoxStyle::SolidPill);
+    assert!(super::selection::sync_selected_callout_style(&mut ws));
+    assert_eq!(ws.callout_style(), TextBoxStyle::LightCard);
+
+    ws.open_tab(
+        RgbaImage::filled(220, 120, RgbaColor::white()).expect("img2"),
+        Some("B".into()),
+    );
+    ws.set_callout_style(TextBoxStyle::SolidPill);
+    ws.set_tool(WinEditorTool::Callout);
+    ws.active_tab_mut()
+        .expect("tab b")
+        .ctrl
+        .commit_stroke(
+            &[Point2D::new(12.0, 80.0), Point2D::new(48.0, 24.0)],
+            Some("Pill".into()),
+            Some(bmp),
+        )
+        .expect("second")
+        .expect("id");
+    assert!(ws.select_tab(0));
+    ws.set_callout_style(TextBoxStyle::TransparentHalo);
+    assert!(super::selection::sync_selected_callout_style(&mut ws));
+    assert_eq!(ws.callout_style(), TextBoxStyle::LightCard);
+    assert!(ws.select_tab(1));
+    assert!(super::selection::sync_selected_callout_style(&mut ws));
+    assert_eq!(ws.callout_style(), TextBoxStyle::SolidPill);
+
+    assert!(
+        super::selection::apply_callout_style_to_selected(
+            &mut ws.active_tab_mut().expect("tab b").ctrl,
+            TextBoxStyle::LightCard,
+        )
+        .expect("restyle")
+    );
+    ws.set_callout_style(TextBoxStyle::LightCard);
+    assert!(ws.active_tab_mut().expect("tab b").ctrl.undo());
+    assert!(super::selection::sync_selected_callout_style(&mut ws));
+    assert_eq!(ws.callout_style(), TextBoxStyle::SolidPill);
+}
+
+#[test]
+fn callout_style_chip_updates_selected_callouts_only() {
+    use riftshot_core::annotate::RasterTextBitmap;
+    use riftshot_core::annotate::TextBoxStyle;
+
+    let base = RgbaImage::filled(220, 120, RgbaColor::white()).expect("valid");
+    let mut editor = WinEditorController::new(base);
+    let bmp = RasterTextBitmap {
+        width: 8,
+        height: 8,
+        rgba: std::sync::Arc::from([0, 0, 0, 255].repeat(64)),
+    };
+    editor.set_tool(WinEditorTool::Callout);
+    let first = editor
+        .commit_stroke(
+            &[Point2D::new(10.0, 80.0), Point2D::new(30.0, 20.0)],
+            Some("One".into()),
+            Some(bmp.clone()),
+        )
+        .expect("first")
+        .expect("id");
+    editor.selected_id = None;
+    let second = editor
+        .commit_stroke(
+            &[Point2D::new(120.0, 80.0), Point2D::new(140.0, 20.0)],
+            Some("Two".into()),
+            Some(bmp),
+        )
+        .expect("second")
+        .expect("id");
+    editor.set_tool(WinEditorTool::Text);
+    editor
+        .commit_drag(
+            Point2D::new(8.0, 8.0),
+            Point2D::new(8.0, 8.0),
+            Some("Plain".into()),
+        )
+        .expect("text")
+        .expect("id");
+    editor.selected_id = Some(first);
+    editor.extra_ids = vec![second];
+    editor.set_callout_style(TextBoxStyle::SolidPill);
+    let current = super::selection::primary_callout_style(&editor).expect("callout");
+    assert_eq!(current, TextBoxStyle::LightCard);
+    assert!(
+        super::selection::apply_callout_style_to_selected(
+            &mut editor,
+            super::selection::next_callout_style(current),
+        )
+        .expect("style")
+    );
+    for id in [first, second] {
+        match &editor
+            .session
+            .items()
+            .iter()
+            .find(|item| item.id == id)
+            .unwrap()
+            .kind
+        {
+            riftshot_core::annotate::AnnotationKind::Callout { style, text, .. } => {
+                assert_eq!(*style, TextBoxStyle::TransparentHalo);
+                assert!(text == "One" || text == "Two");
+            }
+            other => panic!("expected callout, got {other:?}"),
+        }
+    }
+    assert!(editor.undo());
+    match &editor
+        .session
+        .items()
+        .iter()
+        .find(|item| item.id == second)
+        .unwrap()
+        .kind
+    {
+        riftshot_core::annotate::AnnotationKind::Callout { style, .. } => {
+            assert_ne!(*style, TextBoxStyle::TransparentHalo);
+        }
+        other => panic!("expected callout, got {other:?}"),
+    }
+}
+
+#[test]
 fn selected_callout_style_and_resize_bitmap_replace_keep_the_anchor() {
     use riftshot_core::annotate::RasterTextBitmap;
     use riftshot_core::capture_math::ResizeHandle;

@@ -1,5 +1,6 @@
 //! Extra selected annotations for shift-click and duplicate-on-copy.
 
+use riftshot_core::annotate::{AnnotationKind, TextBoxStyle};
 use riftshot_core::error::CoreResult;
 use riftshot_core::image_buf::RgbaColor;
 
@@ -379,4 +380,142 @@ fn hit_test_selected_outline(
         }
     }
     None
+}
+
+/// Returns the bubble preset stored on the primary selected callout.
+///
+/// # Arguments
+/// * `editor` - Editor controller.
+///
+/// # Returns
+/// * `Option<TextBoxStyle>` - The primary callout's style, or `None` when the primary selection is not a callout.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let style = primary_callout_style(&ctrl);
+/// ```
+#[must_use]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(super) fn primary_callout_style(editor: &WinEditorController) -> Option<TextBoxStyle> {
+    let id = editor.selected_id?;
+    editor
+        .session
+        .items()
+        .iter()
+        .find(|item| item.id == id)
+        .and_then(|item| match &item.kind {
+            AnnotationKind::Callout { style, .. } => Some(*style),
+            _ => None,
+        })
+}
+
+/// Returns the next Callout bubble preset after `style`.
+///
+/// # Arguments
+/// * `style` - Current bubble preset.
+///
+/// # Returns
+/// * `TextBoxStyle` - The preset that follows `style`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// assert_eq!(next_callout_style(TextBoxStyle::LightCard), TextBoxStyle::TransparentHalo);
+/// ```
+#[must_use]
+pub(super) fn next_callout_style(style: TextBoxStyle) -> TextBoxStyle {
+    match style {
+        TextBoxStyle::TransparentHalo => TextBoxStyle::SolidPill,
+        TextBoxStyle::SolidPill => TextBoxStyle::LightCard,
+        TextBoxStyle::LightCard => TextBoxStyle::TransparentHalo,
+    }
+}
+
+/// Copies the primary selected callout's preset onto the workspace style chip.
+///
+/// # Arguments
+/// * `workspace` - Editor workspace whose active tab is inspected.
+///
+/// # Returns
+/// * `bool` - `true` when the chip changed to the primary callout's preset.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let changed = sync_selected_callout_style(&mut workspace);
+/// ```
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(super) fn sync_selected_callout_style(workspace: &mut super::WinEditorWorkspace) -> bool {
+    let Some(style) = workspace
+        .active_tab()
+        .and_then(|tab| primary_callout_style(&tab.ctrl))
+    else {
+        return false;
+    };
+    if workspace.callout_style() == style {
+        return false;
+    }
+    workspace.set_callout_style(style);
+    true
+}
+
+/// Writes `style` onto every selected callout as one undo step.
+///
+/// Text and other shapes are left unchanged. The glyph bitmap stays in place because the
+/// bubble preset only changes the chrome around it.
+///
+/// # Arguments
+/// * `editor` - Mutable editor controller.
+/// * `style` - Callout bubble preset from the style chip.
+///
+/// # Returns
+/// * `CoreResult<bool>` - `true` when at least one callout style changed.
+///
+/// # Errors / Exceptions
+/// * Returns [`riftshot_core::error::CoreError`] when an updated callout fails validation.
+///
+/// # Examples
+/// ```ignore
+/// apply_callout_style_to_selected(&mut ctrl, TextBoxStyle::SolidPill)?;
+/// ```
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(super) fn apply_callout_style_to_selected(
+    editor: &mut WinEditorController,
+    style: TextBoxStyle,
+) -> CoreResult<bool> {
+    let ids = selected_ids(editor);
+    if ids.is_empty() {
+        return Ok(false);
+    }
+    editor.session.begin_gesture();
+    let mut changed = false;
+    for id in ids {
+        let Some(mut kind) = editor
+            .session
+            .items()
+            .iter()
+            .find(|item| item.id == id)
+            .map(|item| item.kind.clone())
+        else {
+            continue;
+        };
+        let AnnotationKind::Callout { style: slot, .. } = &mut kind else {
+            continue;
+        };
+        if *slot == style {
+            continue;
+        }
+        *slot = style;
+        editor.session.update_item_coalesced(id, kind)?;
+        changed = true;
+    }
+    editor.session.end_gesture();
+    Ok(changed)
 }
