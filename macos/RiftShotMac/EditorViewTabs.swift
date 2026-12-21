@@ -92,9 +92,9 @@ extension EditorWindowController {
     /// - Example: `selectTab(id: tab.id)`
     func selectTab(id: UUID) {
         guard id != activeTabID, tabs.contains(where: { $0.id == id }) else { return }
+        saveCurrentTabScrollOrigin()
         flushPendingTextStyleIfNeeded()
         storeLiveCompositeIfNeeded()
-        saveCurrentTabScrollOrigin()
         activeTabID = id
         reloadActiveTabCanvas(reRender: false)
         syncToolbarToActiveSelection()
@@ -163,6 +163,7 @@ extension EditorWindowController {
     /// - Example: `moveTab(id: tab.id, to: 0)`
     func moveTab(id: UUID, to index: Int) {
         guard let from = tabs.firstIndex(where: { $0.id == id }) else { return }
+        saveCurrentTabScrollOrigin()
         flushPendingTextStyleIfNeeded()
         storeLiveCompositeIfNeeded()
         if from != index, tabs.indices.contains(index) {
@@ -170,7 +171,6 @@ extension EditorWindowController {
             tabs.insert(item, at: index)
         }
         if activeTabID != id {
-            saveCurrentTabScrollOrigin()
             activeTabID = id
             reloadActiveTabCanvas(reRender: false)
             syncToolbarToActiveSelection()

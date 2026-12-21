@@ -742,6 +742,7 @@ extension EditorWindowController {
     /// Opens one undo group for the selection drag that is about to start.
     ///
     /// A pending text restyle is written first, so its gesture cannot close the drag group early.
+    /// The refresh keeps the live scroll and zoom, so the pointer sample from this mouse-down stays aligned.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -944,11 +945,15 @@ extension EditorWindowController {
 
     /// Re-renders the active tab's composited image from `riftshot-core` and updates `canvasView`.
     ///
+    /// The live scroll and zoom are stored first. Reloading the canvas restores those values,
+    /// so a restyle does not jump the viewport back to an older saved position.
+    ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Called after every annotation mutation or undo/redo.
     func refreshRenderedImage() {
+        saveCurrentTabScrollOrigin()
         reloadActiveTabCanvas(reRender: true)
     }
 }
