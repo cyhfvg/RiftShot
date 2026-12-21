@@ -2,9 +2,9 @@
 
 use crate::capture_math::ResizeHandle;
 use crate::error::{CoreError, CoreResult};
-use crate::image_buf::RgbaImage;
 use crate::text_render::{dist_point_to_segment, glyph_ink_pad, measure_text};
 
+use super::text_resize::{TextResizeTarget, resize_text_box};
 use super::{AnnotationKind, Point2D};
 
 pub(super) use super::hit_test::{hit_test_handle, hit_test_kind};
@@ -517,51 +517,18 @@ pub(super) fn resize_kind(kind: &mut AnnotationKind, handle: ResizeHandle, dx: f
             font_size,
             raster_bitmap,
             ..
-        } => {
-            let old_w = raster_bitmap.as_ref().map_or_else(
-                || (text.chars().count().max(1) as f32) * (*font_size * 0.6),
-                |b| b.width as f32,
-            );
-            let old_h = raster_bitmap
-                .as_ref()
-                .map_or_else(|| *font_size * 1.2, |b| b.height as f32);
-            let delta = outward_resize_delta(handle, dx, dy);
-            let next = (*font_size + delta * 0.5).clamp(8.0, 144.0);
-            let ratio = next / (*font_size).max(0.01);
-            if let Some(bmp) = raster_bitmap
-                && (ratio - 1.0).abs() > 0.01
-            {
-                let new_w = ((bmp.width as f32) * ratio).round().max(1.0) as u32;
-                let new_h = ((bmp.height as f32) * ratio).round().max(1.0) as u32;
-                if let Ok(image) = RgbaImage::new(bmp.width, bmp.height, bmp.rgba.to_vec())
-                    && let Ok(resized) = image.resize_bilinear(new_w, new_h)
-                {
-                    bmp.width = resized.width();
-                    bmp.height = resized.height();
-                    bmp.rgba = std::sync::Arc::from(resized.as_bytes());
-                }
-            }
-            let new_w = raster_bitmap.as_ref().map_or_else(
-                || (text.chars().count().max(1) as f32) * (next * 0.6),
-                |b| b.width as f32,
-            );
-            let new_h = raster_bitmap
-                .as_ref()
-                .map_or_else(|| next * 1.2, |b| b.height as f32);
-            if matches!(
-                handle,
-                ResizeHandle::TopLeft | ResizeHandle::Left | ResizeHandle::BottomLeft
-            ) {
-                *x -= new_w - old_w;
-            }
-            if matches!(
-                handle,
-                ResizeHandle::TopLeft | ResizeHandle::Top | ResizeHandle::TopRight
-            ) {
-                *y -= new_h - old_h;
-            }
-            *font_size = next;
-        }
+        } => resize_text_box(
+            TextResizeTarget {
+                x,
+                y,
+                text,
+                font_size,
+                raster_bitmap,
+            },
+            handle,
+            dx,
+            dy,
+        ),
         AnnotationKind::Callout {
             x,
             y,
@@ -576,49 +543,18 @@ pub(super) fn resize_kind(kind: &mut AnnotationKind, handle: ResizeHandle, dx: f
                 tail_tip.y += dy;
                 return;
             }
-            let old_w = raster_bitmap.as_ref().map_or_else(
-                || (text.chars().count().max(1) as f32) * (*font_size * 0.6),
-                |b| b.width as f32,
-            );
-            let old_h = raster_bitmap
-                .as_ref()
-                .map_or_else(|| *font_size * 1.2, |b| b.height as f32);
-            let delta = outward_resize_delta(handle, dx, dy);
-            let next = (*font_size + delta * 0.5).clamp(8.0, 144.0);
-            let ratio = next / (*font_size).max(0.01);
-            if let Some(bmp) = raster_bitmap
-                && (ratio - 1.0).abs() > 0.01
-            {
-                let new_w = ((bmp.width as f32) * ratio).round().max(1.0) as u32;
-                let new_h = ((bmp.height as f32) * ratio).round().max(1.0) as u32;
-                if let Ok(image) = RgbaImage::new(bmp.width, bmp.height, bmp.rgba.to_vec())
-                    && let Ok(resized) = image.resize_bilinear(new_w, new_h)
-                {
-                    bmp.width = resized.width();
-                    bmp.height = resized.height();
-                    bmp.rgba = std::sync::Arc::from(resized.as_bytes());
-                }
-            }
-            let new_w = raster_bitmap.as_ref().map_or_else(
-                || (text.chars().count().max(1) as f32) * (next * 0.6),
-                |b| b.width as f32,
-            );
-            let new_h = raster_bitmap
-                .as_ref()
-                .map_or_else(|| next * 1.2, |b| b.height as f32);
-            if matches!(
+            resize_text_box(
+                TextResizeTarget {
+                    x,
+                    y,
+                    text,
+                    font_size,
+                    raster_bitmap,
+                },
                 handle,
-                ResizeHandle::TopLeft | ResizeHandle::Left | ResizeHandle::BottomLeft
-            ) {
-                *x -= new_w - old_w;
-            }
-            if matches!(
-                handle,
-                ResizeHandle::TopLeft | ResizeHandle::Top | ResizeHandle::TopRight
-            ) {
-                *y -= new_h - old_h;
-            }
-            *font_size = next;
+                dx,
+                dy,
+            );
         }
         AnnotationKind::Highlighter { .. }
         | AnnotationKind::MosaicBrush { .. }

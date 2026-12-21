@@ -92,6 +92,17 @@ pub(super) struct EditorWindowState {
     pub(super) pan_last_y: i32,
     /// Hovered image-space coordinate on the canvas (used for the feathered Eraser brush circle).
     pub(super) hover_image_pt: Option<Point2D>,
+    /// Resize handle currently under the pointer in Select mode, if any.
+    pub(super) hover_handle: Option<riftshot_core::capture_math::ResizeHandle>,
+    /// True when the pointer is over a selected annotation's dashed outline.
+    pub(super) hover_outline: bool,
+    /// Dashed preview of the unselected annotation under the pointer in Select mode.
+    pub(super) hover_preview_outline: Option<riftshot_core::annotate::SelectionOutline>,
+    /// Click-sized annotation created by the latest canvas click, if any.
+    ///
+    /// Stores `(tab_id, annotation_id, point, undo_count)` so a double-click can tell whether
+    /// that click is still the latest edit on the same tab.
+    pub(super) last_click_commit: Option<(u64, u64, Point2D, usize)>,
     /// True after `TrackMouseEvent(TME_LEAVE)` has been armed for `canvas_hwnd`.
     pub(super) tracking_canvas_leave: bool,
     /// True while the compact Beautify drawer is open above the bottom bar.
@@ -361,7 +372,7 @@ pub fn open_editor_window(image: RgbaImage, title: Option<String>) -> Result<()>
         lpszClassName: main_cls.as_ptr(),
     };
     let wc_canvas = WNDCLASSW {
-        style: 0,
+        style: windows_sys::Win32::UI::WindowsAndMessaging::CS_DBLCLKS,
         lpfnWndProc: Some(editor_canvas_wnd_proc),
         cbClsExtra: 0,
         cbWndExtra: 0,
@@ -469,6 +480,10 @@ pub fn open_editor_window(image: RgbaImage, title: Option<String>) -> Result<()>
             pan_last_x: 0,
             pan_last_y: 0,
             hover_image_pt: None,
+            hover_handle: None,
+            hover_outline: false,
+            hover_preview_outline: None,
+            last_click_commit: None,
             tracking_canvas_leave: false,
             beautify_drawer_open: false,
             tab_scroll_x: 0,

@@ -443,6 +443,23 @@ public final class AnnotationSessionBridge {
         return riftshot_session_revision(h)
     }
 
+    /// Returns the resize handles that should be drawn for annotation `id`.
+    ///
+    /// - Parameters:
+    ///   - id: Annotation identifier.
+    /// - Returns: Handle centers in image pixels. Empty when the annotation can only move.
+    /// - Throws: `CoreBridgeError` when the session is closed or `id` is absent.
+    /// - Example: `let handles = try session.resizeHandles(id: 1)`
+    public func resizeHandles(id: UInt64) throws -> [ResizeHandlePointDTO] {
+        guard let handle else {
+            throw CoreBridgeError(code: 4, message: "annotation session is closed")
+        }
+        return try CoreBridge.decodeJSON(
+            [ResizeHandlePointDTO].self,
+            from: try CoreBridge.consumeResult(riftshot_session_resize_handles(handle, id))
+        )
+    }
+
     /// Returns the FastStone-style `SelectionOutlineDTO` for one annotation by `id`.
     ///
     /// - Parameters:

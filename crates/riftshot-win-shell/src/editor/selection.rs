@@ -205,7 +205,7 @@ pub(super) fn select_extending(
 ) -> Option<u64> {
     let hit = editor
         .session
-        .hit_test(x, y, 8.0)
+        .hit_test(x, y, outline_tol)
         .or_else(|| hit_test_selected_outline(editor, x, y, outline_tol));
     if !extend {
         editor.extra_ids.clear();

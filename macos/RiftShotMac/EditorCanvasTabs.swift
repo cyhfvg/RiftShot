@@ -541,7 +541,7 @@ enum EditorCanvasZoomCommand {
 }
 
 /// View-space FastStone-style selection outline for a selected annotation.
-enum CanvasSelectionOutline {
+enum CanvasSelectionOutline: Equatable {
     /// Padded axis-aligned bounding rectangle in `EditorCanvasView` coordinates.
     case rect(NSRect)
     /// Two-point segment in `EditorCanvasView` coordinates (used for `Line` and `Arrow`).

@@ -572,14 +572,29 @@ extension EditorWindowController {
         canvasView.onEndSelectionDrag = { [weak self] in
             self?.endSelectionDrag()
         }
+        canvasView.onFinishResize = { [weak self] handle in
+            self?.finishSelectedTextResize(handle: handle)
+        }
         canvasView.onResizeSelected = { [weak self] handle, dx, dy in
             self?.handleResizeSelected(handle: handle, dx: dx, dy: dy)
         }
         canvasView.onDoubleClick = { [weak self] in
             self?.editSelectedText()
         }
+        canvasView.onDoubleClickAt = { [weak self] pt in
+            self?.editTextOrCallout(at: pt) ?? false
+        }
+        canvasView.onSelectExistingText = { [weak self] pt in
+            self?.selectExistingTextOrCallout(at: pt) ?? false
+        }
         canvasView.onMarqueeSelect = { [weak self] rect in
             self?.selectAnnotations(in: rect)
+        }
+        canvasView.onHoverPreview = { [weak self] pt in
+            self?.hoverPreviewOutline(at: pt)
+        }
+        canvasView.onNudgeSelected = { [weak self] dx, dy in
+            self?.nudgeSelected(dx: dx, dy: dy)
         }
         canvasView.onUndoShortcut = { [weak self] in self?.performUndo() }
         canvasView.onRedoShortcut = { [weak self] in self?.performRedo() }

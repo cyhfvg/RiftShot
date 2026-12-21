@@ -80,6 +80,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     var activeCalloutStyle: String = "light_card"
     var activeFontFamily: String?
     var fontSize: Float = 20.0
+    /// Click-sized annotation created by the latest canvas click, if any.
+    var lastClickCommit: (tabID: UUID, id: UInt64, point: CGPoint, undoCount: Int)?
     var styleDebounceWorkItem: DispatchWorkItem?
     var beautifyDebounceWorkItem: DispatchWorkItem?
     let tabBar = EditorTabBarView()

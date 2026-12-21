@@ -1,6 +1,27 @@
 import AppKit
 import Foundation
 
+/// Queue table that removes the selected row on Delete or Backspace.
+final class StitchQueueTableView: NSTableView {
+    /// Invoked when the user presses Delete or Backspace.
+    var onDeleteRow: (() -> Void)?
+
+    /// Removes the selected queue row on Delete or Backspace.
+    ///
+    /// - Parameters:
+    ///   - event: AppKit key-down event.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Delivered automatically by AppKit.
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 51 || event.keyCode == 117 {
+            onDeleteRow?()
+            return
+        }
+        super.keyDown(with: event)
+    }
+}
+
 extension StitchWindowController {
     /// Triggers a new capture-to-stitch selection session.
     ///
@@ -76,6 +97,12 @@ extension StitchWindowController {
         guard row >= 0 && row < entries.count else { return }
         entries.remove(at: row)
         tableView.reloadData()
+        if entries.isEmpty {
+            tableView.deselectAll(nil)
+        } else {
+            let next = min(row, entries.count - 1)
+            tableView.selectRowIndexes(IndexSet(integer: next), byExtendingSelection: false)
+        }
         refreshQueueCountBadge()
         refreshEstimateAndPreview()
     }

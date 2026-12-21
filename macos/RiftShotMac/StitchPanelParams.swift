@@ -46,8 +46,8 @@ extension StitchWindowController {
         case 3: resize = ResizeStrategyDTO(mode: "match_first", target: nil)
         default: resize = ResizeStrategyDTO(mode: "none", target: nil)
         }
-        let gap = UInt32(max(0, Int(gapField.textField.stringValue) ?? 0))
-        let padding = UInt32(max(0, Int(paddingField.textField.stringValue) ?? 0))
+        let gap = UInt32(min(512, max(0, Int(gapField.textField.stringValue) ?? 0)))
+        let padding = UInt32(min(512, max(0, Int(paddingField.textField.stringValue) ?? 0)))
         let bg: RgbaColorDTO
         switch bgDropdown.selectedIndex {
         case 1: bg = RgbaColorDTO.from(nsColor: DesignColors.surfaceTile1)

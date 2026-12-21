@@ -196,6 +196,55 @@ fn text_font_family_and_size_are_independent_of_stroke_and_restyle_selected_text
 }
 
 #[test]
+fn selected_callout_style_and_resize_bitmap_replace_keep_the_anchor() {
+    use riftshot_core::annotate::RasterTextBitmap;
+    use riftshot_core::capture_math::ResizeHandle;
+
+    let base = RgbaImage::filled(160, 120, RgbaColor::white()).expect("valid");
+    let mut editor = WinEditorController::new(base);
+    editor.set_tool(WinEditorTool::Callout);
+    editor
+        .commit_stroke(
+            &[Point2D::new(20.0, 80.0), Point2D::new(40.0, 30.0)],
+            Some("Note".to_string()),
+            Some(RasterTextBitmap {
+                width: 20,
+                height: 10,
+                rgba: std::sync::Arc::from([255, 0, 0, 255].repeat(200)),
+            }),
+        )
+        .expect("commit callout");
+    let (txt, _, _, _) = editor.selected_text_style().expect("callout style");
+    assert_eq!(txt, "Note");
+
+    editor.begin_move_gesture();
+    editor
+        .resize_selected(ResizeHandle::TopLeft, -4.0, -4.0)
+        .expect("resize");
+    let replaced = editor
+        .replace_selected_text_bitmap(
+            ResizeHandle::TopLeft,
+            RasterTextBitmap {
+                width: 24,
+                height: 12,
+                rgba: std::sync::Arc::from([0, 255, 0, 255].repeat(288)),
+            },
+        )
+        .expect("replace bitmap");
+    editor.end_move_gesture();
+    assert!(replaced);
+    match &editor.session.items()[0].kind {
+        riftshot_core::annotate::AnnotationKind::Callout {
+            raster_bitmap: Some(bmp),
+            ..
+        } => {
+            assert_eq!((bmp.width, bmp.height), (24, 12));
+        }
+        other => panic!("expected callout, got {other:?}"),
+    }
+}
+
+#[test]
 fn multi_tab_editor_workspace_isolates_history_and_exports_tabs_for_stitching() {
     crate::state::switch_language("en");
     let mut ws = WinEditorWorkspace::new();
@@ -368,4 +417,42 @@ fn selected_shape_style_reports_color_width_and_dash() {
     assert_eq!(color, RgbaColor::rgb(1, 2, 3));
     assert_eq!(width, 8.0);
     assert_eq!(style, Some(LineStyle::Dashed));
+}
+
+#[test]
+fn rewrite_text_annotation_keeps_the_overlay_style() {
+    let base = RgbaImage::filled(120, 80, RgbaColor::white()).expect("valid");
+    let mut editor = WinEditorController::new(base);
+    editor.set_tool(WinEditorTool::Text);
+    editor.set_font_family(Some("Arial".to_string()));
+    editor.set_font_size(28.0);
+    editor.set_color(RgbaColor::rgb(10, 20, 30));
+    let id = editor
+        .commit_drag(
+            Point2D::new(20.0, 20.0),
+            Point2D::new(20.0, 20.0),
+            Some("Hello".into()),
+        )
+        .expect("commit")
+        .expect("id");
+    editor.set_font_family(Some("Georgia".to_string()));
+    editor.set_font_size(16.0);
+    editor.set_color(RgbaColor::rgb(200, 0, 0));
+    assert!(
+        editor
+            .rewrite_text_annotation(
+                id,
+                "Hi".into(),
+                Some("Arial".to_string()),
+                28.0,
+                RgbaColor::rgb(10, 20, 30),
+                None,
+            )
+            .expect("rewrite")
+    );
+    let (txt, fam, size, col) = editor.selected_text_style().expect("rewritten text");
+    assert_eq!(txt, "Hi");
+    assert_eq!(fam.as_deref(), Some("Arial"));
+    assert_eq!(size, 28.0);
+    assert_eq!(col, RgbaColor::rgb(10, 20, 30));
 }

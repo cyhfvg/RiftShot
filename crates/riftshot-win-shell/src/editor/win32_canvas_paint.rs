@@ -5,7 +5,10 @@ use std::mem::size_of;
 use std::ptr;
 use std::sync::Arc;
 
-use riftshot_core::annotate::{DragPatch, Point2D, SelectionOutline, eraser_nib_diameter};
+use riftshot_core::annotate::{
+    DragPatch, Point2D, ResizeHandlePoint, SelectionOutline, eraser_nib_diameter,
+};
+use riftshot_core::capture_math::ResizeHandle;
 use riftshot_core::image_buf::RgbaColor;
 use windows_sys::Win32::Foundation::{POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -30,6 +33,10 @@ pub(super) struct CanvasPaintSnapshot {
     pub(super) stroke_width: f32,
     pub(super) vp: CanvasViewport,
     pub(super) selected_outlines: Vec<SelectionOutline>,
+    pub(super) selected_handles: Vec<ResizeHandlePoint>,
+    pub(super) hover_handle: Option<ResizeHandle>,
+    pub(super) hover_outline: bool,
+    pub(super) hover_preview_outline: Option<SelectionOutline>,
     pub(super) hover_image_pt: Option<Point2D>,
 }
 
@@ -268,9 +275,37 @@ pub(super) unsafe fn paint_editor_canvas(
                 }
             }
 
-            if s.active_tool == WinEditorTool::Select && !s.selected_outlines.is_empty() {
+            if !s.selected_outlines.is_empty() || s.hover_preview_outline.is_some() {
                 let dash_len = scale_for_dpi(4, s.dpi).max(3) as f32;
                 let gap_len = scale_for_dpi(3, s.dpi).max(2) as f32;
+                if let Some(preview) = s.hover_preview_outline {
+                    match preview {
+                        SelectionOutline::Rect { x, y, w, h } if w > 0 && h > 0 => {
+                            let (x0, y0) = s.vp.image_to_screen(x as f32, y as f32);
+                            let (x1, y1) = s.vp.image_to_screen((x + w) as f32, (y + h) as f32);
+                            let left = x0.min(x1);
+                            let top = y0.min(y1);
+                            surf.draw_dashed_rect(
+                                UiRect::new(
+                                    left,
+                                    top,
+                                    (x0.max(x1) - left).max(1),
+                                    (y0.max(y1) - top).max(1),
+                                ),
+                                dash_len,
+                                gap_len,
+                            );
+                        }
+                        SelectionOutline::Line { start, end } => {
+                            let (x0, y0) = s.vp.image_to_screen(start.x, start.y);
+                            let (x1, y1) = s.vp.image_to_screen(end.x, end.y);
+                            surf.draw_dashed_line(
+                                x0 as f32, y0 as f32, x1 as f32, y1 as f32, dash_len, gap_len,
+                            );
+                        }
+                        SelectionOutline::Rect { .. } => {}
+                    }
+                }
                 for outline in &s.selected_outlines {
                     match *outline {
                         SelectionOutline::Rect { x, y, w, h } => {
@@ -288,6 +323,18 @@ pub(super) unsafe fn paint_editor_canvas(
                                 dash_len,
                                 gap_len,
                             );
+                            if s.hover_outline {
+                                surf.draw_dashed_rect(
+                                    UiRect::new(
+                                        left.saturating_sub(1),
+                                        top.saturating_sub(1),
+                                        width.saturating_add(2),
+                                        height.saturating_add(2),
+                                    ),
+                                    dash_len,
+                                    gap_len,
+                                );
+                            }
                         }
                         SelectionOutline::Line { start, end } => {
                             let (x0, y0) = s.vp.image_to_screen(start.x, start.y);
@@ -295,57 +342,41 @@ pub(super) unsafe fn paint_editor_canvas(
                             surf.draw_dashed_line(
                                 x0 as f32, y0 as f32, x1 as f32, y1 as f32, dash_len, gap_len,
                             );
+                            if s.hover_outline {
+                                surf.draw_dashed_line(
+                                    x0 as f32, y0 as f32, x1 as f32, y1 as f32, dash_len, gap_len,
+                                );
+                            }
                         }
                     }
                 }
                 if s.selected_outlines.len() == 1 {
-                    for outline in &s.selected_outlines {
-                        let points: Vec<(f32, f32)> = match *outline {
-                            SelectionOutline::Rect { x, y, w, h } => {
-                                let (x0, y0) = (x as f32, y as f32);
-                                let (x1, y1) = ((x + w) as f32, (y + h) as f32);
-                                let xs = [x0, (x0 + x1) * 0.5, x1];
-                                let ys = [y0, (y0 + y1) * 0.5, y1];
-                                vec![
-                                    (xs[0], ys[0]),
-                                    (xs[1], ys[0]),
-                                    (xs[2], ys[0]),
-                                    (xs[0], ys[1]),
-                                    (xs[2], ys[1]),
-                                    (xs[0], ys[2]),
-                                    (xs[1], ys[2]),
-                                    (xs[2], ys[2]),
-                                ]
-                            }
-                            SelectionOutline::Line { start, end } => {
-                                vec![(start.x, start.y), (end.x, end.y)]
-                            }
-                        };
-                        for (ix, iy) in points {
-                            let (sx, sy) = s.vp.image_to_screen(ix, iy);
-                            let sx = sx as f32;
-                            let sy = sy as f32;
-                            let half = scale_for_dpi(4, s.dpi).max(2) as f32;
-                            let core_half = scale_for_dpi(2, s.dpi).max(1) as f32;
-                            surf.fill_rect(
-                                UiRect::new(
-                                    (sx - half) as i32,
-                                    (sy - half) as i32,
-                                    (half * 2.0) as i32,
-                                    (half * 2.0) as i32,
-                                ),
-                                DesignTokens::PRIMARY,
-                            );
-                            surf.fill_rect(
-                                UiRect::new(
-                                    (sx - core_half) as i32,
-                                    (sy - core_half) as i32,
-                                    (core_half * 2.0) as i32,
-                                    (core_half * 2.0) as i32,
-                                ),
-                                RgbaColor::white(),
-                            );
-                        }
+                    for handle in &s.selected_handles {
+                        let (sx, sy) = s.vp.image_to_screen(handle.point.x, handle.point.y);
+                        let sx = sx as f32;
+                        let sy = sy as f32;
+                        let hovered = s.hover_handle == Some(handle.handle);
+                        let half = scale_for_dpi(if hovered { 6 } else { 4 }, s.dpi).max(2) as f32;
+                        let core_half =
+                            scale_for_dpi(if hovered { 3 } else { 2 }, s.dpi).max(1) as f32;
+                        surf.fill_rect(
+                            UiRect::new(
+                                (sx - half) as i32,
+                                (sy - half) as i32,
+                                (half * 2.0) as i32,
+                                (half * 2.0) as i32,
+                            ),
+                            DesignTokens::PRIMARY,
+                        );
+                        surf.fill_rect(
+                            UiRect::new(
+                                (sx - core_half) as i32,
+                                (sy - core_half) as i32,
+                                (core_half * 2.0) as i32,
+                                (core_half * 2.0) as i32,
+                            ),
+                            RgbaColor::white(),
+                        );
                     }
                 }
             }

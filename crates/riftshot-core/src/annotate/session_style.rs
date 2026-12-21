@@ -4,7 +4,109 @@ use crate::error::{CoreError, CoreResult};
 use crate::image_buf::RgbaColor;
 
 use super::composite;
-use super::{AnnotationKind, LineStyle, SelectionOutline};
+use super::{AnnotationKind, LineStyle, Point2D, SelectionOutline};
+
+/// Returns the FastStone-style outline for one annotation primitive.
+///
+/// Lines and arrows yield a segment. Callouts yield the union of the bubble and tail so the
+/// dashed box and marquee cover the whole annotation. Callout resize handles still sit on the
+/// bubble via [`callout_bubble_outline`]. Every other primitive yields the padded damage rectangle.
+///
+/// # Arguments
+/// * `kind` - Annotation primitive.
+///
+/// # Returns
+/// * [`SelectionOutline`] - Dashed selection indicator geometry in image pixels.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let outline = outline_for_kind(&item.kind);
+/// ```
+pub(super) fn outline_for_kind(kind: &AnnotationKind) -> SelectionOutline {
+    match kind {
+        AnnotationKind::Line { start, end, .. } | AnnotationKind::Arrow { start, end, .. } => {
+            SelectionOutline::Line {
+                start: *start,
+                end: *end,
+            }
+        }
+        _ => {
+            let (x0, y0, x1, y1) = composite::annotation_bounds(kind);
+            SelectionOutline::Rect {
+                x: x0,
+                y: y0,
+                w: (x1 - x0).max(0),
+                h: (y1 - y0).max(0),
+            }
+        }
+    }
+}
+
+/// Returns the bubble-only outline used to place callout resize handles.
+///
+/// The dashed selection box still uses [`outline_for_kind`] so the tail stays inside the
+/// marquee and hover target. Handles sit on the bubble so dragging a corner resizes the
+/// text box rather than the union of bubble and tail.
+///
+/// # Arguments
+/// * `kind` - Callout annotation.
+///
+/// # Returns
+/// * `SelectionOutline` - Bubble rectangle, or the full outline for other kinds.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let bubble = callout_bubble_outline(&item.kind);
+/// ```
+pub(super) fn callout_bubble_outline(kind: &AnnotationKind) -> SelectionOutline {
+    let AnnotationKind::Callout {
+        x,
+        y,
+        text,
+        font_size,
+        padding,
+        raster_bitmap,
+        ..
+    } = kind
+    else {
+        return outline_for_kind(kind);
+    };
+    let (tw, th) = if let Some(bmp) = raster_bitmap {
+        (bmp.width as f32, bmp.height as f32)
+    } else {
+        crate::text_render::measure_text(text, *font_size)
+    };
+    let ink = if raster_bitmap.is_some() {
+        3.0
+    } else {
+        crate::text_render::glyph_ink_pad(*font_size)
+    };
+    let x0 = (*x - *padding - ink).floor() as i32;
+    let y0 = (*y - *padding - ink).floor() as i32;
+    let x1 = (*x + tw + *padding + ink).ceil() as i32;
+    let y1 = (*y + th + *padding + ink).ceil() as i32;
+    SelectionOutline::Rect {
+        x: x0,
+        y: y0,
+        w: (x1 - x0).max(0),
+        h: (y1 - y0).max(0),
+    }
+}
+
+/// One named resize handle and its image-space position.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ResizeHandlePoint {
+    /// Handle identity used by [`crate::AnnotationSession::resize_item`].
+    pub handle: crate::capture_math::ResizeHandle,
+    /// Handle center in image pixels.
+    pub point: Point2D,
+}
 
 impl super::AnnotationSession {
     /// Returns a restyled copy of one annotation.
@@ -204,18 +306,33 @@ impl super::AnnotationSession {
         self.items
             .iter()
             .find(|item| item.id == id)
-            .map(|item| match item.kind {
-                AnnotationKind::Line { start, end, .. }
-                | AnnotationKind::Arrow { start, end, .. } => SelectionOutline::Line { start, end },
-                _ => {
-                    let (x0, y0, x1, y1) = composite::annotation_bounds(&item.kind);
-                    SelectionOutline::Rect {
-                        x: x0,
-                        y: y0,
-                        w: (x1 - x0).max(0),
-                        h: (y1 - y0).max(0),
-                    }
-                }
-            })
+            .map(|item| outline_for_kind(&item.kind))
+    }
+
+    /// Returns the resize handles that native shells should draw for annotation `id`.
+    ///
+    /// Handle centers match [`Self::hit_test_handle`] and the dashed selection indicator, so a
+    /// click on a painted handle resizes the same annotation the user sees.
+    ///
+    /// # Arguments
+    /// * `&self` - Session reference.
+    /// * `id` - Annotation identifier.
+    ///
+    /// # Returns
+    /// * `Option<Vec<ResizeHandlePoint>>` - Handle list, or `None` when `id` is absent.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Infallible lookup.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let handles = session.resize_handles(id).unwrap_or_default();
+    /// ```
+    #[must_use]
+    pub fn resize_handles(&self, id: u64) -> Option<Vec<ResizeHandlePoint>> {
+        self.items
+            .iter()
+            .find(|item| item.id == id)
+            .map(|item| super::hit_test::resize_handle_points(&item.kind))
     }
 }

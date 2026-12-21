@@ -3,6 +3,7 @@
 use std::ptr;
 
 use riftshot_core::annotate::LineStyle;
+use riftshot_core::capture_math::ResizeHandle;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
@@ -14,6 +15,55 @@ use super::win32_geom::{LINE_STYLE_KEYS, STROKE_LABELS, STROKE_PRESETS};
 use crate::modern_ui::win32::show_modern_dropdown_menu;
 use crate::state::{wtr, wtr_args};
 use crate::ui::gdi::rasterize_text_gdi;
+
+/// Re-rasterizes the selected text or callout at its current size after a handle resize.
+///
+/// # Arguments
+/// * `editor_hwnd` - Top-level Editor window handle.
+/// * `handle` - Handle that was dragged, used to keep the opposite corner fixed.
+///
+/// # Returns
+/// * `bool` - `true` when a selected text or callout bitmap was replaced.
+///
+/// # Errors / Exceptions
+/// * Validation errors are displayed via [`show_error_box`].
+///
+/// # Examples
+/// ```ignore
+/// let _ = rerasterize_selected_text_after_resize(hwnd, ResizeHandle::BottomRight);
+/// ```
+pub(super) fn rerasterize_selected_text_after_resize(
+    editor_hwnd: HWND,
+    handle: ResizeHandle,
+) -> bool {
+    let style_ctx = EDITOR.with(|slot| {
+        let guard = slot.borrow();
+        let ed = guard.as_ref().filter(|e| e.hwnd == editor_hwnd)?;
+        let tab = ed.workspace.active_tab()?;
+        tab.ctrl.selected_text_style()
+    });
+    let Some((text, fam, size, color)) = style_ctx else {
+        return false;
+    };
+    let Some(bmp) = rasterize_text_gdi(&text, fam.as_deref(), size, color) else {
+        return false;
+    };
+    let res = EDITOR.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
+        let tab = ed.workspace.active_tab_mut()?;
+        Some(tab.ctrl.replace_selected_text_bitmap(handle, bmp))
+    });
+    match res {
+        Some(Ok(true)) => true,
+        Some(Err(err)) => {
+            // SAFETY: `editor_hwnd` is the live editor window.
+            unsafe { show_error_box(editor_hwnd, &err.to_string()) };
+            false
+        }
+        _ => false,
+    }
+}
 
 /// Re-rasterizes and updates the currently selected Text annotation (if any) using the workspace's
 /// active font family, font size, and color.

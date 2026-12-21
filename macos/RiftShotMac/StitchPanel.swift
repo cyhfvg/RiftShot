@@ -25,7 +25,7 @@ public final class StitchWindowController: NSWindowController, NSWindowDelegate,
         cornerRadius: DesignRadius.pillRadius(forHeight: 20)
     )
     let queueCountLabel = NSTextField(labelWithString: "0")
-    let tableView = NSTableView()
+    let tableView = StitchQueueTableView()
 
     let paramSectionLabel = NSTextField(labelWithString: "")
     let summaryCard = AppleUtilityCard()
@@ -214,6 +214,7 @@ public final class StitchWindowController: NSWindowController, NSWindowDelegate,
         tableView.selectionHighlightStyle = .regular
         tableView.dataSource = self
         tableView.delegate = self
+        tableView.onDeleteRow = { [weak self] in self?.removeSelected() }
         tableView.registerForDraggedTypes([dragPasteboardType])
 
         let tableScroll = NSScrollView()
@@ -715,7 +716,13 @@ public final class StitchWindowController: NSWindowController, NSWindowDelegate,
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Triggered by UI controls.
-    private func configChanged() { refreshEstimateAndPreview() }
+    private func configChanged() {
+        let gap = min(512, max(0, Int(gapField.textField.stringValue) ?? 0))
+        let padding = min(512, max(0, Int(paddingField.textField.stringValue) ?? 0))
+        gapField.textField.stringValue = "\(gap)"
+        paddingField.textField.stringValue = "\(padding)"
+        refreshEstimateAndPreview()
+    }
 
     /// Clears the stitch queue whenever the Stitcher window closes so the next `Stitch+` session starts fresh.
     ///
@@ -728,6 +735,20 @@ public final class StitchWindowController: NSWindowController, NSWindowDelegate,
     /// - Example: Invoked automatically by AppKit when the user closes the Stitcher window.
     public func windowWillClose(_ notification: Notification) {
         clearQueue()
+    }
+
+    /// Focuses the queue table when the Stitcher becomes key, unless a text field is editing.
+    ///
+    /// - Parameters:
+    ///   - notification: AppKit window-key notification.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit when the Stitcher window becomes key.
+    public func windowDidBecomeKey(_ notification: Notification) {
+        if window?.firstResponder is NSTextView || window?.firstResponder is NSTextField {
+            return
+        }
+        window?.makeFirstResponder(tableView)
     }
 
     /// Closes the Stitcher window and clears its queue when `Esc` is pressed outside an active text editor.

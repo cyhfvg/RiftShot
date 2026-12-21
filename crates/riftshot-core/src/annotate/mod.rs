@@ -18,12 +18,14 @@ mod session_history;
 mod session_style;
 #[cfg(test)]
 mod tests;
+mod text_resize;
 mod transform;
 
 pub use crop::crop_session;
 pub use drag::DragPatch;
 pub use duplicate::duplicate_item;
 pub use session::AnnotationSession;
+pub use session_style::ResizeHandlePoint;
 pub use transform::{flipped_session, rotated_session};
 
 use serde::{Deserialize, Serialize};

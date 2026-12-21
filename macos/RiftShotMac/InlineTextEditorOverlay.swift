@@ -61,6 +61,7 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
     private var isCommitted = false
     private var fontFamily: String?
     private var fontSize: CGFloat
+    private let style: TextBoxStyleBridge
     private var minimumHeight: CGFloat = InlineTextEditorOverlay.lineGrowthStep + InlineTextEditorOverlay.annotationPadding * 2
     private nonisolated(unsafe) var mouseDownMonitor: Any?
 
@@ -88,6 +89,7 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
     ) {
         self.fontFamily = fontFamily
         self.fontSize = max(8.0, min(200.0, fontSize))
+        self.style = style
         super.init(frame: .zero)
         wantsLayer = true
         layer?.isOpaque = false
@@ -100,7 +102,7 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
         case .solidPill:
             layer?.backgroundColor = color.cgColor
         case .transparentHalo:
-            layer?.backgroundColor = NSColor.black.withAlphaComponent(0.06).cgColor
+            layer?.backgroundColor = NSColor.white.withAlphaComponent(0.92).cgColor
         }
         autoresizingMask = []
         setupTextView(color: color, style: style)
@@ -132,7 +134,13 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: `overlay.start(on: canvasView, anchor: pt, width: 220, height: 60)`
-    public func start(on host: NSView, anchor: CGPoint, width: CGFloat, height: CGFloat) {
+    public func start(
+        on host: NSView,
+        anchor: CGPoint,
+        width: CGFloat,
+        height: CGFloat,
+        initialText: String = ""
+    ) {
         let origin: CGPoint
         if let canvas = host as? EditorCanvasView {
             origin = canvas.contentOrigin
@@ -151,6 +159,15 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
             height: boxH
         )
         host.addSubview(self)
+        if !initialText.isEmpty {
+            // Cover the original glyphs. Solid-pill callouts keep their fill so light ink stays readable.
+            if style != .solidPill {
+                layer?.backgroundColor = NSColor.white.cgColor
+                layer?.isOpaque = true
+            }
+            textView.string = initialText
+            textDidChange(Notification(name: NSText.didChangeNotification))
+        }
         host.window?.makeFirstResponder(textView)
         textView.scrollToVisible(.zero)
         textView.setSelectedRange(NSRange(location: 0, length: 0))

@@ -12,6 +12,9 @@ extension EditorWindowController {
     ///   - width: Preferred editable width in pixels.
     ///   - height: Preferred editable height in pixels.
     ///   - style: `TextBoxStyleBridge` for the committed annotation.
+    ///   - initialText: Prefill string when re-editing an existing annotation.
+    ///   - fontFamily: Optional font family override; `nil` uses the toolbar family.
+    ///   - fontSize: Optional font size override; `nil` uses the toolbar size.
     ///   - commit: Async closure persisting the annotation from typed text, family, and size.
     /// - Returns: None.
     /// - Throws: Never; commit errors are presented in an `NSAlert`.
@@ -21,11 +24,14 @@ extension EditorWindowController {
         width: CGFloat,
         height: CGFloat,
         style: TextBoxStyleBridge,
+        initialText: String = "",
+        fontFamily: String? = nil,
+        fontSize: Float? = nil,
         commit: @escaping (String, String?, Float) throws -> Void
     ) {
         let overlay = InlineTextEditorOverlay(
-            fontFamily: activeFontFamily,
-            fontSize: CGFloat(fontSize),
+            fontFamily: fontFamily ?? activeFontFamily,
+            fontSize: CGFloat(fontSize ?? self.fontSize),
             color: activeColor,
             style: style
         )
@@ -40,7 +46,13 @@ extension EditorWindowController {
         overlay.onCancel = { [weak self] in
             self?.setStatusText(L.tr("editor.status.none_selected"))
         }
-        overlay.start(on: canvasView, anchor: anchor, width: width, height: height)
+        overlay.start(
+            on: canvasView,
+            anchor: anchor,
+            width: width,
+            height: height,
+            initialText: initialText
+        )
     }
 
     /// Synchronizes toolbar font family & font size controls after confirming text input.
@@ -315,6 +327,98 @@ extension EditorWindowController {
     }
 
 
+    /// Selects the Text or Callout under `pt` when the pointer hits editable text.
+    ///
+    /// - Parameters:
+    ///   - pt: Click location in image pixels.
+    /// - Returns: `true` when a Text or Callout annotation was selected.
+    /// - Throws: Never.
+    /// - Example: `if selectExistingTextOrCallout(at: pt) { return }`
+    func selectExistingTextOrCallout(at pt: CGPoint) -> Bool {
+        guard let tab = activeTab else { return false }
+        let mag = max(canvasView.enclosingScrollView?.magnification ?? 1.0, 0.01)
+        let hitTol = Float(min(32.0, max(3.0, 8.0 / mag)))
+        guard let id = try? tab.session.hitTest(x: Float(pt.x), y: Float(pt.y), tolerance: hitTol),
+              let kind = findAnnotationKindDict(in: tab.session, id: id),
+              let type = kind["type"] as? String,
+              type == "text" || type == "callout"
+        else { return false }
+        tab.extraSelectedIDs.removeAll()
+        tab.selectedAnnotationID = id
+        syncCanvasSelection(tab: tab)
+        syncStyleControlsIfTextSelected(tab: tab, id: id)
+        setStatusText(L.tr("editor.status.selected", ["id": "\(id)"]))
+        return true
+    }
+
+    /// Selects and reopens the Text or Callout under `pt`.
+    ///
+    /// - Parameters:
+    ///   - pt: Double-click location in image pixels.
+    /// - Returns: `true` when the inline editor was opened for that annotation.
+    /// - Throws: Never.
+    /// - Example: `if editTextOrCallout(at: pt) { return }`
+    func editTextOrCallout(at pt: CGPoint) -> Bool {
+        if !selectExistingTextOrCallout(at: pt) {
+            guard activeTool != .select, undoClickCommitCoveringText(near: pt) else {
+                return false
+            }
+        }
+        lastClickCommit = nil
+        editSelectedText()
+        return true
+    }
+
+    /// Returns the session undo depth stored in the current snapshot.
+    ///
+    /// - Parameters:
+    ///   - session: Session whose history counts are read.
+    /// - Returns: Undo count, or `0` when the snapshot cannot be parsed.
+    /// - Throws: Never.
+    /// - Example: `sessionUndoCount(tab.session)`
+    func sessionUndoCount(_ session: AnnotationSessionBridge) -> Int {
+        guard let data = try? session.snapshotJSON(),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let count = (root["undo_count"] as? NSNumber)?.intValue
+        else { return 0 }
+        return count
+    }
+
+    /// Undoes a click-sized annotation only when it is covering text that the double-click should reopen.
+    ///
+    /// - Parameters:
+    ///   - pt: Double-click location in image pixels.
+    /// - Returns: `true` when the covering click was undone and the text or callout was selected.
+    /// - Throws: Never.
+    /// - Example: `if undoClickCommitCoveringText(near: pt) { ... }`
+    func undoClickCommitCoveringText(near pt: CGPoint) -> Bool {
+        guard let tab = activeTab, let commit = lastClickCommit else { return false }
+        let mag = max(canvasView.enclosingScrollView?.magnification ?? 1.0, 0.01)
+        let tol = min(32.0, max(3.0, 8.0 / mag))
+        guard hypot(commit.point.x - pt.x, commit.point.y - pt.y) <= tol else { return false }
+        guard tab.id == commit.tabID,
+              tab.selectedAnnotationID == commit.id,
+              sessionUndoCount(tab.session) == commit.undoCount,
+              (try? tab.session.hitTest(x: Float(pt.x), y: Float(pt.y), tolerance: Float(tol))) == commit.id
+        else { return false }
+        do {
+            _ = try tab.session.undo()
+            if selectExistingTextOrCallout(at: pt) {
+                lastClickCommit = nil
+                return true
+            }
+            _ = try tab.session.redo()
+            tab.extraSelectedIDs.removeAll()
+            tab.selectedAnnotationID = commit.id
+            syncCanvasSelection(tab: tab)
+            refreshRenderedImage()
+            return false
+        } catch {
+            lastClickCommit = nil
+            return false
+        }
+    }
+
     /// Opens the text prompt pre-filled with the selected Text or Callout annotation for re-editing.
     ///
     /// - Parameters: None.
@@ -341,42 +445,59 @@ extension EditorWindowController {
             else { return nil }
             return CGPoint(x: tx, y: ty)
         }()
-        guard let prompt = EditorTextPromptPanel.runModal(
-            installedFontFamilies: installedFontFamilies,
-            initialFontFamily: family,
-            initialFontSize: size,
-            textColor: activeColor,
-            initialText: text
-        ) else { return }
-        syncToolbarAfterTextPrompt(fontFamily: prompt.fontFamily, fontSize: prompt.fontSize)
-        do {
+        let style = textBoxStyleBridge(for: styleStr)
+        let bitmap = kind["raster_bitmap"] as? [String: Any]
+        let bmpW = CGFloat((bitmap?["width"] as? NSNumber)?.doubleValue ?? 0)
+        let bmpH = CGFloat((bitmap?["height"] as? NSNumber)?.doubleValue ?? 0)
+        let outline = try? tab.session.selectionOutline(id: id)
+        let outlineW: CGFloat
+        let outlineH: CGFloat
+        if case let .rect(_, _, w, h) = outline {
+            outlineW = CGFloat(w)
+            outlineH = CGFloat(h)
+        } else {
+            outlineW = 0
+            outlineH = 0
+        }
+        let bubbleW = type == "callout" ? bmpW + 12 : max(bmpW + 12, outlineW)
+        let bubbleH = type == "callout" ? bmpH + 12 : max(bmpH + 12, outlineH)
+        presentInlineTextEditor(
+            anchor: CGPoint(x: CGFloat(x), y: CGFloat(y)),
+            width: max(220, bubbleW),
+            height: max(CGFloat(size) + 12, bubbleH),
+            style: type == "callout" ? style : .transparentHalo,
+            initialText: text,
+            fontFamily: family,
+            fontSize: size
+        ) { [weak self] newText, newFamily, newSize in
+            guard let self,
+                  !newText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { return }
             let json: String
             if type == "callout", let tip = tailTip {
-                json = try buildCalloutAnnotationJSON(
+                json = try self.buildCalloutAnnotationJSON(
                     x: x,
                     y: y,
-                    text: prompt.text,
-                    fontFamily: prompt.fontFamily,
-                    fontSize: prompt.fontSize,
-                    color: activeColor,
+                    text: newText,
+                    fontFamily: newFamily ?? family,
+                    fontSize: newSize,
+                    color: self.activeColor,
                     tailTip: tip,
                     style: styleStr
                 )
             } else {
-                json = try buildTextAnnotationJSON(
+                json = try self.buildTextAnnotationJSON(
                     x: x,
                     y: y,
-                    text: prompt.text,
-                    fontFamily: prompt.fontFamily,
-                    fontSize: prompt.fontSize,
-                    color: activeColor
+                    text: newText,
+                    fontFamily: newFamily ?? family,
+                    fontSize: newSize,
+                    color: self.activeColor
                 )
             }
             try tab.session.updateAnnotationJSON(id: id, kindJSON: json)
-            tabBar.reload(tabs: tabs, activeTabID: activeTabID)
-            refreshRenderedImage()
-        } catch {
-            NSAlert(error: error).runModal()
+            self.tabBar.reload(tabs: self.tabs, activeTabID: self.activeTabID)
+            self.refreshRenderedImage()
         }
     }
 

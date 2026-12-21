@@ -38,15 +38,30 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     }
     /// View-space FastStone-style selection outlines for selected annotations.
     var selectedOutlines: [CanvasSelectionOutline] = []
+    /// View-space resize handles for a single selected annotation.
+    var selectedHandles: [(String, CGPoint)] = []
+    /// Handle name currently under the pointer, if any.
+    var hoverHandle: String?
+    /// True when the pointer is over a selected dashed outline.
+    var hoverOutline = false
+    /// View-space dashed preview of the unselected annotation under the pointer.
+    var hoverPreviewOutline: CanvasSelectionOutline?
 
     var onToolGestureFinished: (([CGPoint]) -> Void)?
     var onSelectHitTest: ((CGPoint) -> Bool)?
     var onMoveSelected: ((CGFloat, CGFloat) -> Void)?
     var onBeginSelectionDrag: (() -> Void)?
     var onEndSelectionDrag: (() -> Void)?
+    var onFinishResize: ((String) -> Void)?
     var onResizeSelected: ((String, CGFloat, CGFloat) -> Void)?
     var onDoubleClick: (() -> Void)?
+    /// Selects a Text or Callout under `pt` and reopens the inline editor. Returns `true` when editing started.
+    var onDoubleClickAt: ((CGPoint) -> Bool)?
+    /// Selects an existing Text or Callout under `pt` so a Text/Callout click does not spawn a new editor.
+    var onSelectExistingText: ((CGPoint) -> Bool)?
     var onMarqueeSelect: ((NSRect) -> Void)?
+    var onHoverPreview: ((CGPoint) -> CanvasSelectionOutline?)?
+    var onNudgeSelected: ((CGFloat, CGFloat) -> Void)?
     var onExportDragFile: (() -> URL?)?
     var onUndoShortcut: (() -> Void)?
     var onRedoShortcut: (() -> Void)?

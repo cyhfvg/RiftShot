@@ -275,6 +275,12 @@ RiftShotResult riftshot_session_selection_outline(
     uint64_t id
 );
 
+/** Returns resize-handle JSON ([{"handle":"top_left","point":{"x":..,"y":..}}, ...]) for one annotation. */
+RiftShotResult riftshot_session_resize_handles(
+    const RiftShotSessionHandle *handle,
+    uint64_t id
+);
+
 /** Returns serialized SessionSnapshot JSON (items, next_step_number, undo_count, redo_count). */
 RiftShotResult riftshot_session_snapshot_json(
     const RiftShotSessionHandle *handle

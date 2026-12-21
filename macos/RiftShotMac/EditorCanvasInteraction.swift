@@ -16,13 +16,24 @@ extension EditorCanvasView {
             return
         }
         let rawPt = imagePoint(from: event, clampToImage: false)
-        if activeTool == .select {
-            if let handle = handleHit(at: rawPt) {
-                resizingHandle = handle
-                lastResizeDragPt = rawPt
-                onBeginSelectionDrag?()
+        if event.clickCount == 2 {
+            strokePoints.removeAll()
+            resizingHandle = nil
+            if onDoubleClickAt?(rawPt) == true {
                 return
             }
+            if activeTool == .select {
+                onDoubleClick?()
+                return
+            }
+        }
+        if let handle = handleHit(at: rawPt) {
+            resizingHandle = handle
+            lastResizeDragPt = rawPt
+            onBeginSelectionDrag?()
+            return
+        }
+        if activeTool == .select {
             draggingSelection = onSelectHitTest?(rawPt) ?? false
             lastSelectDragPt = rawPt
             if draggingSelection {
@@ -34,9 +45,9 @@ extension EditorCanvasView {
                 marqueeStart = rawPt
                 marqueeRect = nil
             }
-            if event.clickCount == 2 {
-                onDoubleClick?()
-            }
+            return
+        }
+        if (activeTool == .text || activeTool == .callout), onSelectExistingText?(rawPt) == true {
             return
         }
         guard rawPt.x >= -12, rawPt.x <= contentSize.width + 12,
@@ -58,10 +69,14 @@ extension EditorCanvasView {
     /// - Throws: Never.
     /// - Example: Delivered automatically by AppKit via `NSTrackingArea`.
     override func mouseMoved(with event: NSEvent) {
+        let rawPt = imagePoint(from: event, clampToImage: false)
         if activeTool == .eraser {
-            let rawPt = imagePoint(from: event, clampToImage: false)
             updateHoverEraserPoint(rawPt)
+        } else if hoverImagePoint != nil {
+            updateHoverEraserPoint(nil)
         }
+        updateSelectionHover(at: rawPt)
+        updateCanvasCursor(at: rawPt)
         super.mouseMoved(with: event)
     }
 
@@ -75,6 +90,12 @@ extension EditorCanvasView {
     override func mouseExited(with event: NSEvent) {
         if hoverImagePoint != nil {
             updateHoverEraserPoint(nil)
+        }
+        if hoverHandle != nil || hoverOutline || hoverPreviewOutline != nil {
+            hoverHandle = nil
+            hoverOutline = false
+            hoverPreviewOutline = nil
+            needsDisplay = true
         }
         super.mouseExited(with: event)
     }
@@ -112,14 +133,17 @@ extension EditorCanvasView {
             dragHandPan(with: event)
             return
         }
+        if let handle = resizingHandle {
+            let pt = imagePoint(from: event, clampToImage: false)
+            let dx = pt.x - lastResizeDragPt.x
+            let dy = pt.y - lastResizeDragPt.y
+            lastResizeDragPt = pt
+            onResizeSelected?(handle, dx, dy)
+            return
+        }
         if activeTool == .select {
             let pt = imagePoint(from: event, clampToImage: false)
-            if let handle = resizingHandle {
-                let dx = pt.x - lastResizeDragPt.x
-                let dy = pt.y - lastResizeDragPt.y
-                lastResizeDragPt = pt
-                onResizeSelected?(handle, dx, dy)
-            } else if draggingSelection {
+            if draggingSelection {
                 let dx = pt.x - lastSelectDragPt.x
                 let dy = pt.y - lastSelectDragPt.y
                 lastSelectDragPt = pt
@@ -212,11 +236,13 @@ extension EditorCanvasView {
             endHandPan()
             return
         }
+        if let handle = resizingHandle {
+            resizingHandle = nil
+            onFinishResize?(handle)
+            return
+        }
         if activeTool == .select {
-            if resizingHandle != nil {
-                resizingHandle = nil
-                onEndSelectionDrag?()
-            } else if draggingSelection {
+            if draggingSelection {
                 onEndSelectionDrag?()
             } else if let marquee = marqueeRect {
                 onMarqueeSelect?(marquee)
@@ -374,16 +400,108 @@ extension EditorCanvasView {
         } else if spacePan {
             cursor = .openHand
         } else {
-            switch activeTool {
-            case .select:
-                cursor = .arrow
-            case .text, .callout:
-                cursor = .iBeam
-            default:
-                cursor = .crosshair
+            if hoverHandle != nil || (hoverOutline && activeTool == .select) {
+                cursor = selectionCursor()
+            } else {
+                switch activeTool {
+                case .select:
+                    cursor = selectionCursor()
+                case .text, .callout:
+                    cursor = .iBeam
+                default:
+                    cursor = .crosshair
+                }
             }
         }
         addCursorRect(bounds, cursor: cursor)
+    }
+
+    /// Updates hovered handle/outline state so the selection chrome can enlarge under the pointer.
+    ///
+    /// - Parameters:
+    ///   - pt: Pointer location in image pixels.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `updateSelectionHover(at: pt)`
+    func updateSelectionHover(at pt: CGPoint) {
+        let nextHandle = handleHit(at: pt)
+        var nextOutline = false
+        if nextHandle == nil {
+            let origin = contentOrigin
+            let viewPt = CGPoint(x: pt.x + origin.x, y: pt.y + origin.y)
+            let mag = max(enclosingScrollView?.magnification ?? 1.0, 0.01)
+            let tol = min(32.0, max(3.0, 8.0 / mag))
+            for outline in selectedOutlines {
+                switch outline {
+                case let .rect(rect):
+                    let outer = rect.insetBy(dx: -tol, dy: -tol)
+                    let inner = rect.insetBy(dx: tol, dy: tol)
+                    if outer.contains(viewPt) && !(inner.width > 0 && inner.height > 0 && inner.contains(viewPt)) {
+                        nextOutline = true
+                        break
+                    }
+                case let .line(start, end):
+                    let dx = end.x - start.x
+                    let dy = end.y - start.y
+                    let lenSq = dx * dx + dy * dy
+                    let t = lenSq > 1e-6 ? max(0, min(1, ((viewPt.x - start.x) * dx + (viewPt.y - start.y) * dy) / lenSq)) : 0
+                    if hypot(viewPt.x - (start.x + t * dx), viewPt.y - (start.y + t * dy)) <= tol {
+                        nextOutline = true
+                        break
+                    }
+                }
+            }
+        }
+        let nextPreview: CanvasSelectionOutline?
+        if nextHandle == nil, !nextOutline {
+            nextPreview = onHoverPreview?(pt)
+        } else {
+            nextPreview = nil
+        }
+        if hoverHandle != nextHandle || hoverOutline != nextOutline || hoverPreviewOutline != nextPreview {
+            hoverHandle = nextHandle
+            hoverOutline = nextOutline
+            hoverPreviewOutline = nextPreview
+            needsDisplay = true
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+
+    /// Applies the live Select-tool cursor for the current hover handle or outline.
+    ///
+    /// - Parameters:
+    ///   - pt: Pointer location in image pixels.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `updateCanvasCursor(at: pt)`
+    func updateCanvasCursor(at pt: CGPoint) {
+        _ = pt
+        if handPanning {
+            NSCursor.closedHand.set()
+        } else if spacePan {
+            NSCursor.openHand.set()
+        } else if hoverHandle != nil || activeTool == .select {
+            selectionCursor().set()
+        }
+    }
+
+    /// Returns the Select-tool cursor matching the hovered handle or outline.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Resize, move, or arrow cursor.
+    /// - Throws: Never.
+    /// - Example: `selectionCursor().set()`
+    func selectionCursor() -> NSCursor {
+        switch hoverHandle {
+        case "top", "bottom":
+            return .resizeUpDown
+        case "left", "right":
+            return .resizeLeftRight
+        case "top_left", "top_right", "bottom_left", "bottom_right", "line_start", "line_end":
+            return .crosshair
+        default:
+            return hoverOutline ? .openHand : .arrow
+        }
     }
 
     /// Intercepts configured editor shortcuts (`⌘C`, `⌘Z`, `⇧⌘Z`, `⌘S`, `⌘T`, etc.) before `NSApp.mainMenu`
@@ -417,6 +535,24 @@ extension EditorCanvasView {
             spacePan = true
             window?.invalidateCursorRects(for: self)
             return
+        }
+        let mods = event.modifierFlags
+            .intersection(.deviceIndependentFlagsMask)
+            .subtracting([.function, .numericPad, .capsLock])
+        if mods.subtracting(.shift).isEmpty {
+            let step: CGFloat = mods.contains(.shift) ? 10.0 : 1.0
+            let delta: (CGFloat, CGFloat)?
+            switch event.keyCode {
+            case 123: delta = (-step, 0)
+            case 124: delta = (step, 0)
+            case 126: delta = (0, -step)
+            case 125: delta = (0, step)
+            default: delta = nil
+            }
+            if let (dx, dy) = delta {
+                onNudgeSelected?(dx, dy)
+                return
+            }
         }
         if !dispatchEditorShortcut(event) {
             super.keyDown(with: event)

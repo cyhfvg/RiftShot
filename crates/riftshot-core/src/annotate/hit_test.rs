@@ -6,6 +6,100 @@ use crate::text_render::{dist_point_to_segment, glyph_ink_pad, measure_text};
 use super::AnnotationKind;
 use super::geometry::{arrow_head_corners, polyline_distance, sdf_triangle, step_visual_reach};
 use super::raster::sdf_rounded_rect;
+use super::session_style::{ResizeHandlePoint, callout_bubble_outline, outline_for_kind};
+use super::{Point2D, SelectionOutline};
+
+/// Returns the resize handles that should be drawn for `kind`.
+///
+/// Box annotations place eight handles on the dashed selection outline. Lines and arrows expose
+/// their endpoints. Callouts add a tail-tip handle. Freehand brushes have no resize handles.
+///
+/// # Arguments
+/// * `kind` - Annotation primitive.
+///
+/// # Returns
+/// * `Vec<ResizeHandlePoint>` - Handle centers in image pixels. Empty when the annotation can only move.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let handles = resize_handle_points(&kind);
+/// ```
+pub(super) fn resize_handle_points(kind: &AnnotationKind) -> Vec<ResizeHandlePoint> {
+    match kind {
+        AnnotationKind::Highlighter { .. }
+        | AnnotationKind::Pen { .. }
+        | AnnotationKind::Eraser { .. }
+        | AnnotationKind::MosaicBrush { .. }
+        | AnnotationKind::BlurBrush { .. } => Vec::new(),
+        AnnotationKind::Line { start, end, .. } | AnnotationKind::Arrow { start, end, .. } => {
+            vec![
+                ResizeHandlePoint {
+                    handle: ResizeHandle::LineStart,
+                    point: *start,
+                },
+                ResizeHandlePoint {
+                    handle: ResizeHandle::LineEnd,
+                    point: *end,
+                },
+            ]
+        }
+        AnnotationKind::Callout { tail_tip, .. } => {
+            let mut handles = vec![ResizeHandlePoint {
+                handle: ResizeHandle::LineStart,
+                point: *tail_tip,
+            }];
+            handles.extend(box_handle_points(callout_bubble_outline(kind)));
+            handles
+        }
+        _ => box_handle_points(outline_for_kind(kind)),
+    }
+}
+
+/// Builds the eight corner and edge handles for a rectangular selection outline.
+///
+/// # Arguments
+/// * `outline` - Selection outline. Line outlines yield an empty list.
+///
+/// # Returns
+/// * `Vec<ResizeHandlePoint>` - Eight handles for a rect outline.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let handles = box_handle_points(outline);
+/// ```
+fn box_handle_points(outline: SelectionOutline) -> Vec<ResizeHandlePoint> {
+    let SelectionOutline::Rect { x, y, w, h } = outline else {
+        return Vec::new();
+    };
+    let left = x as f32;
+    let top = y as f32;
+    let right = left + w.max(0) as f32;
+    let bottom = top + h.max(0) as f32;
+    let mid_x = (left + right) * 0.5;
+    let mid_y = (top + bottom) * 0.5;
+    [
+        (ResizeHandle::TopLeft, left, top),
+        (ResizeHandle::Top, mid_x, top),
+        (ResizeHandle::TopRight, right, top),
+        (ResizeHandle::Right, right, mid_y),
+        (ResizeHandle::BottomRight, right, bottom),
+        (ResizeHandle::Bottom, mid_x, bottom),
+        (ResizeHandle::BottomLeft, left, bottom),
+        (ResizeHandle::Left, left, mid_y),
+    ]
+    .into_iter()
+    .map(|(handle, hx, hy)| ResizeHandlePoint {
+        handle,
+        point: Point2D::new(hx, hy),
+    })
+    .collect()
+}
 
 /// Returns the resize handle under `(px, py)` for a selected annotation.
 ///
@@ -32,152 +126,13 @@ pub(super) fn hit_test_handle(
     viewport_scale: f32,
 ) -> Option<ResizeHandle> {
     let radius = 10.0 / viewport_scale.max(0.01);
-    let near = |x: f32, y: f32| (px - x).abs() <= radius && (py - y).abs() <= radius;
-    match kind {
-        AnnotationKind::Line { start, end, .. } | AnnotationKind::Arrow { start, end, .. } => {
-            if near(start.x, start.y) {
-                Some(ResizeHandle::LineStart)
-            } else if near(end.x, end.y) {
-                Some(ResizeHandle::LineEnd)
-            } else {
-                None
-            }
-        }
-        AnnotationKind::StepNumber {
-            center, radius: r, ..
-        } => {
-            for (dx, dy, handle) in [
-                (0.0, -*r, ResizeHandle::Top),
-                (*r, 0.0, ResizeHandle::Right),
-                (0.0, *r, ResizeHandle::Bottom),
-                (-*r, 0.0, ResizeHandle::Left),
-            ] {
-                if near(center.x + dx, center.y + dy) {
-                    return Some(handle);
-                }
-            }
+    resize_handle_points(kind).into_iter().find_map(|handle| {
+        if (px - handle.point.x).abs() <= radius && (py - handle.point.y).abs() <= radius {
+            Some(handle.handle)
+        } else {
             None
         }
-        AnnotationKind::Callout {
-            x,
-            y,
-            text,
-            font_size,
-            padding,
-            tail_tip,
-            raster_bitmap,
-            ..
-        } => {
-            if near(tail_tip.x, tail_tip.y) {
-                return Some(ResizeHandle::LineStart);
-            }
-            let (tw, th) = if let Some(bmp) = raster_bitmap {
-                (bmp.width as f32, bmp.height as f32)
-            } else {
-                crate::text_render::measure_text(text, *font_size)
-            };
-            let bx = *x - *padding;
-            let by = *y - *padding;
-            let bw = tw + *padding * 2.0;
-            let bh = th + *padding * 2.0;
-            let points = [
-                (bx, by, ResizeHandle::TopLeft),
-                (bx + bw * 0.5, by, ResizeHandle::Top),
-                (bx + bw, by, ResizeHandle::TopRight),
-                (bx + bw, by + bh * 0.5, ResizeHandle::Right),
-                (bx + bw, by + bh, ResizeHandle::BottomRight),
-                (bx + bw * 0.5, by + bh, ResizeHandle::Bottom),
-                (bx, by + bh, ResizeHandle::BottomLeft),
-                (bx, by + bh * 0.5, ResizeHandle::Left),
-            ];
-            points
-                .into_iter()
-                .find(|(hx, hy, _)| near(*hx, *hy))
-                .map(|(_, _, h)| h)
-        }
-        _ => {
-            let (x, y, w, h) = match kind {
-                AnnotationKind::Text {
-                    x,
-                    y,
-                    text,
-                    font_size,
-                    padding,
-                    raster_bitmap,
-                    ..
-                } => {
-                    let (tw, th) = if let Some(bmp) = raster_bitmap {
-                        (bmp.width as f32, bmp.height as f32)
-                    } else {
-                        crate::text_render::measure_text(text, *font_size)
-                    };
-                    (
-                        *x - *padding,
-                        *y - *padding,
-                        tw + *padding * 2.0,
-                        th + *padding * 2.0,
-                    )
-                }
-                AnnotationKind::Rect {
-                    x,
-                    y,
-                    width,
-                    height,
-                    ..
-                }
-                | AnnotationKind::Ellipse {
-                    x,
-                    y,
-                    width,
-                    height,
-                    ..
-                }
-                | AnnotationKind::MosaicRect {
-                    x,
-                    y,
-                    width,
-                    height,
-                    ..
-                }
-                | AnnotationKind::BlurRect {
-                    x,
-                    y,
-                    width,
-                    height,
-                    ..
-                }
-                | AnnotationKind::Spotlight {
-                    x,
-                    y,
-                    width,
-                    height,
-                    ..
-                }
-                | AnnotationKind::Mask {
-                    x,
-                    y,
-                    width,
-                    height,
-                    ..
-                } => (*x, *y, *width, *height),
-                _ => return None,
-            };
-            let points = [
-                (x, y, ResizeHandle::TopLeft),
-                (x + w * 0.5, y, ResizeHandle::Top),
-                (x + w, y, ResizeHandle::TopRight),
-                (x + w, y + h * 0.5, ResizeHandle::Right),
-                (x + w, y + h, ResizeHandle::BottomRight),
-                (x + w * 0.5, y + h, ResizeHandle::Bottom),
-                (x, y + h, ResizeHandle::BottomLeft),
-                (x, y + h * 0.5, ResizeHandle::Left),
-            ];
-            points
-                .into_iter()
-                .find(|(hx, hy, _)| near(*hx, *hy))
-                .map(|(_, _, handle)| handle)
-        }
-    }
+    })
 }
 
 /// Tests whether pixel point `(px, py)` hits a specific [`AnnotationKind`] within `tolerance`.
@@ -406,5 +361,126 @@ pub(super) fn hit_test_kind(kind: &AnnotationKind, px: f32, py: f32, tol: f32) -
             stroke_width,
             ..
         } => polyline_distance(points, px, py) <= *stroke_width * 0.5 + tol,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::annotate::{AnnotationKind, AnnotationSession, LineStyle, SelectionOutline};
+    use crate::capture_math::ResizeHandle;
+    use crate::image_buf::{RgbaColor, RgbaImage};
+
+    #[test]
+    fn resize_handles_sit_on_the_painted_selection_outline() {
+        let base = RgbaImage::filled(120, 80, RgbaColor::white()).expect("valid");
+        let mut session = AnnotationSession::new(base, 50);
+        let rect_id = session
+            .add_item(AnnotationKind::Rect {
+                x: 10.0,
+                y: 10.0,
+                width: 30.0,
+                height: 20.0,
+                stroke_color: RgbaColor::black(),
+                stroke_width: 3.0,
+                fill_color: None,
+                line_style: LineStyle::Solid,
+                corner_radius: 0.0,
+            })
+            .expect("rect");
+        let outline = session.selection_outline(rect_id).expect("outline");
+        let handles = session.resize_handles(rect_id).expect("handles");
+        assert_eq!(handles.len(), 8);
+        let SelectionOutline::Rect { x, y, .. } = outline else {
+            panic!("rect outline");
+        };
+        let top_left = handles
+            .iter()
+            .find(|handle| handle.handle == ResizeHandle::TopLeft)
+            .expect("top-left");
+        assert_eq!(top_left.point.x, x as f32);
+        assert_eq!(top_left.point.y, y as f32);
+        assert_eq!(
+            session.hit_test_handle(rect_id, x as f32, y as f32, 1.0),
+            Some(ResizeHandle::TopLeft)
+        );
+
+        let brush_id = session
+            .add_item(AnnotationKind::Pen {
+                points: vec![Point2D::new(60.0, 20.0), Point2D::new(80.0, 40.0)],
+                color: RgbaColor::black(),
+                stroke_width: 3.0,
+            })
+            .expect("pen");
+        assert!(
+            session
+                .resize_handles(brush_id)
+                .expect("brush handles")
+                .is_empty(),
+            "freehand strokes are move-only"
+        );
+
+        let callout_id = session
+            .add_item(AnnotationKind::Callout {
+                x: 20.0,
+                y: 40.0,
+                text: "Hi".to_string(),
+                font_family: None,
+                font_size: 16.0,
+                text_color: RgbaColor::black(),
+                background_color: None,
+                padding: 6.0,
+                corner_radius: 8.0,
+                style: crate::annotate::TextBoxStyle::TransparentHalo,
+                tail_tip: Point2D::new(8.0, 70.0),
+                raster_bitmap: None,
+            })
+            .expect("callout");
+        assert_eq!(
+            session
+                .resize_handles(callout_id)
+                .expect("callout handles")
+                .len(),
+            9
+        );
+        assert_eq!(
+            session.hit_test_handle(callout_id, 8.0, 70.0, 1.0),
+            Some(ResizeHandle::LineStart)
+        );
+        let outline = session
+            .selection_outline(callout_id)
+            .expect("callout outline");
+        match outline {
+            SelectionOutline::Rect { x, y, w, h } => {
+                assert!(
+                    (x as f32) <= 8.0 && (y as f32) <= 70.0,
+                    "tail tip must sit inside the callout outline, got {x},{y} {w}x{h}"
+                );
+                assert!(
+                    (x + w) as f32 >= 8.0 && (y + h) as f32 >= 70.0,
+                    "tail tip must sit inside the callout outline, got {x},{y} {w}x{h}"
+                );
+            }
+            other => panic!("expected rect outline, got {other:?}"),
+        }
+        let bubble_tl = session
+            .resize_handles(callout_id)
+            .expect("handles")
+            .into_iter()
+            .find(|h| h.handle == ResizeHandle::TopLeft)
+            .expect("bubble top-left");
+        assert!(
+            bubble_tl.point.y < 70.0,
+            "bubble handles stay on the bubble above the tail tip"
+        );
+        match outline {
+            SelectionOutline::Rect { y, h, .. } => {
+                assert!(
+                    (y + h) as f32 > bubble_tl.point.y + 8.0,
+                    "union outline extends past the bubble to cover the tail"
+                );
+            }
+            other => panic!("expected rect outline, got {other:?}"),
+        }
     }
 }

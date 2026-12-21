@@ -134,6 +134,7 @@ pub(super) unsafe fn paint_modern_stitcher(
             );
 
             let is_sel = rt.selected_idx == Some(idx);
+            let is_hov = rt.hovered == Some(StitchHitTarget::QueueRow(idx));
             if is_sel {
                 surf.fill_rect(draw_rc, DesignTokens::CANVAS);
                 surf.fill_rect(
@@ -145,6 +146,8 @@ pub(super) unsafe fn paint_modern_stitcher(
                     ),
                     DesignTokens::PRIMARY,
                 );
+            } else if is_hov {
+                surf.fill_rect(draw_rc, DesignTokens::CANVAS_PARCHMENT);
             } else if idx > 0 && row_rc.y > g.queue_well.y + 2 {
                 surf.fill_rect(
                     UiRect::new(

@@ -14,9 +14,9 @@ use std::ptr;
 use riftshot_core::annotate::Point2D;
 use riftshot_core::error::CoreResult;
 use riftshot_core::image_buf::RgbaColor;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateSolidBrush, DeleteObject, HBRUSH, HDC, HFONT, SetBkColor, SetTextColor,
+    CreateSolidBrush, DeleteObject, HBRUSH, HDC, HFONT, ScreenToClient, SetBkColor, SetTextColor,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::Ime::{
@@ -25,8 +25,9 @@ use windows_sys::Win32::UI::Input::Ime::{
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONTROL};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, ES_AUTOVSCROLL, ES_MULTILINE,
-    ES_WANTRETURN, GA_ROOT, GWLP_WNDPROC, GetAncestor, GetClientRect, PostMessageW,
-    SetWindowLongPtrW, WM_APP, WS_CHILD, WS_TABSTOP, WS_VISIBLE,
+    ES_WANTRETURN, GA_ROOT, GWLP_WNDPROC, GetAncestor, GetClientRect, GetWindowRect, PostMessageW,
+    SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetWindowLongPtrW, SetWindowPos, WM_APP, WS_CHILD,
+    WS_TABSTOP, WS_VISIBLE,
 };
 
 use super::WinEditorTool;
@@ -75,6 +76,14 @@ pub(crate) struct InlineTextSpec {
     pub color: RgbaColor,
     /// Effective DPI of the editor window.
     pub dpi: u32,
+    /// Existing annotation to rewrite, or `None` when creating a new text/callout.
+    pub editing_id: Option<u64>,
+    /// Prefill text when re-editing an existing annotation.
+    pub initial_text: Option<String>,
+    /// Minimum overlay width in image pixels when re-editing an existing annotation.
+    pub min_width: f32,
+    /// Minimum overlay height in image pixels when re-editing an existing annotation.
+    pub min_height: f32,
 }
 
 /// Window procedure signature shared by the `EDIT` control and its subclass.
@@ -100,6 +109,8 @@ struct InlineTextState {
     font: HFONT,
     /// Cached solid parchment brush returned by `WM_CTLCOLOREDIT` (deleted on teardown).
     bg_brush: HBRUSH,
+    /// Existing annotation rewritten on commit, if this overlay is re-editing.
+    editing_id: Option<u64>,
 }
 
 /// Returns whether an inline text editor overlay is currently mounted on the canvas.
@@ -166,6 +177,76 @@ pub(crate) fn inline_text_edit_rect(
     )
 }
 
+/// Grows the inline `EDIT` control so prefilled multiline text is fully visible.
+///
+/// # Arguments
+/// * `edit_hwnd` - Live `EDIT` child window.
+/// * `canvas_hwnd` - Parent canvas used to clamp the overlay inside the client area.
+/// * `display_px` - Font size in canvas client pixels after zoom.
+///
+/// # Returns
+/// * `()` - Resizes the control in place when the laid-out line count needs more height.
+///
+/// # Errors / Exceptions
+/// * None. A failed `GetWindowRect` leaves the original size unchanged.
+///
+/// # Examples
+/// ```ignore
+/// fit_inline_edit_to_text(edit_hwnd, canvas_hwnd, 20);
+/// ```
+fn fit_inline_edit_to_text(edit_hwnd: HWND, canvas_hwnd: HWND, display_px: i32) {
+    const EM_GETLINECOUNT: u32 = 0x00BA;
+    // SAFETY: `edit_hwnd` is a live multiline `EDIT` control on this thread.
+    let lines = unsafe { SendMessageW(edit_hwnd, EM_GETLINECOUNT, 0, 0) }.max(1) as i32;
+    let line_h = display_px.max(16);
+    let needed_h = (lines * line_h + 8).max(line_h * 2);
+    let mut edit_rc = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    let mut canvas_rc = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: Querying live window rectangles for the overlay and its canvas parent.
+    unsafe {
+        if GetWindowRect(edit_hwnd, &mut edit_rc) == 0 {
+            return;
+        }
+        GetClientRect(canvas_hwnd, &mut canvas_rc);
+    }
+    let mut origin = POINT {
+        x: edit_rc.left,
+        y: edit_rc.top,
+    };
+    // SAFETY: Converting the overlay origin from screen space into canvas client coordinates.
+    unsafe {
+        ScreenToClient(canvas_hwnd, &mut origin);
+    }
+    let cur_h = (edit_rc.bottom - edit_rc.top).max(1);
+    let max_h = (canvas_rc.bottom - origin.y).max(1);
+    let next_h = needed_h.min(max_h).max(cur_h.min(max_h));
+    if next_h == cur_h {
+        return;
+    }
+    // SAFETY: Resizing the live overlay without moving it or changing Z-order.
+    unsafe {
+        SetWindowPos(
+            edit_hwnd,
+            std::ptr::null_mut(),
+            0,
+            0,
+            (edit_rc.right - edit_rc.left).max(1),
+            next_h,
+            SWP_NOMOVE | SWP_NOZORDER,
+        );
+    }
+}
+
 /// Mounts the inline multi-line text editor overlay at `anchor` on the canvas.
 ///
 /// Creates a borderless `EDIT` child window of `canvas_hwnd`, applies the active font,
@@ -198,6 +279,10 @@ pub(crate) fn start(canvas_hwnd: HWND, vp: &CanvasViewport, spec: InlineTextSpec
         font_size,
         color,
         dpi,
+        editing_id,
+        initial_text,
+        min_width,
+        min_height,
     } = spec;
     if is_active() {
         finish(true);
@@ -210,7 +295,7 @@ pub(crate) fn start(canvas_hwnd: HWND, vp: &CanvasViewport, spec: InlineTextSpec
     };
     // SAFETY: Querying live canvas bounds.
     unsafe { GetClientRect(canvas_hwnd, &mut rc) };
-    let rect = inline_text_edit_rect(
+    let mut rect = inline_text_edit_rect(
         vp,
         anchor,
         font_size,
@@ -218,6 +303,17 @@ pub(crate) fn start(canvas_hwnd: HWND, vp: &CanvasViewport, spec: InlineTextSpec
         (rc.right - rc.left).max(1),
         (rc.bottom - rc.top).max(1),
     );
+    if min_width > 1.0 || min_height > 1.0 {
+        let zoom = (vp.zoom_millis as f32 / 1000.0).max(0.1);
+        rect.width = rect
+            .width
+            .max((min_width * zoom).round() as i32)
+            .min((rc.right - rc.left - rect.x).max(1));
+        rect.height = rect
+            .height
+            .max((min_height * zoom).round() as i32)
+            .min((rc.bottom - rc.top - rect.y).max(1));
+    }
 
     // SAFETY: Null returns the current executable module handle.
     let hinstance = unsafe { GetModuleHandleW(ptr::null()) };
@@ -246,7 +342,6 @@ pub(crate) fn start(canvas_hwnd: HWND, vp: &CanvasViewport, spec: InlineTextSpec
     if edit_hwnd.is_null() {
         return false;
     }
-
     let monospace = font_family.as_deref().is_some_and(|face| {
         face.eq_ignore_ascii_case("Consolas") || face.eq_ignore_ascii_case("Courier New")
     });
@@ -255,6 +350,15 @@ pub(crate) fn start(canvas_hwnd: HWND, vp: &CanvasViewport, spec: InlineTextSpec
     let font = create_ui_font_weighted(display_px, UiFontWeight::Regular, monospace);
     // SAFETY: Applying a crisp ClearType font to the live `EDIT` control.
     unsafe { apply_control_font(edit_hwnd, font) };
+
+    if let Some(text) = initial_text.as_deref().filter(|text| !text.is_empty()) {
+        let wide = to_wide_null(text);
+        // SAFETY: Prefilling the live `EDIT` control with the existing annotation text.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::SetWindowTextW(edit_hwnd, wide.as_ptr());
+        }
+        fit_inline_edit_to_text(edit_hwnd, canvas_hwnd, display_px);
+    }
 
     // SAFETY: `edit_hwnd` is a live `EDIT` control owned by this thread.
     let prev = unsafe {
@@ -285,6 +389,7 @@ pub(crate) fn start(canvas_hwnd: HWND, vp: &CanvasViewport, spec: InlineTextSpec
             color,
             font,
             bg_brush,
+            editing_id,
         });
     });
 
@@ -539,7 +644,18 @@ pub(crate) fn finish(accept: bool) {
             // callout, then restore the tool the click selected.
             let prev_tool = tab.ctrl.tool();
             tab.ctrl.set_tool(kind_tool);
-            let res = if let Some(tip) = st.tail_anchor {
+            let res = if let Some(id) = st.editing_id {
+                tab.ctrl
+                    .rewrite_text_annotation(
+                        id,
+                        text,
+                        st.font_family.clone(),
+                        st.font_size,
+                        st.color,
+                        bmp,
+                    )
+                    .map(|updated| updated.then_some(id))
+            } else if let Some(tip) = st.tail_anchor {
                 tab.ctrl.commit_stroke(&[tip, bubble], Some(text), bmp)
             } else {
                 tab.ctrl.commit_stroke(&[bubble], Some(text), bmp)

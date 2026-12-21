@@ -59,7 +59,7 @@ extension EditorCanvasView {
             path.stroke()
         }
 
-        if activeTool == .select, !selectedOutlines.isEmpty {
+        if hoverPreviewOutline != nil || !selectedOutlines.isEmpty {
             drawSelectionHighlight(in: ctx, invMag: invMag)
         }
 
@@ -169,6 +169,22 @@ extension EditorCanvasView {
         let dashInk = DesignColors.surfaceBlack.withAlphaComponent(0.62).cgColor
         let dashPattern: [CGFloat] = [4.0 * invMag, 3.0 * invMag]
 
+        if let preview = hoverPreviewOutline {
+            ctx.saveGState()
+            ctx.setLineCap(.butt)
+            ctx.setLineJoin(.miter)
+            ctx.setLineDash(phase: 0, lengths: dashPattern)
+            ctx.setLineWidth(1.8 * invMag)
+            ctx.setStrokeColor(DesignColors.surfaceBlack.withAlphaComponent(0.38).cgColor)
+            switch preview {
+            case let .rect(rect):
+                ctx.stroke(rect)
+            case let .line(start, end):
+                ctx.strokeLineSegments(between: [start, end])
+            }
+            ctx.restoreGState()
+        }
+
         for outline in selectedOutlines {
             ctx.saveGState()
             ctx.setLineCap(.butt)
@@ -176,14 +192,14 @@ extension EditorCanvasView {
             ctx.setLineDash(phase: 0, lengths: dashPattern)
             switch outline {
             case let .rect(rect):
-                ctx.setLineWidth(2.6 * invMag)
+                ctx.setLineWidth((hoverOutline ? 3.4 : 2.6) * invMag)
                 ctx.setStrokeColor(halo)
                 ctx.stroke(rect)
                 ctx.setLineWidth(invMag)
                 ctx.setStrokeColor(dashInk)
                 ctx.stroke(rect)
             case let .line(start, end):
-                ctx.setLineWidth(2.6 * invMag)
+                ctx.setLineWidth((hoverOutline ? 3.4 : 2.6) * invMag)
                 ctx.setStrokeColor(halo)
                 ctx.strokeLineSegments(between: [start, end])
                 ctx.setLineWidth(invMag)
@@ -192,49 +208,18 @@ extension EditorCanvasView {
             }
             ctx.restoreGState()
         }
-        if selectedOutlines.count == 1, let outline = selectedOutlines.first {
-            for (_, point) in handlePoints(for: outline) {
-                let dot = CGRect(x: point.x - 4.0 * invMag, y: point.y - 4.0 * invMag,
-                                 width: 8.0 * invMag, height: 8.0 * invMag)
+        if selectedOutlines.count == 1 {
+            for (name, point) in selectedHandles {
+                let hovered = hoverHandle == name
+                let radius = (hovered ? 5.5 : 4.0) * invMag
+                let dot = CGRect(x: point.x - radius, y: point.y - radius,
+                                 width: radius * 2.0, height: radius * 2.0)
                 ctx.setFillColor(NSColor.white.cgColor)
                 ctx.fillEllipse(in: dot)
                 ctx.setStrokeColor(DesignColors.primary.cgColor)
-                ctx.setLineWidth(1.5 * invMag)
+                ctx.setLineWidth((hovered ? 2.0 : 1.5) * invMag)
                 ctx.strokeEllipse(in: dot)
             }
-        }
-    }
-
-    /// Returns screen-space handle points for one selection outline.
-    ///
-    /// - Parameters:
-    ///   - outline: Selected annotation outline.
-    /// - Returns: Handle label and point pairs in image coordinates.
-    /// - Throws: Never.
-    /// - Example: `for (name, pt) in handlePoints(for: outline) { ... }`
-    func handlePoints(for outline: CanvasSelectionOutline) -> [(String, CGPoint)] {
-        switch outline {
-        case let .rect(rect):
-            let xs = [rect.minX, rect.midX, rect.maxX]
-            let ys = [rect.minY, rect.midY, rect.maxY]
-            let names = [
-                "top_left", "top", "top_right",
-                "left", nil, "right",
-                "bottom_left", "bottom", "bottom_right",
-            ]
-            var index = 0
-            var result: [(String, CGPoint)] = []
-            for (row, y) in ys.enumerated() {
-                for (col, x) in xs.enumerated() {
-                    if let name = names[row * 3 + col] {
-                        result.append((name, CGPoint(x: x, y: y)))
-                    }
-                    index += 1
-                }
-            }
-            return result
-        case let .line(start, end):
-            return [("line_start", start), ("line_end", end)]
         }
     }
 
@@ -248,12 +233,12 @@ extension EditorCanvasView {
     func handleHit(at pt: CGPoint) -> String? {
         let mag = enclosingScrollView?.magnification ?? 1.0
         let radius = 10.0 / max(mag, 0.01)
-        guard selectedOutlines.count == 1, let outline = selectedOutlines.first else {
+        guard selectedOutlines.count == 1 else {
             return nil
         }
         let origin = contentOrigin
         let viewPt = CGPoint(x: pt.x + origin.x, y: pt.y + origin.y)
-        for (name, point) in handlePoints(for: outline) {
+        for (name, point) in selectedHandles {
             if abs(viewPt.x - point.x) <= radius && abs(viewPt.y - point.y) <= radius {
                 return name
             }

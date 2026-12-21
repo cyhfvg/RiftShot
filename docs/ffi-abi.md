@@ -38,7 +38,7 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 | `15` | `InvalidArgument` | Generic invalid input parameter (including shortcut validation conflicts) |
 | `99` | `InternalPanic` | Unexpected panic caught at the FFI boundary |
 
-## 3. Exported C ABI Functions (65 Symbols)
+## 3. Exported C ABI Functions (66 Symbols)
 
 ### Version & Cleanup
 - `const char *riftshot_core_version(void)`
@@ -71,7 +71,8 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 - `RiftShotResult riftshot_session_resize(RiftShotSessionHandle *handle, uint64_t id, const char *handle_json, float dx, float dy)`
 - `RiftShotResult riftshot_session_reorder(RiftShotSessionHandle *handle, uint64_t id, const char *op_json)`
 - `RiftShotResult riftshot_session_hit_test(const RiftShotSessionHandle *handle, float x, float y, float tolerance)`
-- `RiftShotResult riftshot_session_selection_outline(const RiftShotSessionHandle *handle, uint64_t id)` — Returns padded pixel bounds `{"x": i32, "y": i32, "w": i32, "h": i32}` (or `AnnotationNotFound` if `id` does not exist).
+- `RiftShotResult riftshot_session_selection_outline(const RiftShotSessionHandle *handle, uint64_t id)` — Returns padded pixel bounds `{"x": i32, "y": i32, "w": i32, "h": i32}` (or `AnnotationNotFound` if `id` does not exist). Callout outlines cover the bubble and tail; bubble resize handles still sit on the bubble, and the tail is a separate handle.
+- `RiftShotResult riftshot_session_resize_handles(const RiftShotSessionHandle *handle, uint64_t id)` — Returns JSON `[{"handle":"top_left","point":{"x":f32,"y":f32}}, ...]` for the handles native shells draw and hit-test.
 - `RiftShotResult riftshot_session_snapshot_json(const RiftShotSessionHandle *handle)`
 - `RiftShotResult riftshot_session_undo(RiftShotSessionHandle *handle)`
 - `RiftShotResult riftshot_session_redo(RiftShotSessionHandle *handle)`
@@ -283,11 +284,12 @@ Supported `"type"` variants:
 
 ## Additional Exported C ABI Symbols (History & Session Handle Helpers)
 
-The following four C ABI exports in [`crates/riftshot-core/include/riftshot_core.h`](../crates/riftshot-core/include/riftshot_core.h) complete the **65-symbol** core ABI surface:
+The following C ABI exports in [`crates/riftshot-core/include/riftshot_core.h`](../crates/riftshot-core/include/riftshot_core.h) complete the **66-symbol** core ABI surface:
 
 | Symbol | Purpose | Memory Rule |
 | :--- | :--- | :--- |
 | `riftshot_history_dir_utf8()` | Returns the resolved local screenshot history directory path as UTF-8 bytes. | Free returned `RiftShotByteResult` with `riftshot_free_result`. |
 | `riftshot_history_clear()` | Deletes all saved PNG entries inside the local history directory and returns the removed count as JSON. | Free returned `RiftShotByteResult` with `riftshot_free_result`. |
-| `riftshot_session_hit_test_handle(handle, id, x, y, scale, out_handle)` | Hit-tests resize handles (corners, edges, line endpoints, and callout tail tip) of annotation `id` in image space. | Writes `RIFTSHOT_HANDLE_*` integer code into `out_handle`; no heap allocation. |
+| `riftshot_session_hit_test_handle(handle, id, x, y, scale, out_handle)` | Hit-tests resize handles (corners, edges, line endpoints, and callout tail tip) of annotation `id` in image space. Handle centers match `riftshot_session_resize_handles`. | Writes `RIFTSHOT_HANDLE_*` integer code into `out_handle`; no heap allocation. |
+| `riftshot_session_resize_handles(handle, id)` | Returns the resize-handle centers native shells draw for annotation `id`. Freehand brushes return an empty array. | Free returned `RiftShotResult` with `riftshot_free_result`. |
 | `riftshot_session_update_coalesced_json(handle, id, kind_json)` | Updates annotation `id` in place while coalescing consecutive mutations inside an open `begin_gesture` / `end_gesture` undo group. | Returns status code (`0` on success); no heap allocation. |

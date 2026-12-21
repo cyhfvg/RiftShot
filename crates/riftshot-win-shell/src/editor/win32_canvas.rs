@@ -13,8 +13,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, GetClientRect, WM_CAPTURECHANGED, WM_CTLCOLOREDIT, WM_ERASEBKGND, WM_HSCROLL,
-    WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SYSKEYDOWN, WM_VSCROLL,
+    WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+    WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR, WM_SYSKEYDOWN, WM_VSCROLL,
 };
 
 use super::WinEditorTool;
@@ -90,6 +90,17 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
         }
         WM_CAPTURECHANGED => {
             let mut needs_repaint = false;
+            let lost_resize = EDITOR.with(|slot| {
+                let ed = slot.borrow_mut();
+                let ed = ed.as_ref().filter(|ed| ed.canvas_hwnd == hwnd)?;
+                ed.resizing_handle
+            });
+            if let Some(handle) = lost_resize {
+                let _ = super::win32_style_menu::rerasterize_selected_text_after_resize(
+                    editor_hwnd,
+                    handle,
+                );
+            }
             EDITOR.with(|slot| {
                 if let Some(ed) = slot.borrow_mut().as_mut()
                     && ed.canvas_hwnd == hwnd
@@ -187,6 +198,42 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             // SAFETY: Default Win32 handling for controls that are not the inline editor.
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
+        WM_LBUTTONDBLCLK => {
+            if inline_text::is_active() {
+                return 0;
+            }
+            let Some(vp) = current_canvas_viewport(editor_hwnd, hwnd) else {
+                return 0;
+            };
+            let resizing = EDITOR.with(|slot| {
+                slot.borrow()
+                    .as_ref()
+                    .filter(|e| e.hwnd == editor_hwnd)
+                    .is_some_and(|ed| ed.resizing_handle.is_some())
+            });
+            if resizing {
+                return 0;
+            }
+            let hit_text = EDITOR.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                let Some(ed) = guard.as_mut().filter(|e| e.hwnd == editor_hwnd) else {
+                    return false;
+                };
+                ed.stroke_points.clear();
+                ed.dragging_selection = false;
+                let (ix, iy) = vp.screen_to_image(low_x, low_y);
+                let scale = (vp.zoom_millis as f32 / 1000.0).max(0.01);
+                super::win32_canvas_chrome::select_text_for_reedit(ed, ix, iy, scale)
+            });
+            if hit_text {
+                refresh_editor_canvas(editor_hwnd, None);
+                if super::win32_canvas_chrome::edit_selected_text_annotation(editor_hwnd, hwnd, &vp)
+                {
+                    return 0;
+                }
+            }
+            0
+        }
         WM_LBUTTONDOWN => {
             if inline_text::is_active() {
                 inline_text::finish(true);
@@ -229,6 +276,17 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     return DownAction::None;
                 };
                 let tool = ed.workspace.tool();
+                if tool != WinEditorTool::Select {
+                    let scale = (vp.zoom_millis as f32 / 1000.0).max(0.01);
+                    if super::win32_canvas_chrome::try_begin_selected_handle_resize(
+                        ed, ix, iy, scale, pt,
+                    ) {
+                        return DownAction::SelectStatus {
+                            status: wtr("editor.status.selected").to_string(),
+                            toolbar_dirty: false,
+                        };
+                    }
+                }
                 let Some(tab) = ed.workspace.active_tab_mut() else {
                     return DownAction::None;
                 };
@@ -244,7 +302,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         // SAFETY: `GetKeyState` has no preconditions.
                         let shift = unsafe { GetKeyState(i32::from(VK_SHIFT)) } < 0;
                         let scale = (vp.zoom_millis as f32 / 1000.0).max(0.01);
-                        let existing_handle = if !shift {
+                        let existing_handle = if !shift && tab.ctrl.selected_count() == 1 {
                             tab.ctrl.selected_id().and_then(|id| {
                                 tab.ctrl
                                     .session
@@ -257,7 +315,8 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         let (hit, handle) = if let Some((id, h)) = existing_handle {
                             (Some(id), Some(h))
                         } else {
-                            let outline_tol = (8.0 / scale).clamp(2.0, 48.0);
+                            let outline_tol =
+                                super::win32_canvas_chrome::outline_hit_tolerance(scale);
                             let h_id = super::selection::select_extending(
                                 &mut tab.ctrl,
                                 ix,
@@ -265,8 +324,13 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                                 shift,
                                 outline_tol,
                             );
-                            let h = h_id
-                                .and_then(|id| tab.ctrl.session.hit_test_handle(id, ix, iy, scale));
+                            let h = if tab.ctrl.selected_count() == 1 {
+                                h_id.and_then(|id| {
+                                    tab.ctrl.session.hit_test_handle(id, ix, iy, scale)
+                                })
+                            } else {
+                                None
+                            };
                             (h_id, h)
                         };
                         ed.resizing_handle = handle;
@@ -332,6 +396,25 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         if !near_image {
                             return DownAction::None;
                         }
+                        let scale = (vp.zoom_millis as f32 / 1000.0).max(0.01);
+                        if super::win32_canvas_chrome::select_existing_text_or_callout(
+                            &mut tab.ctrl,
+                            ix,
+                            iy,
+                            scale,
+                        ) {
+                            if let Some((_, fam, sz, col)) = tab.ctrl.selected_text_style() {
+                                ed.font_family_idx = font_family_index_for(fam.as_deref());
+                                ed.font_size_idx = font_size_index_for(sz);
+                                ed.workspace.set_font_family(fam);
+                                ed.workspace.set_font_size(sz);
+                                ed.workspace.set_color(col);
+                            }
+                            return DownAction::SelectStatus {
+                                status: wtr("editor.status.selected").to_string(),
+                                toolbar_dirty: true,
+                            };
+                        }
                         DownAction::StartInlineText {
                             anchor: clamped_pt,
                             tail_anchor: None,
@@ -340,6 +423,33 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                             color: ed.workspace.color(),
                             dpi: ed.dpi,
                         }
+                    }
+                    WinEditorTool::Callout => {
+                        if !near_image {
+                            return DownAction::None;
+                        }
+                        let scale = (vp.zoom_millis as f32 / 1000.0).max(0.01);
+                        if super::win32_canvas_chrome::select_existing_text_or_callout(
+                            &mut tab.ctrl,
+                            ix,
+                            iy,
+                            scale,
+                        ) {
+                            if let Some((_, fam, sz, col)) = tab.ctrl.selected_text_style() {
+                                ed.font_family_idx = font_family_index_for(fam.as_deref());
+                                ed.font_size_idx = font_size_index_for(sz);
+                                ed.workspace.set_font_family(fam);
+                                ed.workspace.set_font_size(sz);
+                                ed.workspace.set_color(col);
+                            }
+                            return DownAction::SelectStatus {
+                                status: wtr("editor.status.selected").to_string(),
+                                toolbar_dirty: true,
+                            };
+                        }
+                        ed.stroke_points.clear();
+                        ed.stroke_points.push(clamped_pt);
+                        DownAction::CaptureDrag
                     }
                     _ => {
                         if !near_image {
@@ -408,6 +518,10 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                             font_size,
                             color,
                             dpi,
+                            editing_id: None,
+                            initial_text: None,
+                            min_width: 0.0,
+                            min_height: 0.0,
                         },
                     ) {
                         tracing::warn!("unable to mount the inline text editor overlay");
@@ -509,8 +623,14 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 };
                 let prev_hover = ed.hover_image_pt;
                 ed.hover_image_pt = hover_next;
+                let scale = (vp.zoom_millis as f32 / 1000.0).max(0.01);
+                let hover_changed =
+                    super::win32_canvas_chrome::refresh_select_hover(ed, ix, iy, scale);
 
                 if ed.stroke_points.is_empty() {
+                    if hover_changed {
+                        return DragPaint::Full;
+                    }
                     return match (prev_hover, hover_next) {
                         (Some(a), Some(b)) => DragPaint::DirtyRect(union_win_rects(
                             eraser_circle_dirty_rect(&vp, a, stroke_width),
@@ -588,24 +708,23 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             0
         }
         WM_MOUSELEAVE_MSG => {
-            let vp_opt = current_canvas_viewport(editor_hwnd, hwnd);
-            let clear_rc = EDITOR.with(|slot| {
-                let mut guard = slot.borrow_mut();
-                let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
-                ed.tracking_canvas_leave = false;
-                let prev = ed.hover_image_pt.take()?;
-                let vp = vp_opt?;
-                Some(eraser_circle_dirty_rect(
-                    &vp,
-                    prev,
-                    ed.workspace.stroke_width(),
-                ))
+            EDITOR.with(|slot| {
+                if let Some(ed) = slot.borrow_mut().as_mut().filter(|e| e.hwnd == editor_hwnd) {
+                    ed.tracking_canvas_leave = false;
+                    ed.hover_handle = None;
+                    ed.hover_outline = false;
+                    ed.hover_preview_outline = None;
+                    ed.hover_image_pt = None;
+                }
             });
-            if let Some(rc) = clear_rc {
-                // SAFETY: Clearing hovered Eraser circle when cursor exits canvas.
-                unsafe { InvalidateRect(hwnd, &rc, 0) };
-            }
+            // SAFETY: Clearing hovered Eraser circle and selection-handle highlight.
+            unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
             0
+        }
+        WM_SETCURSOR => {
+            // SAFETY: Updating the canvas cursor from the active tool and hovered selection chrome.
+            unsafe { super::win32_canvas_chrome::set_editor_canvas_cursor(editor_hwnd, hwnd) };
+            1
         }
         WM_LBUTTONUP => {
             if end_canvas_pan(editor_hwnd) {
@@ -619,17 +738,36 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             };
             let (ix, iy) = vp.screen_to_image(low_x, low_y);
 
+            let finished_resize = EDITOR.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
+                let handle = ed.resizing_handle.take()?;
+                if let Some(tab) = ed.workspace.active_tab_mut() {
+                    tab.ctrl.session.end_drag_preview();
+                }
+                Some(handle)
+            });
+            if let Some(handle) = finished_resize {
+                let _ = super::win32_style_menu::rerasterize_selected_text_after_resize(
+                    editor_hwnd,
+                    handle,
+                );
+                EDITOR.with(|slot| {
+                    if let Some(ed) = slot.borrow_mut().as_mut().filter(|e| e.hwnd == editor_hwnd)
+                        && let Some(tab) = ed.workspace.active_tab_mut()
+                    {
+                        tab.ctrl.end_move_gesture();
+                    }
+                });
+                // SAFETY: Releasing pointer capture taken while resizing.
+                unsafe { ReleaseCapture() };
+                refresh_editor_canvas(editor_hwnd, None);
+                return 0;
+            }
+
             let commit = EDITOR.with(|slot| {
                 let mut guard = slot.borrow_mut();
                 let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
-                if ed.resizing_handle.is_some() {
-                    ed.resizing_handle = None;
-                    if let Some(tab) = ed.workspace.active_tab_mut() {
-                        tab.ctrl.end_move_gesture();
-                        tab.ctrl.session.end_drag_preview();
-                    }
-                    return None;
-                }
                 if ed.dragging_selection {
                     ed.dragging_selection = false;
                     if let Some(tab) = ed.workspace.active_tab_mut() {
@@ -702,7 +840,18 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         Some((bubble_anchor, tail_tip, font_family, font_size, color, dpi)),
                     ));
                 }
+                let start = pts[0];
+                let click = active_tool == WinEditorTool::StepNumber
+                    || pts
+                        .last()
+                        .is_some_and(|end| (end.x - start.x).hypot(end.y - start.y) < 4.0);
                 let res = tab.ctrl.commit_stroke(&pts, None, None);
+                ed.last_click_commit = match &res {
+                    Ok(Some(id)) if click => {
+                        Some((tab.id, *id, start, tab.ctrl.session.snapshot().undo_count))
+                    }
+                    _ => None,
+                };
                 let next_step = tab.ctrl.next_step_number();
                 Some((res, next_step, active_tool == WinEditorTool::Crop, None))
             });
@@ -723,6 +872,10 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                             font_size,
                             color,
                             dpi,
+                            editing_id: None,
+                            initial_text: None,
+                            min_width: 0.0,
+                            min_height: 0.0,
                         },
                     ) {
                         tracing::warn!("unable to mount the inline callout editor overlay");
@@ -807,6 +960,17 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     stroke_width: ed.workspace.stroke_width(),
                     vp,
                     selected_outlines,
+                    selected_handles: if selected_ids.len() == 1 {
+                        selected_ids
+                            .first()
+                            .and_then(|id| tab.ctrl.session.resize_handles(*id))
+                            .unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    },
+                    hover_handle: ed.hover_handle,
+                    hover_outline: ed.hover_outline,
+                    hover_preview_outline: ed.hover_preview_outline,
                     hover_image_pt: ed.hover_image_pt,
                 })
             });
