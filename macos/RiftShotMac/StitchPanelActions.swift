@@ -45,6 +45,7 @@ extension StitchWindowController {
     func importFiles() {
         do {
             let loaded = try MacScreenCapture.openImagesInteractive(allowMultiple: true)
+            guard !loaded.isEmpty else { return }
             for (name, img) in loaded {
                 entries.append(StitchQueueEntry(label: name, image: img))
             }

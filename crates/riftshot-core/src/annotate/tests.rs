@@ -340,6 +340,22 @@ fn all_primitives_render_and_hit_test() {
     assert_eq!(session.hit_test(50.0, 110.0, 4.0), Some(hi_id));
     assert_eq!(session.hit_test(125.0, 98.0, 4.0), Some(text_id));
 
+    let frame_id = session
+        .add_item(AnnotationKind::Rect {
+            x: 100.0,
+            y: 85.0,
+            width: 90.0,
+            height: 50.0,
+            stroke_color: RgbaColor::rgb(0, 0, 0),
+            stroke_width: 2.0,
+            fill_color: None,
+            line_style: LineStyle::Solid,
+            corner_radius: 0.0,
+        })
+        .expect("frame");
+    assert_eq!(session.hit_test(125.0, 98.0, 4.0), Some(text_id));
+    assert_eq!(session.hit_test(188.0, 130.0, 2.0), Some(frame_id));
+
     let rendered = session.render_composited();
     // Arrow shaft pixel is blue
     assert_eq!(rendered.pixel(40, 80), Some(RgbaColor::rgb(0, 0, 255)));
