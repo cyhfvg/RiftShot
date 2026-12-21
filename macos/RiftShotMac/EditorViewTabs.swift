@@ -9,6 +9,7 @@ extension EditorWindowController {
     /// - Throws: Never.
     /// - Example: Assigned to `canvasView.onExportDragFile`.
     func exportDragFile() -> URL? {
+        flushPendingTextStyleIfNeeded()
         guard let tab = activeTab,
               let rendered = try? renderFinalTabRGBA(tab),
               let png = try? CoreBridge.encode(

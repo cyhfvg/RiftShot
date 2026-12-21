@@ -23,6 +23,7 @@ extension EditorWindowController {
     /// - Throws: Never.
     /// - Example: Triggered by Undo button or configured Undo shortcut.
     func performUndo() {
+        flushPendingTextStyleIfNeeded()
         guard let tab = activeTab else { return }
         do {
             let res = try tab.session.undo()
@@ -47,6 +48,7 @@ extension EditorWindowController {
     /// - Throws: Never.
     /// - Example: Triggered by Redo button or configured Redo shortcut.
     func performRedo() {
+        flushPendingTextStyleIfNeeded()
         guard let tab = activeTab else { return }
         do {
             let res = try tab.session.redo()
@@ -72,6 +74,7 @@ extension EditorWindowController {
     /// - Throws: Never. Failures are shown in an alert.
     /// - Example: `transformActiveTab(flip: false)`
     func transformActiveTab(flip: Bool) {
+        flushPendingTextStyleIfNeeded()
         guard let tab = activeTab else { return }
         do {
             if flip {
@@ -96,6 +99,7 @@ extension EditorWindowController {
     /// - Throws: Never.
     /// - Example: Triggered by Delete button or configured Delete shortcut.
     func deleteSelected() {
+        flushPendingTextStyleIfNeeded()
         guard let tab = activeTab, let id = tab.selectedAnnotationID else { return }
         let ids = [id] + tab.extraSelectedIDs
         do {
@@ -160,6 +164,7 @@ extension EditorWindowController {
     /// - Throws: Never.
     /// - Example: Triggered by bottom-bar Copy button or `handleCopyShortcut()`.
     func copyComposited(allowOptionOverride: Bool = false) {
+        flushPendingTextStyleIfNeeded()
         guard let tab = activeTab else { return }
         do {
             let img = try renderFinalTabRGBA(tab)
@@ -218,6 +223,7 @@ extension EditorWindowController {
     /// - Throws: Never.
     /// - Example: Triggered by Send to Stitch button or configured shortcut.
     func sendToStitch() {
+        flushPendingTextStyleIfNeeded()
         guard let tab = activeTab else { return }
         do {
             let img = try renderFinalTabRGBA(tab)
@@ -235,6 +241,7 @@ extension EditorWindowController {
     /// - Throws: Never.
     /// - Example: Triggered by Stitch Tabs button.
     func stitchAllOpenTabs() {
+        flushPendingTextStyleIfNeeded()
         guard tabs.count >= 2 else { return }
         do {
             var rendered: [(label: String, image: CoreImageData)] = []
@@ -262,6 +269,7 @@ extension EditorWindowController {
     /// - Example: `saveComposited(tabID: id, allowOptionOverride: false)`
     @discardableResult
     func saveComposited(tabID: UUID? = nil, allowOptionOverride: Bool = false) -> Bool {
+        flushPendingTextStyleIfNeeded()
         let tab: EditorTabItem
         if let tabID {
             guard let found = tabs.first(where: { $0.id == tabID }) else { return false }
