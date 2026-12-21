@@ -1,5 +1,6 @@
 //! Extra selected annotations for shift-click and duplicate-on-copy.
 
+use riftshot_core::annotate::{AnnotationKind, TextBoxStyle};
 use riftshot_core::error::CoreResult;
 use riftshot_core::image_buf::RgbaColor;
 
@@ -379,4 +380,58 @@ fn hit_test_selected_outline(
         }
     }
     None
+}
+
+/// Writes `style` onto every selected callout as one undo step.
+///
+/// Text and other shapes are left unchanged. The glyph bitmap stays in place because the
+/// bubble preset only changes the chrome around it.
+///
+/// # Arguments
+/// * `editor` - Mutable editor controller.
+/// * `style` - Callout bubble preset from the style chip.
+///
+/// # Returns
+/// * `CoreResult<bool>` - `true` when at least one callout style changed.
+///
+/// # Errors / Exceptions
+/// * Returns [`riftshot_core::error::CoreError`] when an updated callout fails validation.
+///
+/// # Examples
+/// ```ignore
+/// apply_callout_style_to_selected(&mut ctrl, TextBoxStyle::SolidPill)?;
+/// ```
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(super) fn apply_callout_style_to_selected(
+    editor: &mut WinEditorController,
+    style: TextBoxStyle,
+) -> CoreResult<bool> {
+    let ids = selected_ids(editor);
+    if ids.is_empty() {
+        return Ok(false);
+    }
+    editor.session.begin_gesture();
+    let mut changed = false;
+    for id in ids {
+        let Some(mut kind) = editor
+            .session
+            .items()
+            .iter()
+            .find(|item| item.id == id)
+            .map(|item| item.kind.clone())
+        else {
+            continue;
+        };
+        let AnnotationKind::Callout { style: slot, .. } = &mut kind else {
+            continue;
+        };
+        if *slot == style {
+            continue;
+        }
+        *slot = style;
+        editor.session.update_item_coalesced(id, kind)?;
+        changed = true;
+    }
+    editor.session.end_gesture();
+    Ok(changed)
 }

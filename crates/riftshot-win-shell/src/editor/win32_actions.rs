@@ -12,6 +12,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow;
 
 use super::WinEditorTool;
+use super::selection::apply_callout_style_to_selected;
 use super::tool::style_kinds;
 use super::win32::{
     EDITOR, EditorDropdown, format_ready_status, show_error_box, update_editor_window_title,
@@ -636,11 +637,16 @@ pub(super) fn execute_editor_target_inner(
         }
 
         EditorHitTarget::CalloutStyle => {
-            EDITOR.with(|slot| {
-                if let Some(ed) = slot.borrow_mut().as_mut().filter(|e| e.hwnd == hwnd) {
-                    ed.workspace.cycle_callout_style();
-                }
+            let changed = EDITOR.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                let ed = guard.as_mut().filter(|e| e.hwnd == hwnd)?;
+                let style = ed.workspace.cycle_callout_style();
+                let tab = ed.workspace.active_tab_mut()?;
+                apply_callout_style_to_selected(&mut tab.ctrl, style).ok()
             });
+            if changed == Some(true) {
+                refresh_editor_canvas(hwnd, None);
+            }
             // SAFETY: Repainting the style bar chip after cycling the Callout preset.
             unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
         }
