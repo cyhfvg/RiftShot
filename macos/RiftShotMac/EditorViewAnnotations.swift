@@ -518,14 +518,15 @@ extension EditorWindowController {
 
     /// Applies the active color, stroke width, and line style to every selected stylable annotation.
     ///
-    /// Highlighter marks keep their translucent tint alpha, and their nib width follows
-    /// `max(14, strokeSize * 4.5)` so a style change does not shrink the mark to a pen stroke.
+    /// Highlighter marks keep their translucent tint alpha. Their nib width stays unchanged unless
+    /// `remapStroke` is true, in which case it follows `max(14, strokeSize * 4.5)`.
     ///
-    /// - Parameters: None.
+    /// - Parameters:
+    ///   - remapStroke: When `true`, rewrite stroke and highlighter nib widths from the toolbar chip.
     /// - Returns: None.
     /// - Throws: Never.
-    /// - Example: Called after changing color, stroke, or dash controls.
-    func applyStyleToSelection() {
+    /// - Example: `applyStyleToSelection(remapStroke: true)` after changing the stroke chip.
+    func applyStyleToSelection(remapStroke: Bool = false) {
         guard let tab = activeTab else { return }
         var ids = tab.selectedAnnotationID.map { [$0] } ?? []
         ids.append(contentsOf: tab.extraSelectedIDs)
@@ -576,13 +577,15 @@ extension EditorWindowController {
                     }
                 }
                 if type == "rect" || type == "ellipse" || type == "line" || type == "arrow" {
-                    kind["stroke_width"] = strokeSize
+                    if remapStroke {
+                        kind["stroke_width"] = strokeSize
+                    }
                     kind["line_style"] = activeLineStyle
                 }
-                if type == "pen" {
+                if remapStroke, type == "pen" {
                     kind["stroke_width"] = strokeSize
                 }
-                if type == "highlighter" {
+                if remapStroke, type == "highlighter" {
                     kind["stroke_width"] = max(14, strokeSize * 4.5)
                 }
                 let json = try encodeDict(kind)
