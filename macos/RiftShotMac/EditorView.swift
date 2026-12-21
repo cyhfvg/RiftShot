@@ -252,6 +252,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         }
 
         let isFirstTab = tabs.isEmpty
+        flushPendingTextStyleIfNeeded()
         saveCurrentTabScrollOrigin()
 
         let item = EditorTabItem(title: tabTitle, session: session)

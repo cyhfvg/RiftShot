@@ -415,6 +415,9 @@ extension EditorWindowController {
             tabBar.reload(tabs: tabs, activeTabID: activeTabID)
             if activeTab?.id == tab.id {
                 refreshRenderedImage()
+            } else {
+                tab.cachedCGImage = nil
+                tab.cachedAnnotatedRGBA = nil
             }
             let fontName = fontFamily ?? L.tr("editor.font_default")
             setStatusText(

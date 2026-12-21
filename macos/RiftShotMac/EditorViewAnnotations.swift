@@ -511,13 +511,6 @@ extension EditorWindowController {
         }
     }
 
-    /// Opens one undo group for the selection drag that is about to start.
-    ///
-    /// - Parameters: None.
-    /// - Returns: None.
-    /// - Throws: Never. A closed session is reported with an alert.
-    /// - Example: Called from `EditorCanvasView.mouseDown`.
-
     /// Applies one style-bar change to every selected stylable annotation.
     ///
     /// Color, stroke, and line style are independent: a color-only edit keeps each mark's current
@@ -746,7 +739,16 @@ extension EditorWindowController {
         return bestIdx
     }
 
+    /// Opens one undo group for the selection drag that is about to start.
+    ///
+    /// A pending text restyle is written first, so its gesture cannot close the drag group early.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never. A closed session is reported with an alert.
+    /// - Example: Called from `EditorCanvasView.mouseDown`.
     func beginSelectionDrag() {
+        flushPendingTextStyleIfNeeded()
         guard let tab = activeTab else { return }
         do {
             try tab.session.beginGesture()
