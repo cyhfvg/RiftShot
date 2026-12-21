@@ -54,6 +54,16 @@ public enum EditorTool: String, CaseIterable, Sendable {
     }
 }
 
+/// Toolbar style captured when a delayed text or callout restyle is scheduled.
+struct PendingTextStyleRestyle {
+    let tabID: UUID
+    let id: UInt64
+    let fontFamily: String?
+    let fontSize: Float
+    let color: NSColor
+    let calloutStyle: String
+}
+
 /// Shared single-window, multi-tab annotation editor adhering to `DESIGN.md`:
 /// light Parchment tab strip (`#f5f5f7`, `44px`, `1px #e0e0e0` bottom hairline) → Parchment `sub-nav` (`#f5f5f7`)
 /// hosting `configurator-option-chip` tool/style selectors → `#f5f5f7` Parchment stage with signature
@@ -83,6 +93,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// Click-sized annotation created by the latest canvas click, if any.
     var lastClickCommit: (tabID: UUID, id: UInt64, point: CGPoint, undoCount: Int)?
     var styleDebounceWorkItem: DispatchWorkItem?
+    /// Restyle that is still waiting for the 0.6s debounce, if any.
+    var pendingTextStyleRestyle: PendingTextStyleRestyle?
     var beautifyDebounceWorkItem: DispatchWorkItem?
     let tabBar = EditorTabBarView()
 
@@ -241,6 +253,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
         let isFirstTab = tabs.isEmpty
         saveCurrentTabScrollOrigin()
+        flushPendingTextStyleIfNeeded()
 
         let item = EditorTabItem(title: tabTitle, session: session)
         tabs.append(item)
@@ -326,6 +339,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// - Throws: Never.
     /// - Example: Invoked automatically by AppKit.
     public func windowShouldClose(_ sender: NSWindow) -> Bool {
+        flushPendingTextStyleIfNeeded()
         guard tabs.contains(where: \.isDirty) else { return true }
         switch runUnsavedAnnotationsAlert() {
         case .alertFirstButtonReturn:

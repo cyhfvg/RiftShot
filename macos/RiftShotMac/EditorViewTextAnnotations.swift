@@ -251,7 +251,11 @@ extension EditorWindowController {
         }
     }
 
-    /// Re-rasterizes and updates the currently selected Text or Callout annotation live when font, size, color, or style changes.
+    /// Schedules a delayed restyle of the currently selected Text or Callout annotation.
+    ///
+    /// The pending restyle keeps the annotation id and toolbar style from this moment.
+    /// If another text annotation already has a pending restyle, that earlier restyle is
+    /// flushed first so it is not cancelled.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -263,12 +267,72 @@ extension EditorWindowController {
               let targetID = targetTab.selectedAnnotationID,
               let kind = findAnnotationKindDict(in: targetTab.session, id: targetID),
               let type = kind["type"] as? String,
+              type == "text" || type == "callout"
+        else { return }
+
+        if let pending = pendingTextStyleRestyle,
+           pending.tabID != targetTab.id || pending.id != targetID
+        {
+            flushPendingTextStyleIfNeeded()
+        }
+
+        pendingTextStyleRestyle = PendingTextStyleRestyle(
+            tabID: targetTab.id,
+            id: targetID,
+            fontFamily: activeFontFamily,
+            fontSize: fontSize,
+            color: activeColor,
+            calloutStyle: activeCalloutStyle
+        )
+
+        let apply = { [weak self] in
+            guard let self else { return }
+            self.styleDebounceWorkItem = nil
+            self.applyPendingTextStyleIfNeeded()
+        }
+        styleDebounceWorkItem?.cancel()
+        let workItem = DispatchWorkItem(block: apply)
+        styleDebounceWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: workItem)
+    }
+
+    /// Applies any delayed text or callout restyle immediately.
+    ///
+    /// The restyle is written to the annotation captured when the debounce was scheduled,
+    /// using the toolbar style from that same moment. A completed restyle leaves no pending
+    /// work, so a later tab switch, close, or export does not rewrite the annotation again.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called before switching tabs so a pending font change is not lost.
+    func flushPendingTextStyleIfNeeded() {
+        guard pendingTextStyleRestyle != nil else { return }
+        styleDebounceWorkItem?.cancel()
+        styleDebounceWorkItem = nil
+        applyPendingTextStyleIfNeeded()
+    }
+
+    /// Writes the captured toolbar style onto the annotation that scheduled the debounce.
+    ///
+    /// Geometry and text are re-read from the session so a move during the delay is kept.
+    /// If that annotation is gone, the pending restyle is dropped.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never; session errors are shown in an alert.
+    /// - Example: Called by the delayed text-style debounce and by `flushPendingTextStyleIfNeeded`.
+    func applyPendingTextStyleIfNeeded() {
+        guard let pending = pendingTextStyleRestyle else { return }
+        pendingTextStyleRestyle = nil
+        guard let tab = tabs.first(where: { $0.id == pending.tabID }),
+              let kind = findAnnotationKindDict(in: tab.session, id: pending.id),
+              let type = kind["type"] as? String,
               type == "text" || type == "callout",
               let text = kind["text"] as? String,
               let x = (kind["x"] as? NSNumber)?.floatValue,
               let y = (kind["y"] as? NSNumber)?.floatValue
         else { return }
-
         let tailTip: CGPoint? = {
             guard type == "callout",
                   let tip = kind["tail_tip"] as? [String: Any],
@@ -277,53 +341,91 @@ extension EditorWindowController {
             else { return nil }
             return CGPoint(x: tx, y: ty)
         }()
+        applySelectedTextStyleNow(
+            tab: tab,
+            id: pending.id,
+            type: type,
+            text: text,
+            x: x,
+            y: y,
+            tailTip: tailTip,
+            fontFamily: pending.fontFamily,
+            fontSize: pending.fontSize,
+            color: pending.color,
+            calloutStyle: pending.calloutStyle
+        )
+    }
 
-        let apply = { [weak self, weak targetTab] in
-            guard let self,
-                  let targetTab,
-                  self.activeTab?.id == targetTab.id,
-                  targetTab.selectedAnnotationID == targetID
-            else { return }
-            do {
-                try targetTab.session.beginGesture()
-                let updatedJSON: String
-                if type == "callout", let tip = tailTip {
-                    updatedJSON = try self.buildCalloutAnnotationJSON(
-                        x: x,
-                        y: y,
-                        text: text,
-                        fontFamily: self.activeFontFamily,
-                        fontSize: self.fontSize,
-                        color: self.activeColor,
-                        tailTip: tip,
-                        style: self.activeCalloutStyle
-                    )
-                } else {
-                    updatedJSON = try self.buildTextAnnotationJSON(
-                        x: x,
-                        y: y,
-                        text: text,
-                        fontFamily: self.activeFontFamily,
-                        fontSize: self.fontSize,
-                        color: self.activeColor
-                    )
-                }
-                try targetTab.session.updateAnnotationJSONCoalesced(id: targetID, kindJSON: updatedJSON)
-                try targetTab.session.endGesture()
-                self.tabBar.reload(tabs: self.tabs, activeTabID: self.activeTabID)
-                self.refreshRenderedImage()
-                let fontName = self.activeFontFamily ?? L.tr("editor.font_default")
-                self.setStatusText(
-                    L.tr("editor.status.text_updated", ["font": fontName, "size": "\(Int(self.fontSize.rounded()))"])
+    /// Writes one captured toolbar text style onto a text or callout annotation.
+    ///
+    /// - Parameters:
+    ///   - tab: Tab that owns the annotation.
+    ///   - id: Annotation identifier.
+    ///   - type: `"text"` or `"callout"`.
+    ///   - text: Current annotation string.
+    ///   - x: Annotation origin X in image pixels.
+    ///   - y: Annotation origin Y in image pixels.
+    ///   - tailTip: Callout tail tip, or `nil` for plain text.
+    ///   - fontFamily: Font family captured for this restyle.
+    ///   - fontSize: Font size captured for this restyle.
+    ///   - color: Text color captured for this restyle.
+    ///   - calloutStyle: Callout bubble preset captured for this restyle.
+    /// - Returns: None.
+    /// - Throws: Never; session errors are shown in an alert.
+    /// - Example: Called by `applyPendingTextStyleIfNeeded`.
+    func applySelectedTextStyleNow(
+        tab: EditorTabItem,
+        id: UInt64,
+        type: String,
+        text: String,
+        x: Float,
+        y: Float,
+        tailTip: CGPoint?,
+        fontFamily: String?,
+        fontSize: Float,
+        color: NSColor,
+        calloutStyle: String
+    ) {
+        do {
+            try tab.session.beginGesture()
+            let updatedJSON: String
+            if type == "callout", let tip = tailTip {
+                updatedJSON = try buildCalloutAnnotationJSON(
+                    x: x,
+                    y: y,
+                    text: text,
+                    fontFamily: fontFamily,
+                    fontSize: fontSize,
+                    color: color,
+                    tailTip: tip,
+                    style: calloutStyle
                 )
-            } catch {
-                NSAlert(error: error).runModal()
+            } else {
+                updatedJSON = try buildTextAnnotationJSON(
+                    x: x,
+                    y: y,
+                    text: text,
+                    fontFamily: fontFamily,
+                    fontSize: fontSize,
+                    color: color
+                )
             }
+            try tab.session.updateAnnotationJSONCoalesced(id: id, kindJSON: updatedJSON)
+            try tab.session.endGesture()
+            tabBar.reload(tabs: tabs, activeTabID: activeTabID)
+            if activeTab?.id == tab.id {
+                refreshRenderedImage()
+            } else {
+                tab.cachedCGImage = nil
+                tab.cachedAnnotatedRGBA = nil
+            }
+            let fontName = fontFamily ?? L.tr("editor.font_default")
+            setStatusText(
+                L.tr("editor.status.text_updated", ["font": fontName, "size": "\(Int(fontSize.rounded()))"])
+            )
+        } catch {
+            NSAlert(error: error).runModal()
         }
-        styleDebounceWorkItem?.cancel()
-        let workItem = DispatchWorkItem(block: apply)
-        styleDebounceWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: workItem)
     }
 
 

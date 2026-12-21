@@ -9,6 +9,7 @@ extension EditorWindowController {
     /// - Throws: Never.
     /// - Example: Assigned to `canvasView.onExportDragFile`.
     func exportDragFile() -> URL? {
+        flushPendingTextStyleIfNeeded()
         guard let tab = activeTab,
               let rendered = try? renderFinalTabRGBA(tab),
               let png = try? CoreBridge.encode(
@@ -91,10 +92,12 @@ extension EditorWindowController {
     /// - Example: `selectTab(id: tab.id)`
     func selectTab(id: UUID) {
         guard id != activeTabID, tabs.contains(where: { $0.id == id }) else { return }
-        storeLiveCompositeIfNeeded()
         saveCurrentTabScrollOrigin()
+        flushPendingTextStyleIfNeeded()
+        storeLiveCompositeIfNeeded()
         activeTabID = id
         reloadActiveTabCanvas(reRender: false)
+        syncToolbarToActiveSelection()
         tabBar.reload(tabs: tabs, activeTabID: activeTabID)
         updateWindowTitleAndStitchTabsState()
         refreshReadyStatusLabel()
@@ -113,6 +116,9 @@ extension EditorWindowController {
     /// - Example: `closeTab(id: tab.id)`
     func closeTab(id: UUID) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
+        if tabs[idx].id == activeTabID {
+            flushPendingTextStyleIfNeeded()
+        }
         if tabs[idx].isDirty {
             switch runUnsavedAnnotationsAlert() {
             case .alertFirstButtonReturn:
@@ -139,6 +145,7 @@ extension EditorWindowController {
             let nextIdx = min(idx, tabs.count - 1)
             activeTabID = tabs[nextIdx].id
             reloadActiveTabCanvas(reRender: false)
+            syncToolbarToActiveSelection()
         }
         tabBar.reload(tabs: tabs, activeTabID: activeTabID)
         updateWindowTitleAndStitchTabsState()
@@ -156,15 +163,17 @@ extension EditorWindowController {
     /// - Example: `moveTab(id: tab.id, to: 0)`
     func moveTab(id: UUID, to index: Int) {
         guard let from = tabs.firstIndex(where: { $0.id == id }) else { return }
+        saveCurrentTabScrollOrigin()
+        flushPendingTextStyleIfNeeded()
         storeLiveCompositeIfNeeded()
         if from != index, tabs.indices.contains(index) {
             let item = tabs.remove(at: from)
             tabs.insert(item, at: index)
         }
         if activeTabID != id {
-            saveCurrentTabScrollOrigin()
             activeTabID = id
             reloadActiveTabCanvas(reRender: false)
+            syncToolbarToActiveSelection()
         }
         tabBar.reload(tabs: tabs, activeTabID: activeTabID)
         updateWindowTitleAndStitchTabsState()
