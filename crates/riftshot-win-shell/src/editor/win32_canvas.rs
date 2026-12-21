@@ -798,6 +798,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     clamped_end
                 };
                 if active_tool == WinEditorTool::Select {
+                    let mut chip = 0u32;
                     if pts.len() >= 2 {
                         let a = pts[0];
                         let b = final_end;
@@ -809,12 +810,12 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                                 b.x,
                                 b.y,
                             );
-                            if super::selection::sync_selected_callout_style(&mut ed.workspace) {
-                                invalidate_editor_top_bar(editor_hwnd);
-                            }
+                            chip = u32::from(super::selection::sync_selected_callout_style(
+                                &mut ed.workspace,
+                            ));
                         }
                     }
-                    return Some((Ok(None), 0, false, None));
+                    return Some((Ok(None), chip, false, None));
                 }
                 if active_tool.is_freehand() {
                     pts.push(final_end);
@@ -901,9 +902,12 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     sync_canvas_scrollbars(editor_hwnd);
                     refresh_editor_canvas(editor_hwnd, None);
                 }
-                Some((Ok(None), _, false, None)) => {
-                    // SAFETY: Clear any ephemeral preview strokes.
+                Some((Ok(None), chip, false, None)) => {
+                    // SAFETY: Canvas preview first. The style chip is invalidated only after `EDITOR` is released.
                     unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+                    if chip != 0 {
+                        invalidate_editor_top_bar(editor_hwnd);
+                    }
                 }
                 Some((Err(err), _, _, None)) => {
                     // SAFETY: `editor_hwnd` is live.
