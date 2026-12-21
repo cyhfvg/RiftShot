@@ -809,6 +809,9 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                                 b.x,
                                 b.y,
                             );
+                            if super::selection::sync_selected_callout_style(&mut ed.workspace) {
+                                invalidate_editor_top_bar(editor_hwnd);
+                            }
                         }
                     }
                     return Some((Ok(None), 0, false, None));

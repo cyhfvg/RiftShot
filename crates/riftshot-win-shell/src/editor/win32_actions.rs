@@ -12,7 +12,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow;
 
 use super::WinEditorTool;
-use super::selection::{apply_callout_style_to_selected, primary_callout_style};
+use super::selection::{
+    apply_callout_style_to_selected, primary_callout_style, sync_selected_callout_style,
+};
 use super::tool::style_kinds;
 use super::win32::{
     EDITOR, EditorDropdown, format_ready_status, show_error_box, update_editor_window_title,
@@ -20,7 +22,9 @@ use super::win32::{
 use super::win32_export::{execute_copy_action, execute_save_action, execute_save_action_at};
 use super::win32_geom::EditorHitTarget;
 pub(super) use super::win32_keys::handle_editor_keydown;
-use super::win32_layout::{layout_editor_controls, sync_canvas_scrollbars};
+use super::win32_layout::{
+    invalidate_editor_top_bar, layout_editor_controls, sync_canvas_scrollbars,
+};
 use super::win32_style_menu::{open_style_dropdown, restyle_selected_text_if_any};
 use crate::screen::rgba_to_bgra;
 use crate::state::{wtr, wtr_args};
@@ -317,6 +321,7 @@ pub(super) fn close_editor_tab(hwnd: HWND, index: usize) {
             ed.rendered_bgra = std::sync::Arc::new(rgba_to_bgra(&tab.render_display_image()));
             ed.status_text = format_ready_status(ed.workspace.tool());
         }
+        let _ = sync_selected_callout_style(&mut ed.workspace);
         (Some(Some(ed.canvas_hwnd)), release_capture)
     });
     if release_capture {
@@ -357,6 +362,53 @@ pub(super) fn close_editor_tab(hwnd: HWND, index: usize) {
 /// ```ignore
 /// cancel_selection_drag(hwnd);
 /// ```
+/// Applies undo or redo, then copies the restored callout preset onto the style chip.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+/// * `redo` - `true` redoes the last undone edit. `false` undoes the last edit.
+///
+/// # Returns
+/// * `()` - Refreshes the canvas, and the style chip when that preset changed.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// finish_history_step(hwnd, false);
+/// ```
+fn finish_history_step(hwnd: HWND, redo: bool) {
+    cancel_selection_drag(hwnd);
+    let stepped = EDITOR.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let ed = guard.as_mut().filter(|e| e.hwnd == hwnd)?;
+        let changed = ed.workspace.active_tab_mut().is_some_and(|tab| {
+            if redo {
+                tab.ctrl.redo()
+            } else {
+                tab.ctrl.undo()
+            }
+        });
+        let chip = sync_selected_callout_style(&mut ed.workspace);
+        Some((changed, chip))
+    });
+    let (changed, chip) = stepped.unwrap_or((false, false));
+    let msg = wtr(match (redo, changed) {
+        (false, true) => "editor.status.undo_done",
+        (false, false) => "editor.status.undo_empty",
+        (true, true) => "editor.status.redo_done",
+        (true, false) => "editor.status.redo_empty",
+    })
+    .to_string();
+    update_editor_window_title(hwnd);
+    sync_canvas_scrollbars(hwnd);
+    refresh_editor_canvas(hwnd, Some(msg));
+    if chip {
+        invalidate_editor_top_bar(hwnd);
+    }
+}
+
 fn cancel_selection_drag(hwnd: HWND) {
     let release = EDITOR.with(|slot| {
         let mut guard = slot.borrow_mut();
@@ -445,6 +497,7 @@ pub(super) fn switch_editor_tab(hwnd: HWND, index: usize) {
             ed.rendered_bgra = std::sync::Arc::new(rgba_to_bgra(&tab.render_display_image()));
             ed.status_text = format_ready_status(ed.workspace.tool());
         }
+        let _ = sync_selected_callout_style(&mut ed.workspace);
         let bar_w = ed.geom.tab_bar.width.max(1);
         let count = ed.workspace.tabs().len();
         ed.tab_scroll_x =
@@ -707,44 +760,8 @@ pub(super) fn execute_editor_target_inner(
             open_style_dropdown(hwnd, EditorDropdown::FontSize);
             return;
         }
-        EditorHitTarget::Undo => {
-            cancel_selection_drag(hwnd);
-            let changed = EDITOR.with(|slot| {
-                slot.borrow_mut()
-                    .as_mut()
-                    .filter(|e| e.hwnd == hwnd)
-                    .and_then(|ed| ed.workspace.active_tab_mut())
-                    .is_some_and(|tab| tab.ctrl.undo())
-            });
-            let msg = wtr(if changed {
-                "editor.status.undo_done"
-            } else {
-                "editor.status.undo_empty"
-            })
-            .to_string();
-            update_editor_window_title(hwnd);
-            sync_canvas_scrollbars(hwnd);
-            refresh_editor_canvas(hwnd, Some(msg));
-        }
-        EditorHitTarget::Redo => {
-            cancel_selection_drag(hwnd);
-            let changed = EDITOR.with(|slot| {
-                slot.borrow_mut()
-                    .as_mut()
-                    .filter(|e| e.hwnd == hwnd)
-                    .and_then(|ed| ed.workspace.active_tab_mut())
-                    .is_some_and(|tab| tab.ctrl.redo())
-            });
-            let msg = wtr(if changed {
-                "editor.status.redo_done"
-            } else {
-                "editor.status.redo_empty"
-            })
-            .to_string();
-            update_editor_window_title(hwnd);
-            sync_canvas_scrollbars(hwnd);
-            refresh_editor_canvas(hwnd, Some(msg));
-        }
+        EditorHitTarget::Undo => finish_history_step(hwnd, false),
+        EditorHitTarget::Redo => finish_history_step(hwnd, true),
         EditorHitTarget::Delete => {
             let res = EDITOR.with(|slot| {
                 slot.borrow_mut()

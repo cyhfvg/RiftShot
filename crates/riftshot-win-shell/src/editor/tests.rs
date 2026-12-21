@@ -196,6 +196,73 @@ fn text_font_family_and_size_are_independent_of_stroke_and_restyle_selected_text
 }
 
 #[test]
+fn callout_chip_follows_selection_after_tab_switch_and_undo() {
+    use riftshot_core::annotate::RasterTextBitmap;
+    use riftshot_core::annotate::TextBoxStyle;
+
+    let bmp = RasterTextBitmap {
+        width: 8,
+        height: 8,
+        rgba: std::sync::Arc::from([0, 0, 0, 255].repeat(64)),
+    };
+    let mut ws = WinEditorWorkspace::new();
+    ws.open_tab(
+        RgbaImage::filled(220, 120, RgbaColor::white()).expect("img"),
+        Some("A".into()),
+    );
+    ws.set_tool(WinEditorTool::Callout);
+    ws.active_tab_mut()
+        .expect("tab")
+        .ctrl
+        .commit_stroke(
+            &[Point2D::new(10.0, 80.0), Point2D::new(40.0, 20.0)],
+            Some("Card".into()),
+            Some(bmp.clone()),
+        )
+        .expect("callout")
+        .expect("id");
+    ws.set_callout_style(TextBoxStyle::SolidPill);
+    assert!(super::selection::sync_selected_callout_style(&mut ws));
+    assert_eq!(ws.callout_style(), TextBoxStyle::LightCard);
+
+    ws.open_tab(
+        RgbaImage::filled(220, 120, RgbaColor::white()).expect("img2"),
+        Some("B".into()),
+    );
+    ws.set_callout_style(TextBoxStyle::SolidPill);
+    ws.set_tool(WinEditorTool::Callout);
+    ws.active_tab_mut()
+        .expect("tab b")
+        .ctrl
+        .commit_stroke(
+            &[Point2D::new(12.0, 80.0), Point2D::new(48.0, 24.0)],
+            Some("Pill".into()),
+            Some(bmp),
+        )
+        .expect("second")
+        .expect("id");
+    assert!(ws.select_tab(0));
+    ws.set_callout_style(TextBoxStyle::TransparentHalo);
+    assert!(super::selection::sync_selected_callout_style(&mut ws));
+    assert_eq!(ws.callout_style(), TextBoxStyle::LightCard);
+    assert!(ws.select_tab(1));
+    assert!(super::selection::sync_selected_callout_style(&mut ws));
+    assert_eq!(ws.callout_style(), TextBoxStyle::SolidPill);
+
+    assert!(
+        super::selection::apply_callout_style_to_selected(
+            &mut ws.active_tab_mut().expect("tab b").ctrl,
+            TextBoxStyle::LightCard,
+        )
+        .expect("restyle")
+    );
+    ws.set_callout_style(TextBoxStyle::LightCard);
+    assert!(ws.active_tab_mut().expect("tab b").ctrl.undo());
+    assert!(super::selection::sync_selected_callout_style(&mut ws));
+    assert_eq!(ws.callout_style(), TextBoxStyle::SolidPill);
+}
+
+#[test]
 fn callout_style_chip_updates_selected_callouts_only() {
     use riftshot_core::annotate::RasterTextBitmap;
     use riftshot_core::annotate::TextBoxStyle;

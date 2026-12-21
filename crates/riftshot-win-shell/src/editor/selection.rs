@@ -442,23 +442,28 @@ pub(super) fn next_callout_style(style: TextBoxStyle) -> TextBoxStyle {
 /// * `workspace` - Editor workspace whose active tab is inspected.
 ///
 /// # Returns
-/// * `()` - Updates the chip when the primary selection is a callout.
+/// * `bool` - `true` when the chip changed to the primary callout's preset.
 ///
 /// # Errors / Exceptions
 /// * None.
 ///
 /// # Examples
 /// ```ignore
-/// sync_selected_callout_style(&mut workspace);
+/// let changed = sync_selected_callout_style(&mut workspace);
 /// ```
 #[cfg_attr(not(windows), allow(dead_code))]
-pub(super) fn sync_selected_callout_style(workspace: &mut super::WinEditorWorkspace) {
-    let style = workspace
+pub(super) fn sync_selected_callout_style(workspace: &mut super::WinEditorWorkspace) -> bool {
+    let Some(style) = workspace
         .active_tab()
-        .and_then(|tab| primary_callout_style(&tab.ctrl));
-    if let Some(style) = style {
-        workspace.set_callout_style(style);
+        .and_then(|tab| primary_callout_style(&tab.ctrl))
+    else {
+        return false;
+    };
+    if workspace.callout_style() == style {
+        return false;
     }
+    workspace.set_callout_style(style);
+    true
 }
 
 /// Writes `style` onto every selected callout as one undo step.
