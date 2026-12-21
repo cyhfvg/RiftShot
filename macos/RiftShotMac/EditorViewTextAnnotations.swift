@@ -408,7 +408,9 @@ extension EditorWindowController {
                 return true
             }
             _ = try tab.session.redo()
-            clearSelectionIfAnnotationGone()
+            tab.extraSelectedIDs.removeAll()
+            tab.selectedAnnotationID = commit.id
+            syncCanvasSelection(tab: tab)
             refreshRenderedImage()
             return false
         } catch {

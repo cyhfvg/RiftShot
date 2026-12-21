@@ -189,6 +189,10 @@ pub(super) fn select_text_for_reedit(
         return true;
     }
     let _ = tab.ctrl.redo();
+    if tab.ctrl.session.items().iter().any(|item| item.id == id) {
+        tab.ctrl.extra_ids.clear();
+        tab.ctrl.selected_id = Some(id);
+    }
     false
 }
 
