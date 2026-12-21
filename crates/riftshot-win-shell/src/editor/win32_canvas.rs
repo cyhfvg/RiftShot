@@ -205,6 +205,31 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             let Some(vp) = current_canvas_viewport(editor_hwnd, hwnd) else {
                 return 0;
             };
+            let resizing = EDITOR.with(|slot| {
+                slot.borrow()
+                    .as_ref()
+                    .filter(|e| e.hwnd == editor_hwnd)
+                    .is_some_and(|ed| ed.resizing_handle.is_some())
+            });
+            if resizing {
+                return 0;
+            }
+            EDITOR.with(|slot| {
+                if let Some(ed) = slot.borrow_mut().as_mut().filter(|e| e.hwnd == editor_hwnd) {
+                    ed.stroke_points.clear();
+                    ed.dragging_selection = false;
+                    let (ix, iy) = vp.screen_to_image(low_x, low_y);
+                    let scale = (vp.zoom_millis as f32 / 1000.0).max(0.01);
+                    if let Some(tab) = ed.workspace.active_tab_mut() {
+                        let _ = super::win32_canvas_chrome::select_existing_text_or_callout(
+                            &mut tab.ctrl,
+                            ix,
+                            iy,
+                            scale,
+                        );
+                    }
+                }
+            });
             if super::win32_canvas_chrome::edit_selected_text_annotation(editor_hwnd, hwnd, &vp) {
                 return 0;
             }
@@ -252,6 +277,17 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     return DownAction::None;
                 };
                 let tool = ed.workspace.tool();
+                if tool != WinEditorTool::Select {
+                    let scale = (vp.zoom_millis as f32 / 1000.0).max(0.01);
+                    if super::win32_canvas_chrome::try_begin_selected_handle_resize(
+                        ed, ix, iy, scale, pt,
+                    ) {
+                        return DownAction::SelectStatus {
+                            status: wtr("editor.status.selected").to_string(),
+                            toolbar_dirty: false,
+                        };
+                    }
+                }
                 let Some(tab) = ed.workspace.active_tab_mut() else {
                     return DownAction::None;
                 };
@@ -280,7 +316,8 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         let (hit, handle) = if let Some((id, h)) = existing_handle {
                             (Some(id), Some(h))
                         } else {
-                            let outline_tol = (8.0 / scale).clamp(2.0, 48.0);
+                            let outline_tol =
+                                super::win32_canvas_chrome::outline_hit_tolerance(scale);
                             let h_id = super::selection::select_extending(
                                 &mut tab.ctrl,
                                 ix,
@@ -360,6 +397,25 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         if !near_image {
                             return DownAction::None;
                         }
+                        let scale = (vp.zoom_millis as f32 / 1000.0).max(0.01);
+                        if super::win32_canvas_chrome::select_existing_text_or_callout(
+                            &mut tab.ctrl,
+                            ix,
+                            iy,
+                            scale,
+                        ) {
+                            if let Some((_, fam, sz, col)) = tab.ctrl.selected_text_style() {
+                                ed.font_family_idx = font_family_index_for(fam.as_deref());
+                                ed.font_size_idx = font_size_index_for(sz);
+                                ed.workspace.set_font_family(fam);
+                                ed.workspace.set_font_size(sz);
+                                ed.workspace.set_color(col);
+                            }
+                            return DownAction::SelectStatus {
+                                status: wtr("editor.status.selected").to_string(),
+                                toolbar_dirty: true,
+                            };
+                        }
                         DownAction::StartInlineText {
                             anchor: clamped_pt,
                             tail_anchor: None,
@@ -368,6 +424,33 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                             color: ed.workspace.color(),
                             dpi: ed.dpi,
                         }
+                    }
+                    WinEditorTool::Callout => {
+                        if !near_image {
+                            return DownAction::None;
+                        }
+                        let scale = (vp.zoom_millis as f32 / 1000.0).max(0.01);
+                        if super::win32_canvas_chrome::select_existing_text_or_callout(
+                            &mut tab.ctrl,
+                            ix,
+                            iy,
+                            scale,
+                        ) {
+                            if let Some((_, fam, sz, col)) = tab.ctrl.selected_text_style() {
+                                ed.font_family_idx = font_family_index_for(fam.as_deref());
+                                ed.font_size_idx = font_size_index_for(sz);
+                                ed.workspace.set_font_family(fam);
+                                ed.workspace.set_font_size(sz);
+                                ed.workspace.set_color(col);
+                            }
+                            return DownAction::SelectStatus {
+                                status: wtr("editor.status.selected").to_string(),
+                                toolbar_dirty: true,
+                            };
+                        }
+                        ed.stroke_points.clear();
+                        ed.stroke_points.push(clamped_pt);
+                        DownAction::CaptureDrag
                     }
                     _ => {
                         if !near_image {
@@ -541,20 +624,9 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 };
                 let prev_hover = ed.hover_image_pt;
                 ed.hover_image_pt = hover_next;
-                let mut hover_changed = false;
-                if active_tool == WinEditorTool::Select {
-                    let scale = (vp.zoom_millis as f32 / 1000.0).max(0.01);
-                    hover_changed =
-                        super::win32_canvas_chrome::refresh_select_hover(ed, ix, iy, scale);
-                } else if ed.hover_handle.is_some()
-                    || ed.hover_outline
-                    || ed.hover_preview_outline.is_some()
-                {
-                    ed.hover_handle = None;
-                    ed.hover_outline = false;
-                    ed.hover_preview_outline = None;
-                    hover_changed = true;
-                }
+                let scale = (vp.zoom_millis as f32 / 1000.0).max(0.01);
+                let hover_changed =
+                    super::win32_canvas_chrome::refresh_select_hover(ed, ix, iy, scale);
 
                 if ed.stroke_points.is_empty() {
                     if hover_changed {

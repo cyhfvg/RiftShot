@@ -581,6 +581,12 @@ extension EditorWindowController {
         canvasView.onDoubleClick = { [weak self] in
             self?.editSelectedText()
         }
+        canvasView.onDoubleClickAt = { [weak self] pt in
+            self?.editTextOrCallout(at: pt) ?? false
+        }
+        canvasView.onSelectExistingText = { [weak self] pt in
+            self?.selectExistingTextOrCallout(at: pt) ?? false
+        }
         canvasView.onMarqueeSelect = { [weak self] rect in
             self?.selectAnnotations(in: rect)
         }

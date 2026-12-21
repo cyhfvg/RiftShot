@@ -327,6 +327,43 @@ extension EditorWindowController {
     }
 
 
+    /// Selects the Text or Callout under `pt` when the pointer hits editable text.
+    ///
+    /// - Parameters:
+    ///   - pt: Click location in image pixels.
+    /// - Returns: `true` when a Text or Callout annotation was selected.
+    /// - Throws: Never.
+    /// - Example: `if selectExistingTextOrCallout(at: pt) { return }`
+    func selectExistingTextOrCallout(at pt: CGPoint) -> Bool {
+        guard let tab = activeTab else { return false }
+        let mag = max(canvasView.enclosingScrollView?.magnification ?? 1.0, 0.01)
+        let hitTol = Float(min(32.0, max(3.0, 8.0 / mag)))
+        guard let id = try? tab.session.hitTest(x: Float(pt.x), y: Float(pt.y), tolerance: hitTol),
+              let kind = findAnnotationKindDict(in: tab.session, id: id),
+              let type = kind["type"] as? String,
+              type == "text" || type == "callout"
+        else { return false }
+        tab.extraSelectedIDs.removeAll()
+        tab.selectedAnnotationID = id
+        syncCanvasSelection(tab: tab)
+        syncStyleControlsIfTextSelected(tab: tab, id: id)
+        setStatusText(L.tr("editor.status.selected", ["id": "\(id)"]))
+        return true
+    }
+
+    /// Selects and reopens the Text or Callout under `pt`.
+    ///
+    /// - Parameters:
+    ///   - pt: Double-click location in image pixels.
+    /// - Returns: `true` when the inline editor was opened for that annotation.
+    /// - Throws: Never.
+    /// - Example: `if editTextOrCallout(at: pt) { return }`
+    func editTextOrCallout(at pt: CGPoint) -> Bool {
+        guard selectExistingTextOrCallout(at: pt) else { return false }
+        editSelectedText()
+        return true
+    }
+
     /// Opens the text prompt pre-filled with the selected Text or Callout annotation for re-editing.
     ///
     /// - Parameters: None.

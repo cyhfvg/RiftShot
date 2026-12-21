@@ -59,7 +59,7 @@ extension EditorCanvasView {
             path.stroke()
         }
 
-        if activeTool == .select, hoverPreviewOutline != nil || !selectedOutlines.isEmpty {
+        if hoverPreviewOutline != nil || !selectedOutlines.isEmpty {
             drawSelectionHighlight(in: ctx, invMag: invMag)
         }
 

@@ -9,13 +9,121 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     IDC_SIZEWE, LoadCursorW, SetCursor,
 };
 
+use super::WinEditorController;
 use super::WinEditorTool;
 use super::inline_text;
 use super::selection::selected_ids;
 use super::win32::{EDITOR, EditorWindowState};
 use crate::ui::CanvasViewport;
 
-/// Updates Select-tool hover chrome for handles, selected outlines, and unselected previews.
+/// Returns the zoom-scaled outline and annotation hit tolerance in image pixels.
+///
+/// # Arguments
+/// * `scale` - Canvas zoom (`zoom_millis / 1000`).
+///
+/// # Returns
+/// * `f32` - Tolerance clamped to `3.0..=32.0` image pixels.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let tol = outline_hit_tolerance(1.0);
+/// ```
+pub(super) fn outline_hit_tolerance(scale: f32) -> f32 {
+    (8.0 / scale.max(0.01)).clamp(3.0, 32.0)
+}
+
+/// Starts a resize gesture when the pointer hits a handle of the single selected annotation.
+///
+/// # Arguments
+/// * `ed` - Mutable editor window state.
+/// * `ix` - Pointer X in image pixels.
+/// * `iy` - Pointer Y in image pixels.
+/// * `scale` - Canvas zoom (`zoom_millis / 1000`).
+/// * `pt` - Pointer location stored as the last resize sample.
+///
+/// # Returns
+/// * `bool` - `true` when a resize handle was hit and the gesture started.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// if try_begin_selected_handle_resize(ed, ix, iy, scale, pt) { /* capture pointer */ }
+/// ```
+pub(super) fn try_begin_selected_handle_resize(
+    ed: &mut EditorWindowState,
+    ix: f32,
+    iy: f32,
+    scale: f32,
+    pt: Point2D,
+) -> bool {
+    let Some(tab) = ed.workspace.active_tab_mut() else {
+        return false;
+    };
+    if tab.ctrl.selected_count() != 1 {
+        return false;
+    }
+    let Some(id) = tab.ctrl.selected_id() else {
+        return false;
+    };
+    let Some(handle) = tab.ctrl.session.hit_test_handle(id, ix, iy, scale) else {
+        return false;
+    };
+    ed.resizing_handle = Some(handle);
+    ed.last_resize_pt = pt;
+    ed.dragging_selection = false;
+    tab.ctrl.begin_move_gesture();
+    true
+}
+
+/// Selects the text or callout under `(ix, iy)` when the hit annotation is editable text.
+///
+/// # Arguments
+/// * `ctrl` - Mutable editor controller.
+/// * `ix` - Pointer X in image pixels.
+/// * `iy` - Pointer Y in image pixels.
+/// * `scale` - Canvas zoom (`zoom_millis / 1000`).
+///
+/// # Returns
+/// * `bool` - `true` when a Text or Callout annotation was selected.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// if select_existing_text_or_callout(&mut ctrl, ix, iy, 1.0) { /* skip new text box */ }
+/// ```
+pub(super) fn select_existing_text_or_callout(
+    ctrl: &mut WinEditorController,
+    ix: f32,
+    iy: f32,
+    scale: f32,
+) -> bool {
+    let tol = outline_hit_tolerance(scale);
+    let Some(id) = ctrl.session.hit_test(ix, iy, tol) else {
+        return false;
+    };
+    let is_text = ctrl.session.items().iter().any(|item| {
+        item.id == id
+            && matches!(
+                item.kind,
+                AnnotationKind::Text { .. } | AnnotationKind::Callout { .. }
+            )
+    });
+    if !is_text {
+        return false;
+    }
+    ctrl.extra_ids.clear();
+    ctrl.selected_id = Some(id);
+    true
+}
+
+/// Updates hover chrome for handles, selected outlines, and unselected previews.
 ///
 /// # Arguments
 /// * `ed` - Mutable editor window state.
@@ -39,7 +147,7 @@ pub(super) fn refresh_select_hover(
     iy: f32,
     scale: f32,
 ) -> bool {
-    let outline_tol = (8.0 / scale).clamp(2.0, 48.0);
+    let outline_tol = outline_hit_tolerance(scale);
     let Some(tab) = ed.workspace.active_tab() else {
         let changed =
             ed.hover_handle.is_some() || ed.hover_outline || ed.hover_preview_outline.is_some();
@@ -109,9 +217,6 @@ pub(super) fn edit_selected_text_annotation(
     let spec = EDITOR.with(|slot| {
         let guard = slot.borrow();
         let ed = guard.as_ref().filter(|e| e.hwnd == editor_hwnd)?;
-        if ed.workspace.tool() != WinEditorTool::Select {
-            return None;
-        }
         let tab = ed.workspace.active_tab()?;
         let id = tab.ctrl.selected_id()?;
         let item = tab.ctrl.session.items().iter().find(|item| item.id == id)?;
@@ -210,18 +315,19 @@ pub(super) unsafe fn set_editor_canvas_cursor(editor_hwnd: HWND, canvas_hwnd: HW
         if ed.canvas_panning {
             return IDC_SIZEALL;
         }
+        match ed.hover_handle {
+            Some(ResizeHandle::TopLeft | ResizeHandle::BottomRight) => return IDC_SIZENWSE,
+            Some(ResizeHandle::TopRight | ResizeHandle::BottomLeft) => return IDC_SIZENESW,
+            Some(ResizeHandle::Top | ResizeHandle::Bottom) => return IDC_SIZENS,
+            Some(ResizeHandle::Left | ResizeHandle::Right) => return IDC_SIZEWE,
+            Some(ResizeHandle::LineStart | ResizeHandle::LineEnd | ResizeHandle::Move) => {
+                return IDC_SIZEALL;
+            }
+            _ if ed.hover_outline => return IDC_SIZEALL,
+            _ => {}
+        }
         match ed.workspace.tool() {
-            WinEditorTool::Select => match ed.hover_handle {
-                Some(ResizeHandle::TopLeft | ResizeHandle::BottomRight) => IDC_SIZENWSE,
-                Some(ResizeHandle::TopRight | ResizeHandle::BottomLeft) => IDC_SIZENESW,
-                Some(ResizeHandle::Top | ResizeHandle::Bottom) => IDC_SIZENS,
-                Some(ResizeHandle::Left | ResizeHandle::Right) => IDC_SIZEWE,
-                Some(ResizeHandle::LineStart | ResizeHandle::LineEnd | ResizeHandle::Move) => {
-                    IDC_SIZEALL
-                }
-                _ if ed.hover_outline => IDC_SIZEALL,
-                _ => IDC_ARROW,
-            },
+            WinEditorTool::Select => IDC_ARROW,
             WinEditorTool::Text | WinEditorTool::Callout => IDC_IBEAM,
             WinEditorTool::Eraser => IDC_CROSS,
             _ => IDC_CROSS,

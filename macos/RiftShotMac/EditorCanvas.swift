@@ -55,6 +55,10 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     var onFinishResize: ((String) -> Void)?
     var onResizeSelected: ((String, CGFloat, CGFloat) -> Void)?
     var onDoubleClick: (() -> Void)?
+    /// Selects a Text or Callout under `pt` and reopens the inline editor. Returns `true` when editing started.
+    var onDoubleClickAt: ((CGPoint) -> Bool)?
+    /// Selects an existing Text or Callout under `pt` so a Text/Callout click does not spawn a new editor.
+    var onSelectExistingText: ((CGPoint) -> Bool)?
     var onMarqueeSelect: ((NSRect) -> Void)?
     var onHoverPreview: ((CGPoint) -> CanvasSelectionOutline?)?
     var onNudgeSelected: ((CGFloat, CGFloat) -> Void)?

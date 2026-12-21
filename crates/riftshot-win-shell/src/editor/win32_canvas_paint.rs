@@ -275,7 +275,7 @@ pub(super) unsafe fn paint_editor_canvas(
                 }
             }
 
-            if s.active_tool == WinEditorTool::Select {
+            if !s.selected_outlines.is_empty() || s.hover_preview_outline.is_some() {
                 let dash_len = scale_for_dpi(4, s.dpi).max(3) as f32;
                 let gap_len = scale_for_dpi(3, s.dpi).max(2) as f32;
                 if let Some(preview) = s.hover_preview_outline {
