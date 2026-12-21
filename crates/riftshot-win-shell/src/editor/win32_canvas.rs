@@ -214,24 +214,34 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             if resizing {
                 return 0;
             }
-            EDITOR.with(|slot| {
-                if let Some(ed) = slot.borrow_mut().as_mut().filter(|e| e.hwnd == editor_hwnd) {
-                    ed.stroke_points.clear();
-                    ed.dragging_selection = false;
-                    let (ix, iy) = vp.screen_to_image(low_x, low_y);
-                    let scale = (vp.zoom_millis as f32 / 1000.0).max(0.01);
-                    if let Some(tab) = ed.workspace.active_tab_mut() {
-                        let _ = super::win32_canvas_chrome::select_existing_text_or_callout(
-                            &mut tab.ctrl,
-                            ix,
-                            iy,
-                            scale,
-                        );
-                    }
+            let hit_text = EDITOR.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                let Some(ed) = guard.as_mut().filter(|e| e.hwnd == editor_hwnd) else {
+                    return false;
+                };
+                ed.stroke_points.clear();
+                ed.dragging_selection = false;
+                let (ix, iy) = vp.screen_to_image(low_x, low_y);
+                let scale = (vp.zoom_millis as f32 / 1000.0).max(0.01);
+                if ed.workspace.tool() != WinEditorTool::Select {
+                    let _ = super::win32_canvas_chrome::undo_click_commit_near(ed, ix, iy);
                 }
+                let Some(tab) = ed.workspace.active_tab_mut() else {
+                    return false;
+                };
+                super::win32_canvas_chrome::select_existing_text_or_callout(
+                    &mut tab.ctrl,
+                    ix,
+                    iy,
+                    scale,
+                )
             });
-            if super::win32_canvas_chrome::edit_selected_text_annotation(editor_hwnd, hwnd, &vp) {
-                return 0;
+            if hit_text {
+                refresh_editor_canvas(editor_hwnd, None);
+                if super::win32_canvas_chrome::edit_selected_text_annotation(editor_hwnd, hwnd, &vp)
+                {
+                    return 0;
+                }
             }
             0
         }
@@ -841,7 +851,16 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         Some((bubble_anchor, tail_tip, font_family, font_size, color, dpi)),
                     ));
                 }
+                let start = pts[0];
+                let click = active_tool == WinEditorTool::StepNumber
+                    || pts
+                        .last()
+                        .is_some_and(|end| (end.x - start.x).hypot(end.y - start.y) < 4.0);
                 let res = tab.ctrl.commit_stroke(&pts, None, None);
+                ed.last_click_commit = match &res {
+                    Ok(Some(id)) if click => Some((*id, start)),
+                    _ => None,
+                };
                 let next_step = tab.ctrl.next_step_number();
                 Some((res, next_step, active_tool == WinEditorTool::Crop, None))
             });

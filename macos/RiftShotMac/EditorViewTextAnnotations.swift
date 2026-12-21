@@ -359,9 +359,43 @@ extension EditorWindowController {
     /// - Throws: Never.
     /// - Example: `if editTextOrCallout(at: pt) { return }`
     func editTextOrCallout(at pt: CGPoint) -> Bool {
-        guard selectExistingTextOrCallout(at: pt) else { return false }
+        if !selectExistingTextOrCallout(at: pt) {
+            guard activeTool != .select,
+                  undoClickCommit(near: pt),
+                  selectExistingTextOrCallout(at: pt)
+            else {
+                return false
+            }
+        }
+        lastClickCommit = nil
         editSelectedText()
         return true
+    }
+
+    /// Undoes the click-sized annotation created by the first click of a double-click.
+    ///
+    /// - Parameters:
+    ///   - pt: Double-click location in image pixels.
+    /// - Returns: `true` when that click commit was undone.
+    /// - Throws: Never.
+    /// - Example: `if undoClickCommit(near: pt) { ... }`
+    func undoClickCommit(near pt: CGPoint) -> Bool {
+        guard let tab = activeTab, let commit = lastClickCommit else { return false }
+        guard hypot(commit.point.x - pt.x, commit.point.y - pt.y) <= 6 else { return false }
+        guard tab.selectedAnnotationID == commit.id else {
+            lastClickCommit = nil
+            return false
+        }
+        do {
+            _ = try tab.session.undo()
+            lastClickCommit = nil
+            clearSelectionIfAnnotationGone()
+            refreshRenderedImage()
+            return true
+        } catch {
+            lastClickCommit = nil
+            return false
+        }
     }
 
     /// Opens the text prompt pre-filled with the selected Text or Callout annotation for re-editing.

@@ -98,6 +98,10 @@ pub(super) struct EditorWindowState {
     pub(super) hover_outline: bool,
     /// Dashed preview of the unselected annotation under the pointer in Select mode.
     pub(super) hover_preview_outline: Option<riftshot_core::annotate::SelectionOutline>,
+    /// Click-sized annotation created by the latest canvas click, if any.
+    ///
+    /// A double-click re-edit undoes this item when the first click landed on existing text.
+    pub(super) last_click_commit: Option<(u64, Point2D)>,
     /// True after `TrackMouseEvent(TME_LEAVE)` has been armed for `canvas_hwnd`.
     pub(super) tracking_canvas_leave: bool,
     /// True while the compact Beautify drawer is open above the bottom bar.
@@ -478,6 +482,7 @@ pub fn open_editor_window(image: RgbaImage, title: Option<String>) -> Result<()>
             hover_handle: None,
             hover_outline: false,
             hover_preview_outline: None,
+            last_click_commit: None,
             tracking_canvas_leave: false,
             beautify_drawer_open: false,
             tab_scroll_x: 0,

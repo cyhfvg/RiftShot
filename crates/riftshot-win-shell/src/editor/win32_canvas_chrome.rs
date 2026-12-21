@@ -123,6 +123,42 @@ pub(super) fn select_existing_text_or_callout(
     true
 }
 
+/// Undoes the click-sized annotation created by the first click of a double-click.
+///
+/// # Arguments
+/// * `ed` - Mutable editor window state.
+/// * `ix` - Double-click X in image pixels.
+/// * `iy` - Double-click Y in image pixels.
+///
+/// # Returns
+/// * `bool` - `true` when that click commit was undone.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// if undo_click_commit_near(ed, ix, iy) { /* hit-test text again */ }
+/// ```
+pub(super) fn undo_click_commit_near(ed: &mut EditorWindowState, ix: f32, iy: f32) -> bool {
+    let Some((id, pt)) = ed.last_click_commit else {
+        return false;
+    };
+    if (pt.x - ix).hypot(pt.y - iy) > 6.0 {
+        return false;
+    }
+    let Some(tab) = ed.workspace.active_tab_mut() else {
+        return false;
+    };
+    if tab.ctrl.selected_id() != Some(id) {
+        ed.last_click_commit = None;
+        return false;
+    }
+    let undone = tab.ctrl.undo();
+    ed.last_click_commit = None;
+    undone
+}
+
 /// Updates hover chrome for handles, selected outlines, and unselected previews.
 ///
 /// # Arguments
@@ -323,7 +359,9 @@ pub(super) unsafe fn set_editor_canvas_cursor(editor_hwnd: HWND, canvas_hwnd: HW
             Some(ResizeHandle::LineStart | ResizeHandle::LineEnd | ResizeHandle::Move) => {
                 return IDC_SIZEALL;
             }
-            _ if ed.hover_outline => return IDC_SIZEALL,
+            _ if ed.hover_outline && ed.workspace.tool() == WinEditorTool::Select => {
+                return IDC_SIZEALL;
+            }
             _ => {}
         }
         match ed.workspace.tool() {

@@ -233,6 +233,12 @@ extension EditorWindowController {
 
             if let json = jsonPayload {
                 try commitNewAnnotationJSON(json, in: tab)
+                let click = activeTool == .stepNumber || hypot(last.x - first.x, last.y - first.y) < 4
+                if click, let id = tab.selectedAnnotationID {
+                    lastClickCommit = (id, first)
+                } else {
+                    lastClickCommit = nil
+                }
             }
         } catch {
             NSAlert(error: error).runModal()

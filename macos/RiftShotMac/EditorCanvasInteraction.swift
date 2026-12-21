@@ -16,14 +16,9 @@ extension EditorCanvasView {
             return
         }
         let rawPt = imagePoint(from: event, clampToImage: false)
-        if let handle = handleHit(at: rawPt) {
-            resizingHandle = handle
-            lastResizeDragPt = rawPt
-            onBeginSelectionDrag?()
-            return
-        }
         if event.clickCount == 2 {
             strokePoints.removeAll()
+            resizingHandle = nil
             if onDoubleClickAt?(rawPt) == true {
                 return
             }
@@ -31,6 +26,12 @@ extension EditorCanvasView {
                 onDoubleClick?()
                 return
             }
+        }
+        if let handle = handleHit(at: rawPt) {
+            resizingHandle = handle
+            lastResizeDragPt = rawPt
+            onBeginSelectionDrag?()
+            return
         }
         if activeTool == .select {
             draggingSelection = onSelectHitTest?(rawPt) ?? false
@@ -399,7 +400,7 @@ extension EditorCanvasView {
         } else if spacePan {
             cursor = .openHand
         } else {
-            if hoverHandle != nil || hoverOutline {
+            if hoverHandle != nil || (hoverOutline && activeTool == .select) {
                 cursor = selectionCursor()
             } else {
                 switch activeTool {
@@ -479,7 +480,7 @@ extension EditorCanvasView {
             NSCursor.closedHand.set()
         } else if spacePan {
             NSCursor.openHand.set()
-        } else if hoverHandle != nil || hoverOutline || activeTool == .select {
+        } else if hoverHandle != nil || activeTool == .select {
             selectionCursor().set()
         }
     }
