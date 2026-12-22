@@ -55,7 +55,8 @@ Optional environment:
   WIN_CI_WORKFLOW_FILE Workflow file to wait for (default: windows-build.yml).
   WIN_CI_CACHE_DIR     Throwaway git cache outside the project tree
                        (default: ~/.cache/<GITEA_REPO>-win-ci).
-  WIN_CI_LOG_FILE      Job log path (default: /tmp/win-ci.log).
+  WIN_CI_LOG_FILE      Job log path (default:
+                       /tmp/riftshot-win-ci-<UTC yyyymmddThhmmssZ>-<pid>.log).
   POLL_INTERVAL        Seconds between polls (default: 5; ci.env uses 20).
   MAX_WAIT_SECONDS     Give up after this many seconds (default: 1800).
 
@@ -678,7 +679,7 @@ main() {
     BRANCH_NAME="${WIN_CI_BRANCH:-ci/snapshot}"
     WORKFLOW_NAME="${WIN_CI_WORKFLOW_NAME:-Windows Build}"
     WORKFLOW_FILE="${WIN_CI_WORKFLOW_FILE:-windows-build.yml}"
-    LOG_FILE="${WIN_CI_LOG_FILE:-/tmp/win-ci.log}"
+    LOG_FILE="${WIN_CI_LOG_FILE:-/tmp/riftshot-win-ci-$(date -u '+%Y%m%dT%H%M%SZ')-$$.log}"
     POLL_INTERVAL="${POLL_INTERVAL:-5}"
     MAX_WAIT_SECONDS="${MAX_WAIT_SECONDS:-1800}"
 
