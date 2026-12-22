@@ -196,6 +196,48 @@ fn text_font_family_and_size_are_independent_of_stroke_and_restyle_selected_text
 }
 
 #[test]
+fn shared_style_chips_follow_the_selected_annotation() {
+    use riftshot_core::annotate::LineStyle;
+
+    let mut ws = WinEditorWorkspace::new();
+    ws.open_tab(
+        RgbaImage::filled(200, 120, RgbaColor::white()).expect("img"),
+        Some("A".into()),
+    );
+    ws.set_font_family(Some("Georgia".into()));
+    ws.set_font_size(32.0);
+    ws.set_tool(WinEditorTool::Text);
+    ws.active_tab_mut()
+        .expect("tab")
+        .ctrl
+        .commit_stroke(&[Point2D::new(24.0, 24.0)], Some("Headline".into()), None)
+        .expect("text");
+    ws.set_font_family(Some("Consolas".into()));
+    ws.set_font_size(12.0);
+    assert!(ws.sync_shared_styles_from_selection());
+    assert_eq!(ws.font_family(), Some("Georgia"));
+    assert_eq!(ws.font_size(), 32.0);
+    assert!(!ws.sync_shared_styles_from_selection());
+
+    ws.set_tool(WinEditorTool::Rect);
+    ws.set_color(RgbaColor::rgb(1, 2, 3));
+    ws.set_stroke_width(8.0);
+    ws.set_line_style(LineStyle::Dashed);
+    ws.active_tab_mut()
+        .expect("tab")
+        .ctrl
+        .commit_drag(Point2D::new(8.0, 8.0), Point2D::new(40.0, 30.0), None)
+        .expect("rect");
+    ws.set_color(RgbaColor::rgb(9, 9, 9));
+    ws.set_stroke_width(2.0);
+    ws.set_line_style(LineStyle::Solid);
+    assert!(ws.sync_shared_styles_from_selection());
+    assert_eq!(ws.color(), RgbaColor::rgb(1, 2, 3));
+    assert_eq!(ws.stroke_width(), 8.0);
+    assert_eq!(ws.line_style(), LineStyle::Dashed);
+}
+
+#[test]
 fn callout_chip_follows_selection_after_tab_switch_and_undo() {
     use riftshot_core::annotate::RasterTextBitmap;
     use riftshot_core::annotate::TextBoxStyle;

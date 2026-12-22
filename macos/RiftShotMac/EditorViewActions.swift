@@ -18,6 +18,9 @@ extension EditorWindowController {
 
     /// Undoes the last edit in the active tab via `riftshot-core`.
     ///
+    /// The toolbar is copied from the restored selection so the next color or font edit
+    /// does not write the values from before the undo.
+    ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
@@ -33,6 +36,7 @@ extension EditorWindowController {
                     : L.tr("editor.status.undo_empty")
             )
             clearSelectionIfAnnotationGone()
+            syncToolbarToActiveSelection()
             tabBar.reload(tabs: tabs, activeTabID: activeTabID)
             updateWindowTitleAndStitchTabsState()
             refreshRenderedImage()
@@ -42,6 +46,9 @@ extension EditorWindowController {
     }
 
     /// Redoes the last undone edit in the active tab via `riftshot-core`.
+    ///
+    /// The toolbar is copied from the restored selection so the next color or font edit
+    /// does not write the values from before the redo.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -58,6 +65,7 @@ extension EditorWindowController {
                     : L.tr("editor.status.redo_empty")
             )
             clearSelectionIfAnnotationGone()
+            syncToolbarToActiveSelection()
             tabBar.reload(tabs: tabs, activeTabID: activeTabID)
             updateWindowTitleAndStitchTabsState()
             refreshRenderedImage()

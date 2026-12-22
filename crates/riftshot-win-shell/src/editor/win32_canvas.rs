@@ -810,9 +810,8 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                                 b.x,
                                 b.y,
                             );
-                            chip = u32::from(super::selection::sync_selected_callout_style(
-                                &mut ed.workspace,
-                            ));
+                            chip =
+                                u32::from(super::win32_style_menu::sync_toolbar_from_selection(ed));
                         }
                     }
                     return Some((Ok(None), chip, false, None));
