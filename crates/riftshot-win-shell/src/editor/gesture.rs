@@ -6,6 +6,155 @@ use riftshot_core::image_buf::RgbaColor;
 
 use super::{WinEditorController, WinEditorTool, tool};
 
+/// Picks the Shift-square expansion sign for one axis.
+///
+/// A zero delta expands toward positive coordinates unless the start already
+/// sits on the far edge, in which case the square grows inward.
+///
+/// # Arguments
+/// * `delta` - Pointer delta on this axis, in image pixels.
+/// * `start` - Drag start on this axis, in image pixels.
+/// * `limit` - Far edge of the screenshot on this axis (`width` or `height`).
+///
+/// # Returns
+/// * `f32` - `-1.0` to expand toward the origin, otherwise `1.0`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let sign = expand_sign(0.0, 100.0, 100.0);
+/// assert_eq!(sign, -1.0);
+/// ```
+fn expand_sign(delta: f32, start: f32, limit: f32) -> f32 {
+    if delta < 0.0 || (delta == 0.0 && start >= limit) {
+        -1.0
+    } else {
+        1.0
+    }
+}
+
+/// Returns how far a ray can travel from `start` before leaving the screenshot.
+///
+/// # Arguments
+/// * `start` - Ray origin in image pixels.
+/// * `dir_x` - Unit direction on X.
+/// * `dir_y` - Unit direction on Y.
+/// * `width` - Screenshot width in pixels.
+/// * `height` - Screenshot height in pixels.
+///
+/// # Returns
+/// * `f32` - Non-negative travel distance that stays inside `0..=width` and `0..=height`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let travel = max_ray_length(Point2D::new(100.0, 40.0), 1.0, 0.0, 100.0, 80.0);
+/// assert_eq!(travel, 0.0);
+/// ```
+fn max_ray_length(start: Point2D, dir_x: f32, dir_y: f32, width: f32, height: f32) -> f32 {
+    let mut travel = f32::INFINITY;
+    if dir_x > 0.0 {
+        travel = travel.min((width - start.x) / dir_x);
+    } else if dir_x < 0.0 {
+        travel = travel.min((0.0 - start.x) / dir_x);
+    }
+    if dir_y > 0.0 {
+        travel = travel.min((height - start.y) / dir_y);
+    } else if dir_y < 0.0 {
+        travel = travel.min((0.0 - start.y) / dir_y);
+    }
+    travel.max(0.0)
+}
+
+/// Applies `Shift` aspect or angle constraints and keeps the result on the screenshot.
+///
+/// Squares and circles grow inward when the drag starts on the far edge, so a
+/// Shift-constrained crop or shape cannot leave the image. Lines and arrows keep
+/// the snapped angle and shorten if the unconstrained end would leave the image.
+///
+/// # Arguments
+/// * `tool` - Active annotation drawing tool.
+/// * `start` - Drag start coordinate in image pixels.
+/// * `end` - Raw drag end coordinate in image pixels.
+/// * `shift` - `true` while the `Shift` key is held.
+/// * `width` - Screenshot width in pixels.
+/// * `height` - Screenshot height in pixels.
+///
+/// # Returns
+/// * [`Point2D`] - Constrained drag end, clamped to `0..=width` and `0..=height`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::annotate::Point2D;
+/// use riftshot_win_shell::editor::{WinEditorTool, constrain_draw_point};
+///
+/// let start = Point2D::new(100.0, 80.0);
+/// let end = constrain_draw_point(WinEditorTool::Crop, start, start, true, 100, 80);
+/// assert_eq!((end.x, end.y), (100.0, 80.0));
+/// ```
+#[must_use]
+pub fn constrain_draw_point(
+    tool: WinEditorTool,
+    start: Point2D,
+    end: Point2D,
+    shift: bool,
+    width: u32,
+    height: u32,
+) -> Point2D {
+    let end = clamp_draw_point(end.x, end.y, width, height);
+    if !shift {
+        return end;
+    }
+    let start = clamp_draw_point(start.x, start.y, width, height);
+    let dx = end.x - start.x;
+    let dy = end.y - start.y;
+    let image_w = width as f32;
+    let image_h = height as f32;
+    match tool {
+        WinEditorTool::Line | WinEditorTool::Arrow => {
+            let step = std::f32::consts::FRAC_PI_4;
+            let snapped = (dy.atan2(dx) / step).round() * step;
+            let dir_x = snapped.cos();
+            let dir_y = snapped.sin();
+            let len = dx
+                .hypot(dy)
+                .min(max_ray_length(start, dir_x, dir_y, image_w, image_h));
+            clamp_draw_point(start.x + dir_x * len, start.y + dir_y * len, width, height)
+        }
+        WinEditorTool::Rect
+        | WinEditorTool::RoundedRect
+        | WinEditorTool::Ellipse
+        | WinEditorTool::MosaicRect
+        | WinEditorTool::BlurRect
+        | WinEditorTool::Spotlight
+        | WinEditorTool::Mask
+        | WinEditorTool::Crop => {
+            let sign_x = expand_sign(dx, start.x, image_w);
+            let sign_y = expand_sign(dy, start.y, image_h);
+            let max_x = if sign_x > 0.0 {
+                (image_w - start.x).max(0.0)
+            } else {
+                start.x.max(0.0)
+            };
+            let max_y = if sign_y > 0.0 {
+                (image_h - start.y).max(0.0)
+            } else {
+                start.y.max(0.0)
+            };
+            let side = dx.abs().max(dy.abs()).min(max_x).min(max_y);
+            Point2D::new(start.x + sign_x * side, start.y + sign_y * side)
+        }
+        _ => end,
+    }
+}
+
 /// Clamps an image-space pointer onto the screenshot, including the far edge.
 ///
 /// The far edge is `width` by `height`, matching the macOS editor, so a drag to

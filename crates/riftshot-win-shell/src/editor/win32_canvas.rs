@@ -27,9 +27,7 @@ use super::win32_actions::{handle_editor_keydown, refresh_editor_canvas, set_edi
 use super::win32_canvas_paint::{
     eraser_circle_dirty_rect, paint_editor_canvas, patch_rendered_bgra, union_win_rects,
 };
-use super::win32_canvas_scroll::{
-    constrain_draw_point, current_canvas_viewport, handle_canvas_scroll,
-};
+use super::win32_canvas_scroll::{current_canvas_viewport, handle_canvas_scroll};
 use super::win32_geom::{scroll_chrome_wheel, stroke_index_for};
 use super::win32_layout::{invalidate_editor_top_bar, sync_canvas_scrollbars};
 use crate::modern_ui::win32::{WM_MOUSELEAVE_MSG, track_mouse_leave};
@@ -662,7 +660,14 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 // SAFETY: `GetKeyState` has no preconditions.
                 let shift_down = unsafe { GetKeyState(i32::from(VK_SHIFT)) } < 0;
                 let constrained = if !active_tool.is_freehand() && !ed.stroke_points.is_empty() {
-                    constrain_draw_point(active_tool, ed.stroke_points[0], clamped_pt, shift_down)
+                    super::constrain_draw_point(
+                        active_tool,
+                        ed.stroke_points[0],
+                        clamped_pt,
+                        shift_down,
+                        iw,
+                        ih,
+                    )
                 } else {
                     clamped_pt
                 };
@@ -794,7 +799,14 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 // SAFETY: `GetKeyState` has no preconditions.
                 let shift_down = unsafe { GetKeyState(i32::from(VK_SHIFT)) } < 0;
                 let final_end = if !active_tool.is_freehand() && !pts.is_empty() {
-                    constrain_draw_point(active_tool, pts[0], clamped_end, shift_down)
+                    super::constrain_draw_point(
+                        active_tool,
+                        pts[0],
+                        clamped_end,
+                        shift_down,
+                        iw,
+                        ih,
+                    )
                 } else {
                     clamped_end
                 };

@@ -43,6 +43,52 @@ fn windows_draw_clamp_includes_the_far_image_edge() {
 }
 
 #[test]
+fn windows_shift_constrain_from_the_far_edge_stays_inside() {
+    let start = Point2D::new(100.0, 80.0);
+    let held =
+        crate::editor::constrain_draw_point(WinEditorTool::Crop, start, start, true, 100, 80);
+    assert_eq!((held.x, held.y), (100.0, 80.0));
+
+    let inward = crate::editor::constrain_draw_point(
+        WinEditorTool::Crop,
+        start,
+        Point2D::new(90.0, 70.0),
+        true,
+        100,
+        80,
+    );
+    assert_eq!((inward.x, inward.y), (90.0, 70.0));
+
+    let left_only = crate::editor::constrain_draw_point(
+        WinEditorTool::Rect,
+        start,
+        Point2D::new(90.0, 80.0),
+        true,
+        100,
+        80,
+    );
+    assert_eq!((left_only.x, left_only.y), (90.0, 70.0));
+
+    let base = RgbaImage::filled(100, 80, RgbaColor::white()).expect("valid");
+    let mut editor = WinEditorController::new(base);
+    editor.set_tool(WinEditorTool::Crop);
+    editor
+        .commit_stroke(&[start, inward], None, None)
+        .expect("shift crop from the far edge stays in bounds");
+    assert_eq!(editor.image_dimensions(), (10, 10));
+
+    let line_end = crate::editor::constrain_draw_point(
+        WinEditorTool::Line,
+        start,
+        Point2D::new(110.0, 80.0),
+        true,
+        100,
+        80,
+    );
+    assert!(line_end.x <= 100.0 && line_end.y <= 80.0);
+}
+
+#[test]
 fn win_editor_and_stitch_controllers_operate_end_to_end() {
     let base = RgbaImage::filled(120, 80, RgbaColor::white()).expect("valid");
     let mut editor = WinEditorController::new(base);
