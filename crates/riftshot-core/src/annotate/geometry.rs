@@ -396,7 +396,7 @@ pub(super) fn translate_kind(kind: &mut AnnotationKind, dx: f32, dy: f32) {
 /// * `()` - Mutates geometry in place.
 ///
 /// # Errors / Exceptions
-/// * None. Keeps bounding box dimensions `>= 2.0`.
+/// * None. Keeps bounding box dimensions `>= 2.0`. Step badges stay within radius `8..=144` and label size `8..=200`.
 ///
 /// # Examples
 /// ```ignore
@@ -505,10 +505,12 @@ pub(super) fn resize_kind(kind: &mut AnnotationKind, handle: ResizeHandle, dx: f
             radius, font_size, ..
         } => {
             let delta = outward_resize_delta(handle, dx, dy);
-            let new_r = (*radius + delta).clamp(8.0, 96.0);
+            // Creation uses `font_size * 0.72`, and the editor font field goes to 200,
+            // so a new badge can be radius 144 with a 200px label. Keep that range.
+            let new_r = (*radius + delta).clamp(8.0, 144.0);
             let ratio = new_r / (*radius).max(1.0);
             *radius = new_r;
-            *font_size = (*font_size * ratio).clamp(8.0, 96.0);
+            *font_size = (*font_size * ratio).clamp(8.0, 200.0);
         }
         AnnotationKind::Text {
             x,

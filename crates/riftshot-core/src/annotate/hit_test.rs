@@ -575,4 +575,39 @@ mod tests {
             other => panic!("expected rect outline, got {other:?}"),
         }
     }
+
+    #[test]
+    fn resizing_step_badge_above_96_does_not_snap_down() {
+        let base = RgbaImage::filled(240, 240, RgbaColor::white()).expect("valid");
+        let mut session = AnnotationSession::new(base, 50);
+        let id = session
+            .add_item(AnnotationKind::StepNumber {
+                center: Point2D::new(120.0, 120.0),
+                number: 1,
+                radius: 129.6,
+                fill_color: RgbaColor::black(),
+                text_color: RgbaColor::white(),
+                border_color: Some(RgbaColor::white()),
+                font_size: 180.0,
+            })
+            .expect("step");
+        session
+            .resize_item(id, ResizeHandle::BottomRight, 4.0, 4.0)
+            .expect("resize");
+        match &session.items()[0].kind {
+            AnnotationKind::StepNumber {
+                radius, font_size, ..
+            } => {
+                assert!(
+                    *radius > 129.6,
+                    "enlarging a 129.6px badge must not clamp it down to 96, got {radius}"
+                );
+                assert!(
+                    *font_size > 180.0,
+                    "enlarging a 180px badge label must not clamp it down to 96, got {font_size}"
+                );
+            }
+            other => panic!("expected step number, got {other:?}"),
+        }
+    }
 }
