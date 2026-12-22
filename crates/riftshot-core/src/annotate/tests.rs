@@ -601,6 +601,47 @@ fn top_left_text_resize_anchors_bottom_right_corner() {
 }
 
 #[test]
+fn resizing_text_above_144_does_not_snap_down() {
+    let base = RgbaImage::filled(80, 80, RgbaColor::white()).expect("valid");
+    let mut session = AnnotationSession::new(base, 50);
+    let id = session
+        .add_item(AnnotationKind::Text {
+            x: 10.0,
+            y: 10.0,
+            text: "A".to_string(),
+            font_family: None,
+            font_size: 180.0,
+            text_color: RgbaColor::black(),
+            background_color: None,
+            padding: 0.0,
+            corner_radius: 0.0,
+            raster_bitmap: Some(RasterTextBitmap {
+                width: 20,
+                height: 20,
+                rgba: std::sync::Arc::from([255, 0, 0, 255].repeat(400)),
+            }),
+        })
+        .expect("text");
+    session
+        .resize_item(
+            id,
+            crate::capture_math::ResizeHandle::BottomRight,
+            10.0,
+            10.0,
+        )
+        .expect("resize");
+    match &session.items()[0].kind {
+        AnnotationKind::Text { font_size, .. } => {
+            assert!(
+                *font_size > 180.0,
+                "enlarging 180px text must not clamp it down to 144, got {font_size}"
+            );
+        }
+        other => panic!("expected text, got {other:?}"),
+    }
+}
+
+#[test]
 fn resizing_raster_text_scales_the_bitmap() {
     let base = RgbaImage::filled(80, 80, RgbaColor::white()).expect("valid");
     let mut session = AnnotationSession::new(base, 50);
