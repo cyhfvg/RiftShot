@@ -416,7 +416,7 @@ RiftShotResult riftshot_history_record_rgba(
     uint32_t height
 );
 
-/** Returns the newest history entries as a JSON array (at most 20). */
+/** Returns the newest history entries as a JSON array (up to the configured history limit). */
 RiftShotResult riftshot_history_list_json(void);
 
 /** Deletes every history PNG. The buffer is a JSON integer of files removed. */

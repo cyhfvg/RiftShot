@@ -84,7 +84,7 @@ codesign --verify --deep --strict dist/RiftShot.app
 > - In GitHub Actions releases, configure repository secrets `MACOS_SIGNING_CERT_P12` (base64 PKCS#12), `MACOS_SIGNING_CERT_PASSWORD`, and `MACOS_SIGNING_IDENTITY` to enable hardened-runtime Developer ID signing (`--options runtime --timestamp`).
 > - You can override the manual update API endpoint during local testing via `RIFTSHOT_UPDATE_API_URL` or `RiftShot update --check --api-url <URL>`. The environment variable is used only for `https://` without userinfo, loopback `http://127.0.0.1` / `http://localhost`, or a `file://` fixture; anything else is ignored. `--api-url` accepts the same schemes and returns an error for anything else.
 >
-> **macOS symbol stripping note**: `[profile.release]` sets `debug = false` and `strip = "none"` rather than Cargo's `strip = true`, and `crates/riftshot/build.rs` passes `-Wl,-S` and `-Wl,-x` directly to Apple `ld64` in release builds. This keeps the single-file binary stripped while avoiding `rust-objcopy` `libLLVM.dylib` issues under wrapper environments.
+> **macOS symbol stripping note**: `[profile.release]` sets `debug = false` and `strip = "symbols"`, and `crates/riftshot/build.rs` also passes `-Wl,-S` and `-Wl,-x` directly to Apple `ld64` in release builds. This keeps the single-file binary stripped while avoiding `rust-objcopy` `libLLVM.dylib` issues under wrapper environments.
 
 ## 6. Engineering & Documentation Standards (`AGENTS.md`)
 

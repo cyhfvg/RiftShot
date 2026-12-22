@@ -213,3 +213,39 @@ fn revision_tracks_mutations_and_restores_on_undo_redo() {
     assert!(session.undo());
     assert_eq!(session.revision(), rev_rot);
 }
+
+#[test]
+fn callout_tail_handle_stays_on_the_screenshot() {
+    let mut session =
+        AnnotationSession::new(RgbaImage::filled(100, 80, RgbaColor::white()).unwrap(), 8);
+    let id = session
+        .add_item(AnnotationKind::Callout {
+            x: 20.0,
+            y: 20.0,
+            text: "Hi".to_string(),
+            font_family: None,
+            font_size: 16.0,
+            text_color: RgbaColor::black(),
+            background_color: None,
+            padding: 6.0,
+            corner_radius: 8.0,
+            style: crate::annotate::TextBoxStyle::LightCard,
+            tail_tip: Point2D::new(10.0, 70.0),
+            raster_bitmap: None,
+        })
+        .expect("callout");
+    session
+        .resize_item(
+            id,
+            crate::capture_math::ResizeHandle::LineStart,
+            200.0,
+            40.0,
+        )
+        .expect("drag tail");
+    match &session.items()[0].kind {
+        AnnotationKind::Callout { tail_tip, .. } => {
+            assert_eq!((tail_tip.x, tail_tip.y), (100.0, 80.0));
+        }
+        other => panic!("expected callout, got {other:?}"),
+    }
+}

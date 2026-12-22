@@ -15,7 +15,9 @@ use riftshot_core::error::CoreResult;
 use riftshot_core::image_buf::RgbaImage;
 use std::cell::Cell;
 
-use riftshot_core::stitch::{StitchConfig, StitchPlan, StitchQueue, stitch_owned_images};
+use riftshot_core::stitch::{
+    StitchConfig, StitchDirection, StitchPlan, StitchQueue, stitch_owned_images,
+};
 use riftshot_core::stitch_overlap::StitchOverlapMode;
 use riftshot_core::stitch_overlap::trim_overlaps;
 
@@ -437,7 +439,7 @@ impl WinStitchController {
     /// assert_eq!((plan.output_width, plan.output_height), (100, 40));
     /// ```
     pub fn estimate(&self) -> CoreResult<StitchPlan> {
-        self.queue.estimate(&self.config)
+        self.queue.estimate(&self.effective_config())
     }
 
     /// Renders all queued images into one stitched [`RgbaImage`].
@@ -464,27 +466,50 @@ impl WinStitchController {
     /// assert_eq!(out.height(), 25);
     /// ```
     pub fn render(&self) -> CoreResult<RgbaImage> {
-        match self.overlap_mode {
-            StitchOverlapMode::Off => {
-                self.last_trim_rows.set(0);
-                let config = StitchConfig {
-                    overlap_mode: StitchOverlapMode::Off,
-                    ..self.config
-                };
-                stitch_owned_images(self.queue.images().to_vec(), &config)
-            }
-            StitchOverlapMode::Auto => {
-                let mut images = self.queue.images().to_vec();
-                let trimmed = trim_overlaps(&mut images);
-                self.last_trim_rows
-                    .set(u32::try_from(trimmed).unwrap_or(u32::MAX));
-                let config = StitchConfig {
-                    overlap_mode: StitchOverlapMode::Off,
-                    ..self.config
-                };
-                let refs: Vec<&RgbaImage> = images.iter().collect();
-                riftshot_core::stitch::stitch_images(&refs, &config)
-            }
+        let config = self.effective_config();
+        if config.direction == StitchDirection::Vertical
+            && config.overlap_mode == StitchOverlapMode::Auto
+        {
+            let mut images = self.queue.images().to_vec();
+            let trimmed = trim_overlaps(&mut images);
+            self.last_trim_rows
+                .set(u32::try_from(trimmed).unwrap_or(u32::MAX));
+            let stitch_config = StitchConfig {
+                overlap_mode: StitchOverlapMode::Off,
+                ..config
+            };
+            let refs: Vec<&RgbaImage> = images.iter().collect();
+            return riftshot_core::stitch::stitch_images(&refs, &stitch_config);
+        }
+        self.last_trim_rows.set(0);
+        stitch_owned_images(
+            self.queue.images().to_vec(),
+            &StitchConfig {
+                overlap_mode: StitchOverlapMode::Off,
+                ..config
+            },
+        )
+    }
+
+    /// Builds a [`StitchConfig`] that includes the controller overlap policy.
+    ///
+    /// # Arguments
+    /// * `&self` - Controller reference.
+    ///
+    /// # Returns
+    /// * [`StitchConfig`] - Layout settings plus the active [`StitchOverlapMode`].
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let config = ctrl.effective_config();
+    /// ```
+    fn effective_config(&self) -> StitchConfig {
+        StitchConfig {
+            overlap_mode: self.overlap_mode,
+            ..self.config
         }
     }
 
@@ -557,6 +582,7 @@ impl WinStitchController {
     /// ```
     pub fn set_overlap_mode(&mut self, mode: StitchOverlapMode) {
         self.overlap_mode = mode;
+        self.config.overlap_mode = mode;
     }
 
     /// Toggles between full-image and auto-trimmed stitching.
@@ -579,10 +605,10 @@ impl WinStitchController {
     /// assert_eq!(ctrl.toggle_overlap_mode(), StitchOverlapMode::Auto);
     /// ```
     pub fn toggle_overlap_mode(&mut self) -> StitchOverlapMode {
-        self.overlap_mode = match self.overlap_mode {
+        self.set_overlap_mode(match self.overlap_mode {
             StitchOverlapMode::Off => StitchOverlapMode::Auto,
             StitchOverlapMode::Auto => StitchOverlapMode::Off,
-        };
+        });
         self.overlap_mode
     }
 }
@@ -647,5 +673,68 @@ mod tests {
         );
         assert_eq!(idx, 0);
         assert_eq!(ctrl.entries_summary(), vec!["1. Capture #1  (80×40)"]);
+    }
+
+    fn textured_scroll_pair() -> (RgbaImage, RgbaImage) {
+        let width = 80;
+        let height = 200;
+        let scroll = 40;
+        let mut first = RgbaImage::filled(width, height, RgbaColor::white()).expect("first");
+        let mut second = RgbaImage::filled(width, height, RgbaColor::white()).expect("second");
+        for y in 0..height {
+            for x in 0..width {
+                let r = ((x.wrapping_mul(17) ^ y.wrapping_mul(31)) & 0xFF) as u8;
+                let g = ((x.wrapping_mul(7).wrapping_add(y.wrapping_mul(13))) & 0xFF) as u8;
+                let b = ((y.wrapping_mul(23).wrapping_add(x)) & 0xFF) as u8;
+                let _ = first.set_pixel(x, y, RgbaColor::rgb(r, g, b));
+                let sy = y + scroll;
+                let r2 = ((x.wrapping_mul(17) ^ sy.wrapping_mul(31)) & 0xFF) as u8;
+                let g2 = ((x.wrapping_mul(7).wrapping_add(sy.wrapping_mul(13))) & 0xFF) as u8;
+                let b2 = ((sy.wrapping_mul(23).wrapping_add(x)) & 0xFF) as u8;
+                let _ = second.set_pixel(x, y, RgbaColor::rgb(r2, g2, b2));
+            }
+        }
+        (first, second)
+    }
+
+    #[test]
+    fn auto_overlap_estimate_matches_trimmed_vertical_render() {
+        let (first, second) = textured_scroll_pair();
+        let mut ctrl = WinStitchController::new();
+        ctrl.queue_mut().push(first);
+        ctrl.queue_mut().push(second);
+        ctrl.set_overlap_mode(StitchOverlapMode::Auto);
+        let plan = ctrl.estimate().expect("plan");
+        let rendered = ctrl.render().expect("render");
+        assert_eq!(
+            (plan.output_width, plan.output_height),
+            (rendered.width(), rendered.height())
+        );
+        assert!(
+            rendered.height() < 400,
+            "auto overlap should drop shared rows, got height {}",
+            rendered.height()
+        );
+        assert!(ctrl.last_trim_rows() > 0);
+    }
+
+    #[test]
+    fn auto_overlap_does_not_trim_horizontal_stitches() {
+        let (first, second) = textured_scroll_pair();
+        let first_h = first.height();
+        let second_h = second.height();
+        let mut ctrl = WinStitchController::new();
+        ctrl.queue_mut().push(first);
+        ctrl.queue_mut().push(second);
+        ctrl.config_mut().direction = StitchDirection::Horizontal;
+        ctrl.set_overlap_mode(StitchOverlapMode::Auto);
+        let rendered = ctrl.render().expect("render");
+        assert_eq!(rendered.height(), first_h.max(second_h));
+        assert_eq!(ctrl.last_trim_rows(), 0);
+        let plan = ctrl.estimate().expect("plan");
+        assert_eq!(
+            (plan.output_width, plan.output_height),
+            (rendered.width(), rendered.height())
+        );
     }
 }
