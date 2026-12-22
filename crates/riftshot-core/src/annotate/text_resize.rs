@@ -30,7 +30,7 @@ pub(super) struct TextResizeTarget<'a> {
 /// * `()` - Mutates origin, font size, and bitmap in place.
 ///
 /// # Errors / Exceptions
-/// * None. Font size stays in `8.0..=144.0`.
+/// * None. Font size stays in `8.0..=200.0`, matching the editor size field.
 ///
 /// # Examples
 /// ```ignore
@@ -87,7 +87,7 @@ pub(super) fn resize_text_box(
     if (ratio - 1.0).abs() < 0.001 {
         return;
     }
-    let next = (*font_size * ratio).clamp(8.0, 144.0);
+    let next = (*font_size * ratio).clamp(8.0, 200.0);
     let applied = next / (*font_size).max(0.01);
     if let Some(bmp) = raster_bitmap
         && (applied - 1.0).abs() > 0.01
