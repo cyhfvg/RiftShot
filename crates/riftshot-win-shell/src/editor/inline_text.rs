@@ -636,10 +636,7 @@ pub(crate) fn finish(accept: bool) {
             let ed = guard.as_mut().filter(|e| !e.hwnd.is_null())?;
             let tab = ed.workspace.active_tab_mut()?;
             let (iw, ih) = tab.ctrl.image_dimensions();
-            let bubble = Point2D::new(
-                st.anchor.x.clamp(0.0, (iw as f32 - 1.0).max(0.0)),
-                st.anchor.y.clamp(0.0, (ih as f32 - 1.0).max(0.0)),
-            );
+            let bubble = super::clamp_draw_point(st.anchor.x, st.anchor.y, iw, ih);
             // Focus loss can land after the user already switched tools. Commit as text or
             // callout, then restore the tool the click selected.
             let prev_tool = tab.ctrl.tool();
