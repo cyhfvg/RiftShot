@@ -8,9 +8,9 @@
 
 ### 0.1 与行业标杆产品的能力矩阵对比
 
-对标跨平台与各平台头部成熟截图工具（**CleanShot X**、**Snipaste**、**PixPin**、**Shottr**、**FastStone Capture**、**ShareX**）。下表记录 **RiftShot `0.2.3`** 的当前能力。`FEAT-01`–`FEAT-06` 已在 0.2.x 落地；后文章节保留当时的编码设计与验收方案，不再表示这些能力仍然缺失。
+对标跨平台与各平台头部成熟截图工具（**CleanShot X**、**Snipaste**、**PixPin**、**Shottr**、**FastStone Capture**、**ShareX**）。下表记录 **RiftShot `0.2.4`** 的当前能力。`FEAT-01`–`FEAT-06` 已在 0.2.x 落地；后文章节保留当时的编码设计与验收方案，不再表示这些能力仍然缺失。
 
-| 核心能力维度 | CleanShot X | Snipaste | PixPin | Shottr | RiftShot (当前 `v0.2.3`) | 规划新增特性编号 |
+| 核心能力维度 | CleanShot X | Snipaste | PixPin | Shottr | RiftShot (当前 `v0.2.4`) | 规划新增特性编号 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
 | 基础选区 / 窗口拾取 / 延时截屏 | ✅ | ✅ | ✅ | ✅ | ✅ | 见审查报告 `BUG-15`/`UX-11` |
 | 多图手动队列纵横拼接 | ❌ | ❌ | ✅ | ❌ | ✅ | 已具备（RiftShot 差异化优势） |

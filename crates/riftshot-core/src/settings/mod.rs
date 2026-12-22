@@ -37,7 +37,7 @@ pub const APP_REPOSITORY: &str = "https://github.com/cyhfvg/RiftShot";
 pub struct AboutMetadata {
     /// Software name (`"RiftShot"`).
     pub name: String,
-    /// Semantic version string (`"0.2.3"`).
+    /// Semantic version string (`"0.2.4"`).
     pub version: String,
     /// Localized one-sentence slogan.
     pub slogan: String,
