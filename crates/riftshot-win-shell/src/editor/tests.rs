@@ -7,6 +7,133 @@ use riftshot_core::annotate::Point2D;
 use riftshot_core::image_buf::{RgbaColor, RgbaImage};
 
 #[test]
+fn windows_draw_clamp_includes_the_far_image_edge() {
+    let edge = crate::editor::clamp_draw_point(140.0, 90.0, 100, 80);
+    assert_eq!((edge.x, edge.y), (100.0, 80.0));
+
+    let base = RgbaImage::filled(100, 80, RgbaColor::white()).expect("valid");
+    let mut editor = WinEditorController::new(base);
+    editor.set_tool(WinEditorTool::Crop);
+    editor
+        .commit_stroke(
+            &[Point2D::new(0.0, 0.0), Point2D::new(100.0, 80.0)],
+            None,
+            None,
+        )
+        .expect("crop");
+    assert_eq!(editor.image_dimensions(), (100, 80));
+
+    let base = RgbaImage::filled(100, 80, RgbaColor::white()).expect("valid");
+    let mut editor = WinEditorController::new(base);
+    editor.set_tool(WinEditorTool::Rect);
+    let id = editor
+        .commit_stroke(
+            &[Point2D::new(0.0, 0.0), Point2D::new(100.0, 80.0)],
+            None,
+            None,
+        )
+        .expect("rect")
+        .expect("id");
+    match &editor.session.items()[0].kind {
+        riftshot_core::annotate::AnnotationKind::Rect { width, height, .. } => {
+            assert_eq!((*width, *height), (100.0, 80.0));
+        }
+        other => panic!("expected rect {id}, got {other:?}"),
+    }
+}
+
+#[test]
+fn windows_shift_constrain_from_the_far_edge_stays_inside() {
+    let start = Point2D::new(100.0, 80.0);
+    let held =
+        crate::editor::constrain_draw_point(WinEditorTool::Crop, start, start, true, 100, 80);
+    assert_eq!((held.x, held.y), (100.0, 80.0));
+
+    let inward = crate::editor::constrain_draw_point(
+        WinEditorTool::Crop,
+        start,
+        Point2D::new(90.0, 70.0),
+        true,
+        100,
+        80,
+    );
+    assert_eq!((inward.x, inward.y), (90.0, 70.0));
+
+    let left_only = crate::editor::constrain_draw_point(
+        WinEditorTool::Rect,
+        start,
+        Point2D::new(90.0, 80.0),
+        true,
+        100,
+        80,
+    );
+    assert_eq!((left_only.x, left_only.y), (90.0, 70.0));
+
+    let base = RgbaImage::filled(100, 80, RgbaColor::white()).expect("valid");
+    let mut editor = WinEditorController::new(base);
+    editor.set_tool(WinEditorTool::Crop);
+    editor
+        .commit_stroke(&[start, inward], None, None)
+        .expect("shift crop from the far edge stays in bounds");
+    assert_eq!(editor.image_dimensions(), (10, 10));
+
+    let line_end = crate::editor::constrain_draw_point(
+        WinEditorTool::Line,
+        start,
+        Point2D::new(110.0, 80.0),
+        true,
+        100,
+        80,
+    );
+    assert!(line_end.x <= 100.0 && line_end.y <= 80.0);
+}
+
+#[test]
+fn windows_shift_square_from_inside_the_last_pixel_grows_inward() {
+    let start = Point2D::new(99.5, 40.0);
+    let end = crate::editor::constrain_draw_point(
+        WinEditorTool::Crop,
+        start,
+        Point2D::new(99.5, 60.0),
+        true,
+        100,
+        80,
+    );
+    assert_eq!((end.x, end.y), (79.5, 60.0));
+
+    let base = RgbaImage::filled(100, 80, RgbaColor::white()).expect("valid");
+    let mut editor = WinEditorController::new(base);
+    editor.set_tool(WinEditorTool::Crop);
+    editor
+        .commit_stroke(&[start, end], None, None)
+        .expect("border shift crop stays above the 2px minimum");
+    assert_eq!(editor.image_dimensions(), (20, 20));
+}
+
+#[test]
+fn windows_shift_axis_line_on_the_image_edge_keeps_its_length() {
+    let top_leftward = crate::editor::constrain_draw_point(
+        WinEditorTool::Line,
+        Point2D::new(40.0, 0.0),
+        Point2D::new(10.0, 0.0),
+        true,
+        100,
+        80,
+    );
+    assert_eq!((top_leftward.x, top_leftward.y), (10.0, 0.0));
+
+    let left_downward = crate::editor::constrain_draw_point(
+        WinEditorTool::Arrow,
+        Point2D::new(0.0, 20.0),
+        Point2D::new(0.0, 50.0),
+        true,
+        100,
+        80,
+    );
+    assert_eq!((left_downward.x, left_downward.y), (0.0, 50.0));
+}
+
+#[test]
 fn win_editor_and_stitch_controllers_operate_end_to_end() {
     let base = RgbaImage::filled(120, 80, RgbaColor::white()).expect("valid");
     let mut editor = WinEditorController::new(base);

@@ -1,9 +1,8 @@
-//! Viewport projection, scrollbar stepping, and Shift-constraint helpers for the Win32 Editor canvas.
+//! Viewport projection and scrollbar stepping for the Win32 Editor canvas.
 
 use std::mem::size_of;
 use std::ptr;
 
-use riftshot_core::annotate::Point2D;
 use windows_sys::Win32::Foundation::{HWND, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
 use windows_sys::Win32::UI::Controls::SetScrollInfo;
@@ -13,7 +12,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SCROLLINFO, SIF_ALL, SIF_POS,
 };
 
-use super::WinEditorTool;
 use super::win32::EDITOR;
 use crate::ui::{CanvasProjection, CanvasViewport, scale_for_dpi};
 
@@ -145,59 +143,5 @@ pub(super) fn handle_canvas_scroll(
     unsafe {
         SetScrollInfo(canvas_hwnd, bar, &si, 1);
         InvalidateRect(canvas_hwnd, ptr::null(), 0);
-    }
-}
-
-/// Applies `Shift`-key aspect/angle constraints (squares, circles, and 45-degree lines/arrows).
-///
-/// # Arguments
-/// * `tool` - Active annotation drawing tool.
-/// * `start` - Drag start coordinate in image pixels.
-/// * `end` - Raw drag end coordinate in image pixels.
-/// * `shift` - `true` while the `Shift` key is held.
-///
-/// # Returns
-/// * `Point2D` - Constrained drag end coordinate.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// let pt = constrain_draw_point(WinEditorTool::Rect, start, end, true);
-/// ```
-pub(super) fn constrain_draw_point(
-    tool: WinEditorTool,
-    start: Point2D,
-    end: Point2D,
-    shift: bool,
-) -> Point2D {
-    if !shift {
-        return end;
-    }
-    let dx = end.x - start.x;
-    let dy = end.y - start.y;
-    match tool {
-        WinEditorTool::Line | WinEditorTool::Arrow => {
-            let step = std::f32::consts::FRAC_PI_4;
-            let snapped = (dy.atan2(dx) / step).round() * step;
-            let len = dx.hypot(dy);
-            Point2D::new(start.x + snapped.cos() * len, start.y + snapped.sin() * len)
-        }
-        WinEditorTool::Rect
-        | WinEditorTool::RoundedRect
-        | WinEditorTool::Ellipse
-        | WinEditorTool::MosaicRect
-        | WinEditorTool::BlurRect
-        | WinEditorTool::Spotlight
-        | WinEditorTool::Mask
-        | WinEditorTool::Crop => {
-            let side = dx.abs().max(dy.abs());
-            Point2D::new(
-                start.x + if dx < 0.0 { -side } else { side },
-                start.y + if dy < 0.0 { -side } else { side },
-            )
-        }
-        _ => end,
     }
 }
