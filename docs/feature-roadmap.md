@@ -8,18 +8,18 @@
 
 ### 0.1 与行业标杆产品的能力矩阵对比
 
-对标跨平台与各平台头部成熟截图工具（**CleanShot X**、**Snipaste**、**PixPin**、**Shottr**、**FastStone Capture**、**ShareX**），RiftShot 当前已具备扎实的「选区捕获 + 18 工具矢量/像素标注 + 手动队列多图拼接 + 桌面置顶贴图 + 命令行批处理」底座，但在高频进阶生产力场景上仍存在以下关键能力缺口：
+对标跨平台与各平台头部成熟截图工具（**CleanShot X**、**Snipaste**、**PixPin**、**Shottr**、**FastStone Capture**、**ShareX**）。下表记录 **RiftShot `0.2.3`** 的当前能力。`FEAT-01`–`FEAT-06` 已在 0.2.x 落地；后文章节保留当时的编码设计与验收方案，不再表示这些能力仍然缺失。
 
-| 核心能力维度 | CleanShot X | Snipaste | PixPin | Shottr | RiftShot (当前 `v0.1.15`) | 规划新增特性编号 |
+| 核心能力维度 | CleanShot X | Snipaste | PixPin | Shottr | RiftShot (当前 `v0.2.3`) | 规划新增特性编号 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| 基础选区 / 窗口拾取 / 延时截屏 | ✅ | ✅ | ✅ | ✅ | ✅（待修精度） | 见审查报告 `BUG-15`/`UX-11` |
+| 基础选区 / 窗口拾取 / 延时截屏 | ✅ | ✅ | ✅ | ✅ | ✅ | 见审查报告 `BUG-15`/`UX-11` |
 | 多图手动队列纵横拼接 | ❌ | ❌ | ✅ | ❌ | ✅ | 已具备（RiftShot 差异化优势） |
-| **连续截图智能去重重叠拼接** | ❌ | ❌ | ✅ | ✅ | ❌（仅硬堆叠） | **[FEAT-01](#feat-01)** |
-| **原生自动滚动长截图** | ✅ | ❌ | ✅ | ✅ | ❌ | **[FEAT-02](#feat-02)** |
-| **画布原位内联打字 + 对话气泡标注** | ✅ | ✅ | ✅ | ✅ | ❌（弹窗输入/无气泡） | **[FEAT-03](#feat-03)** |
-| **截图美化衬底（渐变背景/圆角/比例画框）** | ✅ | ❌ | ❌ | ✅ | ❌ | **[FEAT-04](#feat-04)** |
-| **贴图窗口原位二次标注、折叠与阴影切换** | ✅ | ✅ | ✅ | ✅ | ⚠️（仅基础缩放/穿透） | **[FEAT-05](#feat-05)** |
-| **重复上次选区、跨屏无缝选区与开机自启** | ✅ | ✅ | ✅ | ✅ | ❌ | **[FEAT-06](#feat-06)** |
+| **连续截图智能去重重叠拼接** | ❌ | ❌ | ✅ | ✅ | ✅ | **[FEAT-01](#feat-01)** 已交付 |
+| **原生自动滚动长截图** | ✅ | ❌ | ✅ | ✅ | ✅ | **[FEAT-02](#feat-02)** 已交付 |
+| **画布原位内联打字 + 对话气泡标注** | ✅ | ✅ | ✅ | ✅ | ✅ | **[FEAT-03](#feat-03)** 已交付 |
+| **截图美化衬底（渐变背景/圆角/比例画框）** | ✅ | ❌ | ❌ | ✅ | ✅ | **[FEAT-04](#feat-04)** 已交付 |
+| **贴图窗口原位二次标注、折叠与阴影切换** | ✅ | ✅ | ✅ | ✅ | ✅ | **[FEAT-05](#feat-05)** 已交付 |
+| **重复上次选区、跨屏无缝选区与开机自启** | ✅ | ✅ | ✅ | ✅ | ✅ | **[FEAT-06](#feat-06)** 已交付 |
 
 ### 0.2 研发不可妥协的架构铁律（源自 `AGENTS.md` & `DESIGN.md`）
 
@@ -128,7 +128,7 @@ flowchart TD
   ) -> Result<OverlapSeam, RiftShotError>
   ```
 - **C ABI 与双端壳层接入**：
-  - `StitchConfig` JSON 新增 `"overlap_mode": "none" | "auto_deduplicate"` 与可选 `"manual_seam_overrides": [...]`（无需新增复杂 FFI 指针类型，直接复用现有 `riftshot_stitch_images` 与 `riftshot_stitch_estimate` JSON 通道）。
+  - 交付后的 `StitchConfig` JSON 使用 `"overlap_mode": "off" | "auto"`。下文原始设计稿中的 `"none" | "auto_deduplicate"` 与 `riftshot_stitch_images` 已被现有 `"off" | "auto"` 与 `riftshot_stitch_rgba` / `riftshot_stitch_estimate_json` 取代。
   - 双端 Stitcher 左侧控制栏增加 `Smart Overlap` 胶囊开关（遵循 `DESIGN.md` `#0066cc` 激活态）；开启时自动禁用 `Gap` 步进器并在状态栏展示 `"已自动去重 N 处重叠区域"`。
   - `resources/i18n/*.json` 新增 `stitch.smart_overlap`、`stitch.seam_matched_fmt`、`stitch.seam_low_confidence`。
 

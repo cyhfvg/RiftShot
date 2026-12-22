@@ -846,7 +846,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     } else {
                         Point2D::new(
                             (tail_start.x - 24.0).max(0.0),
-                            (tail_start.y + font_size + 26.0).min((ih as f32 - 1.0).max(0.0)),
+                            (tail_start.y + font_size + 26.0).min(ih as f32),
                         )
                     };
                     let font_family = ed.workspace.font_family().map(str::to_string);

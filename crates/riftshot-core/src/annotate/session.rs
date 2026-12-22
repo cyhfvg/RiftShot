@@ -637,6 +637,12 @@ impl AnnotationSession {
             translate_kind(&mut self.items[idx].kind, dx, dy);
         } else {
             resize_kind(&mut self.items[idx].kind, handle, dx, dy);
+            clamp_callout_tail_to_image(
+                &mut self.items[idx].kind,
+                handle,
+                self.base_image.width(),
+                self.base_image.height(),
+            );
         }
         let new_bounds = composite::damage_bounds(&self.items[idx].kind, cw, ch);
         self.repaint(composite::union_bounds(old, new_bounds));
@@ -795,5 +801,38 @@ impl AnnotationSession {
         self.composite = CompositeFrame::new(self.base_image.as_ref());
         self.recompute_next_step_number();
         self.rebuild_composite();
+    }
+}
+
+/// Keeps a dragged callout tail tip on the screenshot.
+///
+/// # Arguments
+/// * `kind` - Annotation after a handle resize.
+/// * `handle` - Handle that was dragged.
+/// * `width` - Screenshot width in pixels.
+/// * `height` - Screenshot height in pixels.
+///
+/// # Returns
+/// * `()` - Clamps `tail_tip` to `0..=width` and `0..=height` for a callout tail drag.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// clamp_callout_tail_to_image(&mut kind, ResizeHandle::LineStart, 100, 80);
+/// ```
+fn clamp_callout_tail_to_image(
+    kind: &mut AnnotationKind,
+    handle: ResizeHandle,
+    width: u32,
+    height: u32,
+) {
+    if handle != ResizeHandle::LineStart {
+        return;
+    }
+    if let AnnotationKind::Callout { tail_tip, .. } = kind {
+        tail_tip.x = tail_tip.x.clamp(0.0, width as f32);
+        tail_tip.y = tail_tip.y.clamp(0.0, height as f32);
     }
 }

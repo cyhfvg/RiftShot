@@ -611,7 +611,8 @@ extension EditorWindowController {
         }
         canvasView.onEscapeShortcut = { [weak self] in
             guard let self else { return }
-            if self.canvasView.subviews.contains(where: { $0 is InlineTextEditorOverlay }) {
+            if let overlay = self.canvasView.subviews.compactMap({ $0 as? InlineTextEditorOverlay }).first {
+                overlay.cancel()
                 return
             }
             if self.canvasView.cancelActiveGestureIfNeeded() {

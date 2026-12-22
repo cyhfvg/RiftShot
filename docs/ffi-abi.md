@@ -118,8 +118,8 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 - `RiftShotResult riftshot_update_verify_sha256(const uint8_t *data_ptr, size_t data_len, const char *manifest_text, const char *asset_name)` — Computes a pure-Rust FIPS 180-4 SHA-256 digest over `(data_ptr, data_len)` and constant-time verifies it against the entry for `asset_name` in `SHA256SUMS.txt` (`manifest_text`), returning `{"sha256":"<hex>"}` on match or `FfiErrorCode::InvalidArgument` on mismatch/missing entry.
 
 ### Screenshot History & Local-Time Quick Save
-- `RiftShotResult riftshot_history_record_rgba(const uint8_t *data, size_t len, uint32_t width, uint32_t height)` — Encodes and saves a confirmed RGBA8 screenshot into the local history folder as `riftshot-YYYYMMDD_HHMMSS.png` (local wall-clock, the same stamp as Save; a second capture in that second appends `01`), pruning to the newest 20 entries and returning one `HistoryEntry` JSON object.
-- `RiftShotResult riftshot_history_list_json(void)` — Returns the newest local history entries (up to 20) as a JSON array of `{ "name", "path" }`. `name` is `riftshot-YYYYMMDD_HHMMSS.png`.
+- `RiftShotResult riftshot_history_record_rgba(const uint8_t *data, size_t len, uint32_t width, uint32_t height)` — Encodes and saves a confirmed RGBA8 screenshot into the local history folder as `riftshot-YYYYMMDD_HHMMSS.png` (local wall-clock, the same stamp as Save; a second capture in that second appends `01`) when `history_enabled` is true, pruning to `history_limit` (default 20, max 100) and returning one `HistoryEntry` JSON object. History is disabled by default.
+- `RiftShotResult riftshot_history_list_json(void)` — Returns the newest local history entries (up to the configured `history_limit`) as a JSON array of `{ "name", "path" }`. `name` is `riftshot-YYYYMMDD_HHMMSS.png`.
 - `RiftShotResult riftshot_quick_save_rgba(const uint8_t *data, size_t len, uint32_t width, uint32_t height, const char *directory_utf8, const char *template_utf8, int32_t quality_original)` — Expands local wall-clock tokens (`{yyyy}`, `{MM}`, `{dd}`, `{HH}`, `{mm}`, `{ss}`, `{index}`) with collision avoidance, writes a PNG to `directory_utf8` (defaulting to `Pictures/RiftShot` when empty), and returns the saved UTF-8 path.
 
 ## 4. JSON Payload Schemas
@@ -147,7 +147,7 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 ```json
 {
   "name": "RiftShot",
-  "version": "0.1.15",
+  "version": "0.2.3",
   "slogan": "Capture, annotate, and stitch screenshots with native speed.",
   "author": "cSan",
   "repository": "https://github.com/cyhfvg/RiftShot"
@@ -164,9 +164,17 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
   "capture_delay_secs": 3,
   "save_directory": "",
   "filename_template": "RiftShot-{yyyy}{MM}{dd}-{HH}{mm}{ss}",
+  "history_enabled": false,
+  "history_limit": 20,
+  "launch_at_login": false,
   "shortcuts": {
     "capture_area": { "modifiers": { "ctrl": true, "alt": false, "shift": false, "meta": true }, "key": "A" },
     "capture_to_stitch": { "modifiers": { "ctrl": true, "alt": false, "shift": false, "meta": true }, "key": "S" },
+    "repeat_last_region": { "modifiers": { "ctrl": true, "alt": false, "shift": false, "meta": true }, "key": "R" },
+    "window_pick": { "modifiers": { "ctrl": true, "alt": false, "shift": false, "meta": true }, "key": "W" },
+    "scroll_capture": { "modifiers": { "ctrl": true, "alt": false, "shift": false, "meta": true }, "key": "L" },
+    "quick_pin": { "modifiers": { "ctrl": true, "alt": false, "shift": false, "meta": true }, "key": "P" },
+    "paste_clipboard_pin": { "modifiers": { "ctrl": true, "alt": false, "shift": true, "meta": true }, "key": "V" },
     "editor_undo": { "modifiers": { "ctrl": false, "alt": false, "shift": false, "meta": true }, "key": "Z" },
     "editor_redo": { "modifiers": { "ctrl": false, "alt": false, "shift": true, "meta": true }, "key": "Z" },
     "editor_copy": { "modifiers": { "ctrl": false, "alt": false, "shift": false, "meta": true }, "key": "C" },
@@ -239,6 +247,7 @@ Supported `"type"` variants:
   "padding": 12,
   "background": { "r": 32, "g": 34, "b": 37, "a": 255 },
   "resize_strategy": { "mode": "match_max" },
+  "overlap_mode": "off",
   "limits": {
     "max_width": 16384,
     "max_height": 16384,
@@ -247,13 +256,13 @@ Supported `"type"` variants:
   }
 }
 ```
-`resize_strategy.mode`: `"none"`, `"match_max"`, `"match_min"`, `"match_first"`, or `{"mode": "fixed_cross_axis", "target": 1280}`.
+`resize_strategy.mode`: `"none"`, `"match_max"`, `"match_min"`, `"match_first"`, or `{"mode": "fixed_cross_axis", "target": 1280}`. `overlap_mode` is `"off"` or `"auto"`. Auto trim applies only when `direction` is `"vertical"`.
 
 ### `UpdateConfig` & `UpdateCheckResult`
 `riftshot_update_config_json()` returns:
 ```json
 {
-  "current_version": "0.1.13",
+  "current_version": "0.2.3",
   "api_url": "https://api.github.com/repos/cyhfvg/RiftShot/releases/latest",
   "releases_url": "https://github.com/cyhfvg/RiftShot/releases",
   "target_triple": "aarch64-apple-darwin"
@@ -262,19 +271,19 @@ Supported `"type"` variants:
 `riftshot_update_evaluate_release_json(...)` returns:
 ```json
 {
-  "current_version": "0.1.13",
-  "latest_version": "0.1.15",
-  "tag_name": "v0.1.15",
+  "current_version": "0.2.2",
+  "latest_version": "0.2.3",
+  "tag_name": "v0.2.3",
   "has_update": true,
   "release_notes": "### Highlights\n...",
-  "html_url": "https://github.com/cyhfvg/RiftShot/releases/tag/v0.1.15",
+  "html_url": "https://github.com/cyhfvg/RiftShot/releases/tag/v0.2.3",
   "published_at": "2026-12-02T00:00:00Z",
   "asset": {
-    "name": "RiftShot-v0.1.15-aarch64-apple-darwin.tar.gz",
-    "download_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.1.15/RiftShot-v0.1.15-aarch64-apple-darwin.tar.gz",
+    "name": "RiftShot-v0.2.3-aarch64-apple-darwin.tar.gz",
+    "download_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.2.3/RiftShot-v0.2.3-aarch64-apple-darwin.tar.gz",
     "size": 4194304
   },
-  "checksums_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.1.15/SHA256SUMS.txt",
+  "checksums_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.2.3/SHA256SUMS.txt",
   "target_triple": "aarch64-apple-darwin"
 }
 ```

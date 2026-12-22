@@ -29,6 +29,12 @@ extension EditorWindowController {
         fontSize: Float? = nil,
         commit: @escaping (String, String?, Float) throws -> Void
     ) {
+        flushPendingTextStyleIfNeeded()
+        for subview in canvasView.subviews {
+            if let existing = subview as? InlineTextEditorOverlay {
+                existing.commit()
+            }
+        }
         let overlay = InlineTextEditorOverlay(
             fontFamily: fontFamily ?? activeFontFamily,
             fontSize: CGFloat(fontSize ?? self.fontSize),
@@ -528,6 +534,7 @@ extension EditorWindowController {
     /// - Throws: Never.
     /// - Example: Invoked on double-click over a selected Text or Callout annotation.
     func editSelectedText() {
+        flushPendingTextStyleIfNeeded()
         guard let tab = activeTab, let id = tab.selectedAnnotationID,
               let kind = findAnnotationKindDict(in: tab.session, id: id),
               let type = kind["type"] as? String,

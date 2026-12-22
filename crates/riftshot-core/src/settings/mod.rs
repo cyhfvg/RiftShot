@@ -37,7 +37,7 @@ pub const APP_REPOSITORY: &str = "https://github.com/cyhfvg/RiftShot";
 pub struct AboutMetadata {
     /// Software name (`"RiftShot"`).
     pub name: String,
-    /// Semantic version string (`"0.1.3"`).
+    /// Semantic version string (`"0.2.3"`).
     pub version: String,
     /// Localized one-sentence slogan.
     pub slogan: String,
@@ -428,20 +428,20 @@ pub const fn clamp_capture_delay_secs(secs: u32) -> u32 {
 /// Upper bound for [`AppSettings::history_limit`].
 pub const MAX_HISTORY_LIMIT: u32 = 100;
 
-/// Serde default returning `true` for [`AppSettings::history_enabled`].
+/// Serde default returning `false` for [`AppSettings::history_enabled`].
 ///
 /// # Arguments
 /// * None.
 ///
 /// # Returns
-/// * `bool` - Always `true`.
+/// * `bool` - Always `false`.
 ///
 /// # Errors / Exceptions
 /// * None.
 ///
 /// # Examples
 /// ```ignore
-/// assert!(default_history_enabled());
+/// assert!(!default_history_enabled());
 /// ```
 const fn default_history_enabled() -> bool {
     false

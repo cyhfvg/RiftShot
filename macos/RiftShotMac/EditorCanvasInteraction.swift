@@ -2,6 +2,169 @@ import AppKit
 import CoreGraphics
 import Foundation
 
+/// Remaining room from `start` toward the origin or the far edge.
+///
+/// - Parameters:
+///   - start: Drag start on this axis, in image pixels.
+///   - limit: Far edge of the screenshot on this axis (`width` or `height`).
+///   - sign: Negative to grow toward the origin, otherwise toward the far edge.
+/// - Returns: Non-negative distance that stays inside `0...limit`.
+/// - Throws: Never.
+/// - Example: `axisRoom(start: 99.5, limit: 100, sign: 1)` -> `0.5`
+private func axisRoom(start: CGFloat, limit: CGFloat, sign: CGFloat) -> CGFloat {
+    if sign > 0 {
+        return max(0, limit - start)
+    }
+    return max(0, start)
+}
+
+/// Picks the Shift-square expansion sign for one axis.
+///
+/// A drag keeps its own direction. A zero delta, or a start whose remaining room is below
+/// the 2px crop minimum, grows toward the side with more room so a press inside the last
+/// pixel still produces an inward square.
+///
+/// - Parameters:
+///   - delta: Pointer delta on this axis, in image pixels.
+///   - start: Drag start on this axis, in image pixels.
+///   - limit: Far edge of the screenshot on this axis.
+///   - requested: Unconstrained square side length in image pixels.
+/// - Returns: `-1` to expand toward the origin, otherwise `1`.
+/// - Throws: Never.
+/// - Example: `expandSign(delta: 0, start: 99.5, limit: 100, requested: 20)` -> `-1`
+private func expandSign(delta: CGFloat, start: CGFloat, limit: CGFloat, requested: CGFloat) -> CGFloat {
+    let roomPos = axisRoom(start: start, limit: limit, sign: 1)
+    let roomNeg = axisRoom(start: start, limit: limit, sign: -1)
+    var sign: CGFloat
+    if delta < 0 {
+        sign = -1
+    } else if delta > 0 {
+        sign = 1
+    } else if roomPos < roomNeg {
+        sign = -1
+    } else {
+        sign = 1
+    }
+    let room = axisRoom(start: start, limit: limit, sign: sign)
+    let other = axisRoom(start: start, limit: limit, sign: -sign)
+    if room < min(requested, 2) && other > room {
+        sign = -sign
+    }
+    return sign
+}
+
+/// Returns a unit direction for a Shift-snapped angle.
+///
+/// Axis-aligned snaps use exact `0`/`±1` components so `sin`/`cos` noise cannot push a
+/// horizontal or vertical line off the screenshot edge.
+///
+/// - Parameters:
+///   - snapped: Angle in radians after snapping to a multiple of 45 degrees.
+/// - Returns: Unit direction `(dx, dy)`.
+/// - Throws: Never.
+/// - Example: `snappedUnitDirection(.pi)` -> `(-1, 0)`
+private func snappedUnitDirection(_ snapped: CGFloat) -> (CGFloat, CGFloat) {
+    let octant = Int((snapped / (.pi / 4)).rounded())
+    let diag = CGFloat(1) / sqrt(2)
+    switch ((octant % 8) + 8) % 8 {
+    case 0: return (1, 0)
+    case 1: return (diag, diag)
+    case 2: return (0, 1)
+    case 3: return (-diag, diag)
+    case 4: return (-1, 0)
+    case 5: return (-diag, -diag)
+    case 6: return (0, -1)
+    default: return (diag, -diag)
+    }
+}
+
+/// Returns how far a ray can travel from `start` before leaving the screenshot.
+///
+/// - Parameters:
+///   - start: Ray origin in image pixels.
+///   - dirX: Unit direction on X.
+///   - dirY: Unit direction on Y.
+///   - width: Screenshot width in pixels.
+///   - height: Screenshot height in pixels.
+/// - Returns: Non-negative travel distance that stays inside the image.
+/// - Throws: Never.
+/// - Example: `maxRayLength(start: CGPoint(x: 100, y: 40), dirX: 1, dirY: 0, width: 100, height: 80)` -> `0`
+private func maxRayLength(start: CGPoint, dirX: CGFloat, dirY: CGFloat, width: CGFloat, height: CGFloat) -> CGFloat {
+    let axisEps: CGFloat = 1e-6
+    var travel = CGFloat.infinity
+    if dirX > axisEps {
+        travel = min(travel, (width - start.x) / dirX)
+    } else if dirX < -axisEps {
+        travel = min(travel, (0 - start.x) / dirX)
+    }
+    if dirY > axisEps {
+        travel = min(travel, (height - start.y) / dirY)
+    } else if dirY < -axisEps {
+        travel = min(travel, (0 - start.y) / dirY)
+    }
+    return max(0, travel)
+}
+
+/// Applies `Shift` aspect or angle constraints and keeps the result on the screenshot.
+///
+/// Squares and circles grow inward when the drag starts on the far edge or inside the last
+/// pixel. Lines and arrows keep the snapped angle and shorten if the unconstrained end would
+/// leave the image.
+///
+/// - Parameters:
+///   - tool: Active annotation drawing tool.
+///   - start: Drag start coordinate in image pixels.
+///   - end: Raw drag end coordinate in image pixels.
+///   - shift: `true` while Shift is held.
+///   - size: Screenshot size in pixels.
+/// - Returns: Constrained drag end, clamped to the screenshot.
+/// - Throws: Never.
+/// - Example: `constrainEditorDrawPoint(tool: .crop, start: pt, end: pt, shift: true, size: size)`
+func constrainEditorDrawPoint(
+    tool: EditorTool,
+    start: CGPoint,
+    end: CGPoint,
+    shift: Bool,
+    size: NSSize
+) -> CGPoint {
+    let width = size.width
+    let height = size.height
+    let clamped = CGPoint(
+        x: max(0, min(width, end.x)),
+        y: max(0, min(height, end.y))
+    )
+    if !shift {
+        return clamped
+    }
+    let origin = CGPoint(
+        x: max(0, min(width, start.x)),
+        y: max(0, min(height, start.y))
+    )
+    let dx = clamped.x - origin.x
+    let dy = clamped.y - origin.y
+    switch tool {
+    case .line, .arrow:
+        let step = CGFloat.pi / 4
+        let snapped = (atan2(dy, dx) / step).rounded() * step
+        let (dirX, dirY) = snappedUnitDirection(snapped)
+        let len = min(hypot(dx, dy), maxRayLength(start: origin, dirX: dirX, dirY: dirY, width: width, height: height))
+        return CGPoint(
+            x: max(0, min(width, origin.x + dirX * len)),
+            y: max(0, min(height, origin.y + dirY * len))
+        )
+    case .rect, .roundedRect, .ellipse, .mosaicRect, .blurRect, .spotlight, .mask, .crop:
+        let requested = max(abs(dx), abs(dy))
+        let signX = expandSign(delta: dx, start: origin.x, limit: width, requested: requested)
+        let signY = expandSign(delta: dy, start: origin.y, limit: height, requested: requested)
+        let maxX = axisRoom(start: origin.x, limit: width, sign: signX)
+        let maxY = axisRoom(start: origin.y, limit: height, sign: signY)
+        let side = min(requested, min(maxX, maxY))
+        return CGPoint(x: origin.x + signX * side, y: origin.y + signY * side)
+    default:
+        return clamped
+    }
+}
+
 extension EditorCanvasView {
     /// Begins an annotation stroke or selects an existing annotation under the cursor.
     ///
@@ -172,20 +335,14 @@ extension EditorCanvasView {
             strokePoints.append(pt)
         default:
             var constrained = pt
-            if event.modifierFlags.contains(.shift), let first = strokePoints.first {
-                let dx = constrained.x - first.x
-                let dy = constrained.y - first.y
-                if activeTool == .line || activeTool == .arrow {
-                    let snapped = (atan2(dy, dx) / (.pi / 4.0)).rounded() * (.pi / 4.0)
-                    let len = hypot(dx, dy)
-                    constrained = CGPoint(x: first.x + cos(snapped) * len, y: first.y + sin(snapped) * len)
-                } else {
-                    let side = max(abs(dx), abs(dy))
-                    constrained = CGPoint(
-                        x: first.x + (dx < 0 ? -side : side),
-                        y: first.y + (dy < 0 ? -side : side)
-                    )
-                }
+            if let first = strokePoints.first {
+                constrained = constrainEditorDrawPoint(
+                    tool: activeTool,
+                    start: first,
+                    end: pt,
+                    shift: event.modifierFlags.contains(.shift),
+                    size: contentSize
+                )
             }
             if strokePoints.count >= 2 {
                 strokePoints[1] = constrained
@@ -245,7 +402,7 @@ extension EditorCanvasView {
         if activeTool == .select {
             if draggingSelection {
                 onEndSelectionDrag?()
-            } else if let marquee = marqueeRect {
+            } else if let marquee = marqueeRect, marquee.width >= 4 || marquee.height >= 4 {
                 onMarqueeSelect?(marquee)
             }
             marqueeStart = nil

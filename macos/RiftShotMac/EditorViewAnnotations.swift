@@ -13,10 +13,17 @@ extension EditorWindowController {
         flushPendingTextStyleIfNeeded()
         guard let tab = activeTab, let first = points.first, let last = points.last else { return }
         let color = RgbaColorDTO.from(nsColor: activeColor)
-        let minX = Float(min(first.x, last.x))
-        let minY = Float(min(first.y, last.y))
-        let width = Float(abs(last.x - first.x))
-        let height = Float(abs(last.y - first.y))
+        let constrainedLast = constrainEditorDrawPoint(
+            tool: activeTool,
+            start: first,
+            end: last,
+            shift: NSEvent.modifierFlags.contains(.shift),
+            size: canvasView.contentSize
+        )
+        let minX = Float(min(first.x, constrainedLast.x))
+        let minY = Float(min(first.y, constrainedLast.y))
+        let width = Float(abs(constrainedLast.x - first.x))
+        let height = Float(abs(constrainedLast.y - first.y))
 
         do {
             func redactionPixels(_ stroke: Float) -> UInt32 {
@@ -92,21 +99,21 @@ extension EditorWindowController {
                     "line_style": activeLineStyle,
                 ])
             case .line:
-                guard hypot(last.x - first.x, last.y - first.y) >= 1.5 else { return }
+                guard hypot(constrainedLast.x - first.x, constrainedLast.y - first.y) >= 1.5 else { return }
                 jsonPayload = try encodeDict([
                     "type": "line",
                     "start": ["x": Float(first.x), "y": Float(first.y)],
-                    "end": ["x": Float(last.x), "y": Float(last.y)],
+                    "end": ["x": Float(constrainedLast.x), "y": Float(constrainedLast.y)],
                     "color": colorDict(color),
                     "stroke_width": strokeSize,
                     "line_style": activeLineStyle,
                 ])
             case .arrow:
-                guard hypot(last.x - first.x, last.y - first.y) >= 1.5 else { return }
+                guard hypot(constrainedLast.x - first.x, constrainedLast.y - first.y) >= 1.5 else { return }
                 jsonPayload = try encodeDict([
                     "type": "arrow",
                     "start": ["x": Float(first.x), "y": Float(first.y)],
-                    "end": ["x": Float(last.x), "y": Float(last.y)],
+                    "end": ["x": Float(constrainedLast.x), "y": Float(constrainedLast.y)],
                     "color": colorDict(color),
                     "stroke_width": strokeSize,
                     "head_length": max(14, strokeSize * 5.0),
@@ -174,11 +181,14 @@ extension EditorWindowController {
             case .callout:
                 // Drag starts at the target control (tail tip) and ends where the
                 // bubble body should appear; a plain click defaults the tail below-left.
-                let dragDist = hypot(last.x - first.x, last.y - first.y)
-                let bubbleAnchor = dragDist >= 6.0 ? last : first
+                let dragDist = hypot(constrainedLast.x - first.x, constrainedLast.y - first.y)
+                let bubbleAnchor = dragDist >= 6.0 ? constrainedLast : first
                 let tailTip = dragDist >= 6.0
                     ? first
-                    : CGPoint(x: max(0, first.x - 24), y: first.y + CGFloat(fontSize) + 26)
+                    : CGPoint(
+                        x: min(max(0, first.x - 24), canvasView.contentSize.width),
+                        y: min(max(0, first.y + CGFloat(fontSize) + 26), canvasView.contentSize.height)
+                    )
                 presentInlineTextEditor(
                     anchor: bubbleAnchor,
                     width: max(160, CGFloat(width)),

@@ -8,7 +8,7 @@ RiftShot adopts a **"Thin Native Shell + Shared Pure-Rust Core Library"** archit
 +-----------------------------------------------------------------------+
 |                    Unified Single-File Binary: RiftShot                |
 |  - No subcommand / `gui` -> launches platform native thin shell        |
-|  - `crop` / `annotate` / `stitch` / `convert` / `info`                 |
+|  - `crop` / `annotate` / `stitch` / `beautify` / `convert` / `info`    |
 |  - `about` / `settings` / `update` -> metadata, shortcuts & manual upd.|
 +-----------------------------------+-----------------------------------+
                                     |
@@ -86,8 +86,8 @@ RiftShot adopts a **"Thin Native Shell + Shared Pure-Rust Core Library"** archit
   - macOS: `~/Library/Application Support/RiftShot/settings.json`
   - Windows: `%APPDATA%\RiftShot\settings.json`
   - Linux / fallback: `$XDG_CONFIG_HOME/riftshot/settings.json` or `~/.config/riftshot/settings.json`
-- **9 Customizable Actions**:
-  - **Global**: `CaptureArea` (`⌃⌘A` / `Ctrl+Alt+A`), `CaptureToStitch` (`⌃⌘S` / `Ctrl+Alt+S`) — require at least one modifier (`Ctrl`/`Alt`/`Shift`/`Cmd`/`Win`) unless bound to `F1`–`F12`.
+- **14 Customizable Actions**:
+  - **Global**: `CaptureArea` (`⌃⌘A` / `Ctrl+Alt+A`), `CaptureToStitch` (`⌃⌘S` / `Ctrl+Alt+S`), `RepeatLastRegion`, `WindowPick`, `ScrollCapture`, `QuickPin`, `PasteClipboardPin` — require at least one modifier (`Ctrl`/`Alt`/`Shift`/`Cmd`/`Win`) unless bound to `F1`–`F12`.
   - **Editor & Overlay**: `EditorUndo`, `EditorRedo`, `EditorCopy`, `EditorSave`, `EditorSendToStitch`, `EditorDelete`, `OverlayCopyColor` — validated for platform-reserved keys (`Esc`, `Return`, `Space`, arrow keys) and intra-scope conflicts, and hot-rebound live when saved in Settings.
 
 ## 6. Unified `DESIGN.md` Apple Museum-Gallery UI System (macOS & Windows)
@@ -104,7 +104,7 @@ Both native thin shells implement the canonical Apple museum-gallery design spec
   - **Flat Chrome + Single Product Shadow**: Zero drop-shadows on cards, toolbars, buttons, or text; elevation is communicated strictly through `#ffffff` ↔ `#f5f5f7` ↔ `#fafafc` ↔ `#272729` surface alternation and `1px` hairlines. The single system drop-shadow (`rgba(0, 0, 0, 0.22) 3px 5px 30px`) is reserved exclusively for photographic/product renders resting on a surface (Editor screenshot, Stitcher preview image, and About/Update app icon).
   - **Press & Focus Feedback**: System-wide centered `scale(0.95)` active press transform and `2px solid #0071e3` keyboard focus ring across buttons, dropdown chips, steppers, and pill inputs.
 - **Native Shell Implementation Modules**:
-  - **macOS (`macos/RiftShotMac/`)**: `DesignTokens.swift` (`DesignColors`, `DesignRadius`, `DesignSpacing`, `DesignShadow`, `DesignTextStyle`, `DesignWindow` pinning daytime `.aqua` light chrome independent of system theme), `DesignComponents.swift` (`AppleActionButton`, `AppleUtilityCard`, `AppleTileView`, `AppleFrostedBarView`, `AppleDropdownChip`, `ApplePillInputView`, `AppleProductShadowImageView`, `AppleProgressBarView`), and `EditorTextPrompt.swift` (custom modal text sheet with live font preview).
+  - **macOS (`macos/RiftShotMac/`)**: `DesignTokens.swift` (`DesignColors`, `DesignRadius`, `DesignSpacing`, `DesignShadow`, `DesignTextStyle`, `DesignWindow` pinning daytime `.aqua` light chrome independent of system theme), `DesignComponents.swift` (`AppleActionButton`, `AppleUtilityCard`, `AppleTileView`, `AppleFrostedBarView`, `AppleDropdownChip`, `ApplePillInputView`, `AppleProductShadowImageView`, `AppleProgressBarView`), and `InlineTextEditorOverlay.swift` (in-canvas text and callout editor). `EditorTextPrompt.swift` remains in the tree as an unused modal helper.
   - **Windows (`crates/riftshot-win-shell/src/modern_ui/`)**: Modularized across `mod.rs`, `surface.rs`, `chips.rs`, and `win32.rs` (`DesignTokens`, `DesignRadius`, `ButtonVisualStyle`, `OffscreenDib`, pure-Rust sub-pixel SDF `AaSurface` with `draw_utility_card`, `draw_button`, `draw_dropdown_chip`, `draw_stepper_chip`, `draw_color_chip`, `draw_product_shadow`, `draw_focus_ring`), anchored popover menus (`show_modern_dropdown_menu`), and theme-independent light Win32 DWM chrome (`DWMWA_USE_IMMERSIVE_DARK_MODE = FALSE` across Windows 10/11, `DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND`, light `#ffffff`/`#f5f5f7` `DWMWA_CAPTION_COLOR`, `#1d1d1f` `DWMWA_TEXT_COLOR`, and `#e0e0e0` `DWMWA_BORDER_COLOR` so titlebars never follow Windows Dark Mode or accent colors).
 
 ## 7. Multi-Monitor & High-DPI Coordinate Contract
@@ -163,7 +163,7 @@ RiftShot deliberately performs **zero automatic background update checks** and *
 
 ## 11. Feature Workflow Modules (FEAT-01 ~ FEAT-06)
 
-- **Overlap-Aware Stitching (FEAT-01)**: `StitchConfig.overlap_mode` (`off` / `auto`) plus `stitch::stitch_owned_images` trim the rows consecutive captures share before compositing, reusing `stitch_overlap::detect_pair_overlap` and `trim_overlaps`; the CLI exposes it as `--auto-overlap`, the FFI `riftshot_stitch_images` honours the same JSON field, and both stitcher windows surface a Smart Overlap control that reports the trimmed row count.
+- **Overlap-Aware Stitching (FEAT-01)**: `StitchConfig.overlap_mode` (`off` / `auto`) plus `stitch::stitch_owned_images` trim the rows consecutive captures share before compositing, reusing `stitch_overlap::detect_pair_overlap` and `trim_overlaps`; the CLI exposes it as `--auto-overlap`, the FFI `riftshot_stitch_rgba` / `riftshot_stitch_encoded` honour the same JSON field, and both stitcher windows surface a Smart Overlap control that reports the trimmed row count. Auto trim applies only to vertical stitches.
 - **Scrolling Capture (FEAT-02)**: `ScrollStitchSession` in `riftshot-core` appends frames, detects duplicates, and renders the tall result; the Windows shell drives it from `scroll_capture.rs` (synthetic wheel input + `capture_virtual_rect_rgba`) and macOS from `ScrollCapture.swift` (CGEvent wheel injection), stopping once content stops moving.
 - **Inline Text & Callout Bubbles (FEAT-03)**: `AnnotationKind::Callout` renders a rounded text body with a tail clamp from `compute_callout_tail_base`, backed by `TextBoxStyle` presets (`transparent_halo`, `solid_pill`, `light_card`) selectable in both style bars; text and callouts are authored in transparent in-canvas editors (`InlineTextEditorOverlay.swift`, `editor/inline_text.rs`) using `Enter` for newlines, `Cmd/Ctrl+Enter` or click-outside to commit, and `Esc` to cancel.
 - **Background Beautifier (FEAT-04)**: `beautify::render_beautified` pads, rounds, shadows, backdrops and optionally frames the screenshot; exposed as `riftshot_beautify_rgba` / defaults / backdrop-preset JSON, applied on Copy and Save from the per-tab drawer in `BeautifyPanel.swift` and `editor/beautify.rs`, and reachable headlessly via `RiftShot beautify`.
