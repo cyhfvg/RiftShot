@@ -6,15 +6,43 @@ use riftshot_core::image_buf::RgbaColor;
 
 use super::{WinEditorController, WinEditorTool, tool};
 
+/// Remaining room from `start` toward the origin or the far edge.
+///
+/// # Arguments
+/// * `start` - Drag start on this axis, in image pixels.
+/// * `limit` - Far edge of the screenshot on this axis (`width` or `height`).
+/// * `sign` - `-1.0` toward the origin, otherwise toward the far edge.
+///
+/// # Returns
+/// * `f32` - Non-negative distance that stays inside `0..=limit`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let room = axis_room(99.5, 100.0, 1.0);
+/// assert_eq!(room, 0.5);
+/// ```
+fn axis_room(start: f32, limit: f32, sign: f32) -> f32 {
+    if sign > 0.0 {
+        (limit - start).max(0.0)
+    } else {
+        start.max(0.0)
+    }
+}
+
 /// Picks the Shift-square expansion sign for one axis.
 ///
-/// A zero delta expands toward positive coordinates unless the start already
-/// sits on the far edge, in which case the square grows inward.
+/// A drag keeps its own direction. A zero delta, or a start whose remaining
+/// room is below the 2px crop minimum, grows toward the side with more room so
+/// a press inside the last pixel still produces an inward square.
 ///
 /// # Arguments
 /// * `delta` - Pointer delta on this axis, in image pixels.
 /// * `start` - Drag start on this axis, in image pixels.
 /// * `limit` - Far edge of the screenshot on this axis (`width` or `height`).
+/// * `requested` - Unconstrained square side length in image pixels.
 ///
 /// # Returns
 /// * `f32` - `-1.0` to expand toward the origin, otherwise `1.0`.
@@ -24,18 +52,67 @@ use super::{WinEditorController, WinEditorTool, tool};
 ///
 /// # Examples
 /// ```ignore
-/// let sign = expand_sign(0.0, 100.0, 100.0);
+/// let sign = expand_sign(0.0, 99.5, 100.0, 20.0);
 /// assert_eq!(sign, -1.0);
 /// ```
-fn expand_sign(delta: f32, start: f32, limit: f32) -> f32 {
-    if delta < 0.0 || (delta == 0.0 && start >= limit) {
+fn expand_sign(delta: f32, start: f32, limit: f32, requested: f32) -> f32 {
+    let room_pos = axis_room(start, limit, 1.0);
+    let room_neg = axis_room(start, limit, -1.0);
+    let mut sign = if delta < 0.0 {
+        -1.0
+    } else if delta > 0.0 {
+        1.0
+    } else if room_pos < room_neg {
         -1.0
     } else {
         1.0
+    };
+    let room = axis_room(start, limit, sign);
+    let other = axis_room(start, limit, -sign);
+    if room < requested.min(2.0) && other > room {
+        sign = -sign;
+    }
+    sign
+}
+
+/// Returns a unit direction for a Shift-snapped angle.
+///
+/// Axis-aligned snaps use exact `0`/`±1` components so `f32` `sin`/`cos` noise
+/// cannot push a horizontal or vertical line off the screenshot edge.
+///
+/// # Arguments
+/// * `snapped` - Angle in radians after snapping to a multiple of 45 degrees.
+///
+/// # Returns
+/// * `(f32, f32)` - Unit direction `(dx, dy)`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let (dx, dy) = snapped_unit_direction(std::f32::consts::PI);
+/// assert_eq!((dx, dy), (-1.0, 0.0));
+/// ```
+fn snapped_unit_direction(snapped: f32) -> (f32, f32) {
+    let octant = (snapped / std::f32::consts::FRAC_PI_4).round() as i32;
+    let diag = std::f32::consts::FRAC_1_SQRT_2;
+    match octant.rem_euclid(8) {
+        0 => (1.0, 0.0),
+        1 => (diag, diag),
+        2 => (0.0, 1.0),
+        3 => (-diag, diag),
+        4 => (-1.0, 0.0),
+        5 => (-diag, -diag),
+        6 => (0.0, -1.0),
+        _ => (diag, -diag),
     }
 }
 
 /// Returns how far a ray can travel from `start` before leaving the screenshot.
+///
+/// Direction components at or below `1e-6` are treated as axis-aligned so a
+/// snapped horizontal or vertical line is not shortened by trig noise.
 ///
 /// # Arguments
 /// * `start` - Ray origin in image pixels.
@@ -56,15 +133,16 @@ fn expand_sign(delta: f32, start: f32, limit: f32) -> f32 {
 /// assert_eq!(travel, 0.0);
 /// ```
 fn max_ray_length(start: Point2D, dir_x: f32, dir_y: f32, width: f32, height: f32) -> f32 {
+    const AXIS_EPS: f32 = 1e-6;
     let mut travel = f32::INFINITY;
-    if dir_x > 0.0 {
+    if dir_x > AXIS_EPS {
         travel = travel.min((width - start.x) / dir_x);
-    } else if dir_x < 0.0 {
+    } else if dir_x < -AXIS_EPS {
         travel = travel.min((0.0 - start.x) / dir_x);
     }
-    if dir_y > 0.0 {
+    if dir_y > AXIS_EPS {
         travel = travel.min((height - start.y) / dir_y);
-    } else if dir_y < 0.0 {
+    } else if dir_y < -AXIS_EPS {
         travel = travel.min((0.0 - start.y) / dir_y);
     }
     travel.max(0.0)
@@ -72,9 +150,10 @@ fn max_ray_length(start: Point2D, dir_x: f32, dir_y: f32, width: f32, height: f3
 
 /// Applies `Shift` aspect or angle constraints and keeps the result on the screenshot.
 ///
-/// Squares and circles grow inward when the drag starts on the far edge, so a
-/// Shift-constrained crop or shape cannot leave the image. Lines and arrows keep
-/// the snapped angle and shorten if the unconstrained end would leave the image.
+/// Squares and circles grow inward when the drag starts on the far edge or
+/// inside the last pixel, so a Shift-constrained crop or shape cannot leave the
+/// image. Lines and arrows keep the snapped angle and shorten if the
+/// unconstrained end would leave the image.
 ///
 /// # Arguments
 /// * `tool` - Active annotation drawing tool.
@@ -121,8 +200,7 @@ pub fn constrain_draw_point(
         WinEditorTool::Line | WinEditorTool::Arrow => {
             let step = std::f32::consts::FRAC_PI_4;
             let snapped = (dy.atan2(dx) / step).round() * step;
-            let dir_x = snapped.cos();
-            let dir_y = snapped.sin();
+            let (dir_x, dir_y) = snapped_unit_direction(snapped);
             let len = dx
                 .hypot(dy)
                 .min(max_ray_length(start, dir_x, dir_y, image_w, image_h));
@@ -136,19 +214,12 @@ pub fn constrain_draw_point(
         | WinEditorTool::Spotlight
         | WinEditorTool::Mask
         | WinEditorTool::Crop => {
-            let sign_x = expand_sign(dx, start.x, image_w);
-            let sign_y = expand_sign(dy, start.y, image_h);
-            let max_x = if sign_x > 0.0 {
-                (image_w - start.x).max(0.0)
-            } else {
-                start.x.max(0.0)
-            };
-            let max_y = if sign_y > 0.0 {
-                (image_h - start.y).max(0.0)
-            } else {
-                start.y.max(0.0)
-            };
-            let side = dx.abs().max(dy.abs()).min(max_x).min(max_y);
+            let requested = dx.abs().max(dy.abs());
+            let sign_x = expand_sign(dx, start.x, image_w, requested);
+            let sign_y = expand_sign(dy, start.y, image_h, requested);
+            let max_x = axis_room(start.x, image_w, sign_x);
+            let max_y = axis_room(start.y, image_h, sign_y);
+            let side = requested.min(max_x).min(max_y);
             Point2D::new(start.x + sign_x * side, start.y + sign_y * side)
         }
         _ => end,

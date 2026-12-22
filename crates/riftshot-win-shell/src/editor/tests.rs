@@ -89,6 +89,51 @@ fn windows_shift_constrain_from_the_far_edge_stays_inside() {
 }
 
 #[test]
+fn windows_shift_square_from_inside_the_last_pixel_grows_inward() {
+    let start = Point2D::new(99.5, 40.0);
+    let end = crate::editor::constrain_draw_point(
+        WinEditorTool::Crop,
+        start,
+        Point2D::new(99.5, 60.0),
+        true,
+        100,
+        80,
+    );
+    assert_eq!((end.x, end.y), (79.5, 60.0));
+
+    let base = RgbaImage::filled(100, 80, RgbaColor::white()).expect("valid");
+    let mut editor = WinEditorController::new(base);
+    editor.set_tool(WinEditorTool::Crop);
+    editor
+        .commit_stroke(&[start, end], None, None)
+        .expect("border shift crop stays above the 2px minimum");
+    assert_eq!(editor.image_dimensions(), (20, 20));
+}
+
+#[test]
+fn windows_shift_axis_line_on_the_image_edge_keeps_its_length() {
+    let top_leftward = crate::editor::constrain_draw_point(
+        WinEditorTool::Line,
+        Point2D::new(40.0, 0.0),
+        Point2D::new(10.0, 0.0),
+        true,
+        100,
+        80,
+    );
+    assert_eq!((top_leftward.x, top_leftward.y), (10.0, 0.0));
+
+    let left_downward = crate::editor::constrain_draw_point(
+        WinEditorTool::Arrow,
+        Point2D::new(0.0, 20.0),
+        Point2D::new(0.0, 50.0),
+        true,
+        100,
+        80,
+    );
+    assert_eq!((left_downward.x, left_downward.y), (0.0, 50.0));
+}
+
+#[test]
 fn win_editor_and_stitch_controllers_operate_end_to_end() {
     let base = RgbaImage::filled(120, 80, RgbaColor::white()).expect("valid");
     let mut editor = WinEditorController::new(base);
