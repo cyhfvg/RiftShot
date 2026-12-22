@@ -741,7 +741,9 @@ impl AnnotationSession {
         hollow_hit
     }
 
-    /// Returns the resize handle under `(x, y)` for the selected annotation.
+    /// Returns the nearest resize handle under `(x, y)` for the selected annotation.
+    ///
+    /// When handle hit squares overlap, the closest handle center wins.
     ///
     /// # Arguments
     /// * `&self` - Session reference.
@@ -751,7 +753,7 @@ impl AnnotationSession {
     /// * `viewport_scale` - Canvas zoom factor (image pixels per screen point).
     ///
     /// # Returns
-    /// * `Option<ResizeHandle>` - Hit handle, or `None` when `id` is absent or no handle is nearby.
+    /// * `Option<ResizeHandle>` - Nearest hit handle, or `None` when `id` is absent or no handle is nearby.
     ///
     /// # Errors / Exceptions
     /// * None.

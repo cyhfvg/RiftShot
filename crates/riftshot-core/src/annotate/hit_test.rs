@@ -101,7 +101,10 @@ fn box_handle_points(outline: SelectionOutline) -> Vec<ResizeHandlePoint> {
     .collect()
 }
 
-/// Returns the resize handle under `(px, py)` for a selected annotation.
+/// Returns the nearest resize handle under `(px, py)` for a selected annotation.
+///
+/// When several handle squares contain the point, the closest center wins so a
+/// small selection does not start an earlier handle's resize.
 ///
 /// # Arguments
 /// * `kind` - Annotation primitive.
@@ -110,7 +113,7 @@ fn box_handle_points(outline: SelectionOutline) -> Vec<ResizeHandlePoint> {
 /// * `viewport_scale` - Canvas zoom factor (image pixels per screen point).
 ///
 /// # Returns
-/// * `Option<ResizeHandle>` - Hit handle, or `None` when no handle is nearby.
+/// * `Option<ResizeHandle>` - Nearest hit handle, or `None` when no handle is nearby.
 ///
 /// # Errors / Exceptions
 /// * None.
@@ -126,13 +129,19 @@ pub(super) fn hit_test_handle(
     viewport_scale: f32,
 ) -> Option<ResizeHandle> {
     let radius = 10.0 / viewport_scale.max(0.01);
-    resize_handle_points(kind).into_iter().find_map(|handle| {
-        if (px - handle.point.x).abs() <= radius && (py - handle.point.y).abs() <= radius {
-            Some(handle.handle)
-        } else {
-            None
+    let mut best: Option<(ResizeHandle, f32)> = None;
+    for handle in resize_handle_points(kind) {
+        let dx = (px - handle.point.x).abs();
+        let dy = (py - handle.point.y).abs();
+        if dx > radius || dy > radius {
+            continue;
         }
-    })
+        let dist_sq = dx * dx + dy * dy;
+        if best.is_none_or(|(_, best_dist)| dist_sq < best_dist) {
+            best = Some((handle.handle, dist_sq));
+        }
+    }
+    best.map(|(handle, _)| handle)
 }
 
 /// Tests whether pixel point `(px, py)` hits a specific [`AnnotationKind`] within `tolerance`.
@@ -453,6 +462,39 @@ mod tests {
         assert_eq!(
             session.hit_test_handle(rect_id, x as f32, y as f32, 1.0),
             Some(ResizeHandle::TopLeft)
+        );
+
+        let small_id = session
+            .add_item(AnnotationKind::Rect {
+                x: 40.0,
+                y: 40.0,
+                width: 8.0,
+                height: 8.0,
+                stroke_color: RgbaColor::black(),
+                stroke_width: 2.0,
+                fill_color: None,
+                line_style: LineStyle::Solid,
+                corner_radius: 0.0,
+            })
+            .expect("small rect");
+        let small_handles = session.resize_handles(small_id).expect("small handles");
+        let top = small_handles
+            .iter()
+            .find(|handle| handle.handle == ResizeHandle::Top)
+            .expect("top");
+        let top_left = small_handles
+            .iter()
+            .find(|handle| handle.handle == ResizeHandle::TopLeft)
+            .expect("small top-left");
+        let gap = (top.point.x - top_left.point.x).hypot(top.point.y - top_left.point.y);
+        assert!(
+            gap < 10.0,
+            "small outline must place neighboring handles inside one 10px hit square, gap {gap}"
+        );
+        assert_eq!(
+            session.hit_test_handle(small_id, top.point.x, top.point.y, 1.0),
+            Some(ResizeHandle::Top),
+            "a point on the top handle must not start the earlier top-left resize"
         );
 
         let brush_id = session
