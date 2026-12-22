@@ -14,7 +14,8 @@ use super::WinEditorTool;
 use super::inline_text;
 use super::selection::selected_ids;
 use super::win32::{EDITOR, EditorWindowState};
-use crate::ui::CanvasViewport;
+use super::win32_canvas_paint::CanvasPaintSnapshot;
+use crate::ui::{CanvasProjection, CanvasViewport, handle_hit_viewport_scale, scale_for_dpi};
 
 /// Returns the zoom-scaled outline and annotation hit tolerance in image pixels.
 ///
@@ -33,6 +34,103 @@ use crate::ui::CanvasViewport;
 /// ```
 pub(super) fn outline_hit_tolerance(scale: f32) -> f32 {
     (8.0 / scale.max(0.01)).clamp(3.0, 32.0)
+}
+
+/// Builds the paint snapshot for the active editor tab.
+///
+/// # Arguments
+/// * `ed` - Editor window state.
+/// * `cw` - Canvas client width in pixels.
+/// * `ch` - Canvas client height in pixels.
+///
+/// # Returns
+/// * `Option<CanvasPaintSnapshot>` - Snapshot for [`super::win32_canvas_paint::paint_editor_canvas`], or `None` when no tab is active.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let snapshot = canvas_paint_snapshot(ed, cw, ch);
+/// ```
+pub(super) fn canvas_paint_snapshot(
+    ed: &EditorWindowState,
+    cw: i32,
+    ch: i32,
+) -> Option<CanvasPaintSnapshot> {
+    let tab = ed.workspace.active_tab()?;
+    let (iw, ih, ox, oy) = tab.display_layout();
+    let pad = scale_for_dpi(28, ed.dpi);
+    let vp = CanvasViewport::compute_zoomed(CanvasProjection {
+        client_w: cw,
+        client_h: ch,
+        img_w: iw as i32,
+        img_h: ih as i32,
+        scroll_x: tab.scroll_x,
+        scroll_y: tab.scroll_y,
+        pad,
+        zoom_millis: tab.zoom_millis,
+    })
+    .with_content_offset(ox as i32, oy as i32);
+    let selected_ids = selected_ids(&tab.ctrl);
+    let selected_outlines = selected_ids
+        .iter()
+        .filter_map(|id| tab.ctrl.session.selection_outline(*id))
+        .collect();
+    Some(CanvasPaintSnapshot {
+        img_w: iw as i32,
+        img_h: ih as i32,
+        dpi: ed.dpi,
+        rendered_bgra: std::sync::Arc::clone(&ed.rendered_bgra),
+        preview_pts: ed.stroke_points.clone(),
+        active_tool: ed.workspace.tool(),
+        stroke_width: ed.workspace.stroke_width(),
+        vp,
+        selected_outlines,
+        selected_handles: if selected_ids.len() == 1 {
+            selected_ids
+                .first()
+                .and_then(|id| tab.ctrl.session.resize_handles(*id))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        },
+        hover_handle: ed.hover_handle,
+        hover_outline: ed.hover_outline,
+        hover_preview_outline: ed.hover_preview_outline,
+        hover_image_pt: ed.hover_image_pt,
+    })
+}
+
+/// Hit-tests a resize handle with the Windows DPI-adjusted viewport scale.
+///
+/// # Arguments
+/// * `session` - Annotation session that owns the selected item.
+/// * `id` - Selected annotation identifier.
+/// * `ix` - Pointer X in image pixels.
+/// * `iy` - Pointer Y in image pixels.
+/// * `scale` - Canvas zoom (`zoom_millis / 1000`).
+/// * `dpi` - Effective monitor DPI used to size the painted handle.
+///
+/// # Returns
+/// * `Option<riftshot_core::capture_math::ResizeHandle>` - Hit handle, if any.
+///
+/// # Errors / Exceptions
+/// * None. Returns `None` when `id` is absent or no handle is nearby.
+///
+/// # Examples
+/// ```ignore
+/// let handle = selected_handle_at(&session, id, ix, iy, scale, dpi);
+/// ```
+pub(super) fn selected_handle_at(
+    session: &riftshot_core::annotate::AnnotationSession,
+    id: u64,
+    ix: f32,
+    iy: f32,
+    scale: f32,
+    dpi: u32,
+) -> Option<riftshot_core::capture_math::ResizeHandle> {
+    session.hit_test_handle(id, ix, iy, handle_hit_viewport_scale(scale, dpi))
 }
 
 /// Starts a resize gesture when the pointer hits a handle of the single selected annotation.
@@ -70,7 +168,11 @@ pub(super) fn try_begin_selected_handle_resize(
     let Some(id) = tab.ctrl.selected_id() else {
         return false;
     };
-    let Some(handle) = tab.ctrl.session.hit_test_handle(id, ix, iy, scale) else {
+    let Some(handle) =
+        tab.ctrl
+            .session
+            .hit_test_handle(id, ix, iy, handle_hit_viewport_scale(scale, ed.dpi))
+    else {
         return false;
     };
     ed.resizing_handle = Some(handle);
@@ -231,7 +333,9 @@ pub(super) fn refresh_select_hover(
     };
     let ids = selected_ids(&tab.ctrl);
     let handle = if ids.len() == 1 {
-        tab.ctrl.session.hit_test_handle(ids[0], ix, iy, scale)
+        tab.ctrl
+            .session
+            .hit_test_handle(ids[0], ix, iy, handle_hit_viewport_scale(scale, ed.dpi))
     } else {
         None
     };
