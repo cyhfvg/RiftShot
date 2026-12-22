@@ -6,6 +6,35 @@ use riftshot_core::image_buf::RgbaColor;
 
 use super::{WinEditorController, WinEditorTool, tool};
 
+/// Clamps an image-space pointer onto the screenshot, including the far edge.
+///
+/// The far edge is `width` by `height`, matching the macOS editor, so a drag to
+/// the border can cover the last pixel row and column.
+///
+/// # Arguments
+/// * `x` - Pointer X in image pixels.
+/// * `y` - Pointer Y in image pixels.
+/// * `width` - Screenshot width in pixels.
+/// * `height` - Screenshot height in pixels.
+///
+/// # Returns
+/// * [`Point2D`] - Point clamped to `0..=width` and `0..=height`.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```
+/// use riftshot_win_shell::editor::clamp_draw_point;
+///
+/// let edge = clamp_draw_point(140.0, -4.0, 100, 80);
+/// assert_eq!((edge.x, edge.y), (100.0, 0.0));
+/// ```
+#[must_use]
+pub fn clamp_draw_point(x: f32, y: f32, width: u32, height: u32) -> Point2D {
+    Point2D::new(x.clamp(0.0, width as f32), y.clamp(0.0, height as f32))
+}
+
 impl WinEditorController {
     /// Commits a multi-point stroke gesture according to the currently selected [`WinEditorTool`].
     ///

@@ -7,6 +7,42 @@ use riftshot_core::annotate::Point2D;
 use riftshot_core::image_buf::{RgbaColor, RgbaImage};
 
 #[test]
+fn windows_draw_clamp_includes_the_far_image_edge() {
+    let edge = crate::editor::clamp_draw_point(140.0, 90.0, 100, 80);
+    assert_eq!((edge.x, edge.y), (100.0, 80.0));
+
+    let base = RgbaImage::filled(100, 80, RgbaColor::white()).expect("valid");
+    let mut editor = WinEditorController::new(base);
+    editor.set_tool(WinEditorTool::Crop);
+    editor
+        .commit_stroke(
+            &[Point2D::new(0.0, 0.0), Point2D::new(100.0, 80.0)],
+            None,
+            None,
+        )
+        .expect("crop");
+    assert_eq!(editor.image_dimensions(), (100, 80));
+
+    let base = RgbaImage::filled(100, 80, RgbaColor::white()).expect("valid");
+    let mut editor = WinEditorController::new(base);
+    editor.set_tool(WinEditorTool::Rect);
+    let id = editor
+        .commit_stroke(
+            &[Point2D::new(0.0, 0.0), Point2D::new(100.0, 80.0)],
+            None,
+            None,
+        )
+        .expect("rect")
+        .expect("id");
+    match &editor.session.items()[0].kind {
+        riftshot_core::annotate::AnnotationKind::Rect { width, height, .. } => {
+            assert_eq!((*width, *height), (100.0, 80.0));
+        }
+        other => panic!("expected rect {id}, got {other:?}"),
+    }
+}
+
+#[test]
 fn win_editor_and_stitch_controllers_operate_end_to_end() {
     let base = RgbaImage::filled(120, 80, RgbaColor::white()).expect("valid");
     let mut editor = WinEditorController::new(base);

@@ -289,10 +289,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     return DownAction::None;
                 };
                 let (iw, ih) = tab.ctrl.image_dimensions();
-                let clamped_pt = Point2D::new(
-                    ix.clamp(0.0, (iw as f32 - 1.0).max(0.0)),
-                    iy.clamp(0.0, (ih as f32 - 1.0).max(0.0)),
-                );
+                let clamped_pt = super::clamp_draw_point(ix, iy, iw, ih);
                 let near_image =
                     ix >= -12.0 && ix <= iw as f32 + 12.0 && iy >= -12.0 && iy <= ih as f32 + 12.0;
                 match tool {
@@ -658,10 +655,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         (None, None) => DragPaint::None,
                     };
                 }
-                let clamped_pt = Point2D::new(
-                    ix.clamp(0.0, (iw as f32 - 1.0).max(0.0)),
-                    iy.clamp(0.0, (ih as f32 - 1.0).max(0.0)),
-                );
+                let clamped_pt = super::clamp_draw_point(ix, iy, iw, ih);
                 if active_tool == WinEditorTool::Eraser {
                     ed.hover_image_pt = Some(clamped_pt);
                 }
@@ -796,10 +790,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 let mut pts = std::mem::take(&mut ed.stroke_points);
                 let tab = ed.workspace.active_tab_mut()?;
                 let (iw, ih) = tab.ctrl.image_dimensions();
-                let clamped_end = Point2D::new(
-                    ix.clamp(0.0, (iw as f32 - 1.0).max(0.0)),
-                    iy.clamp(0.0, (ih as f32 - 1.0).max(0.0)),
-                );
+                let clamped_end = super::clamp_draw_point(ix, iy, iw, ih);
                 // SAFETY: `GetKeyState` has no preconditions.
                 let shift_down = unsafe { GetKeyState(i32::from(VK_SHIFT)) } < 0;
                 let final_end = if !active_tool.is_freehand() && !pts.is_empty() {
