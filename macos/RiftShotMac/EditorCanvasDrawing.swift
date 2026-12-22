@@ -223,7 +223,10 @@ extension EditorCanvasView {
         }
     }
 
-    /// Returns the handle name under `pt`, if any.
+    /// Returns the nearest handle name under `pt`, if any.
+    ///
+    /// When several handle squares contain the point, the closest center wins so a
+    /// small selection does not start an earlier handle's resize.
     ///
     /// - Parameters:
     ///   - pt: Query point in image coordinates.
@@ -238,12 +241,19 @@ extension EditorCanvasView {
         }
         let origin = contentOrigin
         let viewPt = CGPoint(x: pt.x + origin.x, y: pt.y + origin.y)
+        var bestName: String?
+        var bestDist = CGFloat.greatestFiniteMagnitude
         for (name, point) in selectedHandles {
-            if abs(viewPt.x - point.x) <= radius && abs(viewPt.y - point.y) <= radius {
-                return name
+            let dx = abs(viewPt.x - point.x)
+            let dy = abs(viewPt.y - point.y)
+            guard dx <= radius, dy <= radius else { continue }
+            let dist = hypot(dx, dy)
+            if dist < bestDist {
+                bestDist = dist
+                bestName = name
             }
         }
-        return nil
+        return bestName
     }
 
     /// Draws a soft translucent capsule trail matching `eraserNibDiameter` while dragging with the Eraser tool.

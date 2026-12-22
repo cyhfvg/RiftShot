@@ -199,6 +199,40 @@ pub const fn scale_for_dpi(px_at_96: i32, dpi: u32) -> i32 {
     rounded as i32
 }
 
+/// Returns the viewport scale Windows passes to annotation handle hit-testing.
+///
+/// Core keeps a `10` screen-pixel hit square at the supplied scale. Windows paints
+/// selection handles in physical pixels and enlarges a hovered handle to
+/// `scale_for_dpi(6, dpi)` half-size, so above 150% DPI the painted handle extends
+/// past that square. This scale widens the square just enough to cover the hovered
+/// handle, while leaving the 96-DPI radius unchanged.
+///
+/// # Arguments
+/// * `zoom` - Canvas zoom (`zoom_millis / 1000`).
+/// * `dpi` - Effective monitor DPI of the editor window.
+///
+/// # Returns
+/// * `f32` - Scale for [`riftshot_core::annotate::AnnotationSession::hit_test_handle`].
+///
+/// # Errors / Exceptions
+/// * None. Non-positive zoom is treated as `0.01`.
+///
+/// # Examples
+/// ```
+/// use riftshot_win_shell::ui::{handle_hit_viewport_scale, scale_for_dpi};
+///
+/// assert!((handle_hit_viewport_scale(1.0, 96) - 1.0).abs() < f32::EPSILON);
+/// let radius = 10.0 / handle_hit_viewport_scale(1.0, 192);
+/// assert!(radius >= scale_for_dpi(6, 192) as f32);
+/// ```
+#[must_use]
+pub fn handle_hit_viewport_scale(zoom: f32, dpi: u32) -> f32 {
+    let zoom = zoom.max(0.01);
+    let hovered_half = scale_for_dpi(6, dpi).max(2) as f32;
+    let screen_radius = 10.0_f32.max(hovered_half + 1.0);
+    10.0 * zoom / screen_radius
+}
+
 /// Converts an [`RgbaColor`] to a Win32 `COLORREF` (`0x00BBGGRR`).
 ///
 /// # Arguments
@@ -767,4 +801,24 @@ pub fn compute_magnifier_loupe_rect(
     ly = ly.clamp(min_y, max_y);
 
     (UiRect::new(lx, ly, loupe_w, total_h), grid_h)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{handle_hit_viewport_scale, scale_for_dpi};
+
+    #[test]
+    fn handle_hit_scale_covers_dpi_scaled_hovered_handle() {
+        assert!((handle_hit_viewport_scale(1.0, 96) - 1.0).abs() < f32::EPSILON);
+        let radius_192 = 10.0 / handle_hit_viewport_scale(1.0, 192);
+        assert!(
+            radius_192 >= scale_for_dpi(6, 192) as f32,
+            "192 DPI hovered handle half-size is {}, hit radius stayed {radius_192}",
+            scale_for_dpi(6, 192)
+        );
+        let radius_288 = 10.0 / handle_hit_viewport_scale(1.0, 288);
+        assert!(radius_288 >= scale_for_dpi(6, 288) as f32);
+        let zoomed = 10.0 / handle_hit_viewport_scale(2.0, 192) * 2.0;
+        assert!((zoomed - radius_192).abs() < 1e-4);
+    }
 }
