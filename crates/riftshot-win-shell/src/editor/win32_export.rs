@@ -147,12 +147,14 @@ pub(super) fn execute_save_action(hwnd: HWND, allow_alt_override: bool) -> bool 
 
 /// Copies the active tab composited image to the Windows clipboard and clears its dirty flag.
 ///
-/// `Ctrl+C` first duplicates a multi-selection 16 pixels down and right. The Copy button
+/// `Ctrl+C` first duplicates a multi-selection 16 pixels down and right. Auto-repeated
+/// presses and a live selection drag or handle resize skip that duplicate. The Copy button
 /// copies the image without changing the canvas.
 ///
 /// # Arguments
 /// * `hwnd` - Top-level Editor window handle.
 /// * `from_shortcut` - `true` when invoked via keyboard shortcut.
+/// * `from_repeat` - `true` when the shortcut is an auto-repeated key event.
 /// * `allow_alt_override` - `true` to honor `Alt` temporary quality inversion.
 ///
 /// # Returns
@@ -163,15 +165,25 @@ pub(super) fn execute_save_action(hwnd: HWND, allow_alt_override: bool) -> bool 
 ///
 /// # Examples
 /// ```ignore
-/// execute_copy_action(hwnd, false, true);
+/// execute_copy_action(hwnd, false, false, true);
 /// ```
-pub(super) fn execute_copy_action(hwnd: HWND, from_shortcut: bool, allow_alt_override: bool) {
-    if from_shortcut {
+pub(super) fn execute_copy_action(
+    hwnd: HWND,
+    from_shortcut: bool,
+    from_repeat: bool,
+    allow_alt_override: bool,
+) {
+    if from_shortcut && !from_repeat {
         let duplicated = EDITOR.with(|slot| {
             let mut guard = slot.borrow_mut();
             let Some(ed) = guard.as_mut().filter(|e| e.hwnd == hwnd) else {
                 return false;
             };
+            // A live move or resize owns the undo gesture. Duplicating now would
+            // close that gesture and switch the selection onto the copies.
+            if ed.dragging_selection || ed.resizing_handle.is_some() {
+                return false;
+            }
             let Some(tab) = ed.workspace.active_tab_mut() else {
                 return false;
             };

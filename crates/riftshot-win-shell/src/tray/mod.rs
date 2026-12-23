@@ -572,7 +572,9 @@ pub mod win32 {
             }
             if msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN {
                 // SAFETY: `msg.hwnd` was delivered by `GetMessageW` on this UI thread.
-                if unsafe { try_dispatch_editor_shortcut(msg.hwnd, msg.message, msg.wParam) } {
+                if unsafe {
+                    try_dispatch_editor_shortcut(msg.hwnd, msg.message, msg.wParam, msg.lParam)
+                } {
                     continue;
                 }
             }

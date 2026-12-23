@@ -574,6 +574,7 @@ pub fn close_all_editor_windows() {
 /// * `msg_hwnd` - Target window handle from `MSG::hwnd`.
 /// * `msg` - Win32 message ID (`WM_KEYDOWN` or `WM_SYSKEYDOWN`).
 /// * `wparam` - Virtual key code from `MSG::wParam`.
+/// * `lparam` - Message `LPARAM`, including the auto-repeat bit.
 ///
 /// # Returns
 /// * `bool` - `true` if the Editor window consumed the shortcut.
@@ -587,9 +588,14 @@ pub fn close_all_editor_windows() {
 /// # Examples
 /// ```ignore
 /// // SAFETY: `msg.hwnd` comes from `GetMessageW` on the UI thread.
-/// if unsafe { try_dispatch_editor_shortcut(msg.hwnd, msg.message, msg.wParam) } { continue; }
+/// if unsafe { try_dispatch_editor_shortcut(msg.hwnd, msg.message, msg.wParam, msg.lParam) } { continue; }
 /// ```
-pub unsafe fn try_dispatch_editor_shortcut(msg_hwnd: HWND, msg: u32, wparam: WPARAM) -> bool {
+pub unsafe fn try_dispatch_editor_shortcut(
+    msg_hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: windows_sys::Win32::Foundation::LPARAM,
+) -> bool {
     if (msg != WM_KEYDOWN && msg != WM_SYSKEYDOWN) || msg_hwnd.is_null() {
         return false;
     }
@@ -602,7 +608,7 @@ pub unsafe fn try_dispatch_editor_shortcut(msg_hwnd: HWND, msg: u32, wparam: WPA
     if !is_editor {
         return false;
     }
-    handle_editor_keydown(root, wparam)
+    handle_editor_keydown(root, wparam, lparam)
 }
 
 /// Win32 window procedure for the single top-level multi-tab modern annotation editor window.
@@ -864,7 +870,7 @@ unsafe extern "system" fn editor_wnd_proc(
             0
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
-            let _ = handle_editor_keydown(hwnd, wparam);
+            let _ = handle_editor_keydown(hwnd, wparam, lparam);
             0
         }
         windows_sys::Win32::UI::WindowsAndMessaging::WM_CLOSE => {

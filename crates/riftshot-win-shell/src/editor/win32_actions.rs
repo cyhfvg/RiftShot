@@ -810,7 +810,7 @@ pub(super) fn execute_editor_target_inner(
             }
         }
         EditorHitTarget::Copy => {
-            execute_copy_action(hwnd, false, allow_alt_override);
+            execute_copy_action(hwnd, false, false, allow_alt_override);
         }
         EditorHitTarget::SendToStitch => {
             let img_with_lbl = EDITOR.with(|slot| {
