@@ -6,7 +6,7 @@ Welcome to the engineering and user documentation for **RiftShot** — a single-
 
 | Document | Audience | Description |
 | :--- | :--- | :--- |
-| [README.md](../README.md) | Everyone (English) | English project overview, highlights, quick start, shortcuts, and CLI reference |
+| [README.md](../README.md) | Everyone (English) | English project overview, highlights, quick start, shortcuts, and CLI reference including `beautify` |
 | [README.zh-CN.md](../README.zh-CN.md) | Everyone (简体中文) | 简体中文项目总览、核心特性、快速开始、快捷键与 CLI 用法 |
 | [README.zh-TW.md](../README.zh-TW.md) | Everyone (繁體中文) | 繁體中文專案總覽、核心特性、快速開始、快捷鍵與 CLI 用法 |
 | [README.ja.md](../README.ja.md) | Everyone (日本語) | 日本語プロジェクト概要、主な機能、クイックスタート、ショートカット、CLI リファレンス |
