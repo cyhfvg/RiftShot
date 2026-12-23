@@ -305,6 +305,9 @@ pub(super) fn style_kinds(tool: WinEditorTool) -> &'static [StyleKind] {
 /// * `raw_w` - Drag width in pixels.
 /// * `raw_h` - Drag height in pixels.
 ///
+/// Edges are rounded to the nearest pixel so a drag that ends between pixels
+/// keeps the covered area instead of truncating toward zero.
+///
 /// # Returns
 /// * `CoreResult<Option<u64>>` - `Ok(None)` when the drag is too small or the crop is applied.
 ///
@@ -326,7 +329,16 @@ pub(super) fn apply_editor_crop(
     if raw_w < 2.0 || raw_h < 2.0 {
         return Ok(None);
     }
-    session.crop(x as i32, y as i32, raw_w as u32, raw_h as u32)?;
+    let left = x.round() as i32;
+    let top = y.round() as i32;
+    let right = (x + raw_w).round() as i32;
+    let bottom = (y + raw_h).round() as i32;
+    let width = right.saturating_sub(left);
+    let height = bottom.saturating_sub(top);
+    if width < 2 || height < 2 {
+        return Ok(None);
+    }
+    session.crop(left, top, width as u32, height as u32)?;
     *selected_id = None;
     Ok(None)
 }
