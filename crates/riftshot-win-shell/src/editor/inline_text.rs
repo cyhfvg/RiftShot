@@ -36,7 +36,7 @@ use super::WinEditorTool;
 use super::inline_text_ime::{
     cache_inline_ime_composition, clear_inline_ime_composition, complete_ime_composition,
     finish_inline_ime_composition, flush_inline_edit_messages, preserve_inline_ime_composition,
-    read_inline_edit_commit_text, snapshot_inline_edit_caption,
+    read_inline_edit_commit_text, snapshot_inline_edit_caption, snapshot_inline_ime_start_caption,
 };
 use super::win32::{EDITOR, show_error_box};
 use super::win32_actions::refresh_editor_canvas;
@@ -530,6 +530,9 @@ unsafe extern "system" fn inline_text_edit_subclass(
     } else if msg == windows_sys::Win32::UI::WindowsAndMessaging::WM_IME_COMPOSITION
         || msg == windows_sys::Win32::UI::WindowsAndMessaging::WM_IME_STARTCOMPOSITION
     {
+        if msg == windows_sys::Win32::UI::WindowsAndMessaging::WM_IME_STARTCOMPOSITION {
+            snapshot_inline_ime_start_caption(hwnd);
+        }
         let orig = subclass_orig_proc(hwnd);
         let result = if let Some(proc_fn) = orig {
             // SAFETY: `proc_fn` is the original `EDIT` procedure captured when the overlay started.
