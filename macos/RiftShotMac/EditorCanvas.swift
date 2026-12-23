@@ -93,6 +93,8 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     var lastSelectDragPt: CGPoint = .zero
     var resizingHandle: String?
     var lastResizeDragPt: CGPoint = .zero
+    /// True after a handle drag actually moved, so Esc without movement does not rewrite text.
+    var resizeMoved = false
     var marqueeStart: CGPoint?
     var marqueeRect: NSRect?
     var fileDragArmed = false
@@ -106,8 +108,9 @@ final class EditorCanvasView: NSView, NSDraggingSource {
 
     /// Cancels any in-progress stroke, selection drag, handle resize, or marquee box.
     ///
-    /// A cancelled text or callout resize still re-rasterizes at the current size so the
-    /// live preview does not stay blurry.
+    /// A cancelled text or callout resize that actually moved still re-rasterizes at the
+    /// current size so the live preview does not stay blurry. A handle click with no
+    /// movement only closes the undo group and leaves the annotation unchanged.
     ///
     /// - Parameters: None.
     /// - Returns: `true` if an active transient gesture was cancelled.
@@ -117,14 +120,16 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         let active = !strokePoints.isEmpty || draggingSelection || resizingHandle != nil || marqueeStart != nil || marqueeRect != nil || fileDragArmed
         guard active else { return false }
         let cancelledResize = resizingHandle
+        let resizeDidMove = resizeMoved
         let wasDragging = draggingSelection || cancelledResize != nil
         strokePoints.removeAll()
         draggingSelection = false
         resizingHandle = nil
+        resizeMoved = false
         marqueeStart = nil
         marqueeRect = nil
         fileDragArmed = false
-        if let handle = cancelledResize {
+        if let handle = cancelledResize, resizeDidMove {
             onFinishResize?(handle)
         } else if wasDragging {
             onEndSelectionDrag?()
