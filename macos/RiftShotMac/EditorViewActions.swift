@@ -26,6 +26,7 @@ extension EditorWindowController {
     /// - Throws: Never.
     /// - Example: Triggered by Undo button or configured Undo shortcut.
     func performUndo() {
+        commitInlineEditorIfNeeded()
         flushPendingTextStyleIfNeeded()
         guard let tab = activeTab else { return }
         do {
@@ -55,6 +56,7 @@ extension EditorWindowController {
     /// - Throws: Never.
     /// - Example: Triggered by Redo button or configured Redo shortcut.
     func performRedo() {
+        commitInlineEditorIfNeeded()
         flushPendingTextStyleIfNeeded()
         guard let tab = activeTab else { return }
         do {
@@ -82,6 +84,7 @@ extension EditorWindowController {
     /// - Throws: Never. Failures are shown in an alert.
     /// - Example: `transformActiveTab(flip: false)`
     func transformActiveTab(flip: Bool) {
+        commitInlineEditorIfNeeded()
         flushPendingTextStyleIfNeeded()
         guard let tab = activeTab else { return }
         do {
@@ -107,6 +110,7 @@ extension EditorWindowController {
     /// - Throws: Never.
     /// - Example: Triggered by Delete button or configured Delete shortcut.
     func deleteSelected() {
+        commitInlineEditorIfNeeded()
         flushPendingTextStyleIfNeeded()
         guard let tab = activeTab, let id = tab.selectedAnnotationID else { return }
         let ids = [id] + tab.extraSelectedIDs
@@ -187,6 +191,7 @@ extension EditorWindowController {
     /// - Throws: Never.
     /// - Example: Triggered by bottom-bar Copy button or `handleCopyShortcut()`.
     func copyComposited(allowOptionOverride: Bool = false) {
+        commitInlineEditorIfNeeded()
         flushPendingTextStyleIfNeeded()
         guard let tab = activeTab else { return }
         do {
@@ -246,6 +251,7 @@ extension EditorWindowController {
     /// - Throws: Never.
     /// - Example: Triggered by Send to Stitch button or configured shortcut.
     func sendToStitch() {
+        commitInlineEditorIfNeeded()
         flushPendingTextStyleIfNeeded()
         guard let tab = activeTab else { return }
         do {
@@ -264,6 +270,7 @@ extension EditorWindowController {
     /// - Throws: Never.
     /// - Example: Triggered by Stitch Tabs button.
     func stitchAllOpenTabs() {
+        commitInlineEditorIfNeeded()
         flushPendingTextStyleIfNeeded()
         guard tabs.count >= 2 else { return }
         do {
@@ -292,6 +299,7 @@ extension EditorWindowController {
     /// - Example: `saveComposited(tabID: id, allowOptionOverride: false)`
     @discardableResult
     func saveComposited(tabID: UUID? = nil, allowOptionOverride: Bool = false) -> Bool {
+        commitInlineEditorIfNeeded()
         flushPendingTextStyleIfNeeded()
         let tab: EditorTabItem
         if let tabID {

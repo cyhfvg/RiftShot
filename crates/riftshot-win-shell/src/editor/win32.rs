@@ -300,6 +300,7 @@ pub fn open_editor_window(image: RgbaImage, title: Option<String>) -> Result<()>
     if let Some((hwnd, canvas_hwnd)) = existing {
         // SAFETY: Checking whether the cached single Editor HWND is still alive.
         if unsafe { IsWindow(hwnd) } != 0 {
+            super::inline_text::commit_if_active();
             EDITOR.with(|slot| {
                 if let Some(ed) = slot.borrow_mut().as_mut() {
                     ed.workspace.open_tab(image, title);
@@ -754,6 +755,7 @@ unsafe extern "system" fn editor_wnd_proc(
             0
         }
         WM_LBUTTONDOWN => {
+            super::inline_text::commit_if_active();
             let tab_drag = EDITOR.with(|slot| {
                 let mut guard = slot.borrow_mut();
                 let ed = guard.as_mut()?;
@@ -874,6 +876,7 @@ unsafe extern "system" fn editor_wnd_proc(
             0
         }
         windows_sys::Win32::UI::WindowsAndMessaging::WM_CLOSE => {
+            super::inline_text::commit_if_active();
             if super::win32_actions::confirm_close_all_dirty(hwnd) {
                 // SAFETY: Destroying the live editor window after confirmation.
                 unsafe { windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd) };

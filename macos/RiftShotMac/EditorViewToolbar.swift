@@ -768,6 +768,7 @@ extension EditorWindowController {
     /// - Throws: Never.
     /// - Example: `selectTool(.arrow)`
     func selectTool(_ tool: EditorTool) {
+        commitInlineEditorIfNeeded()
         activeTool = tool
         canvasView.eraserNibDiameter = CoreBridge.eraserNibDiameter(for: strokeSize)
         canvasView.activeTool = tool

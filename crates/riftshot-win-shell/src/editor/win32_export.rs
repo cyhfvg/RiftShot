@@ -32,6 +32,7 @@ use crate::state::{
 /// let saved = execute_save_action_at(hwnd, 1, false);
 /// ```
 pub(super) fn execute_save_action_at(hwnd: HWND, index: usize, allow_alt_override: bool) -> bool {
+    super::inline_text::commit_if_active();
     let title = EDITOR.with(|slot| {
         slot.borrow()
             .as_ref()
@@ -173,6 +174,7 @@ pub(super) fn execute_copy_action(
     from_repeat: bool,
     allow_alt_override: bool,
 ) {
+    super::inline_text::commit_if_active();
     if from_shortcut && !from_repeat {
         let duplicated = EDITOR.with(|slot| {
             let mut guard = slot.borrow_mut();
