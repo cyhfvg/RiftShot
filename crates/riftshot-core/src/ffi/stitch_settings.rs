@@ -10,7 +10,7 @@ use crate::i18n::{available_locales, builtin_catalog, set_locale};
 use crate::icons::macos_icon_png;
 use crate::image_buf::RgbaImage;
 use crate::settings::{AboutMetadata, AppSettings, KeyCombo, PlatformKind, ShortcutAction};
-use crate::stitch::{StitchConfig, plan_stitch, stitch_owned_images};
+use crate::stitch::{StitchConfig, estimate_owned_images, plan_stitch, stitch_owned_images};
 
 use super::{
     DimensionEntry, RiftShotByteSlice, RiftShotImageResult, RiftShotResult, RiftShotRgbaSlice,
@@ -50,6 +50,63 @@ pub unsafe extern "C" fn riftshot_stitch_estimate_json(
         let dims: Vec<(u32, u32)> = entries.into_iter().map(|d| (d.width, d.height)).collect();
         let config: StitchConfig = serde_json::from_str(cfg_str)?;
         let plan = plan_stitch(&dims, &config)?;
+        Ok(serde_json::to_vec(&plan)?)
+    })
+}
+
+/// Estimates a stitch plan from RGBA8 pixels, trimming shared rows first when overlap is `Auto`.
+///
+/// Unlike [`riftshot_stitch_estimate_json`], this export can see the screenshot pixels, so
+/// `overlap_mode: "auto"` matches [`riftshot_stitch_rgba`].
+///
+/// # Arguments
+/// * `images_ptr` - Pointer to `count` [`RiftShotRgbaSlice`] structs.
+/// * `count` - Number of input images.
+/// * `config_json` - NUL-terminated UTF-8 JSON for [`StitchConfig`].
+///
+/// # Returns
+/// * [`RiftShotResult`] - UTF-8 JSON for [`crate::stitch::StitchPlan`] on success.
+///
+/// # Safety
+/// * `images_ptr` must be valid for `count` structs and every element's `data` valid for `len` bytes.
+/// * `config_json` must be a valid NUL-terminated C string.
+///
+/// # Errors / Exceptions
+/// * Returns [`FfiErrorCode::EmptyStitchInput`], [`FfiErrorCode::StitchMemoryLimitExceeded`],
+///   or validation errors on failure.
+///
+/// # Examples
+/// ```ignore
+/// let plan = unsafe { riftshot_stitch_estimate_rgba(slices.as_ptr(), slices.len(), cfg_cstr) };
+/// ```
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn riftshot_stitch_estimate_rgba(
+    images_ptr: *const RiftShotRgbaSlice,
+    count: usize,
+    config_json: *const c_char,
+) -> RiftShotResult {
+    ffi_guard_result(|| {
+        if count == 0 {
+            return Err(CoreError::EmptyStitchInput);
+        }
+        if images_ptr.is_null() {
+            return Err(CoreError::InvalidArgument {
+                detail: "images_ptr is null".to_string(),
+            });
+        }
+        // SAFETY: Caller guarantees `images_ptr` points to `count` initialized `RiftShotRgbaSlice` items.
+        let raw_slices = unsafe { std::slice::from_raw_parts(images_ptr, count) };
+        // SAFETY: Caller guarantees valid NUL-terminated C string.
+        let cfg_str = unsafe { read_c_str(config_json, "config_json") }?;
+        let config: StitchConfig = serde_json::from_str(cfg_str)?;
+
+        let mut owned = Vec::with_capacity(count);
+        for s in raw_slices {
+            // SAFETY: Caller guarantees each slice's `(data, len)` is readable.
+            let bytes = unsafe { read_bytes(s.data, s.len, "image.data") }?;
+            owned.push(RgbaImage::new(s.width, s.height, bytes.to_vec())?);
+        }
+        let plan = estimate_owned_images(&owned, &config)?;
         Ok(serde_json::to_vec(&plan)?)
     })
 }

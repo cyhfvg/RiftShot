@@ -646,7 +646,7 @@ public final class StitchWindowController: NSWindowController, NSWindowDelegate,
         }
     }
 
-    /// Recomputes live output dimensions/memory guard via `CoreBridge.stitchEstimate` and updates preview.
+    /// Recomputes live output dimensions/memory guard via pixel-aware `CoreBridge.stitchEstimate` and updates preview.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -663,14 +663,13 @@ public final class StitchWindowController: NSWindowController, NSWindowDelegate,
         }
 
         let cfg = currentConfig()
-        let dims = entries.map { ($0.image.width, $0.image.height) }
         do {
-            let plan = try CoreBridge.stitchEstimate(dimensions: dims, config: cfg)
+            let plan = try CoreBridge.stitchEstimate(images: entries.map(\.image), config: cfg)
             let rendered = try CoreBridge.stitch(images: entries.map(\.image), config: cfg)
             lastRendered = rendered
-            let outW = cfg.overlap_mode == "auto" ? rendered.width : plan.output_width
-            let outH = cfg.overlap_mode == "auto" ? rendered.height : plan.output_height
-            let outBytes = cfg.overlap_mode == "auto" ? UInt64(rendered.rgba.count) : plan.estimated_bytes
+            let outW = plan.output_width
+            let outH = plan.output_height
+            let outBytes = plan.estimated_bytes
             let mb = String(format: "%.2f", Double(outBytes) / (1024.0 * 1024.0))
             setSummary(
                 L.tr(

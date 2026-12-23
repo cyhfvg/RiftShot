@@ -38,7 +38,7 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 | `15` | `InvalidArgument` | Generic invalid input parameter (including shortcut validation conflicts) |
 | `99` | `InternalPanic` | Unexpected panic caught at the FFI boundary |
 
-## 3. Exported C ABI Functions (66 Symbols)
+## 3. Exported C ABI Functions (67 Symbols)
 
 ### Version & Cleanup
 - `const char *riftshot_core_version(void)`
@@ -84,7 +84,8 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 - `RiftShotResult riftshot_session_export_encoded(const RiftShotSessionHandle *handle, const char *options_json)`
 
 ### Multi-Image Stitcher
-- `RiftShotResult riftshot_stitch_estimate_json(const char *dimensions_json, const char *config_json)`
+- `RiftShotResult riftshot_stitch_estimate_json(const char *dimensions_json, const char *config_json)` — Plans from dimensions only. Auto overlap cannot trim without pixels.
+- `RiftShotResult riftshot_stitch_estimate_rgba(const RiftShotRgbaSlice *images_ptr, size_t count, const char *config_json)` — Plans from RGBA8 pixels and applies Auto overlap trim before the memory guard.
 - `RiftShotImageResult riftshot_stitch_rgba(const RiftShotRgbaSlice *images_ptr, size_t count, const char *config_json)`
 - `RiftShotImageResult riftshot_stitch_encoded(const RiftShotByteSlice *buffers_ptr, size_t count, const char *config_json)`
 
@@ -293,7 +294,7 @@ Supported `"type"` variants:
 
 ## Additional Exported C ABI Symbols (History & Session Handle Helpers)
 
-The following C ABI exports in [`crates/riftshot-core/include/riftshot_core.h`](../crates/riftshot-core/include/riftshot_core.h) complete the **66-symbol** core ABI surface:
+The following C ABI exports in [`crates/riftshot-core/include/riftshot_core.h`](../crates/riftshot-core/include/riftshot_core.h) complete the **67-symbol** core ABI surface:
 
 | Symbol | Purpose | Memory Rule |
 | :--- | :--- | :--- |

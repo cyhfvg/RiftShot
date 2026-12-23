@@ -327,6 +327,13 @@ RiftShotResult riftshot_stitch_estimate_json(
     const char *config_json
 );
 
+/** Estimates a stitch plan from RGBA8 pixels, applying Auto overlap trim when requested. */
+RiftShotResult riftshot_stitch_estimate_rgba(
+    const RiftShotRgbaSlice *images_ptr,
+    size_t count,
+    const char *config_json
+);
+
 /** Stitches an array of raw RGBA8 images into one RGBA8 image. */
 RiftShotImageResult riftshot_stitch_rgba(
     const RiftShotRgbaSlice *images_ptr,
