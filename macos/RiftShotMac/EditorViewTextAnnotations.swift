@@ -52,6 +52,9 @@ extension EditorWindowController {
         overlay.onCancel = { [weak self] in
             self?.setStatusText(L.tr("editor.status.none_selected"))
         }
+        overlay.shouldKeepEditingOnOutsideClick = { [weak self] event in
+            self?.inlineEditorShouldKeepOpen(for: event) ?? false
+        }
         overlay.start(
             on: canvasView,
             anchor: anchor,
@@ -310,7 +313,66 @@ extension EditorWindowController {
     /// - Throws: Never.
     /// - Example: `if hasActiveInlineTextEditor() { return }`
     func hasActiveInlineTextEditor() -> Bool {
-        canvasView.subviews.contains { $0 is InlineTextEditorOverlay }
+        activeInlineTextEditor() != nil
+    }
+
+    /// Returns the mounted in-canvas text or callout editor, if one is open.
+    ///
+    /// - Parameters: None.
+    /// - Returns: The live `InlineTextEditorOverlay`, or `nil` when none is mounted.
+    /// - Throws: Never.
+    /// - Example: `activeInlineTextEditor()?.restoreTypingFocus()`
+    func activeInlineTextEditor() -> InlineTextEditorOverlay? {
+        canvasView.subviews.compactMap { $0 as? InlineTextEditorOverlay }.first
+    }
+
+    /// Returns whether an outside click landed on the style bar and should leave the overlay open.
+    ///
+    /// - Parameters:
+    ///   - event: Mouse-down event delivered to the overlay monitor.
+    /// - Returns: `true` when the click hit the style row, including font, size, color, and callout chips.
+    /// - Throws: Never.
+    /// - Example: Called from the overlay outside-click monitor.
+    func inlineEditorShouldKeepOpen(for event: NSEvent) -> Bool {
+        guard let content = window?.contentView else { return false }
+        // `hitTest` expects a point in the receiver's superview coordinates.
+        let point = content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+        guard let hit = content.hitTest(point) else { return false }
+        return hit === styleScroll || hit.isDescendant(of: styleScroll)
+    }
+
+    /// Applies the current toolbar text style to the live overlay.
+    ///
+    /// The annotation under the overlay stays unchanged until the overlay commits.
+    ///
+    /// - Parameters:
+    ///   - restoreFocus: When `true`, returns typing focus to the overlay. Color-panel edits pass `false`.
+    /// - Returns: `true` when an overlay was updated.
+    /// - Throws: Never.
+    /// - Example: Called after a font, size, color, or callout-style chip change.
+    @discardableResult
+    func applyToolbarStyleToActiveInlineEditorIfNeeded(restoreFocus: Bool = true) -> Bool {
+        guard let overlay = activeInlineTextEditor() else { return false }
+        let calloutStyle: TextBoxStyleBridge? = {
+            if activeTool == .callout { return textBoxStyleBridge(for: activeCalloutStyle) }
+            guard let tab = activeTab,
+                  let id = tab.selectedAnnotationID,
+                  let kind = findAnnotationKindDict(in: tab.session, id: id),
+                  let type = kind["type"] as? String,
+                  type == "callout"
+            else { return nil }
+            return textBoxStyleBridge(for: activeCalloutStyle)
+        }()
+        overlay.applyLiveStyle(
+            fontFamily: activeFontFamily,
+            fontSize: CGFloat(fontSize),
+            color: activeColor,
+            style: calloutStyle
+        )
+        if restoreFocus {
+            overlay.restoreTypingFocus()
+        }
+        return true
     }
 
     /// Applies any delayed text or callout restyle immediately.
@@ -606,7 +668,7 @@ extension EditorWindowController {
                     fontSize: newSize,
                     color: self.activeColor,
                     tailTip: tip,
-                    style: styleStr
+                    style: self.activeCalloutStyle
                 )
             } else {
                 json = try self.buildTextAnnotationJSON(

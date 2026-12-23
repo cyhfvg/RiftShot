@@ -795,6 +795,7 @@ extension EditorWindowController {
         } else {
             applyStyleToSelection(recolor: true)
         }
+        _ = applyToolbarStyleToActiveInlineEditorIfNeeded(restoreFocus: false)
     }
 
     /// Presents the `⋯` overflow menu for secondary bottom-bar actions on narrow windows.
@@ -832,14 +833,16 @@ extension EditorWindowController {
     @objc private func overflowStitchAction() { sendToStitch() }
     @objc private func overflowStitchTabsAction() { stitchAllOpenTabs() }
 
-    /// Returns keyboard focus to the canvas unless an in-place text editor is still open.
+    /// Returns keyboard focus to the canvas, or restyles and refocuses an open in-place editor.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Called after a font or callout-style chip change.
     func restoreCanvasFocusUnlessInlineEditing() {
-        guard !hasActiveInlineTextEditor() else { return }
+        if applyToolbarStyleToActiveInlineEditorIfNeeded() {
+            return
+        }
         window?.makeFirstResponder(canvasView)
     }
 }
