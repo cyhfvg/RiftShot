@@ -520,6 +520,35 @@ pub(super) fn apply_callout_style_to_selected(
     Ok(changed)
 }
 
+/// True when a live canvas gesture should keep the copy shortcut from duplicating.
+///
+/// A selection move, handle resize, drawing stroke, crop rectangle, or marquee
+/// owns the pointer. Duplicating then would change the selection underneath it.
+///
+/// # Arguments
+/// * `dragging_selection` - `true` while a selection move is in progress.
+/// * `resizing` - `true` while a handle resize is in progress.
+/// * `stroke_or_marquee` - `true` while a stroke, crop, or marquee drag is in progress.
+///
+/// # Returns
+/// * `bool` - `true` when duplication must be skipped.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// assert!(copy_shortcut_gesture_blocks_duplicate(false, false, true));
+/// ```
+#[cfg(any(windows, test))]
+pub(super) fn copy_shortcut_gesture_blocks_duplicate(
+    dragging_selection: bool,
+    resizing: bool,
+    stroke_or_marquee: bool,
+) -> bool {
+    dragging_selection || resizing || stroke_or_marquee
+}
+
 /// Duplicates a multi-selection 16 pixels down and right as one undo step.
 ///
 /// A single selection is left unchanged. The copies become the new selection.

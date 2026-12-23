@@ -945,3 +945,19 @@ fn copy_shortcut_duplicates_a_multi_selection_as_one_undo_step() {
     assert!(editor.undo());
     assert_eq!(editor.session.items().len(), 2);
 }
+
+#[test]
+fn copy_shortcut_skips_duplicate_during_an_unfinished_stroke() {
+    assert!(!super::selection::copy_shortcut_gesture_blocks_duplicate(
+        false, false, false
+    ));
+    assert!(super::selection::copy_shortcut_gesture_blocks_duplicate(
+        true, false, false
+    ));
+    assert!(super::selection::copy_shortcut_gesture_blocks_duplicate(
+        false, true, false
+    ));
+    assert!(super::selection::copy_shortcut_gesture_blocks_duplicate(
+        false, false, true
+    ));
+}
