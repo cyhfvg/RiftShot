@@ -138,8 +138,9 @@ pub(super) fn finish_interrupted_text_resize(editor_hwnd: HWND, handle: Option<R
 
 /// Switches the active tool in the single Editor window, repaints the segmented capsule, and focuses the canvas.
 ///
-/// A tool switch during a text or callout handle resize re-rasterizes at the current size,
-/// matching mouse-up, so the glyphs do not stay on the bilinear preview.
+/// A tool switch during a text or callout handle resize re-rasterizes at the current size
+/// and rebuilds the canvas bitmap, matching mouse-up, so the glyphs do not stay on the
+/// bilinear preview.
 ///
 /// # Arguments
 /// * `editor_hwnd` - Top-level Editor window handle.
@@ -190,10 +191,18 @@ pub(super) fn select_editor_tool(editor_hwnd: HWND, tool: WinEditorTool) {
         }
         // Reflow style chips for the new tool and move the canvas below that row.
         layout_editor_controls(editor_hwnd);
-        // SAFETY: Repainting the canvas selection/eraser overlay and returning focus.
-        unsafe {
-            InvalidateRect(canvas_hwnd, ptr::null(), 0);
-            SetFocus(canvas_hwnd);
+        if interrupted {
+            // The canvas paints `rendered_bgra`. Re-rasterizing a text resize is not
+            // enough: that cache still holds the bilinear preview until it is rebuilt.
+            refresh_editor_canvas(editor_hwnd, None);
+            // SAFETY: Returning keyboard focus to the canvas after a tool switch.
+            unsafe { SetFocus(canvas_hwnd) };
+        } else {
+            // SAFETY: Repainting the canvas selection/eraser overlay and returning focus.
+            unsafe {
+                InvalidateRect(canvas_hwnd, ptr::null(), 0);
+                SetFocus(canvas_hwnd);
+            }
         }
     }
 }
