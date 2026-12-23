@@ -57,8 +57,14 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
     public var onCommit: ((InlineTextEditorResult) -> Void)?
     /// Cancels (Esc or empty text committed).
     public var onCancel: (() -> Void)?
+    /// Runs before the overlay reads its font size, so a typed toolbar size can land first.
+    public var onBeforeCommit: (() -> Void)?
+    /// Runs before a cancel finishes, so a typed toolbar size can be discarded.
+    public var onBeforeCancel: (() -> Void)?
     /// Returns `true` when an outside click should leave the overlay open, such as a style-bar chip.
     public var shouldKeepEditingOnOutsideClick: ((NSEvent) -> Bool)?
+    /// `true` when this overlay is editing a callout rather than plain text.
+    public private(set) var isCallout = false
 
     private let textView = NSTextView()
     private var isCommitted = false
@@ -83,19 +89,22 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
     ///   - fontSize: Starting font size in pixels/points.
     ///   - color: Foreground ink color.
     ///   - style: `TextBoxStyleBridge` controlling corner radius and backdrop of the editing box.
+    ///   - isCallout: `true` when the overlay is editing a callout bubble.
     /// - Returns: Initialized `InlineTextEditorOverlay`.
     /// - Throws: Never.
-    /// - Example: `let overlay = InlineTextEditorOverlay(fontFamily: nil, fontSize: 20, color: .red, style: .lightCard)`
+    /// - Example: `let overlay = InlineTextEditorOverlay(fontFamily: nil, fontSize: 20, color: .red, style: .lightCard, isCallout: true)`
     public init(
         fontFamily: String?,
         fontSize: CGFloat,
         color: NSColor,
-        style: TextBoxStyleBridge
+        style: TextBoxStyleBridge,
+        isCallout: Bool = false
     ) {
         self.fontFamily = fontFamily
         self.fontSize = max(8.0, min(200.0, fontSize))
         self.style = style
         self.inkColor = color
+        self.isCallout = isCallout
         super.init(frame: .zero)
         wantsLayer = true
         applyChrome()
@@ -244,12 +253,15 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
 
     /// Tears the overlay down without committing.
     ///
+    /// `onBeforeCancel` runs first so an uncommitted toolbar font size can be discarded.
+    ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: `overlay.cancel()`
     public func cancel() {
         guard !isCommitted else { return }
+        onBeforeCancel?()
         isCommitted = true
         removeMouseDownMonitor()
         removeFromSuperview()
@@ -258,12 +270,15 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
 
     /// Commits the current text when non-empty.
     ///
+    /// `onBeforeCommit` runs first so a typed toolbar font size is included.
+    ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: `overlay.commit()`
     public func commit() {
         guard !isCommitted else { return }
+        onBeforeCommit?()
         let trimmed = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             cancel()
