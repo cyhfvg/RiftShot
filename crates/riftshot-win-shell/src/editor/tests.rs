@@ -240,6 +240,21 @@ fn win_editor_supports_all_tools_and_brush_polylines() {
 }
 
 #[test]
+fn editor_crop_rounds_fractional_drag_edges() {
+    let base = RgbaImage::filled(40, 30, RgbaColor::white()).expect("valid");
+    let mut editor = WinEditorController::new(base);
+    editor.set_tool(WinEditorTool::Crop);
+    editor
+        .commit_stroke(
+            &[Point2D::new(4.6, 5.4), Point2D::new(20.4, 18.6)],
+            None,
+            None,
+        )
+        .expect("crop");
+    assert_eq!(editor.image_dimensions(), (15, 14));
+}
+
+#[test]
 fn selection_drag_undoes_as_one_step() {
     let base = RgbaImage::filled(160, 80, RgbaColor::white()).expect("valid");
     let mut editor = WinEditorController::new(base);
