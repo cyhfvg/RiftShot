@@ -141,6 +141,47 @@ fn pre_commit_caption() -> Option<String> {
     PRE_COMMIT_CAPTION.with(|slot| slot.borrow().clone())
 }
 
+/// Returns whether focus loss already wrote the finished composition into the caption.
+///
+/// A leftover `GCS_COMPSTR` that still matches the preserved unfinished string must not be
+/// inserted again after that write. A remaining composition that no longer matches the
+/// preserved string is still unfinished and is kept.
+///
+/// # Arguments
+/// * `snapshot` - Caption saved before focus loss, if any.
+/// * `after` - Caption read after completing the IME and flushing its messages.
+/// * `live_composition` - Current `GCS_COMPSTR`, or empty.
+/// * `preserved` - Composition saved before focus loss.
+///
+/// # Returns
+/// * `bool` - `true` when the changed caption should be committed without inserting leftover text.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// assert!(focus_loss_already_stored_composition(Some(""), "你好", "ni'hao", "ni'hao"));
+/// ```
+fn focus_loss_already_stored_composition(
+    snapshot: Option<&str>,
+    after: &str,
+    live_composition: &str,
+    preserved: &str,
+) -> bool {
+    let Some(snapshot) = snapshot else {
+        return false;
+    };
+    if snapshot == after {
+        return false;
+    }
+    if live_composition.is_empty() {
+        return true;
+    }
+    // The original unfinished string is leftover only after the caption left that string.
+    live_composition == preserved && after != live_composition
+}
+
 /// Drops a cancelled composition that never produced a result string.
 ///
 /// # Arguments
@@ -546,8 +587,21 @@ pub(super) fn read_inline_edit_commit_text(edit_hwnd: HWND) -> String {
     // SAFETY: `edit_hwnd` is still the live overlay while the commit text is read.
     let after = unsafe { read_window_text(edit_hwnd) };
     let live_composition = read_ime_string(edit_hwnd, GCS_COMPSTR);
-    if pre_commit_caption().is_some_and(|caption| caption != after) && live_composition.is_empty() {
-        // Focus loss already stored the finished composition. Keep that caption.
+    let preserved = preserved_inline_ime_composition();
+    if focus_loss_already_stored_composition(
+        pre_commit_caption().as_deref(),
+        &after,
+        &live_composition,
+        &preserved,
+    ) {
+        // Focus loss already wrote the finished composition. Keep that caption even if
+        // GCS_COMPSTR still holds the old unfinished string.
+        if !live_composition.is_empty() {
+            cancel_ime_composition(edit_hwnd);
+            flush_inline_edit_messages(edit_hwnd);
+            // SAFETY: `edit_hwnd` is still the live overlay after leftover composition is cancelled.
+            return unsafe { read_window_text(edit_hwnd) };
+        }
         return after;
     }
     // Read the result only after completing this composition, and only when that
@@ -570,7 +624,9 @@ pub(super) fn read_inline_edit_commit_text(edit_hwnd: HWND) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{insert_ime_at_selection, merge_ime_commit_text};
+    use super::{
+        focus_loss_already_stored_composition, insert_ime_at_selection, merge_ime_commit_text,
+    };
 
     /// An unfinished Pinyin composition is kept when completing the IME leaves the caption empty.
     #[test]
@@ -620,5 +676,39 @@ mod tests {
             "ni'haoni'hao"
         );
         assert_eq!(insert_ime_at_selection("ni'hao", "ni'hao", 6, 6), "ni'hao");
+    }
+
+    /// A leftover composition string is ignored after focus loss already stored the result.
+    #[test]
+    fn leftover_composition_is_ignored_after_focus_loss_wrote_the_result() {
+        assert!(focus_loss_already_stored_composition(
+            Some(""),
+            "你好",
+            "ni'hao",
+            "ni'hao"
+        ));
+        assert!(focus_loss_already_stored_composition(
+            Some("ni'hao"),
+            "你好",
+            "",
+            "ni'hao"
+        ));
+    }
+
+    /// A remaining composition that no longer matches the preserved string is still kept.
+    #[test]
+    fn remaining_composition_is_kept_when_the_caption_changed_partially() {
+        assert!(!focus_loss_already_stored_composition(
+            Some(""),
+            "你",
+            "hao",
+            "ni'hao"
+        ));
+        assert!(!focus_loss_already_stored_composition(
+            Some("ni'hao"),
+            "ni'hao",
+            "ni'hao",
+            "ni'hao"
+        ));
     }
 }
