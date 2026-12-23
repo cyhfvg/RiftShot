@@ -175,6 +175,55 @@ public enum CoreBridge {
         return try decodeJSON(StitchPlanDTO.self, from: data)
     }
 
+    /// Estimates a stitch plan from image pixels, applying Auto overlap trim when requested.
+    ///
+    /// - Parameters:
+    ///   - images: Ordered array of source RGBA8 images.
+    ///   - config: Stitch configuration and safety limits.
+    /// - Returns: Validated `StitchPlanDTO` after any Auto overlap trim.
+    /// - Throws: `CoreBridgeError` (including code `12` when memory/dimension limits are exceeded).
+    /// - Example: `let plan = try CoreBridge.stitchEstimate(images: queue, config: cfg)`
+    public static func stitchEstimate(
+        images: [CoreImageData],
+        config: StitchConfigDTO
+    ) throws -> StitchPlanDTO {
+        let cfgJson = try encodeJSON(config)
+        let pinnedData: [Data] = images.map(\.rgba)
+        var slices: [RiftShotRgbaSlice] = []
+        slices.reserveCapacity(images.count)
+
+        let buffers: [UnsafeMutableBufferPointer<UInt8>] = pinnedData.indices.map { i in
+            let count = pinnedData[i].count
+            let ptr = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: count)
+            _ = pinnedData[i].copyBytes(to: ptr)
+            return ptr
+        }
+        defer {
+            for b in buffers {
+                b.deallocate()
+            }
+        }
+
+        for i in images.indices {
+            slices.append(
+                RiftShotRgbaSlice(
+                    data: UnsafePointer(buffers[i].baseAddress),
+                    len: buffers[i].count,
+                    width: images[i].width,
+                    height: images[i].height
+                )
+            )
+        }
+
+        let data = try slices.withUnsafeBufferPointer { sliceBuf in
+            try cfgJson.withCString { cPtr in
+                let raw = riftshot_stitch_estimate_rgba(sliceBuf.baseAddress, sliceBuf.count, cPtr)
+                return try consumeResult(raw)
+            }
+        }
+        return try decodeJSON(StitchPlanDTO.self, from: data)
+    }
+
     /// Stitches multiple `CoreImageData` buffers into one image via `riftshot-core`.
     ///
     /// - Parameters:

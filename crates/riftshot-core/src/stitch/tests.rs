@@ -52,6 +52,21 @@ fn horizontal_alignment_and_resize_strategy_work() {
     // Second image starts at (215, 5)
     assert_eq!(stitched.pixel(215, 5), Some(RgbaColor::rgb(0, 255, 0)));
 }
+
+#[test]
+fn estimate_owned_images_matches_dimension_plan_when_overlap_is_off() {
+    let images = [
+        RgbaImage::filled(20, 10, RgbaColor::white()).expect("valid"),
+        RgbaImage::filled(20, 12, RgbaColor::black()).expect("valid"),
+    ];
+    let cfg = StitchConfig::default();
+    let from_pixels = estimate_owned_images(&images, &cfg).expect("estimate");
+    let from_dims = plan_stitch(&[(20, 10), (20, 12)], &cfg).expect("plan");
+    assert_eq!(
+        (from_pixels.output_width, from_pixels.output_height),
+        (from_dims.output_width, from_dims.output_height)
+    );
+}
 #[test]
 fn pixel_product_overflow_is_rejected_even_when_limits_are_unbounded() {
     let cfg = StitchConfig {
