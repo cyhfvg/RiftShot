@@ -83,7 +83,7 @@ extension EditorWindowController {
             guard let self else { return }
             self.activeFontFamily = opt.value.isEmpty ? nil : opt.value
             self.updateSelectedTextAnnotationIfNeeded()
-            self.window?.makeFirstResponder(self.canvasView)
+            self.restoreCanvasFocusUnlessInlineEditing()
         }
 
         fontSizeDropdown.setOptions(
@@ -96,14 +96,14 @@ extension EditorWindowController {
             self.fontSize = Float(Self.fontSizePresets[idx])
             self.fontSizeInput.textField.stringValue = "\(Self.fontSizePresets[idx])"
             self.updateSelectedTextAnnotationIfNeeded()
-            self.window?.makeFirstResponder(self.canvasView)
+            self.restoreCanvasFocusUnlessInlineEditing()
         }
 
         fontSizeInput.widthAnchor.constraint(equalToConstant: 52).isActive = true
         fontSizeInput.onCommit = { [weak self] raw in
             guard let self else { return }
             self.applyFontSizeString(raw)
-            self.window?.makeFirstResponder(self.canvasView)
+            self.restoreCanvasFocusUnlessInlineEditing()
         }
 
         calloutStyleDropdown.setOptions(
@@ -119,7 +119,7 @@ extension EditorWindowController {
             guard let self else { return }
             self.activeCalloutStyle = opt.value
             self.updateSelectedTextAnnotationIfNeeded()
-            self.window?.makeFirstResponder(self.canvasView)
+            self.restoreCanvasFocusUnlessInlineEditing()
         }
 
         func fillGroup(_ stack: NSStackView, _ views: [NSView]) {
@@ -795,6 +795,7 @@ extension EditorWindowController {
         } else {
             applyStyleToSelection(recolor: true)
         }
+        _ = applyToolbarStyleToActiveInlineEditorIfNeeded(restoreFocus: false)
     }
 
     /// Presents the `⋯` overflow menu for secondary bottom-bar actions on narrow windows.
@@ -831,5 +832,18 @@ extension EditorWindowController {
     @objc private func overflowBeautifyAction() { toggleBeautifyDrawer() }
     @objc private func overflowStitchAction() { sendToStitch() }
     @objc private func overflowStitchTabsAction() { stitchAllOpenTabs() }
+
+    /// Returns keyboard focus to the canvas, or restyles and refocuses an open in-place editor.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called after a font or callout-style chip change.
+    func restoreCanvasFocusUnlessInlineEditing() {
+        if applyToolbarStyleToActiveInlineEditorIfNeeded() {
+            return
+        }
+        window?.makeFirstResponder(canvasView)
+    }
 }
 

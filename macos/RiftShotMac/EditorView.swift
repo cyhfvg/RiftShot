@@ -90,6 +90,10 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     var activeCalloutStyle: String = "light_card"
     var activeFontFamily: String?
     var fontSize: Float = 20.0
+    /// Toolbar font size captured when the in-place editor opened.
+    var inlineEditorBaselineFontSize: Float?
+    /// When `true`, the next size-field commit only refreshes the field text.
+    var ignoreNextFontSizeFieldCommit = false
     /// Click-sized annotation created by the latest canvas click, if any.
     var lastClickCommit: (tabID: UUID, id: UInt64, point: CGPoint, undoCount: Int)?
     var styleDebounceWorkItem: DispatchWorkItem?
