@@ -42,7 +42,8 @@ public struct InlineTextEditorResult: Sendable {
 /// typed exactly where the burned glyphs will land (FEAT-03 Phase 1 inline WYSIWYG editor).
 ///
 /// Esc cancels, `⌘+Enter` commits, a click outside the overlay commits, and plain `Enter` inserts a
-/// newline. Empty text commits nothing.
+/// newline. Empty text commits nothing. A style-bar click can keep the overlay open so font, size,
+/// color, and callout chips update the live text instead of committing first.
 @MainActor
 public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
     /// Annotation padding in points shared with `riftshot-core` (`padding: 6` on Text/Callout).
@@ -56,12 +57,22 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
     public var onCommit: ((InlineTextEditorResult) -> Void)?
     /// Cancels (Esc or empty text committed).
     public var onCancel: (() -> Void)?
+    /// Runs before the overlay reads its font size, so a typed toolbar size can land first.
+    public var onBeforeCommit: (() -> Void)?
+    /// Runs before a cancel finishes, so a typed toolbar size can be discarded.
+    public var onBeforeCancel: (() -> Void)?
+    /// Returns `true` when an outside click should leave the overlay open, such as a style-bar chip.
+    public var shouldKeepEditingOnOutsideClick: ((NSEvent) -> Bool)?
+    /// `true` when this overlay is editing a callout rather than plain text.
+    public private(set) var isCallout = false
 
     private let textView = NSTextView()
     private var isCommitted = false
     private var fontFamily: String?
     private var fontSize: CGFloat
-    private let style: TextBoxStyleBridge
+    private var style: TextBoxStyleBridge
+    private var inkColor: NSColor
+    private var coversOriginalGlyphs = false
     private var minimumHeight: CGFloat = InlineTextEditorOverlay.lineGrowthStep + InlineTextEditorOverlay.annotationPadding * 2
     private nonisolated(unsafe) var mouseDownMonitor: Any?
 
@@ -78,34 +89,27 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
     ///   - fontSize: Starting font size in pixels/points.
     ///   - color: Foreground ink color.
     ///   - style: `TextBoxStyleBridge` controlling corner radius and backdrop of the editing box.
+    ///   - isCallout: `true` when the overlay is editing a callout bubble.
     /// - Returns: Initialized `InlineTextEditorOverlay`.
     /// - Throws: Never.
-    /// - Example: `let overlay = InlineTextEditorOverlay(fontFamily: nil, fontSize: 20, color: .red, style: .lightCard)`
+    /// - Example: `let overlay = InlineTextEditorOverlay(fontFamily: nil, fontSize: 20, color: .red, style: .lightCard, isCallout: true)`
     public init(
         fontFamily: String?,
         fontSize: CGFloat,
         color: NSColor,
-        style: TextBoxStyleBridge
+        style: TextBoxStyleBridge,
+        isCallout: Bool = false
     ) {
         self.fontFamily = fontFamily
         self.fontSize = max(8.0, min(200.0, fontSize))
         self.style = style
+        self.inkColor = color
+        self.isCallout = isCallout
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.isOpaque = false
-        layer?.cornerRadius = style.cornerRadius
-        layer?.borderWidth = 1.5
-        layer?.borderColor = DesignColors.primaryFocus.cgColor
-        switch style {
-        case .lightCard:
-            layer?.backgroundColor = NSColor.white.withAlphaComponent(0.94).cgColor
-        case .solidPill:
-            layer?.backgroundColor = color.cgColor
-        case .transparentHalo:
-            layer?.backgroundColor = NSColor.white.withAlphaComponent(0.92).cgColor
-        }
+        applyChrome()
         autoresizingMask = []
-        setupTextView(color: color, style: style)
+        setupTextView()
     }
 
     /// Unavailable Interface Builder initializer.
@@ -160,11 +164,8 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
         )
         host.addSubview(self)
         if !initialText.isEmpty {
-            // Cover the original glyphs. Solid-pill callouts keep their fill so light ink stays readable.
-            if style != .solidPill {
-                layer?.backgroundColor = NSColor.white.cgColor
-                layer?.isOpaque = true
-            }
+            coversOriginalGlyphs = true
+            applyChrome()
             textView.string = initialText
             textDidChange(Notification(name: NSText.didChangeNotification))
         }
@@ -189,6 +190,8 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
 
     /// Installs a local mouse-down monitor that commits when the user clicks outside the overlay.
     ///
+    /// Style-bar clicks can ask to keep editing, so a font or color chip does not commit first.
+    ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
@@ -202,13 +205,55 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
             guard event.window === self.window else { return event }
             let local = self.convert(event.locationInWindow, from: nil)
             if !self.bounds.contains(local) {
+                if self.shouldKeepEditingOnOutsideClick?(event) == true {
+                    return event
+                }
                 self.commit()
             }
             return event
         }
     }
 
+    /// Updates the live overlay font, size, color, and optional callout style without committing.
+    ///
+    /// - Parameters:
+    ///   - fontFamily: Font family to show while typing (`nil` uses the system font).
+    ///   - fontSize: Font size in pixels/points, clamped to `8...200`.
+    ///   - color: Foreground ink color.
+    ///   - style: Callout bubble preset, or `nil` to keep the current overlay style.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `overlay.applyLiveStyle(fontFamily: "Menlo", fontSize: 24, color: .red, style: nil)`
+    public func applyLiveStyle(
+        fontFamily: String?,
+        fontSize: CGFloat,
+        color: NSColor,
+        style: TextBoxStyleBridge?
+    ) {
+        self.fontFamily = fontFamily
+        self.fontSize = max(8.0, min(200.0, fontSize))
+        self.inkColor = color
+        if let style {
+            self.style = style
+        }
+        applyChrome()
+        applyTextAppearance()
+        textDidChange(Notification(name: NSText.didChangeNotification))
+    }
+
+    /// Returns keyboard focus to the overlay text view.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `overlay.restoreTypingFocus()`
+    public func restoreTypingFocus() {
+        window?.makeFirstResponder(textView)
+    }
+
     /// Tears the overlay down without committing.
+    ///
+    /// `onBeforeCancel` runs first so an uncommitted toolbar font size can be discarded.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -216,6 +261,7 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
     /// - Example: `overlay.cancel()`
     public func cancel() {
         guard !isCommitted else { return }
+        onBeforeCancel?()
         isCommitted = true
         removeMouseDownMonitor()
         removeFromSuperview()
@@ -223,6 +269,9 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
     }
 
     /// Commits the current text when non-empty.
+    ///
+    /// A non-empty commit runs `onBeforeCommit` first so a typed toolbar font size is included.
+    /// Empty text cancels without applying that size.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -235,6 +284,7 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
             cancel()
             return
         }
+        onBeforeCommit?()
         isCommitted = true
         removeMouseDownMonitor()
         let result = InlineTextEditorResult(
@@ -303,13 +353,11 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
 
     /// Builds the borderless transparent `NSTextView` with word wrap and annotation-padded insets.
     ///
-    /// - Parameters:
-    ///   - color: Foreground ink color.
-    ///   - style: Style driving the bubble text ink contrast.
+    /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Called from `init`.
-    private func setupTextView(color: NSColor, style: TextBoxStyleBridge) {
+    private func setupTextView() {
         textView.isRichText = false
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
@@ -327,15 +375,7 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
             width: CGFloat.greatestFiniteMagnitude,
             height: CGFloat.greatestFiniteMagnitude
         )
-        if style == .solidPill, let rgb = color.usingColorSpace(.sRGB) {
-            let luma = 0.299 * rgb.redComponent + 0.587 * rgb.greenComponent + 0.114 * rgb.blueComponent
-            textView.textColor = luma > 0.62 ? DesignColors.ink : DesignColors.onPrimary
-            textView.insertionPointColor = textView.textColor ?? DesignColors.onPrimary
-        } else {
-            textView.textColor = color
-            textView.insertionPointColor = color
-        }
-        textView.font = MacScreenCapture.resolveFont(family: fontFamily, size: fontSize)
+        applyTextAppearance()
         textView.delegate = self
         textView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(textView)
@@ -345,5 +385,52 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
             textView.topAnchor.constraint(equalTo: topAnchor),
             textView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+    }
+
+    /// Paints the overlay fill, border, and corner radius for the current style.
+    ///
+    /// Re-editing covers the original glyphs with an opaque fill, except solid-pill callouts
+    /// which keep their own fill so light ink stays readable.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called from `init` and `applyLiveStyle`.
+    private func applyChrome() {
+        layer?.cornerRadius = style.cornerRadius
+        layer?.borderWidth = 1.5
+        layer?.borderColor = DesignColors.primaryFocus.cgColor
+        if coversOriginalGlyphs, style != .solidPill {
+            layer?.backgroundColor = NSColor.white.cgColor
+            layer?.isOpaque = true
+            return
+        }
+        layer?.isOpaque = false
+        switch style {
+        case .lightCard:
+            layer?.backgroundColor = NSColor.white.withAlphaComponent(0.94).cgColor
+        case .solidPill:
+            layer?.backgroundColor = inkColor.cgColor
+        case .transparentHalo:
+            layer?.backgroundColor = NSColor.white.withAlphaComponent(0.92).cgColor
+        }
+    }
+
+    /// Applies the current font, size, and ink color to the embedded text view.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called from `setupTextView` and `applyLiveStyle`.
+    private func applyTextAppearance() {
+        if style == .solidPill, let rgb = inkColor.usingColorSpace(.sRGB) {
+            let luma = 0.299 * rgb.redComponent + 0.587 * rgb.greenComponent + 0.114 * rgb.blueComponent
+            textView.textColor = luma > 0.62 ? DesignColors.ink : DesignColors.onPrimary
+            textView.insertionPointColor = textView.textColor ?? DesignColors.onPrimary
+        } else {
+            textView.textColor = inkColor
+            textView.insertionPointColor = inkColor
+        }
+        textView.font = MacScreenCapture.resolveFont(family: fontFamily, size: fontSize)
     }
 }

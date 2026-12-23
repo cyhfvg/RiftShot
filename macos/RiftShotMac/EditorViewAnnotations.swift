@@ -169,6 +169,7 @@ extension EditorWindowController {
                     width: max(160, CGFloat(width)),
                     height: max(24, CGFloat(height)),
                     style: .transparentHalo,
+                    isCallout: false,
                     commit: { [weak self] text, family, size in
                         guard let self,
                               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -201,6 +202,7 @@ extension EditorWindowController {
                     width: max(160, CGFloat(width)),
                     height: max(24, CGFloat(height)),
                     style: textBoxStyleBridge(for: activeCalloutStyle),
+                    isCallout: true,
                     commit: { [weak self] text, family, size in
                         guard let self,
                               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -919,22 +921,35 @@ extension EditorWindowController {
 
     /// Parses and applies a user-entered font size string (such as `"24"` or `"24px"`) clamped to `8...200`.
     ///
+    /// After an inline editor commits or cancels, the next field commit only refreshes
+    /// the displayed size so a rounded field value cannot restyle the annotation.
+    ///
     /// - Parameters:
     ///   - raw: Raw text from `fontSizeInput`.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: `applyFontSizeString("24px")`
     func applyFontSizeString(_ raw: String) {
+        if ignoreNextFontSizeFieldCommit {
+            ignoreNextFontSizeFieldCommit = false
+            fontSizeInput.textField.stringValue = "\(Int(fontSize.rounded()))"
+            fontSizeDropdown.select(index: Self.nearestFontSizePresetIndex(for: fontSize))
+            return
+        }
         let cleaned = raw
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "px", with: "", options: .caseInsensitive)
             .replacingOccurrences(of: "pt", with: "", options: .caseInsensitive)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if let val = Float(cleaned), val.isFinite {
-            fontSize = max(8.0, min(200.0, val))
+            let next = max(8.0, min(200.0, val))
+            let unchanged = abs(next - fontSize) < 0.01
+            fontSize = next
             fontSizeInput.textField.stringValue = "\(Int(fontSize.rounded()))"
             fontSizeDropdown.select(index: Self.nearestFontSizePresetIndex(for: fontSize))
-            updateSelectedTextAnnotationIfNeeded()
+            if !unchanged {
+                updateSelectedTextAnnotationIfNeeded()
+            }
         } else {
             fontSizeInput.textField.stringValue = "\(Int(fontSize.rounded()))"
         }
