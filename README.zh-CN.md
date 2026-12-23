@@ -47,7 +47,7 @@
   - 使用系统原生 HTTPS（macOS `URLSession`、Windows `WinHTTP`）与纯 Rust FIPS 180-4 SHA-256 校验 `SHA256SUMS.txt`，Windows 端内置纯 Rust 进程内 ZIP 解压（不依赖 `PowerShell`/`tar.exe`/`cmd.exe`），采用同路径原子替换与失败自动回滚，零第三方动态库依赖。
   - 在 macOS 端，通过固定 Bundle Designated Requirement（`designated => identifier "dev.csan.riftshot"`）或 Apple Developer ID 签名配合原地原子替换 `.app`，升级后自动保留系统 TCC「屏幕录制」授权，无需重新授权。
 - **纯 Rust 编解码、复制/保存质量偏好与命令行模式（CLI）**：
-  - 内置纯 Rust 无损 RGB/RGBA PNG、保质 256 色索引 PNG8（保留原分辨率与文字锐度）、Baseline JPEG 与无损 WebP（`VP8L`）编解码，支持原生 GUI 与无头 CLI（`crop`、`annotate`、`stitch`、`convert`、`info`、`about`、`settings`、`update`）。
+  - 内置纯 Rust 无损 RGB/RGBA PNG、保质 256 色索引 PNG8（保留原分辨率与文字锐度）、Baseline JPEG 与无损 WebP（`VP8L`）编解码，支持原生 GUI 与无头 CLI（`crop`、`annotate`、`stitch`、`beautify`、`convert`、`info`、`about`、`settings`、`update`）。
   - 在「设置」中独立配置**复制偏好质量**（默认「压缩复制」）与**保存偏好质量**（默认「原图保存」）：日常 1 次点击零干扰；按住 **`⌥`（macOS）/ `Alt`（Windows）** 点击可单次临时反选；状态栏即时反馈模式与体积，macOS 保存弹窗内置快捷切换。
 
 ## 架构总览
