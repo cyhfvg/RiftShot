@@ -4,19 +4,24 @@ use std::cell::RefCell;
 use std::ptr;
 
 use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::UI::Controls::EM_GETSEL;
 use windows_sys::Win32::UI::Input::Ime::{
     CPS_CANCEL, CPS_COMPLETE, GCS_COMPSTR, GCS_RESULTSTR, ImmGenerateMessage,
     ImmGetCompositionStringW, ImmGetContext, ImmNotifyIME, ImmReleaseContext, NI_COMPOSITIONSTR,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage,
+    DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, SendMessageW, TranslateMessage, WM_CHAR,
+    WM_IME_COMPOSITION, WM_IME_KEYDOWN, WM_IME_KEYUP, WM_IME_REQUEST, WM_IME_SETCONTEXT,
+    WM_IME_STARTCOMPOSITION,
 };
 
 use crate::ui::gdi::read_window_text;
 
 thread_local! {
-    // Last unfinished composition seen on the inline editor, used when IMM32 is gone at commit.
+    // Live unfinished composition, cleared when that composition is confirmed or cancelled.
     static CACHED_IME_COMPOSITION: RefCell<String> = const { RefCell::new(String::new()) };
+    // Composition saved before focus loss can cancel it, used by the following overlay commit.
+    static PRESERVED_IME_COMPOSITION: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 /// Stores the current unfinished composition from the inline editor.
@@ -25,7 +30,7 @@ thread_local! {
 /// * `edit_hwnd` - Inline `EDIT` control that received an IME composition message.
 ///
 /// # Returns
-/// * `()` - Cache holds the latest `GCS_COMPSTR`, or stays unchanged when that string is empty.
+/// * `()` - Cache holds the latest `GCS_COMPSTR`, including an empty string when composition ended.
 ///
 /// # Safety
 /// * `edit_hwnd` must be a live window on the UI thread.
@@ -39,18 +44,44 @@ thread_local! {
 /// ```
 pub(super) fn cache_inline_ime_composition(edit_hwnd: HWND) {
     let composition = read_ime_string(edit_hwnd, GCS_COMPSTR);
+    CACHED_IME_COMPOSITION.with(|slot| *slot.borrow_mut() = composition);
+}
+
+/// Saves the current composition before focus loss can cancel it.
+///
+/// # Arguments
+/// * `edit_hwnd` - Inline `EDIT` control that is about to lose focus or commit.
+///
+/// # Returns
+/// * `()` - Preserved composition is the live `GCS_COMPSTR`, or the cache when IMM32 is empty.
+///
+/// # Safety
+/// * `edit_hwnd` must be a live window on the UI thread.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// preserve_inline_ime_composition(edit_hwnd);
+/// ```
+pub(super) fn preserve_inline_ime_composition(edit_hwnd: HWND) {
+    let mut composition = read_ime_string(edit_hwnd, GCS_COMPSTR);
+    if composition.is_empty() {
+        composition = cached_inline_ime_composition();
+    }
     if !composition.is_empty() {
-        CACHED_IME_COMPOSITION.with(|slot| *slot.borrow_mut() = composition);
+        PRESERVED_IME_COMPOSITION.with(|slot| *slot.borrow_mut() = composition);
     }
 }
 
-/// Clears the cached unfinished composition after the overlay commits or restarts.
+/// Clears cached and preserved composition after the overlay commits, cancels, or confirms text.
 ///
 /// # Arguments
 /// * None.
 ///
 /// # Returns
-/// * `()` - Cache is empty.
+/// * `()` - Both composition stores are empty.
 ///
 /// # Errors / Exceptions
 /// * None.
@@ -61,6 +92,31 @@ pub(super) fn cache_inline_ime_composition(edit_hwnd: HWND) {
 /// ```
 pub(super) fn clear_inline_ime_composition() {
     CACHED_IME_COMPOSITION.with(|slot| slot.borrow_mut().clear());
+    PRESERVED_IME_COMPOSITION.with(|slot| slot.borrow_mut().clear());
+}
+
+/// Drops a cancelled composition that never produced a result string.
+///
+/// # Arguments
+/// * `edit_hwnd` - Inline `EDIT` control that received `WM_IME_ENDCOMPOSITION`.
+///
+/// # Returns
+/// * `()` - Cache is cleared when no unfinished `GCS_COMPSTR` remains.
+///
+/// # Safety
+/// * `edit_hwnd` must be a live window on the UI thread.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// finish_inline_ime_composition(edit_hwnd);
+/// ```
+pub(super) fn finish_inline_ime_composition(edit_hwnd: HWND) {
+    if read_ime_string(edit_hwnd, GCS_COMPSTR).is_empty() {
+        CACHED_IME_COMPOSITION.with(|slot| slot.borrow_mut().clear());
+    }
 }
 
 /// Returns the cached unfinished composition, if any.
@@ -82,24 +138,85 @@ fn cached_inline_ime_composition() -> String {
     CACHED_IME_COMPOSITION.with(|slot| slot.borrow().clone())
 }
 
-/// Merges an `EDIT` caption with any IME composition that never landed in that caption.
+/// Returns the composition preserved for the current overlay commit, if any.
 ///
 /// # Arguments
-/// * `before` - Caption read before completing the IME.
-/// * `after` - Caption read after completing the IME and flushing its messages.
-/// * `composition` - Unfinished composition string, such as Pinyin `ni'hao`.
-/// * `result` - IME result string, if the input context already produced one.
+/// * None.
 ///
 /// # Returns
-/// * `String` - Caption to commit. A changed caption wins; otherwise a missing result or
-///   composition string is appended.
+/// * `String` - Preserved composition, or empty.
 ///
 /// # Errors / Exceptions
 /// * None.
 ///
 /// # Examples
 /// ```ignore
-/// let text = merge_ime_commit_text("", "", "ni'hao", "");
+/// let composition = preserved_inline_ime_composition();
+/// ```
+fn preserved_inline_ime_composition() -> String {
+    PRESERVED_IME_COMPOSITION.with(|slot| slot.borrow().clone())
+}
+
+/// Inserts unfinished IME text at the `EDIT` caret or selection.
+///
+/// # Arguments
+/// * `caption` - Current `EDIT` caption.
+/// * `insert` - Composition or result string to keep.
+/// * `start` - UTF-16 selection start from `EM_GETSEL`.
+/// * `end` - UTF-16 selection end from `EM_GETSEL`.
+///
+/// # Returns
+/// * `String` - Caption with `insert` placed at the selection, unless that span already holds it.
+///
+/// # Errors / Exceptions
+/// * None. Out-of-range selection indices are clamped to the caption.
+///
+/// # Examples
+/// ```ignore
+/// let text = insert_ime_at_selection("ab", "ni'hao", 1, 1);
+/// assert_eq!(text, "ani'haob");
+/// ```
+pub(super) fn insert_ime_at_selection(caption: &str, insert: &str, start: u32, end: u32) -> String {
+    if insert.is_empty() {
+        return caption.to_owned();
+    }
+    let mut wide: Vec<u16> = caption.encode_utf16().collect();
+    let insert_wide: Vec<u16> = insert.encode_utf16().collect();
+    let start = (start as usize).min(wide.len());
+    let end = (end as usize).min(wide.len()).max(start);
+    if end > start && wide[start..end] == insert_wide {
+        return caption.to_owned();
+    }
+    if start == end
+        && start + insert_wide.len() <= wide.len()
+        && wide[start..start + insert_wide.len()] == insert_wide
+    {
+        return caption.to_owned();
+    }
+    wide.splice(start..end, insert_wide);
+    String::from_utf16_lossy(&wide)
+}
+
+/// Merges an `EDIT` caption with any IME composition that never landed in that caption.
+///
+/// # Arguments
+/// * `before` - Caption read before completing the IME.
+/// * `after` - Caption read after completing the IME and flushing its messages.
+/// * `composition` - Unfinished composition string, such as Pinyin `ni'hao`.
+/// * `result` - IME result string produced by completing the current composition.
+/// * `sel_start` - UTF-16 caret or selection start captured before completing the IME.
+/// * `sel_end` - UTF-16 caret or selection end captured before completing the IME.
+///
+/// # Returns
+/// * `String` - Caption to commit. A changed caption wins; otherwise the current result or
+///   composition is inserted at the saved caret or selection.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let text = merge_ime_commit_text("", "", "ni'hao", "", 0, 0);
 /// assert_eq!(text, "ni'hao");
 /// ```
 pub(super) fn merge_ime_commit_text(
@@ -107,17 +224,18 @@ pub(super) fn merge_ime_commit_text(
     after: &str,
     composition: &str,
     result: &str,
+    sel_start: u32,
+    sel_end: u32,
 ) -> String {
     if after != before {
         return after.to_owned();
     }
-    if !result.is_empty() && !after.contains(result) {
-        return format!("{after}{result}");
-    }
-    if !composition.is_empty() && !after.contains(composition) {
-        return format!("{after}{composition}");
-    }
-    after.to_owned()
+    let insert = if !composition.is_empty() {
+        composition
+    } else {
+        result
+    };
+    insert_ime_at_selection(after, insert, sel_start, sel_end)
 }
 
 /// Reads one IMM32 composition or result string from the inline editor.
@@ -165,13 +283,49 @@ fn read_ime_string(edit_hwnd: HWND, kind: u32) -> String {
     }
 }
 
-/// Dispatches queued messages for the inline `EDIT` so an IME result can reach the caption.
+/// Reads the `EDIT` caret or selection as UTF-16 indices.
 ///
 /// # Arguments
-/// * `edit_hwnd` - Inline `EDIT` control whose queue should be drained.
+/// * `edit_hwnd` - Live inline `EDIT` control.
 ///
 /// # Returns
-/// * `()` - Pending messages for that control have been translated and dispatched.
+/// * `(u32, u32)` - Selection start and end, or `(0, 0)` when the control cannot be queried.
+///
+/// # Safety
+/// * `edit_hwnd` must be a live window on the UI thread.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let (start, end) = inline_edit_selection(edit_hwnd);
+/// ```
+fn inline_edit_selection(edit_hwnd: HWND) -> (u32, u32) {
+    let mut start = 0u32;
+    let mut end = 0u32;
+    // SAFETY: `edit_hwnd` is the live overlay; `EM_GETSEL` writes the two UTF-16 indices.
+    unsafe {
+        SendMessageW(
+            edit_hwnd,
+            EM_GETSEL,
+            &mut start as *mut u32 as usize,
+            &mut end as *mut u32 as isize,
+        );
+    }
+    (start, end)
+}
+
+/// Dispatches queued IME messages for the inline `EDIT` so a result can reach the caption.
+///
+/// Non-IME messages stay in the queue, so a pending `Escape` cannot cancel the overlay
+/// while focus loss is committing it.
+///
+/// # Arguments
+/// * `edit_hwnd` - Inline `EDIT` control whose IME messages should be drained.
+///
+/// # Returns
+/// * `()` - Pending IME messages for that control have been translated and dispatched.
 ///
 /// # Safety
 /// * `edit_hwnd` must be a live window on the UI thread.
@@ -184,18 +338,31 @@ fn read_ime_string(edit_hwnd: HWND, kind: u32) -> String {
 /// flush_inline_edit_messages(edit_hwnd);
 /// ```
 pub(super) fn flush_inline_edit_messages(edit_hwnd: HWND) {
+    const RANGES: [(u32, u32); 4] = [
+        (WM_CHAR, WM_CHAR),
+        (WM_IME_STARTCOMPOSITION, WM_IME_COMPOSITION),
+        (WM_IME_SETCONTEXT, WM_IME_REQUEST),
+        (WM_IME_KEYDOWN, WM_IME_KEYUP),
+    ];
     // SAFETY: Zeroed `MSG` is a valid empty message buffer for `PeekMessageW`.
     let mut msg = unsafe { std::mem::zeroed::<MSG>() };
     loop {
-        // SAFETY: `edit_hwnd` is the live overlay; only that control's queue is drained.
-        let pending = unsafe { PeekMessageW(&mut msg, edit_hwnd, 0, 0, PM_REMOVE) };
-        if pending == 0 {
-            break;
+        let mut dispatched = false;
+        for (min, max) in RANGES {
+            // SAFETY: `edit_hwnd` is the live overlay; only that control's queue is drained.
+            let pending = unsafe { PeekMessageW(&mut msg, edit_hwnd, min, max, PM_REMOVE) };
+            if pending == 0 {
+                continue;
+            }
+            // SAFETY: `msg` was filled by `PeekMessageW`.
+            unsafe {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            dispatched = true;
         }
-        // SAFETY: `msg` was filled by `PeekMessageW`.
-        unsafe {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+        if !dispatched {
+            break;
         }
     }
 }
@@ -282,8 +449,8 @@ fn notify_ime_composition(edit_hwnd: HWND, index: u32) {
 ///
 /// Completing a Chinese or Japanese composition can post the result after the current
 /// message returns. The composition string is snapshotted first, IME messages are flushed
-/// into the `EDIT`, and a still-unchanged caption keeps that snapshot so a tab switch
-/// cannot drop `ni'hao` or paste it onto the next screenshot.
+/// into the `EDIT`, and a still-unchanged caption keeps that snapshot at the caret so a tab
+/// switch cannot drop `ni'hao` or paste it onto the next screenshot.
 ///
 /// # Arguments
 /// * `edit_hwnd` - Live inline `EDIT` control.
@@ -302,18 +469,30 @@ fn notify_ime_composition(edit_hwnd: HWND, index: u32) {
 /// let text = read_inline_edit_commit_text(edit_hwnd);
 /// ```
 pub(super) fn read_inline_edit_commit_text(edit_hwnd: HWND) -> String {
+    preserve_inline_ime_composition(edit_hwnd);
     // SAFETY: `edit_hwnd` is the live `EDIT` control owned by this thread.
     let before = unsafe { read_window_text(edit_hwnd) };
+    let (sel_start, sel_end) = inline_edit_selection(edit_hwnd);
     let mut composition = read_ime_string(edit_hwnd, GCS_COMPSTR);
     if composition.is_empty() {
-        composition = cached_inline_ime_composition();
+        composition = preserved_inline_ime_composition();
     }
-    let result = read_ime_string(edit_hwnd, GCS_RESULTSTR);
     complete_ime_composition(edit_hwnd);
     flush_inline_edit_messages(edit_hwnd);
     // SAFETY: `edit_hwnd` is still the live overlay while the commit text is read.
     let after = unsafe { read_window_text(edit_hwnd) };
-    let merged = merge_ime_commit_text(&before, &after, &composition, &result);
+    let live_composition = read_ime_string(edit_hwnd, GCS_COMPSTR);
+    // Read the result only after completing this composition, and only when that
+    // composition is gone, so a leftover earlier result cannot replace `ni'hao`.
+    let result = if after == before && live_composition.is_empty() {
+        read_ime_string(edit_hwnd, GCS_RESULTSTR)
+    } else {
+        String::new()
+    };
+    if !live_composition.is_empty() {
+        composition = live_composition;
+    }
+    let merged = merge_ime_commit_text(&before, &after, &composition, &result, sel_start, sel_end);
     if merged != after {
         cancel_ime_composition(edit_hwnd);
         flush_inline_edit_messages(edit_hwnd);
@@ -323,14 +502,14 @@ pub(super) fn read_inline_edit_commit_text(edit_hwnd: HWND) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::merge_ime_commit_text;
+    use super::{insert_ime_at_selection, merge_ime_commit_text};
 
     /// An unfinished Pinyin composition is kept when completing the IME leaves the caption empty.
     #[test]
     fn unfinished_pinyin_is_kept_when_the_caption_does_not_change() {
-        assert_eq!(merge_ime_commit_text("", "", "ni'hao", ""), "ni'hao");
+        assert_eq!(merge_ime_commit_text("", "", "ni'hao", "", 0, 0), "ni'hao");
         assert_eq!(
-            merge_ime_commit_text("Hello ", "Hello ", "ni'hao", ""),
+            merge_ime_commit_text("Hello ", "Hello ", "ni'hao", "", 6, 6),
             "Hello ni'hao"
         );
     }
@@ -338,7 +517,30 @@ mod tests {
     /// A converted IME result already in the caption is not mixed with the old composition.
     #[test]
     fn converted_ime_result_replaces_the_unfinished_composition() {
-        assert_eq!(merge_ime_commit_text("", "你好", "ni'hao", ""), "你好");
-        assert_eq!(merge_ime_commit_text("", "", "ni'hao", "你好"), "你好");
+        assert_eq!(
+            merge_ime_commit_text("", "你好", "ni'hao", "", 0, 0),
+            "你好"
+        );
+        assert_eq!(merge_ime_commit_text("", "", "", "你好", 0, 0), "你好");
+        assert_eq!(
+            merge_ime_commit_text("", "", "ni'hao", "你好", 0, 0),
+            "ni'hao"
+        );
+    }
+
+    /// Earlier caption text that happens to match the composition does not hide new input.
+    #[test]
+    fn earlier_matching_text_does_not_drop_unfinished_composition() {
+        assert_eq!(
+            merge_ime_commit_text("ni'hao ", "ni'hao ", "ni'hao", "", 7, 7),
+            "ni'hao ni'hao"
+        );
+    }
+
+    /// Unfinished composition is inserted at the caret and replaces the current selection.
+    #[test]
+    fn unfinished_composition_is_inserted_at_the_caret() {
+        assert_eq!(insert_ime_at_selection("ab", "ni'hao", 1, 1), "ani'haob");
+        assert_eq!(insert_ime_at_selection("abcd", "ni'hao", 1, 3), "ani'haod");
     }
 }

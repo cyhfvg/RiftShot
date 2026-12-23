@@ -35,7 +35,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use super::WinEditorTool;
 use super::inline_text_ime::{
     cache_inline_ime_composition, clear_inline_ime_composition, complete_ime_composition,
-    flush_inline_edit_messages, read_inline_edit_commit_text,
+    finish_inline_ime_composition, flush_inline_edit_messages, preserve_inline_ime_composition,
+    read_inline_edit_commit_text,
 };
 use super::win32::{EDITOR, show_error_box};
 use super::win32_actions::refresh_editor_canvas;
@@ -539,6 +540,17 @@ unsafe extern "system" fn inline_text_edit_subclass(
         };
         cache_inline_ime_composition(hwnd);
         return result;
+    } else if msg == windows_sys::Win32::UI::WindowsAndMessaging::WM_IME_ENDCOMPOSITION {
+        let orig = subclass_orig_proc(hwnd);
+        let result = if let Some(proc_fn) = orig {
+            // SAFETY: `proc_fn` is the original `EDIT` procedure captured when the overlay started.
+            unsafe { CallWindowProcW(Some(proc_fn), hwnd, msg, wparam, lparam) }
+        } else {
+            // SAFETY: No original procedure was stored; `DefWindowProcW` is the Win32 fallback.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        };
+        finish_inline_ime_composition(hwnd);
+        return result;
     } else if msg == windows_sys::Win32::UI::WindowsAndMessaging::WM_KILLFOCUS {
         let is_overlay = INLINE_TEXT_EDIT.with(|slot| {
             slot.borrow()
@@ -564,6 +576,7 @@ unsafe extern "system" fn inline_text_edit_subclass(
                     false
                 }
             });
+            preserve_inline_ime_composition(hwnd);
             let orig = subclass_orig_proc(hwnd);
             // Forward `WM_KILLFOCUS` so the `EDIT` control flushes its buffer before the
             // deferred commit reads the text. Destruction happens in `WM_INLINE_TEXT_COMMIT`.
