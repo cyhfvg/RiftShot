@@ -81,7 +81,10 @@ pub(super) fn handle_editor_keydown(hwnd: HWND, wparam: WPARAM) -> bool {
             return false;
         }
         enum EscAction {
-            CancelGesture,
+            CancelGesture {
+                interrupted_resize: Option<riftshot_core::capture_math::ResizeHandle>,
+                was_moving: bool,
+            },
             CloseBeautify,
             ClearSelection,
             CloseWindow,
@@ -93,13 +96,18 @@ pub(super) fn handle_editor_keydown(hwnd: HWND, wparam: WPARAM) -> bool {
             };
             if !ed.stroke_points.is_empty() || ed.dragging_selection || ed.resizing_handle.is_some()
             {
+                let interrupted_resize = ed.resizing_handle;
+                let was_moving = ed.dragging_selection || interrupted_resize.is_some();
                 ed.stroke_points.clear();
                 ed.dragging_selection = false;
                 ed.resizing_handle = None;
                 if let Some(tab) = ed.workspace.active_tab_mut() {
                     tab.ctrl.session.end_drag_preview();
                 }
-                return EscAction::CancelGesture;
+                return EscAction::CancelGesture {
+                    interrupted_resize,
+                    was_moving,
+                };
             }
             if ed.beautify_drawer_open {
                 return EscAction::CloseBeautify;
@@ -114,7 +122,20 @@ pub(super) fn handle_editor_keydown(hwnd: HWND, wparam: WPARAM) -> bool {
             EscAction::CloseWindow
         });
         match action {
-            EscAction::CancelGesture => {
+            EscAction::CancelGesture {
+                interrupted_resize,
+                was_moving,
+            } => {
+                super::win32_actions::finish_interrupted_text_resize(hwnd, interrupted_resize);
+                if was_moving {
+                    EDITOR.with(|slot| {
+                        if let Some(ed) = slot.borrow_mut().as_mut().filter(|e| e.hwnd == hwnd)
+                            && let Some(tab) = ed.workspace.active_tab_mut()
+                        {
+                            tab.ctrl.end_move_gesture();
+                        }
+                    });
+                }
                 // SAFETY: Releasing any active mouse capture from the aborted gesture.
                 unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture() };
                 refresh_editor_canvas(hwnd, None);
