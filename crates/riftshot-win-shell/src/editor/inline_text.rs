@@ -4,8 +4,10 @@
 //! `EDIT` child window of the canvas at the click point instead of opening a modal prompt.
 //! `Enter` inserts a newline, `Esc` cancels, `Ctrl+Enter` commits, and losing focus commits
 //! non-empty text (an empty box is cancelled). Focus loss finishes IME composition, then posts
-//! the commit so the `EDIT` window is not destroyed inside `WM_KILLFOCUS`. On commit the text
-//! is read while the subclass still forwards `WM_GETTEXT` to the original `EDIT` procedure,
+//! the commit so the `EDIT` window is not destroyed inside `WM_KILLFOCUS`. An accepted commit
+//! also finishes IME composition before reading, so a tab switch, close, copy, or save keeps
+//! unconfirmed Chinese or Japanese input. On commit the text is read while the subclass still
+//! forwards `WM_GETTEXT` to the original `EDIT` procedure,
 //! then rasterized with the GDI system-font rasterizer and burned into the annotation session.
 //! A failed raster still commits the string so the core stroke font can draw it.
 
@@ -137,7 +139,9 @@ pub(crate) fn is_active() -> bool {
 /// Commits the active inline editor when one is mounted.
 ///
 /// Tab switches, closes, and exports must land the typed string on the current
-/// tab before the workspace or window changes. A missing overlay is a no-op.
+/// tab before the workspace or window changes. [`finish`] completes any unfinished
+/// IME composition before reading the control, so unconfirmed Chinese or Japanese
+/// input is kept. A missing overlay is a no-op.
 ///
 /// # Arguments
 /// * None.
@@ -646,7 +650,8 @@ fn schedule_inline_text_commit(edit_hwnd: HWND) {
 
 /// Commits (or cancels) the active inline editor and destroys the overlay.
 ///
-/// The typed string is read before the thread-local overlay slot is cleared. `GetWindowText`
+/// An accepted commit first completes any unfinished IME composition, then reads the
+/// typed string before the thread-local overlay slot is cleared. `GetWindowText`
 /// sends `WM_GETTEXT` through the subclass, and that subclass must still reach the original
 /// `EDIT` procedure or the caption is empty and the annotation is dropped.
 ///
@@ -672,6 +677,10 @@ pub(crate) fn finish(accept: bool) {
             INLINE_TEXT_EDIT.with(|slot| slot.borrow().as_ref().map(|state| state.edit_hwnd));
         match edit_hwnd.filter(|hwnd| !hwnd.is_null()) {
             Some(hwnd) => {
+                // Tab switch, close, copy, and save can commit while the overlay still
+                // owns an unfinished IME composition. Complete it before reading so
+                // unconfirmed Chinese or Japanese input is included.
+                complete_ime_composition(hwnd);
                 // SAFETY: `hwnd` is the live `EDIT` control owned by this thread.
                 let raw = unsafe { read_window_text(hwnd) };
                 let trimmed = raw.trim().to_string();
