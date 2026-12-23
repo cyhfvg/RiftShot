@@ -105,24 +105,33 @@ pub fn record_history_in(dir: &Path, image: &RgbaImage) -> CoreResult<HistoryEnt
 
 /// Writes `image` as a timestamped PNG inside `dir` and prunes older files beyond `limit`.
 ///
+/// A `limit` of `0` keeps no history files. The new screenshot is not written, and any
+/// existing history PNGs in `dir` are deleted.
+///
 /// # Arguments
 /// * `dir` - History directory path.
 /// * `image` - Screenshot to persist.
-/// * `stamp` - Local save timestamp used for filename generation.
 /// * `limit` - Maximum number of PNG entries to retain.
 ///
 /// # Returns
-/// * `CoreResult<PathBuf>` - Written history PNG path.
+/// * `CoreResult<HistoryEntry>` - The file that was written.
 ///
 /// # Errors / Exceptions
-/// * Returns a core error if directory creation, PNG encoding, or file writing fails.
+/// * Returns [`CoreError::InvalidArgument`] when `limit` is `0`, or when directory
+///   creation, PNG encoding, or file writing fails.
 ///
 /// # Examples
 /// ```ignore
-/// let path = record_history_limited(&dir, &img, stamp, 20)?;
+/// let entry = record_history_limited(&dir, &img, 20)?;
 /// ```
 fn record_history_limited(dir: &Path, image: &RgbaImage, limit: usize) -> CoreResult<HistoryEntry> {
     ensure_private_dir(dir)?;
+    if limit == 0 {
+        prune_history_dir(dir, 0)?;
+        return Err(CoreError::InvalidArgument {
+            detail: "history limit is 0".to_string(),
+        });
+    }
     let bytes = encode_image(image, EncodeOptions::default())?;
     let stamp = current_history_stamp();
     let (name, path) = create_private_history_file(dir, &stamp, &bytes)?;
@@ -619,6 +628,19 @@ mod tests {
         }
         let removed = clear_history_in(&dir).expect("clear");
         assert_eq!(removed, 3);
+        assert!(png_files(&dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn history_limit_zero_does_not_write_then_delete() {
+        let dir = std::env::temp_dir().join(format!("riftshot_hist_{}_zero", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let image = RgbaImage::filled(2, 2, RgbaColor::rgb(7, 7, 7)).expect("image");
+        record_history_in(&dir, &image).expect("seed");
+        assert_eq!(png_files(&dir).len(), 1);
+        let err = record_history_limited(&dir, &image, 0).expect_err("limit 0");
+        assert!(err.to_string().contains("history limit is 0"), "{err}");
         assert!(png_files(&dir).is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
