@@ -235,6 +235,11 @@ pub(super) unsafe extern "system" fn stitcher_wnd_proc(
                     rt.drag_drop_idx = Some(idx);
                     return (true, true);
                 }
+                if hit.is_none() && rt.geom.queue_well.contains(mx, my) && rt.selected_idx.is_some()
+                {
+                    rt.selected_idx = None;
+                    return (true, false);
+                }
                 (hit.is_some() || rt.focused_stepper.is_some(), false)
             });
             if !matches!(
