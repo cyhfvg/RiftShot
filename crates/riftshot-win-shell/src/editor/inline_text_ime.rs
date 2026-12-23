@@ -24,9 +24,10 @@ thread_local! {
     static PRESERVED_IME_COMPOSITION: RefCell<String> = const { RefCell::new(String::new()) };
     // Caption captured before focus loss completes the IME, so a later commit can see that write.
     static PRE_COMMIT_CAPTION: RefCell<Option<String>> = const { RefCell::new(None) };
-    // Caption captured before the IME writes composition into the EDIT, so a lagging caption
-    // can be distinguished from composition that is already visible.
+    // Caption and caret captured before the IME writes composition into the EDIT, so a lagging
+    // caption can be distinguished from composition that is already visible.
     static COMPOSITION_START_CAPTION: RefCell<Option<String>> = const { RefCell::new(None) };
+    static COMPOSITION_START_SEL: RefCell<(u32, u32)> = const { RefCell::new((0, 0)) };
 }
 
 /// Stores the current unfinished composition from the inline editor.
@@ -77,27 +78,81 @@ pub(super) fn snapshot_inline_ime_start_caption(edit_hwnd: HWND) {
     }
     // SAFETY: `edit_hwnd` is the live `EDIT` control owned by this thread.
     let caption = unsafe { read_window_text(edit_hwnd) };
+    let selection = inline_edit_selection(edit_hwnd);
     COMPOSITION_START_CAPTION.with(|slot| *slot.borrow_mut() = Some(caption));
+    COMPOSITION_START_SEL.with(|slot| *slot.borrow_mut() = selection);
 }
 
-/// Returns whether the current caption already shows the unfinished composition.
+/// Returns whether `caption` already shows `composition` from the saved composition start.
+///
+/// A caption change alone is not enough. The unfinished string must be the text inserted at
+/// the caret that was saved when composition started.
 ///
 /// # Arguments
 /// * `caption` - Current `EDIT` caption.
+/// * `composition` - Unfinished composition or remainder string.
 ///
 /// # Returns
-/// * `bool` - `true` when composition started and the caption has changed since then.
+/// * `bool` - `true` when the caption matches the start caption plus that unfinished string.
 ///
 /// # Errors / Exceptions
 /// * None. A missing start snapshot is treated as composition not yet written into the caption.
 ///
 /// # Examples
 /// ```ignore
-/// let visible = composition_is_in_caption("ni'hao");
+/// let visible = composition_is_in_caption("ni'hao", "ni'hao");
 /// ```
-fn composition_is_in_caption(caption: &str) -> bool {
-    COMPOSITION_START_CAPTION
-        .with(|slot| slot.borrow().as_ref().is_some_and(|start| start != caption))
+fn composition_is_in_caption(caption: &str, composition: &str) -> bool {
+    if composition.is_empty() {
+        return false;
+    }
+    COMPOSITION_START_CAPTION.with(|slot| {
+        let Some(start) = slot.borrow().clone() else {
+            return false;
+        };
+        let (sel_start, sel_end) = COMPOSITION_START_SEL.with(|sel| *sel.borrow());
+        caption == insert_ime_at_selection(&start, composition, sel_start, sel_end, false)
+    })
+}
+
+/// Returns whether a partial-conversion remainder is already visible in `after`.
+///
+/// # Arguments
+/// * `before` - Caption read before completing the IME.
+/// * `after` - Caption read after completing the IME.
+/// * `original` - Composition captured before completing the IME.
+/// * `remainder` - Unfinished remainder still reported by `GCS_COMPSTR`.
+/// * `sel_start` - UTF-16 caret or selection start after completion.
+/// * `sel_end` - UTF-16 caret or selection end after completion.
+///
+/// # Returns
+/// * `bool` - `true` when the original composition was visible and `after` already shows the remainder.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let visible = remainder_is_in_caption("nihao", "你hao", "nihao", "hao", 3, 3);
+/// ```
+fn remainder_is_in_caption(
+    before: &str,
+    after: &str,
+    original: &str,
+    remainder: &str,
+    sel_start: u32,
+    sel_end: u32,
+) -> bool {
+    if remainder.is_empty() || !composition_is_in_caption(before, original) {
+        return false;
+    }
+    let wide: Vec<u16> = after.encode_utf16().collect();
+    let insert_wide: Vec<u16> = remainder.encode_utf16().collect();
+    let start = (sel_start as usize).min(wide.len());
+    let end = (sel_end as usize).min(wide.len()).max(start);
+    start == end
+        && start >= insert_wide.len()
+        && wide[start - insert_wide.len()..start] == insert_wide
 }
 
 /// Saves the current composition before focus loss can cancel it.
@@ -148,6 +203,7 @@ pub(super) fn clear_inline_ime_composition() {
     PRESERVED_IME_COMPOSITION.with(|slot| slot.borrow_mut().clear());
     PRE_COMMIT_CAPTION.with(|slot| *slot.borrow_mut() = None);
     COMPOSITION_START_CAPTION.with(|slot| *slot.borrow_mut() = None);
+    COMPOSITION_START_SEL.with(|slot| *slot.borrow_mut() = (0, 0));
 }
 
 /// Saves the `EDIT` caption before focus loss completes the IME.
@@ -255,7 +311,6 @@ fn focus_loss_already_stored_composition(
 pub(super) fn finish_inline_ime_composition(edit_hwnd: HWND) {
     if read_ime_string(edit_hwnd, GCS_COMPSTR).is_empty() {
         CACHED_IME_COMPOSITION.with(|slot| slot.borrow_mut().clear());
-        COMPOSITION_START_CAPTION.with(|slot| *slot.borrow_mut() = None);
     }
 }
 
@@ -403,7 +458,7 @@ pub(super) fn merge_ime_commit_text(input: &ImeCommitMerge<'_>) -> String {
                 input.composition,
                 input.sel_start,
                 input.sel_end,
-                false,
+                input.composition_in_caption,
             );
         }
         return input.after.to_owned();
@@ -678,13 +733,15 @@ pub(super) fn read_inline_edit_commit_text(edit_hwnd: HWND) -> String {
     }
     let had_composition = !composition.is_empty();
     let original_composition = composition.clone();
+    // Capture visibility before completing the IME. ENDCOMPOSITION can clear GCS_COMPSTR
+    // during that completion, and the start snapshot must still be available.
+    let original_in_caption = composition_is_in_caption(&before, &original_composition);
     complete_ime_composition(edit_hwnd);
     flush_inline_edit_messages(edit_hwnd);
     // SAFETY: `edit_hwnd` is still the live overlay while the commit text is read.
     let after = unsafe { read_window_text(edit_hwnd) };
     let live_composition = read_ime_string(edit_hwnd, GCS_COMPSTR);
     let preserved = preserved_inline_ime_composition();
-    let composition_in_caption = composition_is_in_caption(&before);
     if focus_loss_already_stored_composition(
         pre_commit_caption().as_deref(),
         &after,
@@ -716,6 +773,18 @@ pub(super) fn read_inline_edit_commit_text(edit_hwnd: HWND) -> String {
     } else {
         (sel_start, sel_end)
     };
+    let composition_in_caption = if after != before && composition != original_composition {
+        remainder_is_in_caption(
+            &before,
+            &after,
+            &original_composition,
+            &composition,
+            merge_start,
+            merge_end,
+        )
+    } else {
+        original_in_caption
+    };
     let merged = merge_ime_commit_text(&ImeCommitMerge {
         before: &before,
         after: &after,
@@ -734,202 +803,5 @@ pub(super) fn read_inline_edit_commit_text(edit_hwnd: HWND) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{
-        ImeCommitMerge, focus_loss_already_stored_composition, insert_ime_at_selection,
-        merge_ime_commit_text,
-    };
-
-    /// An unfinished Pinyin composition is kept when completing the IME leaves the caption empty.
-    #[test]
-    fn unfinished_pinyin_is_kept_when_the_caption_does_not_change() {
-        assert_eq!(
-            merge_ime_commit_text(&ImeCommitMerge {
-                before: "",
-                after: "",
-                composition: "ni'hao",
-                original_composition: "ni'hao",
-                result: "",
-                sel_start: 0,
-                sel_end: 0,
-                composition_in_caption: false,
-            }),
-            "ni'hao"
-        );
-        assert_eq!(
-            merge_ime_commit_text(&ImeCommitMerge {
-                before: "Hello ",
-                after: "Hello ",
-                composition: "ni'hao",
-                original_composition: "ni'hao",
-                result: "",
-                sel_start: 6,
-                sel_end: 6,
-                composition_in_caption: false,
-            }),
-            "Hello ni'hao"
-        );
-    }
-
-    /// A converted IME result already in the caption is not mixed with the old composition.
-    #[test]
-    fn converted_ime_result_replaces_the_unfinished_composition() {
-        assert_eq!(
-            merge_ime_commit_text(&ImeCommitMerge {
-                before: "",
-                after: "你好",
-                composition: "ni'hao",
-                original_composition: "ni'hao",
-                result: "",
-                sel_start: 0,
-                sel_end: 0,
-                composition_in_caption: true,
-            }),
-            "你好"
-        );
-        assert_eq!(
-            merge_ime_commit_text(&ImeCommitMerge {
-                before: "",
-                after: "",
-                composition: "",
-                original_composition: "",
-                result: "你好",
-                sel_start: 0,
-                sel_end: 0,
-                composition_in_caption: false,
-            }),
-            "你好"
-        );
-        assert_eq!(
-            merge_ime_commit_text(&ImeCommitMerge {
-                before: "",
-                after: "",
-                composition: "ni'hao",
-                original_composition: "ni'hao",
-                result: "你好",
-                sel_start: 0,
-                sel_end: 0,
-                composition_in_caption: false,
-            }),
-            "ni'hao"
-        );
-    }
-
-    /// Earlier caption text that happens to match the composition does not hide new input.
-    #[test]
-    fn earlier_matching_text_does_not_drop_unfinished_composition() {
-        assert_eq!(
-            merge_ime_commit_text(&ImeCommitMerge {
-                before: "ni'hao ",
-                after: "ni'hao ",
-                composition: "ni'hao",
-                original_composition: "ni'hao",
-                result: "",
-                sel_start: 7,
-                sel_end: 7,
-                composition_in_caption: false,
-            }),
-            "ni'hao ni'hao"
-        );
-    }
-
-    /// Unfinished composition is inserted at the caret and replaces the current selection.
-    #[test]
-    fn unfinished_composition_is_inserted_at_the_caret() {
-        assert_eq!(
-            insert_ime_at_selection("ab", "ni'hao", 1, 1, false),
-            "ani'haob"
-        );
-        assert_eq!(
-            insert_ime_at_selection("abcd", "ni'hao", 1, 3, false),
-            "ani'haod"
-        );
-    }
-
-    /// Text after a collapsed caret is not treated as the unfinished composition.
-    #[test]
-    fn matching_text_after_the_caret_does_not_hide_composition() {
-        assert_eq!(
-            insert_ime_at_selection("ni'hao", "ni'hao", 0, 0, false),
-            "ni'haoni'hao"
-        );
-        assert_eq!(
-            insert_ime_at_selection("ni'hao", "ni'hao", 6, 6, true),
-            "ni'hao"
-        );
-    }
-
-    /// A repeated unfinished composition is kept when the caption still holds the earlier text.
-    #[test]
-    fn repeated_composition_is_kept_when_the_caption_lags() {
-        assert_eq!(
-            insert_ime_at_selection("ni'hao", "ni'hao", 6, 6, false),
-            "ni'haoni'hao"
-        );
-        assert_eq!(
-            merge_ime_commit_text(&ImeCommitMerge {
-                before: "ni'hao",
-                after: "ni'hao",
-                composition: "ni'hao",
-                original_composition: "ni'hao",
-                result: "",
-                sel_start: 6,
-                sel_end: 6,
-                composition_in_caption: false,
-            }),
-            "ni'haoni'hao"
-        );
-    }
-
-    /// A partial conversion keeps the unfinished remainder after the converted prefix.
-    #[test]
-    fn partial_conversion_keeps_the_unfinished_remainder() {
-        assert_eq!(
-            merge_ime_commit_text(&ImeCommitMerge {
-                before: "",
-                after: "你",
-                composition: "hao",
-                original_composition: "nihao",
-                result: "",
-                sel_start: 1,
-                sel_end: 1,
-                composition_in_caption: false,
-            }),
-            "你hao"
-        );
-    }
-
-    /// A leftover composition string is ignored after focus loss already stored the result.
-    #[test]
-    fn leftover_composition_is_ignored_after_focus_loss_wrote_the_result() {
-        assert!(focus_loss_already_stored_composition(
-            Some(""),
-            "你好",
-            "ni'hao",
-            "ni'hao"
-        ));
-        assert!(focus_loss_already_stored_composition(
-            Some("ni'hao"),
-            "你好",
-            "",
-            "ni'hao"
-        ));
-    }
-
-    /// A remaining composition that no longer matches the preserved string is still kept.
-    #[test]
-    fn remaining_composition_is_kept_when_the_caption_changed_partially() {
-        assert!(!focus_loss_already_stored_composition(
-            Some(""),
-            "你",
-            "hao",
-            "ni'hao"
-        ));
-        assert!(!focus_loss_already_stored_composition(
-            Some("ni'hao"),
-            "ni'hao",
-            "ni'hao",
-            "ni'hao"
-        ));
-    }
-}
+#[path = "inline_text_ime_tests.rs"]
+mod tests;
