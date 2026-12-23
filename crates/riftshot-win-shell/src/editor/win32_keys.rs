@@ -93,10 +93,14 @@ pub(super) fn handle_editor_keydown(hwnd: HWND, wparam: WPARAM) -> bool {
             };
             if !ed.stroke_points.is_empty() || ed.dragging_selection || ed.resizing_handle.is_some()
             {
+                let was_moving = ed.dragging_selection || ed.resizing_handle.is_some();
                 ed.stroke_points.clear();
                 ed.dragging_selection = false;
                 ed.resizing_handle = None;
                 if let Some(tab) = ed.workspace.active_tab_mut() {
+                    if was_moving {
+                        tab.ctrl.end_move_gesture();
+                    }
                     tab.ctrl.session.end_drag_preview();
                 }
                 return EscAction::CancelGesture;

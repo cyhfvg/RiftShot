@@ -133,12 +133,22 @@ pub(super) fn select_editor_tool(editor_hwnd: HWND, tool: WinEditorTool) {
             ed.style_scroll_x = 0;
         }
         ed.workspace.set_tool(tool);
+        let interrupted = ed.dragging_selection || ed.resizing_handle.is_some();
         ed.stroke_points.clear();
         ed.dragging_selection = false;
+        ed.resizing_handle = None;
+        if interrupted && let Some(tab) = ed.workspace.active_tab_mut() {
+            tab.ctrl.end_move_gesture();
+            tab.ctrl.session.end_drag_preview();
+        }
         ed.status_text = wtr_args("editor.status.tool", &[("tool", tool.localized_label())]);
-        Some(ed.canvas_hwnd)
+        Some((ed.canvas_hwnd, interrupted))
     });
-    if let Some(canvas_hwnd) = handles {
+    if let Some((canvas_hwnd, interrupted)) = handles {
+        if interrupted {
+            // SAFETY: Tool switch aborted a captured move or resize gesture.
+            unsafe { ReleaseCapture() };
+        }
         // Reflow style chips for the new tool and move the canvas below that row.
         layout_editor_controls(editor_hwnd);
         // SAFETY: Repainting the canvas selection/eraser overlay and returning focus.
