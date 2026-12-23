@@ -36,7 +36,7 @@ use super::WinEditorTool;
 use super::inline_text_ime::{
     cache_inline_ime_composition, clear_inline_ime_composition, complete_ime_composition,
     finish_inline_ime_composition, flush_inline_edit_messages, preserve_inline_ime_composition,
-    read_inline_edit_commit_text,
+    read_inline_edit_commit_text, snapshot_inline_edit_caption,
 };
 use super::win32::{EDITOR, show_error_box};
 use super::win32_actions::refresh_editor_canvas;
@@ -577,6 +577,7 @@ unsafe extern "system" fn inline_text_edit_subclass(
                 }
             });
             preserve_inline_ime_composition(hwnd);
+            snapshot_inline_edit_caption(hwnd);
             let orig = subclass_orig_proc(hwnd);
             // Forward `WM_KILLFOCUS` so the `EDIT` control flushes its buffer before the
             // deferred commit reads the text. Destruction happens in `WM_INLINE_TEXT_COMMIT`.
