@@ -9,6 +9,8 @@ mod controller_ops;
 mod gesture;
 #[cfg(windows)]
 mod inline_text;
+#[cfg(windows)]
+mod inline_text_ime;
 mod selection;
 #[cfg(test)]
 mod tests;
