@@ -193,6 +193,7 @@ extension EditorCanvasView {
         if let handle = handleHit(at: rawPt) {
             resizingHandle = handle
             lastResizeDragPt = rawPt
+            resizeMoved = false
             onBeginSelectionDrag?()
             return
         }
@@ -302,6 +303,9 @@ extension EditorCanvasView {
             let dx = pt.x - lastResizeDragPt.x
             let dy = pt.y - lastResizeDragPt.y
             lastResizeDragPt = pt
+            if dx != 0 || dy != 0 {
+                resizeMoved = true
+            }
             onResizeSelected?(handle, dx, dy)
             return
         }
@@ -396,6 +400,7 @@ extension EditorCanvasView {
         }
         if let handle = resizingHandle {
             resizingHandle = nil
+            resizeMoved = false
             onFinishResize?(handle)
             return
         }
