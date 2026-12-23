@@ -914,12 +914,21 @@ extension EditorWindowController {
 
     /// Parses and applies a user-entered font size string (such as `"24"` or `"24px"`) clamped to `8...200`.
     ///
+    /// After an inline editor commits or cancels, the next field commit only refreshes
+    /// the displayed size so a rounded field value cannot restyle the annotation.
+    ///
     /// - Parameters:
     ///   - raw: Raw text from `fontSizeInput`.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: `applyFontSizeString("24px")`
     func applyFontSizeString(_ raw: String) {
+        if ignoreNextFontSizeFieldCommit {
+            ignoreNextFontSizeFieldCommit = false
+            fontSizeInput.textField.stringValue = "\(Int(fontSize.rounded()))"
+            fontSizeDropdown.select(index: Self.nearestFontSizePresetIndex(for: fontSize))
+            return
+        }
         let cleaned = raw
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "px", with: "", options: .caseInsensitive)

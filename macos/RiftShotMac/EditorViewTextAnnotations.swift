@@ -37,6 +37,8 @@ extension EditorWindowController {
                 existing.commit()
             }
         }
+        inlineEditorBaselineFontSize = self.fontSize
+        ignoreNextFontSizeFieldCommit = false
         let overlay = InlineTextEditorOverlay(
             fontFamily: fontFamily ?? activeFontFamily,
             fontSize: CGFloat(fontSize ?? self.fontSize),
@@ -45,6 +47,8 @@ extension EditorWindowController {
             isCallout: isCallout
         )
         overlay.onCommit = { [weak self] result in
+            self?.armIgnoreNextFontSizeFieldCommitIfNeeded()
+            self?.inlineEditorBaselineFontSize = nil
             self?.syncToolbarAfterTextPrompt(fontFamily: result.fontFamily, fontSize: result.fontSize)
             do {
                 try commit(result.text ?? "", result.fontFamily, result.fontSize)
@@ -381,19 +385,29 @@ extension EditorWindowController {
     ///
     /// An outside click can commit the overlay before `fontSizeInput` ends editing.
     /// Flushing first keeps that typed size on the committed annotation.
+    /// A field that still shows the rounded current size is left alone, so a
+    /// fractional handle size is not snapped on commit.
     ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Called from the overlay `onBeforeCommit` handler.
     func flushPendingFontSizeInputIfNeeded() {
-        applyFontSizeString(fontSizeInput.textField.stringValue)
+        let displayed = "\(Int(fontSize.rounded()))"
+        let raw = fontSizeInput.textField.stringValue
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // The field shows a rounded size. Leave a fractional handle size alone
+        // unless the user actually typed a different value.
+        if raw != displayed {
+            applyFontSizeString(raw)
+        }
         _ = applyToolbarStyleToActiveInlineEditorIfNeeded(restoreFocus: false)
     }
 
     /// Drops an uncommitted custom font size when the overlay is cancelled.
     ///
-    /// Resetting the field first keeps a later focus-loss commit from restyling the
+    /// The toolbar size is restored to the value from when the overlay opened, and
+    /// the field is reset first so a later focus-loss commit cannot restyle the
     /// annotation that the cancelled edit left unchanged.
     ///
     /// - Parameters: None.
@@ -401,8 +415,27 @@ extension EditorWindowController {
     /// - Throws: Never.
     /// - Example: Called from the overlay `onBeforeCancel` handler.
     func discardPendingFontSizeInputIfNeeded() {
+        if let baseline = inlineEditorBaselineFontSize {
+            fontSize = baseline
+        }
+        inlineEditorBaselineFontSize = nil
+        armIgnoreNextFontSizeFieldCommitIfNeeded()
         fontSizeInput.textField.stringValue = "\(Int(fontSize.rounded()))"
         fontSizeDropdown.select(index: Self.nearestFontSizePresetIndex(for: fontSize))
+    }
+
+    /// Ignores the size field's imminent focus-loss commit when that field is still editing.
+    ///
+    /// An outside click can commit or cancel the overlay before the size field ends
+    /// editing. Skipping that later commit keeps a rounded field value from restyling
+    /// the annotation. If the field is not editing, the next size change still applies.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called after the overlay commits or cancels.
+    func armIgnoreNextFontSizeFieldCommitIfNeeded() {
+        ignoreNextFontSizeFieldCommit = fontSizeInput.textField.currentEditor() != nil
     }
 
     /// Applies any delayed text or callout restyle immediately.

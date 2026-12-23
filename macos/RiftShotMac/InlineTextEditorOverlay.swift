@@ -270,7 +270,8 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
 
     /// Commits the current text when non-empty.
     ///
-    /// `onBeforeCommit` runs first so a typed toolbar font size is included.
+    /// A non-empty commit runs `onBeforeCommit` first so a typed toolbar font size is included.
+    /// Empty text cancels without applying that size.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -278,12 +279,12 @@ public final class InlineTextEditorOverlay: NSView, NSTextViewDelegate {
     /// - Example: `overlay.commit()`
     public func commit() {
         guard !isCommitted else { return }
-        onBeforeCommit?()
         let trimmed = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             cancel()
             return
         }
+        onBeforeCommit?()
         isCommitted = true
         removeMouseDownMonitor()
         let result = InlineTextEditorResult(
