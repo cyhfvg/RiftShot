@@ -5,7 +5,8 @@
 //! `Enter` inserts a newline, `Esc` cancels, `Ctrl+Enter` commits, and losing focus commits
 //! non-empty text (an empty box is cancelled). Focus loss finishes IME composition, then posts
 //! the commit so the `EDIT` window is not destroyed inside `WM_KILLFOCUS`. On commit the text
-//! is rasterized with the GDI system-font rasterizer and burned into the annotation session.
+//! is read while the subclass still forwards `WM_GETTEXT` to the original `EDIT` procedure,
+//! then rasterized with the GDI system-font rasterizer and burned into the annotation session.
 //! A failed raster still commits the string so the core stroke font can draw it.
 
 use std::cell::{Cell, RefCell};
@@ -25,9 +26,9 @@ use windows_sys::Win32::UI::Input::Ime::{
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONTROL};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, ES_AUTOVSCROLL, ES_MULTILINE,
-    ES_WANTRETURN, GA_ROOT, GWLP_WNDPROC, GetAncestor, GetClientRect, GetWindowRect, PostMessageW,
-    SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetWindowLongPtrW, SetWindowPos, WM_APP, WS_CHILD,
-    WS_TABSTOP, WS_VISIBLE,
+    ES_WANTRETURN, GA_ROOT, GWLP_USERDATA, GWLP_WNDPROC, GetAncestor, GetClientRect,
+    GetWindowLongPtrW, GetWindowRect, PostMessageW, SWP_NOMOVE, SWP_NOZORDER, SendMessageW,
+    SetWindowLongPtrW, SetWindowPos, WM_APP, WS_CHILD, WS_TABSTOP, WS_VISIBLE,
 };
 
 use super::WinEditorTool;
@@ -368,6 +369,12 @@ pub(crate) fn start(canvas_hwnd: HWND, vp: &CanvasViewport, spec: InlineTextSpec
             inline_text_edit_subclass as *const () as isize,
         )
     };
+    // Keep the original procedure on the window so `WM_GETTEXT` still reaches the `EDIT`
+    // control after the thread-local overlay state is cleared during commit.
+    // SAFETY: `prev` is the procedure replaced above; `GWLP_USERDATA` is unused by `EDIT`.
+    unsafe {
+        SetWindowLongPtrW(edit_hwnd, GWLP_USERDATA, prev);
+    }
     let orig_edit_proc: Option<EditProc> = if prev != 0 {
         // SAFETY: Non-zero `GWLP_WNDPROC` values are valid window procedures.
         Some(unsafe { std::mem::transmute::<isize, EditProc>(prev) })
@@ -491,8 +498,7 @@ unsafe extern "system" fn inline_text_edit_subclass(
                     false
                 }
             });
-            let orig =
-                INLINE_TEXT_EDIT.with(|slot| slot.borrow().as_ref().and_then(|s| s.orig_edit_proc));
+            let orig = subclass_orig_proc(hwnd);
             // Forward `WM_KILLFOCUS` so the `EDIT` control flushes its buffer before the
             // deferred commit reads the text. Destruction happens in `WM_INLINE_TEXT_COMMIT`.
             let result = if let Some(proc_fn) = orig {
@@ -510,14 +516,43 @@ unsafe extern "system" fn inline_text_edit_subclass(
             return result;
         }
     }
-    let orig = INLINE_TEXT_EDIT.with(|slot| slot.borrow().as_ref().and_then(|s| s.orig_edit_proc));
-    if let Some(proc_fn) = orig {
+    if let Some(proc_fn) = subclass_orig_proc(hwnd) {
         // SAFETY: Forwarding the message to the original `EDIT` window procedure.
         unsafe { CallWindowProcW(Some(proc_fn), hwnd, msg, wparam, lparam) }
     } else {
         // SAFETY: Default Win32 fallback.
         unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
     }
+}
+
+/// Returns the original `EDIT` procedure saved for `hwnd`.
+///
+/// Prefers `GWLP_USERDATA`, which stays valid after the thread-local overlay state is
+/// cleared, then falls back to the live inline-editor slot.
+///
+/// # Arguments
+/// * `hwnd` - Subclassed inline `EDIT` control.
+///
+/// # Returns
+/// * `Option<EditProc>` - Original procedure, or `None` when neither store has one.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// if let Some(proc_fn) = subclass_orig_proc(edit_hwnd) {
+///     CallWindowProcW(Some(proc_fn), edit_hwnd, msg, wparam, lparam);
+/// }
+/// ```
+fn subclass_orig_proc(hwnd: HWND) -> Option<EditProc> {
+    // SAFETY: `hwnd` is the subclassed `EDIT` control currently dispatching a message.
+    let stored = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) };
+    if stored != 0 {
+        // SAFETY: Non-zero `GWLP_USERDATA` is the original `EDIT` procedure saved at subclassing.
+        return Some(unsafe { std::mem::transmute::<isize, EditProc>(stored) });
+    }
+    INLINE_TEXT_EDIT.with(|slot| slot.borrow().as_ref().and_then(|s| s.orig_edit_proc))
 }
 
 /// Ends any in-progress IME composition so the following text read includes confirmed characters.
@@ -587,6 +622,10 @@ fn schedule_inline_text_commit(edit_hwnd: HWND) {
 
 /// Commits (or cancels) the active inline editor and destroys the overlay.
 ///
+/// The typed string is read before the thread-local overlay slot is cleared. `GetWindowText`
+/// sends `WM_GETTEXT` through the subclass, and that subclass must still reach the original
+/// `EDIT` procedure or the caption is empty and the annotation is dropped.
+///
 /// # Arguments
 /// * `accept` - `true` to commit non-empty text, `false` to cancel silently.
 ///
@@ -604,24 +643,31 @@ fn schedule_inline_text_commit(edit_hwnd: HWND) {
 /// inline_text::finish(true);
 /// ```
 pub(crate) fn finish(accept: bool) {
+    let entered = if accept {
+        let edit_hwnd =
+            INLINE_TEXT_EDIT.with(|slot| slot.borrow().as_ref().map(|state| state.edit_hwnd));
+        match edit_hwnd.filter(|hwnd| !hwnd.is_null()) {
+            Some(hwnd) => {
+                // SAFETY: `hwnd` is the live `EDIT` control owned by this thread.
+                let raw = unsafe { read_window_text(hwnd) };
+                let trimmed = raw.trim().to_string();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed)
+                }
+            }
+            None => None,
+        }
+    } else {
+        None
+    };
+
     let state = INLINE_TEXT_EDIT.with(|slot| slot.borrow_mut().take());
     let Some(st) = state else {
         return;
     };
     let edit_hwnd = st.edit_hwnd;
-
-    let entered = if accept {
-        // SAFETY: `edit_hwnd` is the live `EDIT` control owned by this thread.
-        let raw = unsafe { read_window_text(edit_hwnd) };
-        let trimmed = raw.trim().to_string();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed)
-        }
-    } else {
-        None
-    };
 
     if let Some(text) = entered {
         // `None` still commits: the core stroke font draws the string when GDI rasterization fails.
@@ -689,7 +735,10 @@ pub(crate) fn finish(accept: bool) {
 
     if let Some(orig) = st.orig_edit_proc {
         // SAFETY: Restoring the original `EDIT` procedure prior to destruction.
-        unsafe { SetWindowLongPtrW(edit_hwnd, GWLP_WNDPROC, orig as usize as isize) };
+        unsafe {
+            SetWindowLongPtrW(edit_hwnd, GWLP_WNDPROC, orig as usize as isize);
+            SetWindowLongPtrW(edit_hwnd, GWLP_USERDATA, 0);
+        }
     }
     let canvas_hwnd = EDITOR.with(|slot| slot.borrow().as_ref().map(|ed| ed.canvas_hwnd));
     // SAFETY: Destroying the overlay window before releasing GDI objects it referenced.
