@@ -1,6 +1,6 @@
 //! IMM32 helpers that keep unfinished inline-editor composition on commit.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ptr;
 
 use windows_sys::Win32::Foundation::HWND;
@@ -28,6 +28,19 @@ thread_local! {
     // caption can be distinguished from composition that is already visible.
     static COMPOSITION_START_CAPTION: RefCell<Option<String>> = const { RefCell::new(None) };
     static COMPOSITION_START_SEL: RefCell<(u32, u32)> = const { RefCell::new((0, 0)) };
+    // True while the current composition is still open. A later composition replaces the snapshot.
+    static COMPOSITION_ACTIVE: Cell<bool> = const { Cell::new(false) };
+    // True while overlay commit is reading IME state, so a nested start cannot replace the snapshot.
+    static COMPOSITION_COMMIT_LOCK: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Holds the composition-start snapshot while overlay commit reads IME state.
+struct CompositionCommitLock;
+
+impl Drop for CompositionCommitLock {
+    fn drop(&mut self) {
+        COMPOSITION_COMMIT_LOCK.with(|flag| flag.set(false));
+    }
 }
 
 /// Stores the current unfinished composition from the inline editor.
@@ -53,7 +66,37 @@ pub(super) fn cache_inline_ime_composition(edit_hwnd: HWND) {
     CACHED_IME_COMPOSITION.with(|slot| *slot.borrow_mut() = composition);
 }
 
+/// Returns whether a new composition should replace the saved start caption and caret.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `bool` - `false` while overlay commit is reading IME state, or while the current
+///   composition is still open. `true` when the next composition needs a fresh snapshot.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let replace = composition_start_snapshot_should_replace();
+/// ```
+fn composition_start_snapshot_should_replace() -> bool {
+    if COMPOSITION_COMMIT_LOCK.with(Cell::get) {
+        return false;
+    }
+    let has_snapshot = COMPOSITION_START_CAPTION.with(|slot| slot.borrow().is_some());
+    let active = COMPOSITION_ACTIVE.with(Cell::get);
+    !(has_snapshot && active)
+}
+
 /// Saves the `EDIT` caption before the IME inserts composition into the control.
+///
+/// A repeated `WM_IME_STARTCOMPOSITION` during the same composition keeps the first
+/// snapshot. After that composition ends, the next start replaces the snapshot with
+/// the current caption and caret. Overlay commit keeps the snapshot until it finishes
+/// reading IME state.
 ///
 /// # Arguments
 /// * `edit_hwnd` - Inline `EDIT` control that is about to start composition.
@@ -72,8 +115,7 @@ pub(super) fn cache_inline_ime_composition(edit_hwnd: HWND) {
 /// snapshot_inline_ime_start_caption(edit_hwnd);
 /// ```
 pub(super) fn snapshot_inline_ime_start_caption(edit_hwnd: HWND) {
-    let already_started = COMPOSITION_START_CAPTION.with(|slot| slot.borrow().is_some());
-    if already_started {
+    if !composition_start_snapshot_should_replace() {
         return;
     }
     // SAFETY: `edit_hwnd` is the live `EDIT` control owned by this thread.
@@ -81,19 +123,21 @@ pub(super) fn snapshot_inline_ime_start_caption(edit_hwnd: HWND) {
     let selection = inline_edit_selection(edit_hwnd);
     COMPOSITION_START_CAPTION.with(|slot| *slot.borrow_mut() = Some(caption));
     COMPOSITION_START_SEL.with(|slot| *slot.borrow_mut() = selection);
+    COMPOSITION_ACTIVE.with(|flag| flag.set(true));
 }
 
 /// Returns whether `caption` already shows `composition` from the saved composition start.
 ///
-/// A caption change alone is not enough. The unfinished string must be the text inserted at
-/// the caret that was saved when composition started.
+/// A caption change alone is not enough. The text that replaced the saved selection must
+/// end with the unfinished string, so a partial conversion can keep a visible remainder
+/// without treating a lagging caption as already written.
 ///
 /// # Arguments
 /// * `caption` - Current `EDIT` caption.
 /// * `composition` - Unfinished composition or remainder string.
 ///
 /// # Returns
-/// * `bool` - `true` when the caption matches the start caption plus that unfinished string.
+/// * `bool` - `true` when the saved selection was replaced by text that ends with `composition`.
 ///
 /// # Errors / Exceptions
 /// * None. A missing start snapshot is treated as composition not yet written into the caption.
@@ -111,8 +155,53 @@ fn composition_is_in_caption(caption: &str, composition: &str) -> bool {
             return false;
         };
         let (sel_start, sel_end) = COMPOSITION_START_SEL.with(|sel| *sel.borrow());
-        caption == insert_ime_at_selection(&start, composition, sel_start, sel_end, false)
+        composition_occupies_start_selection(caption, &start, composition, sel_start, sel_end)
     })
+}
+
+/// Returns whether the saved selection in `start_caption` was replaced by text ending in `composition`.
+///
+/// # Arguments
+/// * `caption` - Current `EDIT` caption.
+/// * `start_caption` - Caption saved when composition started.
+/// * `composition` - Unfinished composition or remainder string.
+/// * `sel_start` - UTF-16 selection start saved when composition started.
+/// * `sel_end` - UTF-16 selection end saved when composition started.
+///
+/// # Returns
+/// * `bool` - `true` when the caption still has the saved prefix and suffix, and the replaced
+///   span ends with `composition`.
+///
+/// # Errors / Exceptions
+/// * None. Out-of-range selection indices are clamped to the start caption.
+///
+/// # Examples
+/// ```ignore
+/// let visible = composition_occupies_start_selection("你hao", "", "hao", 0, 0);
+/// assert!(visible);
+/// ```
+fn composition_occupies_start_selection(
+    caption: &str,
+    start_caption: &str,
+    composition: &str,
+    sel_start: u32,
+    sel_end: u32,
+) -> bool {
+    let caption_wide: Vec<u16> = caption.encode_utf16().collect();
+    let start_wide: Vec<u16> = start_caption.encode_utf16().collect();
+    let composition_wide: Vec<u16> = composition.encode_utf16().collect();
+    let start = (sel_start as usize).min(start_wide.len());
+    let end = (sel_end as usize).min(start_wide.len()).max(start);
+    let prefix = &start_wide[..start];
+    let suffix = &start_wide[end..];
+    if caption_wide.len() < prefix.len() + suffix.len() + composition_wide.len() {
+        return false;
+    }
+    if !caption_wide.starts_with(prefix) || !caption_wide.ends_with(suffix) {
+        return false;
+    }
+    let middle = &caption_wide[prefix.len()..caption_wide.len() - suffix.len()];
+    middle.ends_with(&composition_wide)
 }
 
 /// Returns whether a partial-conversion remainder is already visible in `after`.
@@ -133,7 +222,7 @@ fn composition_is_in_caption(caption: &str, composition: &str) -> bool {
 ///
 /// # Examples
 /// ```ignore
-/// let visible = remainder_is_in_caption("nihao", "你hao", "nihao", "hao", 3, 3);
+/// let visible = remainder_is_in_caption("nihao", "你hao", "nihao", "hao", 4, 4);
 /// ```
 fn remainder_is_in_caption(
     before: &str,
@@ -204,6 +293,8 @@ pub(super) fn clear_inline_ime_composition() {
     PRE_COMMIT_CAPTION.with(|slot| *slot.borrow_mut() = None);
     COMPOSITION_START_CAPTION.with(|slot| *slot.borrow_mut() = None);
     COMPOSITION_START_SEL.with(|slot| *slot.borrow_mut() = (0, 0));
+    COMPOSITION_ACTIVE.with(|flag| flag.set(false));
+    COMPOSITION_COMMIT_LOCK.with(|flag| flag.set(false));
 }
 
 /// Saves the `EDIT` caption before focus loss completes the IME.
@@ -292,6 +383,9 @@ fn focus_loss_already_stored_composition(
 
 /// Drops a cancelled composition that never produced a result string.
 ///
+/// The start caption and caret stay until overlay commit finishes reading them.
+/// The next composition replaces that snapshot because this composition is no longer active.
+///
 /// # Arguments
 /// * `edit_hwnd` - Inline `EDIT` control that received `WM_IME_ENDCOMPOSITION`.
 ///
@@ -312,6 +406,7 @@ pub(super) fn finish_inline_ime_composition(edit_hwnd: HWND) {
     if read_ime_string(edit_hwnd, GCS_COMPSTR).is_empty() {
         CACHED_IME_COMPOSITION.with(|slot| slot.borrow_mut().clear());
     }
+    COMPOSITION_ACTIVE.with(|flag| flag.set(false));
 }
 
 /// Returns the cached unfinished composition, if any.
@@ -723,6 +818,8 @@ fn notify_ime_composition(edit_hwnd: HWND, index: u32) {
 /// let text = read_inline_edit_commit_text(edit_hwnd);
 /// ```
 pub(super) fn read_inline_edit_commit_text(edit_hwnd: HWND) -> String {
+    COMPOSITION_COMMIT_LOCK.with(|flag| flag.set(true));
+    let _commit_lock = CompositionCommitLock;
     preserve_inline_ime_composition(edit_hwnd);
     // SAFETY: `edit_hwnd` is the live `EDIT` control owned by this thread.
     let before = unsafe { read_window_text(edit_hwnd) };
