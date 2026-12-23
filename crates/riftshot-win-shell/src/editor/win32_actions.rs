@@ -27,6 +27,7 @@ use super::win32_style_menu::{open_style_dropdown, restyle_selected_text_if_any}
 use crate::screen::rgba_to_bgra;
 use crate::state::{wtr, wtr_args};
 use crate::ui::gdi::choose_color_dialog;
+use riftshot_core::capture_math::ResizeHandle;
 
 /// Re-renders the composited image cache for the active tab, updates status text, and repaints.
 ///
@@ -108,7 +109,37 @@ pub(super) fn set_editor_status(editor_hwnd: HWND, status: String) {
     }
 }
 
+/// Re-rasterizes selected text or a callout after an interrupted handle resize.
+///
+/// Handle drags bilinear-scale the live bitmap. Mouse-up replaces that preview with a
+/// freshly rasterized bitmap. Esc and a tool switch must do the same, or Copy and Save
+/// keep the soft preview.
+///
+/// # Arguments
+/// * `editor_hwnd` - Top-level Editor window handle.
+/// * `handle` - Handle that was being dragged, if a resize was interrupted.
+///
+/// # Returns
+/// * `()` - Replaces the preview bitmap when `handle` is present.
+///
+/// # Errors / Exceptions
+/// * Raster or session errors surface through the existing resize finalizer.
+///
+/// # Examples
+/// ```ignore
+/// finish_interrupted_text_resize(hwnd, Some(ResizeHandle::BottomRight));
+/// ```
+pub(super) fn finish_interrupted_text_resize(editor_hwnd: HWND, handle: Option<ResizeHandle>) {
+    if let Some(handle) = handle {
+        let _ =
+            super::win32_style_menu::rerasterize_selected_text_after_resize(editor_hwnd, handle);
+    }
+}
+
 /// Switches the active tool in the single Editor window, repaints the segmented capsule, and focuses the canvas.
+///
+/// A tool switch during a text or callout handle resize re-rasterizes at the current size,
+/// matching mouse-up, so the glyphs do not stay on the bilinear preview.
 ///
 /// # Arguments
 /// * `editor_hwnd` - Top-level Editor window handle.
@@ -133,19 +164,27 @@ pub(super) fn select_editor_tool(editor_hwnd: HWND, tool: WinEditorTool) {
             ed.style_scroll_x = 0;
         }
         ed.workspace.set_tool(tool);
-        let interrupted = ed.dragging_selection || ed.resizing_handle.is_some();
+        let interrupted_resize = ed.resizing_handle;
+        let interrupted = ed.dragging_selection || interrupted_resize.is_some();
         ed.stroke_points.clear();
         ed.dragging_selection = false;
         ed.resizing_handle = None;
         if interrupted && let Some(tab) = ed.workspace.active_tab_mut() {
-            tab.ctrl.end_move_gesture();
             tab.ctrl.session.end_drag_preview();
         }
         ed.status_text = wtr_args("editor.status.tool", &[("tool", tool.localized_label())]);
-        Some((ed.canvas_hwnd, interrupted))
+        Some((ed.canvas_hwnd, interrupted, interrupted_resize))
     });
-    if let Some((canvas_hwnd, interrupted)) = handles {
+    if let Some((canvas_hwnd, interrupted, interrupted_resize)) = handles {
+        finish_interrupted_text_resize(editor_hwnd, interrupted_resize);
         if interrupted {
+            EDITOR.with(|slot| {
+                if let Some(ed) = slot.borrow_mut().as_mut().filter(|e| e.hwnd == editor_hwnd)
+                    && let Some(tab) = ed.workspace.active_tab_mut()
+                {
+                    tab.ctrl.end_move_gesture();
+                }
+            });
             // SAFETY: Tool switch aborted a captured move or resize gesture.
             unsafe { ReleaseCapture() };
         }
