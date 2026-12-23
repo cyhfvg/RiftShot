@@ -287,6 +287,7 @@ pub(super) fn confirm_close_dirty(hwnd: HWND, has_dirty: bool) -> bool {
 /// if confirm_close_all_dirty(hwnd) { DestroyWindow(hwnd); }
 /// ```
 pub(super) fn confirm_close_all_dirty(hwnd: HWND) -> bool {
+    super::inline_text::commit_if_active();
     let dirty_indices: Vec<usize> = EDITOR.with(|slot| {
         slot.borrow()
             .as_ref()
@@ -345,6 +346,7 @@ pub(super) fn confirm_close_all_dirty(hwnd: HWND) -> bool {
 /// close_editor_tab(hwnd, 0);
 /// ```
 pub(super) fn close_editor_tab(hwnd: HWND, index: usize) {
+    super::inline_text::commit_if_active();
     let tab_dirty = EDITOR.with(|slot| {
         slot.borrow()
             .as_ref()
@@ -540,6 +542,7 @@ pub(super) fn reorder_editor_tab(hwnd: HWND, from: usize, to: usize) {
 /// switch_editor_tab(hwnd, 1);
 /// ```
 pub(super) fn switch_editor_tab(hwnd: HWND, index: usize) {
+    super::inline_text::commit_if_active();
     let canvas_opt = EDITOR.with(|slot| {
         let mut guard = slot.borrow_mut();
         let ed = guard.as_mut().filter(|e| e.hwnd == hwnd)?;
@@ -614,6 +617,7 @@ pub(super) fn execute_editor_target_inner(
     target: EditorHitTarget,
     allow_alt_override: bool,
 ) {
+    super::inline_text::commit_if_active();
     match target {
         EditorHitTarget::Tab(idx) => {
             switch_editor_tab(hwnd, idx);

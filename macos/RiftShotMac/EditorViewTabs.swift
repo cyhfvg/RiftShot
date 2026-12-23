@@ -9,6 +9,7 @@ extension EditorWindowController {
     /// - Throws: Never.
     /// - Example: Assigned to `canvasView.onExportDragFile`.
     func exportDragFile() -> URL? {
+        commitInlineEditorIfNeeded()
         flushPendingTextStyleIfNeeded()
         guard let tab = activeTab,
               let rendered = try? renderFinalTabRGBA(tab),
@@ -93,6 +94,7 @@ extension EditorWindowController {
     func selectTab(id: UUID) {
         guard id != activeTabID, tabs.contains(where: { $0.id == id }) else { return }
         saveCurrentTabScrollOrigin()
+        commitInlineEditorIfNeeded()
         flushPendingTextStyleIfNeeded()
         storeLiveCompositeIfNeeded()
         activeTabID = id
@@ -117,6 +119,7 @@ extension EditorWindowController {
     func closeTab(id: UUID) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
         if tabs[idx].id == activeTabID {
+            commitInlineEditorIfNeeded()
             flushPendingTextStyleIfNeeded()
         }
         if tabs[idx].isDirty {
@@ -164,6 +167,7 @@ extension EditorWindowController {
     func moveTab(id: UUID, to index: Int) {
         guard let from = tabs.firstIndex(where: { $0.id == id }) else { return }
         saveCurrentTabScrollOrigin()
+        commitInlineEditorIfNeeded()
         flushPendingTextStyleIfNeeded()
         storeLiveCompositeIfNeeded()
         if from != index, tabs.indices.contains(index) {
