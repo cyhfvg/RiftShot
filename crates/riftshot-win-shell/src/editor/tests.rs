@@ -262,6 +262,33 @@ fn selection_drag_undoes_as_one_step() {
 }
 
 #[test]
+fn ending_a_move_gesture_lets_the_next_edit_undo_on_its_own() {
+    let base = RgbaImage::filled(160, 80, RgbaColor::white()).expect("valid");
+    let mut editor = WinEditorController::new(base);
+    editor.set_tool(WinEditorTool::StepNumber);
+    editor
+        .commit_drag(Point2D::new(40.0, 40.0), Point2D::new(40.0, 40.0), None)
+        .expect("commit")
+        .expect("id");
+    assert!(editor.select_at(40.0, 40.0).is_some());
+    editor.begin_move_gesture();
+    assert!(editor.move_selected(20.0, 0.0).expect("move"));
+    editor.end_move_gesture();
+    editor.set_tool(WinEditorTool::Rect);
+    editor
+        .commit_drag(Point2D::new(10.0, 10.0), Point2D::new(40.0, 30.0), None)
+        .expect("rect")
+        .expect("id");
+    assert!(editor.undo());
+    assert_eq!(
+        editor.session.items().len(),
+        1,
+        "undo after a closed move must remove only the later rectangle"
+    );
+    assert!(editor.select_at(60.0, 40.0).is_some());
+}
+
+#[test]
 fn undo_of_removed_shape_clears_the_selection() {
     let base = RgbaImage::filled(120, 80, RgbaColor::white()).expect("valid");
     let mut editor = WinEditorController::new(base);

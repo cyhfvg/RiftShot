@@ -27,6 +27,7 @@ use super::win32_style_menu::{open_style_dropdown, restyle_selected_text_if_any}
 use crate::screen::rgba_to_bgra;
 use crate::state::{wtr, wtr_args};
 use crate::ui::gdi::choose_color_dialog;
+use riftshot_core::capture_math::ResizeHandle;
 
 /// Re-renders the composited image cache for the active tab, updates status text, and repaints.
 ///
@@ -108,7 +109,38 @@ pub(super) fn set_editor_status(editor_hwnd: HWND, status: String) {
     }
 }
 
+/// Re-rasterizes selected text or a callout after an interrupted handle resize.
+///
+/// Handle drags bilinear-scale the live bitmap. Mouse-up replaces that preview with a
+/// freshly rasterized bitmap. Esc and a tool switch must do the same, or Copy and Save
+/// keep the soft preview.
+///
+/// # Arguments
+/// * `editor_hwnd` - Top-level Editor window handle.
+/// * `handle` - Handle that was being dragged, if a resize was interrupted.
+///
+/// # Returns
+/// * `()` - Replaces the preview bitmap when `handle` is present.
+///
+/// # Errors / Exceptions
+/// * Raster or session errors surface through the existing resize finalizer.
+///
+/// # Examples
+/// ```ignore
+/// finish_interrupted_text_resize(hwnd, Some(ResizeHandle::BottomRight));
+/// ```
+pub(super) fn finish_interrupted_text_resize(editor_hwnd: HWND, handle: Option<ResizeHandle>) {
+    if let Some(handle) = handle {
+        let _ =
+            super::win32_style_menu::rerasterize_selected_text_after_resize(editor_hwnd, handle);
+    }
+}
+
 /// Switches the active tool in the single Editor window, repaints the segmented capsule, and focuses the canvas.
+///
+/// A tool switch during a text or callout handle resize re-rasterizes at the current size
+/// and rebuilds the canvas bitmap, matching mouse-up, so the glyphs do not stay on the
+/// bilinear preview.
 ///
 /// # Arguments
 /// * `editor_hwnd` - Top-level Editor window handle.
@@ -133,18 +165,44 @@ pub(super) fn select_editor_tool(editor_hwnd: HWND, tool: WinEditorTool) {
             ed.style_scroll_x = 0;
         }
         ed.workspace.set_tool(tool);
+        let interrupted_resize = ed.resizing_handle;
+        let interrupted = ed.dragging_selection || interrupted_resize.is_some();
         ed.stroke_points.clear();
         ed.dragging_selection = false;
+        ed.resizing_handle = None;
+        if interrupted && let Some(tab) = ed.workspace.active_tab_mut() {
+            tab.ctrl.session.end_drag_preview();
+        }
         ed.status_text = wtr_args("editor.status.tool", &[("tool", tool.localized_label())]);
-        Some(ed.canvas_hwnd)
+        Some((ed.canvas_hwnd, interrupted, interrupted_resize))
     });
-    if let Some(canvas_hwnd) = handles {
+    if let Some((canvas_hwnd, interrupted, interrupted_resize)) = handles {
+        finish_interrupted_text_resize(editor_hwnd, interrupted_resize);
+        if interrupted {
+            EDITOR.with(|slot| {
+                if let Some(ed) = slot.borrow_mut().as_mut().filter(|e| e.hwnd == editor_hwnd)
+                    && let Some(tab) = ed.workspace.active_tab_mut()
+                {
+                    tab.ctrl.end_move_gesture();
+                }
+            });
+            // SAFETY: Tool switch aborted a captured move or resize gesture.
+            unsafe { ReleaseCapture() };
+        }
         // Reflow style chips for the new tool and move the canvas below that row.
         layout_editor_controls(editor_hwnd);
-        // SAFETY: Repainting the canvas selection/eraser overlay and returning focus.
-        unsafe {
-            InvalidateRect(canvas_hwnd, ptr::null(), 0);
-            SetFocus(canvas_hwnd);
+        if interrupted {
+            // The canvas paints `rendered_bgra`. Re-rasterizing a text resize is not
+            // enough: that cache still holds the bilinear preview until it is rebuilt.
+            refresh_editor_canvas(editor_hwnd, None);
+            // SAFETY: Returning keyboard focus to the canvas after a tool switch.
+            unsafe { SetFocus(canvas_hwnd) };
+        } else {
+            // SAFETY: Repainting the canvas selection/eraser overlay and returning focus.
+            unsafe {
+                InvalidateRect(canvas_hwnd, ptr::null(), 0);
+                SetFocus(canvas_hwnd);
+            }
         }
     }
 }
