@@ -62,7 +62,14 @@ extension EditorWindowController {
                 ])
             case .crop:
                 guard width >= 2, height >= 2 else { return }
-                try tab.session.crop(x: Int32(minX), y: Int32(minY), width: UInt32(width), height: UInt32(height))
+                let left = Int32(minX.rounded())
+                let top = Int32(minY.rounded())
+                let right = Int32((minX + width).rounded())
+                let bottom = Int32((minY + height).rounded())
+                let cropW = right - left
+                let cropH = bottom - top
+                guard cropW >= 2, cropH >= 2 else { return }
+                try tab.session.crop(x: left, y: top, width: UInt32(cropW), height: UInt32(cropH))
                 tab.selectedAnnotationID = nil
                 tab.extraSelectedIDs.removeAll()
                 tabBar.reload(tabs: tabs, activeTabID: activeTabID)
