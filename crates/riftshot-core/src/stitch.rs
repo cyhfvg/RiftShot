@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, CoreResult};
 use crate::image_buf::{RgbaColor, RgbaImage};
-use crate::stitch_overlap::StitchOverlapMode;
 pub use crate::stitch_overlap::trim_overlaps;
+use crate::stitch_overlap::{StitchOverlapMode, detect_pair_overlap};
 
 /// Default maximum single-axis output dimension (`16384` pixels).
 pub const DEFAULT_STITCH_MAX_DIMENSION: u32 = 16_384;
@@ -496,6 +496,63 @@ pub fn stitch_owned_images(
     }
     let refs: Vec<&RgbaImage> = images.iter().collect();
     stitch_images(&refs, config)
+}
+
+/// Estimates a stitch plan from image pixels, trimming shared rows first when overlap is `Auto`.
+///
+/// Dimension-only [`plan_stitch`] cannot see shared rows. Callers that already have the
+/// screenshots should use this so Auto overlap does not overstate height or memory.
+///
+/// # Arguments
+/// * `images` - Screenshots in stitch order.
+/// * `config` - Direction, spacing, styling, limits, and overlap policy.
+///
+/// # Returns
+/// * `CoreResult<StitchPlan>` - Output size, placements, and memory estimate after any Auto trim.
+///
+/// # Errors / Exceptions
+/// * Returns [`CoreError::EmptyStitchInput`] when `images` is empty and
+///   [`CoreError::StitchMemoryLimitExceeded`] when the plan exceeds `config.limits`.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+/// use riftshot_core::stitch::{StitchConfig, estimate_owned_images};
+///
+/// let images = [
+///     RgbaImage::filled(20, 10, RgbaColor::white()).unwrap(),
+///     RgbaImage::filled(20, 10, RgbaColor::black()).unwrap(),
+/// ];
+/// let plan = estimate_owned_images(&images, &StitchConfig::default()).unwrap();
+/// assert_eq!((plan.output_width, plan.output_height), (20, 20));
+/// ```
+pub fn estimate_owned_images(
+    images: &[RgbaImage],
+    config: &StitchConfig,
+) -> CoreResult<StitchPlan> {
+    let mut dims: Vec<(u32, u32)> = images
+        .iter()
+        .map(|image| (image.width(), image.height()))
+        .collect();
+    if config.direction == StitchDirection::Vertical
+        && config.overlap_mode == StitchOverlapMode::Auto
+        && images.len() >= 2
+    {
+        for idx in 1..images.len() {
+            if let Some(seam) = detect_pair_overlap(&images[idx - 1], &images[idx], 8) {
+                if seam.bottom_static_px > 0 {
+                    let trim = seam.bottom_static_px.min(dims[idx - 1].1.saturating_sub(2));
+                    dims[idx - 1].1 = dims[idx - 1].1.saturating_sub(trim);
+                }
+                let skip = seam
+                    .top_static_px
+                    .saturating_add(seam.overlap_px)
+                    .min(dims[idx].1.saturating_sub(2));
+                dims[idx].1 = dims[idx].1.saturating_sub(skip);
+            }
+        }
+    }
+    plan_stitch(&dims, config)
 }
 
 /// Computes target `(width, height)` for each input image after applying [`ResizeStrategy`].

@@ -692,7 +692,7 @@ pub fn ensure_ffi_symbols_linked() {
         riftshot_session_undo as *const () as usize,
         riftshot_session_redo as *const () as usize,
     ];
-    let extra: [usize; 38] = [
+    let extra: [usize; 39] = [
         riftshot_scroll_session_create as *const () as usize,
         riftshot_scroll_session_destroy as *const () as usize,
         riftshot_scroll_session_push_frame as *const () as usize,
@@ -708,6 +708,7 @@ pub fn ensure_ffi_symbols_linked() {
         riftshot_session_flip_horizontal as *const () as usize,
         riftshot_stitch_encoded as *const () as usize,
         riftshot_stitch_estimate_json as *const () as usize,
+        riftshot_stitch_estimate_rgba as *const () as usize,
         riftshot_stitch_rgba as *const () as usize,
         riftshot_i18n_locales_json as *const () as usize,
         riftshot_i18n_bundle_json as *const () as usize,

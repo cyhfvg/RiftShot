@@ -67,7 +67,7 @@ pub use settings::{
 pub use stitch::{
     DEFAULT_STITCH_MAX_BYTES, DEFAULT_STITCH_MAX_DIMENSION, DEFAULT_STITCH_MAX_PIXELS,
     ResizeStrategy, StitchAlignment, StitchConfig, StitchDirection, StitchMemoryLimits,
-    StitchPlacement, StitchPlan, StitchQueue, plan_stitch, stitch_images,
+    StitchPlacement, StitchPlan, StitchQueue, estimate_owned_images, plan_stitch, stitch_images,
 };
 pub use stitch_overlap::{OverlapSeam, StitchOverlapMode, detect_pair_overlap};
 pub use update::{
