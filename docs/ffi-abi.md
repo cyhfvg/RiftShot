@@ -71,7 +71,7 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 - `RiftShotResult riftshot_session_resize(RiftShotSessionHandle *handle, uint64_t id, const char *handle_json, float dx, float dy)`
 - `RiftShotResult riftshot_session_reorder(RiftShotSessionHandle *handle, uint64_t id, const char *op_json)`
 - `RiftShotResult riftshot_session_hit_test(const RiftShotSessionHandle *handle, float x, float y, float tolerance)`
-- `RiftShotResult riftshot_session_selection_outline(const RiftShotSessionHandle *handle, uint64_t id)` — Returns padded pixel bounds `{"x": i32, "y": i32, "w": i32, "h": i32}` (or `AnnotationNotFound` if `id` does not exist). Callout outlines cover the bubble and tail; bubble resize handles still sit on the bubble, and the tail is a separate handle.
+- `RiftShotResult riftshot_session_selection_outline(const RiftShotSessionHandle *handle, uint64_t id)` — Returns `{"shape":"rect","x":i32,"y":i32,"w":i32,"h":i32}` or `{"shape":"line","start":{"x":f32,"y":f32},"end":{"x":f32,"y":f32}}` (or `AnnotationNotFound` if `id` does not exist). Callout outlines cover the bubble and tail; bubble resize handles still sit on the bubble, and the tail is a separate handle. Lines and arrows use the line outline.
 - `RiftShotResult riftshot_session_resize_handles(const RiftShotSessionHandle *handle, uint64_t id)` — Returns JSON `[{"handle":"top_left","point":{"x":f32,"y":f32}}, ...]` for the handles native shells draw and hit-test.
 - `RiftShotResult riftshot_session_snapshot_json(const RiftShotSessionHandle *handle)`
 - `RiftShotResult riftshot_session_undo(RiftShotSessionHandle *handle)`
@@ -211,8 +211,8 @@ Supported `format` values: `"png"`, `"jpeg"`, `"webp"`.
 Supported `"type"` variants:
 - `"rect"` (`x`, `y`, `width`, `height`, `stroke_color`, `stroke_width`, optional `line_style` (`"solid"` | `"dashed"`), optional `fill_color`, `corner_radius`)
 - `"ellipse"` (`x`, `y`, `width`, `height`, `stroke_color`, `stroke_width`, optional `line_style` (`"solid"` | `"dashed"`), optional `fill_color`)
-- `"line"` (`start`, `end`, `color`, `stroke_width`)
-- `"arrow"` (`start`, `end`, `color`, `stroke_width`, `head_length`, `head_width`)
+- `"line"` (`start`, `end`, `color`, `stroke_width`, optional `line_style` (`"solid"` | `"dashed"`))
+- `"arrow"` (`start`, `end`, `color`, `stroke_width`, `head_length`, `head_width`, optional `line_style` (`"solid"` | `"dashed"`))
 - `"pen"` (`points`, `color`, `stroke_width`)
 - `"eraser"` (`points`, `stroke_width` — restores underlying `base_image` pixels along the stroke)
 - `"highlighter"` (`points`, `color`, `stroke_width`)
@@ -272,19 +272,19 @@ Supported `"type"` variants:
 `riftshot_update_evaluate_release_json(...)` returns:
 ```json
 {
-  "current_version": "0.2.2",
-  "latest_version": "0.2.3",
-  "tag_name": "v0.2.3",
+  "current_version": "0.2.4",
+  "latest_version": "0.2.5",
+  "tag_name": "v0.2.5",
   "has_update": true,
   "release_notes": "### Highlights\n...",
-  "html_url": "https://github.com/cyhfvg/RiftShot/releases/tag/v0.2.3",
+  "html_url": "https://github.com/cyhfvg/RiftShot/releases/tag/v0.2.5",
   "published_at": "2026-12-02T00:00:00Z",
   "asset": {
-    "name": "RiftShot-v0.2.3-aarch64-apple-darwin.tar.gz",
-    "download_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.2.3/RiftShot-v0.2.3-aarch64-apple-darwin.tar.gz",
+    "name": "RiftShot-v0.2.5-aarch64-apple-darwin.tar.gz",
+    "download_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.2.5/RiftShot-v0.2.5-aarch64-apple-darwin.tar.gz",
     "size": 4194304
   },
-  "checksums_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.2.3/SHA256SUMS.txt",
+  "checksums_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.2.5/SHA256SUMS.txt",
   "target_triple": "aarch64-apple-darwin"
 }
 ```
@@ -298,8 +298,8 @@ The following C ABI exports in [`crates/riftshot-core/include/riftshot_core.h`](
 
 | Symbol | Purpose | Memory Rule |
 | :--- | :--- | :--- |
-| `riftshot_history_dir_utf8()` | Returns the resolved local screenshot history directory path as UTF-8 bytes. | Free returned `RiftShotByteResult` with `riftshot_free_result`. |
-| `riftshot_history_clear()` | Deletes all saved PNG entries inside the local history directory and returns the removed count as JSON. | Free returned `RiftShotByteResult` with `riftshot_free_result`. |
+| `riftshot_history_dir_utf8()` | Returns the resolved local screenshot history directory path as UTF-8 bytes. | Free returned `RiftShotResult` with `riftshot_free_result`. |
+| `riftshot_history_clear()` | Deletes all saved PNG entries inside the local history directory and returns the removed count as JSON. | Free returned `RiftShotResult` with `riftshot_free_result`. |
 | `riftshot_session_hit_test_handle(handle, id, x, y, scale, out_handle)` | Hit-tests resize handles (corners, edges, line endpoints, and callout tail tip) of annotation `id` in image space. Handle centers match `riftshot_session_resize_handles`. When hit squares overlap, the nearest handle wins. | Writes `RIFTSHOT_HANDLE_*` integer code into `out_handle`; no heap allocation. |
 | `riftshot_session_resize_handles(handle, id)` | Returns the resize-handle centers native shells draw for annotation `id`. Freehand brushes return an empty array. | Free returned `RiftShotResult` with `riftshot_free_result`. |
 | `riftshot_session_update_coalesced_json(handle, id, kind_json)` | Updates annotation `id` in place while coalescing consecutive mutations inside an open `begin_gesture` / `end_gesture` undo group. | Returns status code (`0` on success); no heap allocation. |
