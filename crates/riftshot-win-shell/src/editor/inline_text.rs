@@ -134,6 +134,30 @@ pub(crate) fn is_active() -> bool {
     INLINE_TEXT_EDIT.with(|slot| slot.borrow().is_some())
 }
 
+/// Commits the active inline editor when one is mounted.
+///
+/// Tab switches, closes, and exports must land the typed string on the current
+/// tab before the workspace or window changes. A missing overlay is a no-op.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `()` - Commits non-empty text, or leaves the canvas unchanged when idle.
+///
+/// # Errors / Exceptions
+/// * Commit errors surface through `show_error_box` on the editor window.
+///
+/// # Examples
+/// ```ignore
+/// crate::editor::inline_text::commit_if_active();
+/// ```
+pub(crate) fn commit_if_active() {
+    if is_active() {
+        finish(true);
+    }
+}
+
 /// Computes the canvas-client rectangle the inline editor occupies for `anchor`.
 ///
 /// The overlay starts at the anchor and is clamped inside the canvas client area, so the

@@ -319,6 +319,23 @@ extension EditorWindowController {
         applyPendingTextStyleIfNeeded()
     }
 
+    /// Commits any in-canvas text or callout overlay before the workspace changes.
+    ///
+    /// Tab switches, closes, Copy, Save, and stitch exports must land the typed
+    /// string on the current tab first. A missing overlay is a no-op.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never; commit errors are presented by the overlay callback.
+    /// - Example: Called before switching tabs so typed text stays on that screenshot.
+    func commitInlineEditorIfNeeded() {
+        for subview in canvasView.subviews {
+            if let overlay = subview as? InlineTextEditorOverlay {
+                overlay.commit()
+            }
+        }
+    }
+
     /// Writes the captured toolbar style onto the annotation that scheduled the debounce.
     ///
     /// Geometry and text are re-read from the session so a move during the delay is kept.

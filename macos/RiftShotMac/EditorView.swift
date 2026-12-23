@@ -253,6 +253,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
         let isFirstTab = tabs.isEmpty
         saveCurrentTabScrollOrigin()
+        commitInlineEditorIfNeeded()
         flushPendingTextStyleIfNeeded()
 
         let item = EditorTabItem(title: tabTitle, session: session)
@@ -339,6 +340,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// - Throws: Never.
     /// - Example: Invoked automatically by AppKit.
     public func windowShouldClose(_ sender: NSWindow) -> Bool {
+        commitInlineEditorIfNeeded()
         flushPendingTextStyleIfNeeded()
         guard tabs.contains(where: \.isDirty) else { return true }
         switch runUnsavedAnnotationsAlert() {

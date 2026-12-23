@@ -31,6 +31,7 @@ use crate::state::{
 /// let saved = execute_save_action_at(hwnd, 1, false);
 /// ```
 pub(super) fn execute_save_action_at(hwnd: HWND, index: usize, allow_alt_override: bool) -> bool {
+    super::inline_text::commit_if_active();
     let title = EDITOR.with(|slot| {
         slot.borrow()
             .as_ref()
@@ -163,6 +164,7 @@ pub(super) fn execute_save_action(hwnd: HWND, allow_alt_override: bool) -> bool 
 /// ```
 pub(super) fn execute_copy_action(hwnd: HWND, from_shortcut: bool, allow_alt_override: bool) {
     let _ = from_shortcut;
+    super::inline_text::commit_if_active();
     let img = super::beautify_actions::export_active_tab_image(hwnd);
     if let Some(rendered) = img {
         let quality = resolve_effective_quality(
