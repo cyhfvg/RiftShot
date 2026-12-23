@@ -1,6 +1,6 @@
 //! Keyboard shortcut, zoom, transform, and single-key tool hotkey dispatch for the Win32 Editor.
 
-use windows_sys::Win32::Foundation::{HWND, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_CONTROL, VK_DOWN, VK_LEFT, VK_LWIN, VK_MENU, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_UP,
 };
@@ -28,6 +28,7 @@ use crate::state::current_shortcuts;
 /// # Arguments
 /// * `hwnd` - Top-level Editor window handle.
 /// * `wparam` - Virtual-key code from `WM_KEYDOWN` / `WM_SYSKEYDOWN`.
+/// * `lparam` - Message `LPARAM`. Bit 30 is set on auto-repeated key events.
 ///
 /// # Returns
 /// * `bool` - `false` immediately when inline text is active. Otherwise `true` if the key
@@ -38,9 +39,9 @@ use crate::state::current_shortcuts;
 ///
 /// # Examples
 /// ```ignore
-/// let handled = handle_editor_keydown(hwnd, wparam);
+/// let handled = handle_editor_keydown(hwnd, wparam, lparam);
 /// ```
-pub(super) fn handle_editor_keydown(hwnd: HWND, wparam: WPARAM) -> bool {
+pub(super) fn handle_editor_keydown(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> bool {
     // SAFETY: `GetKeyState` has no preconditions.
     let (ctrl_down, alt_down, shift_down, win_down) = unsafe {
         let c = (GetKeyState(i32::from(VK_CONTROL)) as u16 & 0x8000) != 0;
@@ -206,7 +207,9 @@ pub(super) fn handle_editor_keydown(hwnd: HWND, wparam: WPARAM) -> bool {
         .editor_copy
         .matches_win32_keydown(vk, ctrl_down, alt_down, shift_down, win_down)
     {
-        execute_copy_action(hwnd, true, false);
+        // Bit 30 of `WM_KEYDOWN` `LPARAM` is set when the key is auto-repeating.
+        let from_repeat = (lparam as u32 & 0x4000_0000) != 0;
+        execute_copy_action(hwnd, true, from_repeat, false);
         return true;
     }
     if sc

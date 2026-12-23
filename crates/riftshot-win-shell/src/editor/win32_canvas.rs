@@ -930,7 +930,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
             0
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
-            let _ = handle_editor_keydown(editor_hwnd, wparam);
+            let _ = handle_editor_keydown(editor_hwnd, wparam, lparam);
             0
         }
         WM_PAINT => {

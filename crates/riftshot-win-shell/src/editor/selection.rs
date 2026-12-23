@@ -519,3 +519,77 @@ pub(super) fn apply_callout_style_to_selected(
     editor.session.end_gesture();
     Ok(changed)
 }
+
+/// True when a live canvas gesture should keep the copy shortcut from duplicating.
+///
+/// A selection move, handle resize, drawing stroke, crop rectangle, or marquee
+/// owns the pointer. Duplicating then would change the selection underneath it.
+///
+/// # Arguments
+/// * `dragging_selection` - `true` while a selection move is in progress.
+/// * `resizing` - `true` while a handle resize is in progress.
+/// * `stroke_or_marquee` - `true` while a stroke, crop, or marquee drag is in progress.
+///
+/// # Returns
+/// * `bool` - `true` when duplication must be skipped.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// assert!(copy_shortcut_gesture_blocks_duplicate(false, false, true));
+/// ```
+#[cfg(any(windows, test))]
+pub(super) fn copy_shortcut_gesture_blocks_duplicate(
+    dragging_selection: bool,
+    resizing: bool,
+    stroke_or_marquee: bool,
+) -> bool {
+    dragging_selection || resizing || stroke_or_marquee
+}
+
+/// Duplicates a multi-selection 16 pixels down and right as one undo step.
+///
+/// A single selection is left unchanged. The copies become the new selection.
+///
+/// # Arguments
+/// * `editor` - Mutable editor controller.
+///
+/// # Returns
+/// * `CoreResult<bool>` - `true` when two or more annotations were duplicated.
+///
+/// # Errors / Exceptions
+/// * Returns [`riftshot_core::error::CoreError`] when a selected annotation cannot be cloned.
+///
+/// # Examples
+/// ```ignore
+/// let _ = duplicate_multi_selection(&mut ctrl)?;
+/// ```
+#[cfg(any(windows, test))]
+pub(super) fn duplicate_multi_selection(editor: &mut WinEditorController) -> CoreResult<bool> {
+    let ids = selected_ids(editor);
+    if ids.len() < 2 {
+        return Ok(false);
+    }
+    editor.session.begin_gesture();
+    let mut created = Vec::new();
+    let mut first_err = None;
+    for id in ids {
+        match riftshot_core::annotate::duplicate_item(&mut editor.session, id, 16.0, 16.0) {
+            Ok(copy) => created.push(copy),
+            Err(err) if first_err.is_none() => first_err = Some(err),
+            Err(_) => {}
+        }
+    }
+    editor.session.end_gesture();
+    if let Some(err) = first_err {
+        return Err(err);
+    }
+    if created.is_empty() {
+        return Ok(false);
+    }
+    editor.selected_id = created.first().copied();
+    editor.extra_ids = created.into_iter().skip(1).collect();
+    Ok(true)
+}

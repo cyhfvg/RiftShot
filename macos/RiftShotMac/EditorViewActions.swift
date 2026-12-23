@@ -159,11 +159,26 @@ extension EditorWindowController {
     /// Handles the keyboard Copy shortcut (`⌘C`): duplicates a multi-selection (if two or more annotations
     /// are selected) inside one undo gesture, refreshes the canvas, and copies the composited image.
     ///
+    /// Auto-repeated key events only recopy the image. A live selection drag, handle resize,
+    /// unfinished stroke or crop, or marquee is left alone so the copy shortcut does not steal
+    /// that gesture.
+    ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: Wired to `canvasView.onCopyShortcut`.
     func handleCopyShortcut() {
+        flushPendingTextStyleIfNeeded()
+        let isRepeat = NSApp.currentEvent?.isARepeat == true
+        let gestureActive = canvasView.draggingSelection
+            || canvasView.resizingHandle != nil
+            || !canvasView.strokePoints.isEmpty
+            || canvasView.marqueeStart != nil
+            || canvasView.marqueeRect != nil
+        if !isRepeat, !gestureActive, let tab = activeTab {
+            duplicateMultiSelection(tab: tab)
+            refreshRenderedImage()
+        }
         copyComposited(allowOptionOverride: false)
     }
 

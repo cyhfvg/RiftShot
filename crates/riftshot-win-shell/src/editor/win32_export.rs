@@ -5,8 +5,9 @@
 use riftshot_core::codec::format_byte_size;
 use windows_sys::Win32::Foundation::HWND;
 
+use super::selection::{copy_shortcut_gesture_blocks_duplicate, duplicate_multi_selection};
 use super::win32::{EDITOR, show_error_box};
-use super::win32_actions::set_editor_status;
+use super::win32_actions::{refresh_editor_canvas, set_editor_status};
 use crate::screen::win32::{copy_image_to_clipboard, is_alt_key_down, save_image_dialog};
 use crate::state::{
     current_copy_quality, current_save_quality, quality_short_label, resolve_effective_quality,
@@ -147,9 +148,14 @@ pub(super) fn execute_save_action(hwnd: HWND, allow_alt_override: bool) -> bool 
 
 /// Copies the active tab composited image to the Windows clipboard and clears its dirty flag.
 ///
+/// `Ctrl+C` first duplicates a multi-selection 16 pixels down and right. Auto-repeated
+/// presses, a live selection drag or handle resize, and an unfinished stroke, crop, or
+/// marquee skip that duplicate. The Copy button copies the image without changing the canvas.
+///
 /// # Arguments
 /// * `hwnd` - Top-level Editor window handle.
 /// * `from_shortcut` - `true` when invoked via keyboard shortcut.
+/// * `from_repeat` - `true` when the shortcut is an auto-repeated key event.
 /// * `allow_alt_override` - `true` to honor `Alt` temporary quality inversion.
 ///
 /// # Returns
@@ -160,11 +166,39 @@ pub(super) fn execute_save_action(hwnd: HWND, allow_alt_override: bool) -> bool 
 ///
 /// # Examples
 /// ```ignore
-/// execute_copy_action(hwnd, false, true);
+/// execute_copy_action(hwnd, false, false, true);
 /// ```
-pub(super) fn execute_copy_action(hwnd: HWND, from_shortcut: bool, allow_alt_override: bool) {
-    let _ = from_shortcut;
+pub(super) fn execute_copy_action(
+    hwnd: HWND,
+    from_shortcut: bool,
+    from_repeat: bool,
+    allow_alt_override: bool,
+) {
     super::inline_text::commit_if_active();
+    if from_shortcut && !from_repeat {
+        let duplicated = EDITOR.with(|slot| {
+            let mut guard = slot.borrow_mut();
+            let Some(ed) = guard.as_mut().filter(|e| e.hwnd == hwnd) else {
+                return false;
+            };
+            // A live move, resize, stroke, crop, or marquee owns the pointer.
+            // Duplicating now would switch the selection onto the copies.
+            if copy_shortcut_gesture_blocks_duplicate(
+                ed.dragging_selection,
+                ed.resizing_handle.is_some(),
+                !ed.stroke_points.is_empty(),
+            ) {
+                return false;
+            }
+            let Some(tab) = ed.workspace.active_tab_mut() else {
+                return false;
+            };
+            duplicate_multi_selection(&mut tab.ctrl).unwrap_or(false)
+        });
+        if duplicated {
+            refresh_editor_canvas(hwnd, None);
+        }
+    }
     let img = super::beautify_actions::export_active_tab_image(hwnd);
     if let Some(rendered) = img {
         let quality = resolve_effective_quality(
