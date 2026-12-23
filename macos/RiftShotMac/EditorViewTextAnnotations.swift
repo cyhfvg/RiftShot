@@ -15,6 +15,7 @@ extension EditorWindowController {
     ///   - initialText: Prefill string when re-editing an existing annotation.
     ///   - fontFamily: Optional font family override; `nil` uses the toolbar family.
     ///   - fontSize: Optional font size override; `nil` uses the toolbar size.
+    ///   - isCallout: `true` when the overlay is editing a callout bubble.
     ///   - commit: Async closure persisting the annotation from typed text, family, and size.
     /// - Returns: None.
     /// - Throws: Never; commit errors are presented in an `NSAlert`.
@@ -27,6 +28,7 @@ extension EditorWindowController {
         initialText: String = "",
         fontFamily: String? = nil,
         fontSize: Float? = nil,
+        isCallout: Bool = false,
         commit: @escaping (String, String?, Float) throws -> Void
     ) {
         flushPendingTextStyleIfNeeded()
@@ -35,13 +37,18 @@ extension EditorWindowController {
                 existing.commit()
             }
         }
+        inlineEditorBaselineFontSize = self.fontSize
+        ignoreNextFontSizeFieldCommit = false
         let overlay = InlineTextEditorOverlay(
             fontFamily: fontFamily ?? activeFontFamily,
             fontSize: CGFloat(fontSize ?? self.fontSize),
             color: activeColor,
-            style: style
+            style: style,
+            isCallout: isCallout
         )
         overlay.onCommit = { [weak self] result in
+            self?.armIgnoreNextFontSizeFieldCommitIfNeeded()
+            self?.inlineEditorBaselineFontSize = nil
             self?.syncToolbarAfterTextPrompt(fontFamily: result.fontFamily, fontSize: result.fontSize)
             do {
                 try commit(result.text ?? "", result.fontFamily, result.fontSize)
@@ -49,8 +56,17 @@ extension EditorWindowController {
                 NSAlert(error: error).runModal()
             }
         }
+        overlay.onBeforeCommit = { [weak self] in
+            self?.flushPendingFontSizeInputIfNeeded()
+        }
+        overlay.onBeforeCancel = { [weak self] in
+            self?.discardPendingFontSizeInputIfNeeded()
+        }
         overlay.onCancel = { [weak self] in
             self?.setStatusText(L.tr("editor.status.none_selected"))
+        }
+        overlay.shouldKeepEditingOnOutsideClick = { [weak self] event in
+            self?.inlineEditorShouldKeepOpen(for: event) ?? false
         }
         overlay.start(
             on: canvasView,
@@ -269,6 +285,7 @@ extension EditorWindowController {
     /// - Example: Called after changing `fontFamilyDropdown`, `fontSizeInput`, `calloutStyleDropdown`, or `colorWell`.
     func updateSelectedTextAnnotationIfNeeded() {
         guard !suppressStyleCallbacks,
+              !hasActiveInlineTextEditor(),
               let targetTab = activeTab,
               let targetID = targetTab.selectedAnnotationID,
               let kind = findAnnotationKindDict(in: targetTab.session, id: targetID),
@@ -300,6 +317,125 @@ extension EditorWindowController {
         let workItem = DispatchWorkItem(block: apply)
         styleDebounceWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: workItem)
+    }
+
+    /// Returns whether an in-canvas text or callout editor is currently mounted.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `true` while an `InlineTextEditorOverlay` is a canvas subview.
+    /// - Throws: Never.
+    /// - Example: `if hasActiveInlineTextEditor() { return }`
+    func hasActiveInlineTextEditor() -> Bool {
+        activeInlineTextEditor() != nil
+    }
+
+    /// Returns the mounted in-canvas text or callout editor, if one is open.
+    ///
+    /// - Parameters: None.
+    /// - Returns: The live `InlineTextEditorOverlay`, or `nil` when none is mounted.
+    /// - Throws: Never.
+    /// - Example: `activeInlineTextEditor()?.restoreTypingFocus()`
+    func activeInlineTextEditor() -> InlineTextEditorOverlay? {
+        canvasView.subviews.compactMap { $0 as? InlineTextEditorOverlay }.first
+    }
+
+    /// Returns whether an outside click landed on the style bar and should leave the overlay open.
+    ///
+    /// - Parameters:
+    ///   - event: Mouse-down event delivered to the overlay monitor.
+    /// - Returns: `true` when the click hit the style row, including font, size, color, and callout chips.
+    /// - Throws: Never.
+    /// - Example: Called from the overlay outside-click monitor.
+    func inlineEditorShouldKeepOpen(for event: NSEvent) -> Bool {
+        guard let content = window?.contentView else { return false }
+        // `hitTest` expects a point in the receiver's superview coordinates.
+        let point = content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+        guard let hit = content.hitTest(point) else { return false }
+        return hit === styleScroll || hit.isDescendant(of: styleScroll)
+    }
+
+    /// Applies the current toolbar text style to the live overlay.
+    ///
+    /// The annotation under the overlay stays unchanged until the overlay commits.
+    ///
+    /// - Parameters:
+    ///   - restoreFocus: When `true`, returns typing focus to the overlay. Color-panel edits pass `false`.
+    /// - Returns: `true` when an overlay was updated.
+    /// - Throws: Never.
+    /// - Example: Called after a font, size, color, or callout-style chip change.
+    @discardableResult
+    func applyToolbarStyleToActiveInlineEditorIfNeeded(restoreFocus: Bool = true) -> Bool {
+        guard let overlay = activeInlineTextEditor() else { return false }
+        let calloutStyle: TextBoxStyleBridge? = overlay.isCallout
+            ? textBoxStyleBridge(for: activeCalloutStyle)
+            : nil
+        overlay.applyLiveStyle(
+            fontFamily: activeFontFamily,
+            fontSize: CGFloat(fontSize),
+            color: activeColor,
+            style: calloutStyle
+        )
+        if restoreFocus {
+            overlay.restoreTypingFocus()
+        }
+        return true
+    }
+
+    /// Applies a typed custom font size to the live overlay before it commits.
+    ///
+    /// An outside click can commit the overlay before `fontSizeInput` ends editing.
+    /// Flushing first keeps that typed size on the committed annotation.
+    /// A field that still shows the rounded current size is left alone, so a
+    /// fractional handle size is not snapped on commit.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called from the overlay `onBeforeCommit` handler.
+    func flushPendingFontSizeInputIfNeeded() {
+        let displayed = "\(Int(fontSize.rounded()))"
+        let raw = fontSizeInput.textField.stringValue
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // The field shows a rounded size. Leave a fractional handle size alone
+        // unless the user actually typed a different value.
+        if raw != displayed {
+            applyFontSizeString(raw)
+        }
+        _ = applyToolbarStyleToActiveInlineEditorIfNeeded(restoreFocus: false)
+    }
+
+    /// Drops an uncommitted custom font size when the overlay is cancelled.
+    ///
+    /// The toolbar size is restored to the value from when the overlay opened, and
+    /// the field is reset first so a later focus-loss commit cannot restyle the
+    /// annotation that the cancelled edit left unchanged.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called from the overlay `onBeforeCancel` handler.
+    func discardPendingFontSizeInputIfNeeded() {
+        if let baseline = inlineEditorBaselineFontSize {
+            fontSize = baseline
+        }
+        inlineEditorBaselineFontSize = nil
+        armIgnoreNextFontSizeFieldCommitIfNeeded()
+        fontSizeInput.textField.stringValue = "\(Int(fontSize.rounded()))"
+        fontSizeDropdown.select(index: Self.nearestFontSizePresetIndex(for: fontSize))
+    }
+
+    /// Ignores the size field's imminent focus-loss commit when that field is still editing.
+    ///
+    /// An outside click can commit or cancel the overlay before the size field ends
+    /// editing. Skipping that later commit keeps a rounded field value from restyling
+    /// the annotation. If the field is not editing, the next size change still applies.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: Called after the overlay commits or cancels.
+    func armIgnoreNextFontSizeFieldCommitIfNeeded() {
+        ignoreNextFontSizeFieldCommit = fontSizeInput.textField.currentEditor() != nil
     }
 
     /// Applies any delayed text or callout restyle immediately.
@@ -347,6 +483,9 @@ extension EditorWindowController {
     /// - Example: Called by the delayed text-style debounce and by `flushPendingTextStyleIfNeeded`.
     func applyPendingTextStyleIfNeeded() {
         guard let pending = pendingTextStyleRestyle else { return }
+        if hasActiveInlineTextEditor() {
+            return
+        }
         pendingTextStyleRestyle = nil
         guard let tab = tabs.first(where: { $0.id == pending.tabID }),
               let kind = findAnnotationKindDict(in: tab.session, id: pending.id),
@@ -594,7 +733,8 @@ extension EditorWindowController {
             style: type == "callout" ? style : .transparentHalo,
             initialText: text,
             fontFamily: family,
-            fontSize: size
+            fontSize: size,
+            isCallout: type == "callout"
         ) { [weak self] newText, newFamily, newSize in
             guard let self,
                   !newText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -609,7 +749,7 @@ extension EditorWindowController {
                     fontSize: newSize,
                     color: self.activeColor,
                     tailTip: tip,
-                    style: styleStr
+                    style: self.activeCalloutStyle
                 )
             } else {
                 json = try self.buildTextAnnotationJSON(
