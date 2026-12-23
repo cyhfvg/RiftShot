@@ -269,6 +269,7 @@ extension EditorWindowController {
     /// - Example: Called after changing `fontFamilyDropdown`, `fontSizeInput`, `calloutStyleDropdown`, or `colorWell`.
     func updateSelectedTextAnnotationIfNeeded() {
         guard !suppressStyleCallbacks,
+              !hasActiveInlineTextEditor(),
               let targetTab = activeTab,
               let targetID = targetTab.selectedAnnotationID,
               let kind = findAnnotationKindDict(in: targetTab.session, id: targetID),
@@ -302,6 +303,16 @@ extension EditorWindowController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: workItem)
     }
 
+    /// Returns whether an in-canvas text or callout editor is currently mounted.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `true` while an `InlineTextEditorOverlay` is a canvas subview.
+    /// - Throws: Never.
+    /// - Example: `if hasActiveInlineTextEditor() { return }`
+    func hasActiveInlineTextEditor() -> Bool {
+        canvasView.subviews.contains { $0 is InlineTextEditorOverlay }
+    }
+
     /// Applies any delayed text or callout restyle immediately.
     ///
     /// The restyle is written to the annotation captured when the debounce was scheduled,
@@ -330,6 +341,9 @@ extension EditorWindowController {
     /// - Example: Called by the delayed text-style debounce and by `flushPendingTextStyleIfNeeded`.
     func applyPendingTextStyleIfNeeded() {
         guard let pending = pendingTextStyleRestyle else { return }
+        if hasActiveInlineTextEditor() {
+            return
+        }
         pendingTextStyleRestyle = nil
         guard let tab = tabs.first(where: { $0.id == pending.tabID }),
               let kind = findAnnotationKindDict(in: tab.session, id: pending.id),
