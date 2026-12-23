@@ -106,6 +106,9 @@ final class EditorCanvasView: NSView, NSDraggingSource {
 
     /// Cancels any in-progress stroke, selection drag, handle resize, or marquee box.
     ///
+    /// A cancelled text or callout resize still re-rasterizes at the current size so the
+    /// live preview does not stay blurry.
+    ///
     /// - Parameters: None.
     /// - Returns: `true` if an active transient gesture was cancelled.
     /// - Throws: Never.
@@ -113,14 +116,17 @@ final class EditorCanvasView: NSView, NSDraggingSource {
     func cancelActiveGestureIfNeeded() -> Bool {
         let active = !strokePoints.isEmpty || draggingSelection || resizingHandle != nil || marqueeStart != nil || marqueeRect != nil || fileDragArmed
         guard active else { return false }
-        let wasDragging = draggingSelection || resizingHandle != nil
+        let cancelledResize = resizingHandle
+        let wasDragging = draggingSelection || cancelledResize != nil
         strokePoints.removeAll()
         draggingSelection = false
         resizingHandle = nil
         marqueeStart = nil
         marqueeRect = nil
         fileDragArmed = false
-        if wasDragging {
+        if let handle = cancelledResize {
+            onFinishResize?(handle)
+        } else if wasDragging {
             onEndSelectionDrag?()
         }
         needsDisplay = true
