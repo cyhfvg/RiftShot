@@ -535,10 +535,6 @@ pub(super) fn read_inline_edit_commit_text(edit_hwnd: HWND) -> String {
     preserve_inline_ime_composition(edit_hwnd);
     // SAFETY: `edit_hwnd` is the live `EDIT` control owned by this thread.
     let before = unsafe { read_window_text(edit_hwnd) };
-    if pre_commit_caption().is_some_and(|caption| caption != before) {
-        // Focus loss already wrote the composition into the `EDIT`. Keep that caption.
-        return before;
-    }
     let (sel_start, sel_end) = inline_edit_selection(edit_hwnd);
     let mut composition = read_ime_string(edit_hwnd, GCS_COMPSTR);
     if composition.is_empty() {
@@ -550,6 +546,10 @@ pub(super) fn read_inline_edit_commit_text(edit_hwnd: HWND) -> String {
     // SAFETY: `edit_hwnd` is still the live overlay while the commit text is read.
     let after = unsafe { read_window_text(edit_hwnd) };
     let live_composition = read_ime_string(edit_hwnd, GCS_COMPSTR);
+    if pre_commit_caption().is_some_and(|caption| caption != after) && live_composition.is_empty() {
+        // Focus loss already stored the finished composition. Keep that caption.
+        return after;
+    }
     // Read the result only after completing this composition, and only when that
     // composition is gone, so a leftover earlier result cannot replace `ni'hao`.
     let result = if had_composition && after == before && live_composition.is_empty() {

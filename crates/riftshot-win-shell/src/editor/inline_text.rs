@@ -576,8 +576,10 @@ unsafe extern "system" fn inline_text_edit_subclass(
                     false
                 }
             });
-            preserve_inline_ime_composition(hwnd);
-            snapshot_inline_edit_caption(hwnd);
+            if !reentered {
+                preserve_inline_ime_composition(hwnd);
+                snapshot_inline_edit_caption(hwnd);
+            }
             let orig = subclass_orig_proc(hwnd);
             // Forward `WM_KILLFOCUS` so the `EDIT` control flushes its buffer before the
             // deferred commit reads the text. Destruction happens in `WM_INLINE_TEXT_COMMIT`.
