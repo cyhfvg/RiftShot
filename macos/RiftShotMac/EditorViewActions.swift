@@ -160,6 +160,11 @@ extension EditorWindowController {
     /// - Throws: Never.
     /// - Example: Wired to `canvasView.onCopyShortcut`.
     func handleCopyShortcut() {
+        flushPendingTextStyleIfNeeded()
+        if let tab = activeTab {
+            duplicateMultiSelection(tab: tab)
+            refreshRenderedImage()
+        }
         copyComposited(allowOptionOverride: false)
     }
 
