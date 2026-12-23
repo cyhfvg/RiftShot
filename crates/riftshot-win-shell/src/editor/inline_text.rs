@@ -10,6 +10,8 @@
 //! forwards `WM_GETTEXT` to the original `EDIT` procedure,
 //! then rasterized with the GDI system-font rasterizer and burned into the annotation session.
 //! A failed raster still commits the string so the core stroke font can draw it.
+//! If completing the IME leaves the `EDIT` caption unchanged, the unfinished composition
+//! string is kept and written onto the tab that owned the overlay.
 
 use std::cell::{Cell, RefCell};
 use std::ptr;
@@ -22,9 +24,6 @@ use windows_sys::Win32::Graphics::Gdi::{
     CreateSolidBrush, DeleteObject, HBRUSH, HDC, HFONT, ScreenToClient, SetBkColor, SetTextColor,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Input::Ime::{
-    CPS_COMPLETE, ImmGetContext, ImmNotifyIME, ImmReleaseContext, NI_COMPOSITIONSTR,
-};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONTROL};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, ES_AUTOVSCROLL, ES_MULTILINE,
@@ -34,13 +33,17 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::WinEditorTool;
+use super::inline_text_ime::{
+    cache_inline_ime_composition, clear_inline_ime_composition, complete_ime_composition,
+    flush_inline_edit_messages, read_inline_edit_commit_text,
+};
 use super::win32::{EDITOR, show_error_box};
 use super::win32_actions::refresh_editor_canvas;
 use crate::modern_ui::DesignTokens;
 use crate::screen::to_wide_null;
 use crate::state::wtr_args;
 use crate::ui::gdi::rasterize_text_gdi;
-use crate::ui::gdi::{UiFontWeight, apply_control_font, create_ui_font_weighted, read_window_text};
+use crate::ui::gdi::{UiFontWeight, apply_control_font, create_ui_font_weighted};
 use crate::ui::{CanvasViewport, UiRect, rgb_to_colorref, scale_for_dpi};
 
 /// Canvas client width of the inline editor at 96 DPI.
@@ -63,6 +66,8 @@ thread_local! {
     static INLINE_TEXT_EDIT: RefCell<Option<InlineTextState>> = const { RefCell::new(None) };
     // Prevents `WM_KILLFOCUS` re-entry while the original `EDIT` procedure runs.
     static INLINE_KILLFOCUS_GUARD: Cell<bool> = const { Cell::new(false) };
+    // Blocks a nested commit while IME messages are flushed for the live overlay.
+    static INLINE_FINISHING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Everything the inline editor needs to mount one text or callout annotation.
@@ -114,6 +119,8 @@ struct InlineTextState {
     bg_brush: HBRUSH,
     /// Existing annotation rewritten on commit, if this overlay is re-editing.
     editing_id: Option<u64>,
+    /// Workspace tab that owned the overlay when typing started.
+    tab_index: usize,
 }
 
 /// Returns whether an inline text editor overlay is currently mounted on the canvas.
@@ -140,8 +147,9 @@ pub(crate) fn is_active() -> bool {
 ///
 /// Tab switches, closes, and exports must land the typed string on the current
 /// tab before the workspace or window changes. [`finish`] completes any unfinished
-/// IME composition before reading the control, so unconfirmed Chinese or Japanese
-/// input is kept. A missing overlay is a no-op.
+/// IME composition, flushes the result into the `EDIT`, and keeps the composition
+/// string when the caption is still unchanged, so unconfirmed Chinese or Japanese
+/// input stays on the tab that owned the overlay. A missing overlay is a no-op.
 ///
 /// # Arguments
 /// * None.
@@ -316,6 +324,7 @@ pub(crate) fn start(canvas_hwnd: HWND, vp: &CanvasViewport, spec: InlineTextSpec
     if is_active() {
         finish(true);
     }
+    clear_inline_ime_composition();
     let mut rc = RECT {
         left: 0,
         top: 0,
@@ -425,6 +434,12 @@ pub(crate) fn start(canvas_hwnd: HWND, vp: &CanvasViewport, spec: InlineTextSpec
             font,
             bg_brush,
             editing_id,
+            tab_index: EDITOR.with(|slot| {
+                slot.borrow()
+                    .as_ref()
+                    .map(|ed| ed.workspace.active_index())
+                    .unwrap_or(0)
+            }),
         });
     });
 
@@ -511,6 +526,19 @@ unsafe extern "system" fn inline_text_edit_subclass(
                 return 0;
             }
         }
+    } else if msg == windows_sys::Win32::UI::WindowsAndMessaging::WM_IME_COMPOSITION
+        || msg == windows_sys::Win32::UI::WindowsAndMessaging::WM_IME_STARTCOMPOSITION
+    {
+        let orig = subclass_orig_proc(hwnd);
+        let result = if let Some(proc_fn) = orig {
+            // SAFETY: `proc_fn` is the original `EDIT` procedure captured when the overlay started.
+            unsafe { CallWindowProcW(Some(proc_fn), hwnd, msg, wparam, lparam) }
+        } else {
+            // SAFETY: No original procedure was stored; `DefWindowProcW` is the Win32 fallback.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        };
+        cache_inline_ime_composition(hwnd);
+        return result;
     } else if msg == windows_sys::Win32::UI::WindowsAndMessaging::WM_KILLFOCUS {
         let is_overlay = INLINE_TEXT_EDIT.with(|slot| {
             slot.borrow()
@@ -518,6 +546,16 @@ unsafe extern "system" fn inline_text_edit_subclass(
                 .is_some_and(|state| state.edit_hwnd == hwnd)
         });
         if is_overlay {
+            if INLINE_FINISHING.with(Cell::get) {
+                let orig = subclass_orig_proc(hwnd);
+                return if let Some(proc_fn) = orig {
+                    // SAFETY: `proc_fn` is the original `EDIT` procedure captured when the overlay started.
+                    unsafe { CallWindowProcW(Some(proc_fn), hwnd, msg, wparam, lparam) }
+                } else {
+                    // SAFETY: No original procedure was stored; `DefWindowProcW` is the Win32 fallback.
+                    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+                };
+            }
             let reentered = INLINE_KILLFOCUS_GUARD.with(|guard| {
                 if guard.get() {
                     true
@@ -538,6 +576,7 @@ unsafe extern "system" fn inline_text_edit_subclass(
             };
             if !reentered {
                 complete_ime_composition(hwnd);
+                flush_inline_edit_messages(hwnd);
                 schedule_inline_text_commit(hwnd);
                 INLINE_KILLFOCUS_GUARD.with(|guard| guard.set(false));
             }
@@ -583,36 +622,6 @@ fn subclass_orig_proc(hwnd: HWND) -> Option<EditProc> {
     INLINE_TEXT_EDIT.with(|slot| slot.borrow().as_ref().and_then(|s| s.orig_edit_proc))
 }
 
-/// Ends any in-progress IME composition so the following text read includes confirmed characters.
-///
-/// # Arguments
-/// * `edit_hwnd` - Inline `EDIT` control that owns the composition.
-///
-/// # Returns
-/// * `()` - Composition is completed when an input context exists.
-///
-/// # Safety
-/// * `edit_hwnd` must be a live window on the UI thread. `ImmGetContext` is paired with
-///   `ImmReleaseContext`.
-///
-/// # Errors / Exceptions
-/// * None. A missing input context leaves the control unchanged.
-///
-/// # Examples
-/// ```ignore
-/// complete_ime_composition(edit_hwnd);
-/// ```
-fn complete_ime_composition(edit_hwnd: HWND) {
-    // SAFETY: `edit_hwnd` is the live inline editor. The context is released before return.
-    unsafe {
-        let himc = ImmGetContext(edit_hwnd);
-        if !himc.is_null() {
-            ImmNotifyIME(himc, NI_COMPOSITIONSTR, CPS_COMPLETE, 0);
-            ImmReleaseContext(edit_hwnd, himc);
-        }
-    }
-}
-
 /// Queues [`finish`] on the editor window so the overlay is not destroyed inside `WM_KILLFOCUS`.
 ///
 /// # Arguments
@@ -651,9 +660,11 @@ fn schedule_inline_text_commit(edit_hwnd: HWND) {
 /// Commits (or cancels) the active inline editor and destroys the overlay.
 ///
 /// An accepted commit first completes any unfinished IME composition, then reads the
-/// typed string before the thread-local overlay slot is cleared. `GetWindowText`
+/// typed string before the thread-local overlay slot is cleared. If the `EDIT` caption
+/// still lags the composition, the unfinished IME string is kept. `GetWindowText`
 /// sends `WM_GETTEXT` through the subclass, and that subclass must still reach the original
-/// `EDIT` procedure or the caption is empty and the annotation is dropped.
+/// `EDIT` procedure or the caption is empty and the annotation is dropped. The annotation
+/// is written onto the tab that owned the overlay.
 ///
 /// # Arguments
 /// * `accept` - `true` to commit non-empty text, `false` to cancel silently.
@@ -672,17 +683,19 @@ fn schedule_inline_text_commit(edit_hwnd: HWND) {
 /// inline_text::finish(true);
 /// ```
 pub(crate) fn finish(accept: bool) {
+    if INLINE_FINISHING.with(Cell::get) {
+        return;
+    }
+    INLINE_FINISHING.with(|flag| flag.set(true));
     let entered = if accept {
         let edit_hwnd =
             INLINE_TEXT_EDIT.with(|slot| slot.borrow().as_ref().map(|state| state.edit_hwnd));
         match edit_hwnd.filter(|hwnd| !hwnd.is_null()) {
             Some(hwnd) => {
                 // Tab switch, close, copy, and save can commit while the overlay still
-                // owns an unfinished IME composition. Complete it before reading so
-                // unconfirmed Chinese or Japanese input is included.
-                complete_ime_composition(hwnd);
-                // SAFETY: `hwnd` is the live `EDIT` control owned by this thread.
-                let raw = unsafe { read_window_text(hwnd) };
+                // owns an unfinished IME composition. Complete it, flush the result into
+                // the `EDIT`, and keep the composition string if the caption is unchanged.
+                let raw = read_inline_edit_commit_text(hwnd);
                 let trimmed = raw.trim().to_string();
                 if trimmed.is_empty() {
                     None
@@ -698,6 +711,7 @@ pub(crate) fn finish(accept: bool) {
 
     let state = INLINE_TEXT_EDIT.with(|slot| slot.borrow_mut().take());
     let Some(st) = state else {
+        INLINE_FINISHING.with(|flag| flag.set(false));
         return;
     };
     let edit_hwnd = st.edit_hwnd;
@@ -713,7 +727,7 @@ pub(crate) fn finish(accept: bool) {
         let commit_res: Option<(CoreResult<Option<u64>>, u32)> = EDITOR.with(|slot| {
             let mut guard = slot.borrow_mut();
             let ed = guard.as_mut().filter(|e| !e.hwnd.is_null())?;
-            let tab = ed.workspace.active_tab_mut()?;
+            let tab = ed.workspace.tab_mut(st.tab_index)?;
             let (iw, ih) = tab.ctrl.image_dimensions();
             let bubble = super::clamp_draw_point(st.anchor.x, st.anchor.y, iw, ih);
             // Focus loss can land after the user already switched tools. Commit as text or
@@ -789,6 +803,8 @@ pub(crate) fn finish(accept: bool) {
             SetFocus(ch);
         }
     }
+    clear_inline_ime_composition();
+    INLINE_FINISHING.with(|flag| flag.set(false));
 }
 
 #[cfg(test)]
