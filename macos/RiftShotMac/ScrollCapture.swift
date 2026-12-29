@@ -366,6 +366,12 @@ public enum ScrollCapture {
             else {
                 break
             }
+            guard let capturedGeometry = await MacScreenCapture.currentGeometry(for: display.displayID) else {
+                break
+            }
+            if capturedGeometry != display.geometry {
+                return (try? session.render(), true)
+            }
             do {
                 let status = try session.pushFrame(image: frame)
                 onFrameCount(Int(session.frameCount))
