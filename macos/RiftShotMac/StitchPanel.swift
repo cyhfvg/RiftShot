@@ -683,9 +683,7 @@ public final class StitchWindowController: NSWindowController, NSWindowDelegate,
             return
         }
         do {
-            guard let handle = previewHandle else {
-                throw CoreBridgeError(code: 1, message: "stitch preview cache is missing")
-            }
+            let handle = ensurePreviewHandle()
             let rebuiltOverlap = !previewCacheMatches(cfg)
             if rebuiltOverlap {
                 try CoreBridge.stitchPreviewPrepare(

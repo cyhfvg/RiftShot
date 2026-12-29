@@ -28,6 +28,22 @@ extension StitchWindowController {
         }
     }
 
+    /// Returns the live preview cache handle, creating one if the stitcher was closed and reused.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Opaque preview cache handle.
+    /// - Throws: Never.
+    /// - Example: `let handle = ensurePreviewHandle()`
+    func ensurePreviewHandle() -> OpaquePointer {
+        if let previewHandle {
+            return previewHandle
+        }
+        let handle = CoreBridge.stitchPreviewCreate()
+        previewHandle = handle
+        previewCacheKey = nil
+        return handle
+    }
+
     /// Bumps the queue generation so the next preview refresh rebuilds overlap-trimmed pixels.
     ///
     /// - Parameters: None.
