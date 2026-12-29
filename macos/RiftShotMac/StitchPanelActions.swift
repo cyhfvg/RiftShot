@@ -49,6 +49,7 @@ extension StitchWindowController {
             for (name, img) in loaded {
                 entries.append(StitchQueueEntry(label: name, image: img))
             }
+            invalidateStitchPreviewCache()
             tableView.reloadData()
             selectLastQueueRow()
             refreshQueueCountBadge()
@@ -83,6 +84,7 @@ extension StitchWindowController {
         let row = tableView.selectedRow
         guard row > 0 && row < entries.count else { return }
         entries.swapAt(row, row - 1)
+        invalidateStitchPreviewCache()
         tableView.reloadData()
         tableView.selectRowIndexes(IndexSet(integer: row - 1), byExtendingSelection: false)
         refreshEstimateAndPreview()
@@ -98,6 +100,7 @@ extension StitchWindowController {
         let row = tableView.selectedRow
         guard row >= 0 && row + 1 < entries.count else { return }
         entries.swapAt(row, row + 1)
+        invalidateStitchPreviewCache()
         tableView.reloadData()
         tableView.selectRowIndexes(IndexSet(integer: row + 1), byExtendingSelection: false)
         refreshEstimateAndPreview()
@@ -113,6 +116,7 @@ extension StitchWindowController {
         let row = tableView.selectedRow
         guard row >= 0 && row < entries.count else { return }
         entries.remove(at: row)
+        invalidateStitchPreviewCache()
         tableView.reloadData()
         if entries.isEmpty {
             tableView.deselectAll(nil)
@@ -132,6 +136,7 @@ extension StitchWindowController {
     /// - Example: Triggered by Clear button.
     func clearQueue() {
         entries.removeAll()
+        invalidateStitchPreviewCache()
         previewView.zoomToFit()
         tableView.reloadData()
         refreshQueueCountBadge()
@@ -304,6 +309,7 @@ extension StitchWindowController {
         let target = srcRow < row ? row - 1 : row
         let dest = max(0, min(entries.count, target))
         entries.insert(moved, at: dest)
+        invalidateStitchPreviewCache()
         tableView.reloadData()
         tableView.selectRowIndexes(IndexSet(integer: dest), byExtendingSelection: false)
         tableView.scrollRowToVisible(dest)

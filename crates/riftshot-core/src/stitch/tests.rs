@@ -54,6 +54,30 @@ fn horizontal_alignment_and_resize_strategy_work() {
 }
 
 #[test]
+fn prepared_pixels_restitch_after_gap_change_without_a_second_trim() {
+    let images = [
+        RgbaImage::filled(20, 10, RgbaColor::white()).expect("valid"),
+        RgbaImage::filled(20, 12, RgbaColor::black()).expect("valid"),
+    ];
+    let prepared = prepare_stitch_images(
+        &images,
+        StitchDirection::Vertical,
+        crate::stitch_overlap::StitchOverlapMode::Off,
+    );
+    let first = stitch_prepared_images(&prepared, &StitchConfig::default()).expect("first");
+    let gapped = stitch_prepared_images(
+        &prepared,
+        &StitchConfig {
+            gap: 6,
+            ..StitchConfig::default()
+        },
+    )
+    .expect("gapped");
+    assert_eq!(first.height(), 22);
+    assert_eq!(gapped.height(), 28);
+}
+
+#[test]
 fn estimate_owned_images_matches_dimension_plan_when_overlap_is_off() {
     let images = [
         RgbaImage::filled(20, 10, RgbaColor::white()).expect("valid"),

@@ -38,7 +38,7 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 | `15` | `InvalidArgument` | Generic invalid input parameter (including shortcut validation conflicts) |
 | `99` | `InternalPanic` | Unexpected panic caught at the FFI boundary |
 
-## 3. Exported C ABI Functions (67 Symbols)
+## 3. Exported C ABI Functions (72 Symbols)
 
 ### Version & Cleanup
 - `const char *riftshot_core_version(void)`
@@ -88,6 +88,11 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 - `RiftShotResult riftshot_stitch_estimate_rgba(const RiftShotRgbaSlice *images_ptr, size_t count, const char *config_json)` — Plans from RGBA8 pixels and applies Auto overlap trim before the memory guard.
 - `RiftShotImageResult riftshot_stitch_rgba(const RiftShotRgbaSlice *images_ptr, size_t count, const char *config_json)`
 - `RiftShotImageResult riftshot_stitch_encoded(const RiftShotByteSlice *buffers_ptr, size_t count, const char *config_json)`
+- `RiftShotStitchPreviewHandle *riftshot_stitch_preview_create(void)` — Creates a cache that keeps overlap-trimmed source pixels.
+- `void riftshot_stitch_preview_destroy(RiftShotStitchPreviewHandle *handle)` — Frees the preview cache.
+- `RiftShotResult riftshot_stitch_preview_prepare(RiftShotStitchPreviewHandle *handle, const RiftShotRgbaSlice *images_ptr, size_t count, const char *direction, const char *overlap_mode)` — Rebuilds trimmed pixels when the queue, axis, or overlap policy changes. Returns JSON `{"trim_rows":N}`.
+- `RiftShotResult riftshot_stitch_preview_estimate(const RiftShotStitchPreviewHandle *handle, const char *config_json)` — Plans from the cached trimmed pixels. Gap and other layout fields may change without another overlap detect.
+- `RiftShotImageResult riftshot_stitch_preview_render(const RiftShotStitchPreviewHandle *handle, const char *config_json)` — Stitches the cached trimmed pixels with the current layout config.
 
 ### Screenshot Beautifier (FEAT-04)
 - `RiftShotImageResult riftshot_beautify_rgba(const uint8_t *rgba_ptr, size_t rgba_len, uint32_t width, uint32_t height, const char *config_json)` — Applies padding, rounded corners, an optional drop shadow, a backdrop fill and an optional `16:9` / `4:3` / `1:1` frame to an RGBA8 screenshot, returning the framed RGBA8 image.
@@ -294,7 +299,7 @@ Supported `"type"` variants:
 
 ## Additional Exported C ABI Symbols (History & Session Handle Helpers)
 
-The following C ABI exports in [`crates/riftshot-core/include/riftshot_core.h`](../crates/riftshot-core/include/riftshot_core.h) complete the **67-symbol** core ABI surface:
+The following C ABI exports in [`crates/riftshot-core/include/riftshot_core.h`](../crates/riftshot-core/include/riftshot_core.h) complete the **72-symbol** core ABI surface:
 
 | Symbol | Purpose | Memory Rule |
 | :--- | :--- | :--- |

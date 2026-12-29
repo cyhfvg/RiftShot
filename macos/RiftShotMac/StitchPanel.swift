@@ -74,6 +74,10 @@ public final class StitchWindowController: NSWindowController, NSWindowDelegate,
     let btnSave = AppleActionButton(style: .primary, size: .regular)
 
     var lastRendered: CoreImageData?
+    var lastRenderedConfig: StitchConfigDTO?
+    var previewHandle: OpaquePointer?
+    var queueGeneration: UInt64 = 0
+    var previewCacheKey: StitchPreviewCacheKey?
     let dragPasteboardType = NSPasteboard.PasteboardType("com.riftshot.stitch.row")
 
     /// Creates a new multi-image stitcher panel window controller.
@@ -106,6 +110,7 @@ public final class StitchWindowController: NSWindowController, NSWindowDelegate,
         win.isReleasedWhenClosed = false
         super.init(window: win)
         win.delegate = self
+        previewHandle = CoreBridge.stitchPreviewCreate()
         setupUI(in: win)
         refreshLocalizedStrings()
         refreshEstimateAndPreview()
@@ -145,6 +150,7 @@ public final class StitchWindowController: NSWindowController, NSWindowDelegate,
     public func appendImage(_ image: CoreImageData, label: String? = nil) {
         let name = label ?? L.tr("stitch.capture_item", ["index": "\(entries.count + 1)"])
         entries.append(StitchQueueEntry(label: name, image: image))
+        invalidateStitchPreviewCache()
         tableView.reloadData()
         selectLastQueueRow()
         refreshQueueCountBadge()
@@ -161,6 +167,7 @@ public final class StitchWindowController: NSWindowController, NSWindowDelegate,
     /// - Example: `stitcher.replaceImages([("Capture #1", img1), ("Capture #2", img2)])`
     public func replaceImages(_ items: [(label: String, image: CoreImageData)]) {
         entries = items.map { StitchQueueEntry(label: $0.label, image: $0.image) }
+        invalidateStitchPreviewCache()
         previewView.zoomToFit()
         tableView.reloadData()
         selectLastQueueRow()
@@ -646,7 +653,11 @@ public final class StitchWindowController: NSWindowController, NSWindowDelegate,
         }
     }
 
-    /// Recomputes live output dimensions/memory guard via pixel-aware `CoreBridge.stitchEstimate` and updates preview.
+    /// Recomputes live output dimensions and updates the preview from cached overlap-trimmed pixels.
+    ///
+    /// Reuses `lastRendered` when the queue and full stitch config are unchanged. Gap, padding,
+    /// alignment, background, and resize edits restitch from the cached trimmed pixels. Queue,
+    /// direction, or overlap changes rebuild that cache.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -655,6 +666,8 @@ public final class StitchWindowController: NSWindowController, NSWindowDelegate,
     func refreshEstimateAndPreview() {
         guard !entries.isEmpty else {
             lastRendered = nil
+            lastRenderedConfig = nil
+            previewCacheKey = nil
             previewView.setImage(nil, hasTransparency: false)
             setSummary(L.tr("stitch.summary.empty"), isMuted: true, isBlocked: false)
             updateZoomReadout(previewView.zoomStatusText())
@@ -663,10 +676,39 @@ public final class StitchWindowController: NSWindowController, NSWindowDelegate,
         }
 
         let cfg = currentConfig()
+        if lastRendered != nil, lastRenderedConfig == cfg, previewCacheMatches(cfg) {
+            logStitchPreview("reused last rendered")
+            updateZoomReadout(previewView.zoomStatusText())
+            updateZoomControlStates()
+            return
+        }
         do {
-            let plan = try CoreBridge.stitchEstimate(images: entries.map(\.image), config: cfg)
-            let rendered = try CoreBridge.stitch(images: entries.map(\.image), config: cfg)
+            guard let handle = previewHandle else {
+                throw CoreBridgeError(code: 1, message: "stitch preview cache is missing")
+            }
+            let rebuiltOverlap = !previewCacheMatches(cfg)
+            if rebuiltOverlap {
+                try CoreBridge.stitchPreviewPrepare(
+                    handle: handle,
+                    images: entries.map(\.image),
+                    direction: cfg.direction,
+                    overlapMode: cfg.overlap_mode
+                )
+                previewCacheKey = StitchPreviewCacheKey(
+                    queueGeneration: queueGeneration,
+                    direction: cfg.direction,
+                    overlapMode: cfg.overlap_mode
+                )
+            }
+            let plan = try CoreBridge.stitchPreviewEstimate(handle: handle, config: cfg)
+            let rendered = try CoreBridge.stitchPreviewRender(handle: handle, config: cfg)
             lastRendered = rendered
+            lastRenderedConfig = cfg
+            if rebuiltOverlap {
+                logStitchPreview("rebuilt overlap-trimmed cache")
+            } else {
+                logStitchPreview("restitched from cached overlap-trimmed pixels")
+            }
             let outW = plan.output_width
             let outH = plan.output_height
             let outBytes = plan.estimated_bytes
@@ -689,6 +731,7 @@ public final class StitchWindowController: NSWindowController, NSWindowDelegate,
             updateZoomControlStates()
         } catch {
             lastRendered = nil
+            lastRenderedConfig = nil
             previewView.setImage(nil, hasTransparency: false)
             setSummary(
                 L.tr("stitch.summary.blocked", ["error": error.localizedDescription]),
@@ -736,6 +779,8 @@ public final class StitchWindowController: NSWindowController, NSWindowDelegate,
     /// - Example: Invoked automatically by AppKit when the user closes the Stitcher window.
     public func windowWillClose(_ notification: Notification) {
         clearQueue()
+        CoreBridge.stitchPreviewDestroy(previewHandle)
+        previewHandle = nil
     }
 
     /// Focuses the queue table when the Stitcher becomes key, unless a text field is editing.
