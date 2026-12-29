@@ -62,6 +62,8 @@ pub(super) struct UpdateWindowState {
     pub(super) release_rect: UiRect,
     pub(super) close_rect: UiRect,
     pub(super) update_rect: UiRect,
+    /// `true` after the new executable is installed and a relaunch was cancelled.
+    pub(super) pending_restart: bool,
 }
 
 impl UpdateWindowState {
@@ -107,6 +109,7 @@ impl UpdateWindowState {
     /// ```
     pub(super) fn can_install(&self) -> bool {
         !self.is_busy()
+            && !self.pending_restart
             && self
                 .last_result
                 .as_ref()

@@ -120,6 +120,11 @@ thread_local! {
     pub(super) static EDITOR: RefCell<Option<EditorWindowState>> = const { RefCell::new(None) };
 }
 
+pub use super::win32_quit::{
+    confirm_editor_quit_preflight, editor_changed_since_update_preflight,
+    snapshot_editor_update_preflight,
+};
+
 /// Maps an optional font family name to its dropdown index (`0` = System Default, `1..` = `WINDOWS_FONT_FAMILIES`).
 ///
 /// # Arguments
@@ -564,87 +569,6 @@ pub fn close_all_editor_windows() {
             if IsWindow(h) != 0 {
                 DestroyWindow(h);
             }
-        }
-    }
-}
-
-/// Runs the existing all-dirty Editor close preflight before tray Quit or an updater relaunch.
-///
-/// Restores a minimized Editor first, then commits any in-progress inline text and prompts once
-/// when any tab is dirty. Cancel or a cancelled/failed save returns `false` so the caller aborts
-/// teardown. Shutdown still destroys the Editor with [`close_all_editor_windows`] and does not
-/// send `WM_CLOSE`, so this preflight is the only prompt.
-///
-/// # Arguments
-/// * None.
-///
-/// # Returns
-/// * `bool` - `true` when it is safe to tear down, `false` when the user cancelled or a save failed.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// if confirm_editor_quit_preflight() {
-///     // destroy the tray coordinator
-/// }
-/// ```
-pub fn confirm_editor_quit_preflight() -> bool {
-    let hwnd_opt = EDITOR.with(|slot| slot.borrow().as_ref().map(|ed| ed.hwnd));
-    match hwnd_opt {
-        Some(hwnd) => {
-            // SAFETY: `hwnd` is the live Editor window; restore it so the owned confirm
-            // dialog is not centered on a minimized off-screen owner.
-            unsafe {
-                if IsIconic(hwnd) != 0 {
-                    ShowWindow(hwnd, SW_RESTORE);
-                }
-                SetForegroundWindow(hwnd);
-            }
-            super::win32_actions::confirm_close_all_dirty(hwnd)
-        }
-        None => true,
-    }
-}
-
-/// Marks every open Editor tab clean after a successful update preflight.
-///
-/// Discard leaves tabs dirty for a normal close. After the user accepts Save or Discard
-/// before an update starts, those tabs are marked clean so the later relaunch preflight
-/// prompts only if new edits appear during download or install.
-///
-/// # Arguments
-/// * None.
-///
-/// # Returns
-/// * `()` - Clears the dirty flag on every tab in the open Editor, if any.
-///
-/// # Errors / Exceptions
-/// * None.
-///
-/// # Examples
-/// ```ignore
-/// if confirm_editor_quit_preflight() {
-///     acknowledge_editor_update_preflight();
-/// }
-/// ```
-pub fn acknowledge_editor_update_preflight() {
-    let hwnd_opt = EDITOR.with(|slot| {
-        let mut guard = slot.borrow_mut();
-        let ed = guard.as_mut()?;
-        let count = ed.workspace.tabs().len();
-        for index in 0..count {
-            if let Some(tab) = ed.workspace.tab_mut(index) {
-                tab.mark_clean();
-            }
-        }
-        Some(ed.hwnd)
-    });
-    if let Some(hwnd) = hwnd_opt {
-        // SAFETY: `hwnd` is the live Editor window after the dirty flags were cleared.
-        unsafe {
-            InvalidateRect(hwnd, ptr::null(), 0);
         }
     }
 }
