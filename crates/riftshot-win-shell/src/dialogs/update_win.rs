@@ -514,9 +514,11 @@ fn drain_worker_events(hwnd: HWND) {
     });
 
     if let Some(target_exe) = relaunch_exe {
-        // SAFETY: Hiding Update window before clean tray exit so updated `RiftShot.exe` relaunches cleanly.
-        unsafe { ShowWindow(hwnd, SW_HIDE) };
+        // Preflight runs inside `request_quit_for_update` before the relaunch is scheduled.
+        // Keep this window visible when Cancel or a failed save aborts the relaunch.
         crate::tray::win32::request_quit_for_update(target_exe);
+        // SAFETY: Repainting if the dirty-tab preflight aborted the relaunch.
+        unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
     } else {
         // SAFETY: Repainting updated progress/status.
         unsafe { InvalidateRect(hwnd, ptr::null(), 0) };

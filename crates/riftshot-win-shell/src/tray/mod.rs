@@ -458,11 +458,14 @@ pub mod win32 {
 
     /// Requests a clean shutdown of the Windows tray shell and schedules relaunch of the updated `RiftShot.exe`.
     ///
+    /// Runs the Editor all-dirty preflight first, including in-progress inline text. Cancel or a
+    /// failed save aborts without recording the relaunch path or destroying the tray window.
+    ///
     /// # Arguments
     /// * `relaunch_exe` - Full path to the newly installed `RiftShot.exe` to spawn once hotkeys and tray icon are released.
     ///
     /// # Returns
-    /// * `()` - Records the relaunch path and destroys the hidden tray coordinator window to exit the main message pump cleanly.
+    /// * `()` - Records the relaunch path and destroys the hidden tray coordinator window to exit the main message pump cleanly. Leaves the process running when the preflight is cancelled.
     ///
     /// # Errors / Exceptions
     /// * None.
@@ -472,6 +475,9 @@ pub mod win32 {
     /// request_quit_for_update(target_exe);
     /// ```
     pub fn request_quit_for_update(relaunch_exe: std::path::PathBuf) {
+        if !crate::editor::win32::confirm_editor_quit_preflight() {
+            return;
+        }
         RELAUNCH_AFTER_UPDATE.with(|slot| {
             *slot.borrow_mut() = Some(relaunch_exe);
         });

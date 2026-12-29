@@ -19,7 +19,7 @@ use riftshot_core::settings::ShortcutAction;
 use super::TrayCommand;
 use super::win32::{ID_LANG_BASE, WM_TRAY_ICON, notify_settings_updated, tray_owner_hwnd};
 use crate::dialogs::win32::{show_about_window, show_settings_window};
-use crate::editor::win32::open_editor_window;
+use crate::editor::win32::{confirm_editor_quit_preflight, open_editor_window};
 use crate::overlay::win32::start_selection_overlay;
 use crate::overlay::{OverlayPickMode, WinOverlayAction};
 use crate::screen::win32::{copy_image_to_clipboard, is_alt_key_down, open_images_dialog};
@@ -508,6 +508,9 @@ fn toggle_launch_at_login(hwnd: HWND) {
 
 /// Win32 message procedure for the hidden tray coordinator window.
 ///
+/// Tray **Quit** runs [`confirm_editor_quit_preflight`] before destroying this window, because
+/// shutdown later destroys the Editor without `WM_CLOSE`.
+///
 /// # Arguments
 /// * `hwnd` - Hidden tray window handle.
 /// * `msg` - Win32 message identifier.
@@ -680,8 +683,12 @@ pub(super) unsafe extern "system" fn tray_wnd_proc(
                     unsafe { show_error_box(hwnd, &err.to_string()) };
                 }
             } else if cmd == TrayCommand::Quit as u16 {
-                // SAFETY: Terminates tray window and main message loop.
-                unsafe { DestroyWindow(hwnd) };
+                // Tray teardown destroys the Editor without `WM_CLOSE`, so run the all-dirty
+                // preflight first. Cancel or a failed save leaves the tray and Editor open.
+                if confirm_editor_quit_preflight() {
+                    // SAFETY: Terminates tray window and main message loop.
+                    unsafe { DestroyWindow(hwnd) };
+                }
             }
             0
         }

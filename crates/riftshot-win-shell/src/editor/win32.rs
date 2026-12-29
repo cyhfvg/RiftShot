@@ -568,6 +568,36 @@ pub fn close_all_editor_windows() {
     }
 }
 
+/// Runs the existing all-dirty Editor close preflight before tray Quit or an updater relaunch.
+///
+/// Commits any in-progress inline text, then prompts once when any tab is dirty. Cancel or a
+/// cancelled/failed save returns `false` so the caller aborts teardown. Shutdown still destroys
+/// the Editor with [`close_all_editor_windows`] and does not send `WM_CLOSE`, so this preflight
+/// is the only prompt.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `bool` - `true` when it is safe to tear down, `false` when the user cancelled or a save failed.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// if confirm_editor_quit_preflight() {
+///     // destroy the tray coordinator
+/// }
+/// ```
+pub fn confirm_editor_quit_preflight() -> bool {
+    let hwnd_opt = EDITOR.with(|slot| slot.borrow().as_ref().map(|ed| ed.hwnd));
+    match hwnd_opt {
+        Some(hwnd) => super::win32_actions::confirm_close_all_dirty(hwnd),
+        None => true,
+    }
+}
+
 /// Intercepts `WM_KEYDOWN` / `WM_SYSKEYDOWN` messages targeting the Editor window or its canvas
 /// so customizable shortcuts, `Ctrl+W`, and single-key tool hotkeys always work regardless of focus.
 ///
