@@ -87,6 +87,9 @@ pub(crate) fn drain_completed_result() -> Option<ScrollOutcome> {
 
 /// Takes whether the last completed scroll capture stopped because the frame width changed.
 ///
+/// The flag stays set until this drain runs, so a later capture start cannot hide the alert
+/// while the previous completion is still queued.
+///
 /// # Arguments
 /// * None.
 ///
@@ -149,7 +152,6 @@ pub fn start_scroll_capture() -> Result<()> {
         return Ok(());
     }
     SCROLL_STOP.store(false, Ordering::Relaxed);
-    SCROLL_WIDTH_CHANGED.store(false, Ordering::Relaxed);
 
     let selection = match run_selection_overlay(WinOverlayAction::Edit) {
         Ok(Some(sel)) => sel,
