@@ -54,6 +54,12 @@ public enum EditorTool: String, CaseIterable, Sendable {
     }
 }
 
+/// One tab's revision and Beautify configuration at the last successful quit preflight.
+struct QuitApprovalTabState: Equatable {
+    let revision: UInt64
+    let beautifyConfig: BeautifyConfigDTO?
+}
+
 /// Toolbar style captured when a delayed text or callout restyle is scheduled.
 struct PendingTextStyleRestyle {
     let tabID: UUID
@@ -333,8 +339,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         return alert.runModal()
     }
 
-    /// When `true`, `windowShouldClose` skips the unsaved alert because quit already ran it.
-    var skipUnsavedPromptAfterQuitApproval = false
+    /// Tab revisions recorded after a successful quit or update preflight.
+    var quitApprovalSnapshot: [UUID: QuitApprovalTabState]?
 
     /// Commits inline text, then asks once for every dirty tab before close or quit.
     ///
@@ -373,11 +379,57 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         }
     }
 
+    /// Records each open tab's revision and Beautify configuration after a successful preflight.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `editor.recordQuitApprovalSnapshot()`
+    func recordQuitApprovalSnapshot() {
+        commitInlineEditorIfNeeded()
+        flushPendingTextStyleIfNeeded()
+        var snapshot: [UUID: QuitApprovalTabState] = [:]
+        for tab in tabs {
+            snapshot[tab.id] = QuitApprovalTabState(
+                revision: tab.session.revision,
+                beautifyConfig: tab.beautifyConfig
+            )
+        }
+        quitApprovalSnapshot = snapshot
+    }
+
+    /// Returns whether the editor still matches the last successful quit or update preflight.
+    ///
+    /// A later annotation, Beautify change, or newly committed inline text invalidates the snapshot
+    /// so close and quit ask again.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `true` when no tab changed since the recorded approval.
+    /// - Throws: Never.
+    /// - Example: `if editor.quitApprovalStillValid() { return true }`
+    func quitApprovalStillValid() -> Bool {
+        commitInlineEditorIfNeeded()
+        flushPendingTextStyleIfNeeded()
+        guard let snapshot = quitApprovalSnapshot, snapshot.count == tabs.count else {
+            return false
+        }
+        for tab in tabs {
+            guard let recorded = snapshot[tab.id],
+                  recorded.revision == tab.session.revision,
+                  recorded.beautifyConfig == tab.beautifyConfig
+            else {
+                return false
+            }
+        }
+        return true
+    }
+
     /// Saves each dirty tab through its own panel without changing the visible tab.
     ///
     /// Cancelling any panel aborts the close. Tabs already saved stay clean.
     /// A fresh Escape on the unsaved alert discards every dirty tab and returns `true`.
-    /// After a successful quit or update preflight, this returns `true` without asking again.
+    /// After a successful quit or update preflight, this returns `true` without asking again
+    /// only while every tab still matches that approval snapshot.
     ///
     /// - Parameters:
     ///   - sender: Editor window requesting close.
@@ -385,7 +437,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// - Throws: Never.
     /// - Example: Invoked automatically by AppKit.
     public func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if skipUnsavedPromptAfterQuitApproval {
+        if quitApprovalStillValid() {
             return true
         }
         return confirmCloseAllDirtyTabs()
