@@ -13,6 +13,8 @@ mod inline_text;
 mod inline_text_ime;
 mod selection;
 #[cfg(test)]
+mod stitch_export_tests;
+#[cfg(test)]
 mod tests;
 mod tool;
 #[cfg(windows)]
