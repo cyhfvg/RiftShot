@@ -174,10 +174,16 @@ final class EditorCanvasView: NSView, NSDraggingSource {
 
     /// Updates displayed bitmap and canvas frame dimensions cleanly when switching between panel tabs.
     ///
+    /// A same-tab refresh can keep an in-progress selection drag or stroke. Tab switches
+    /// still reset those gestures after the editor cancels them on purpose.
+    ///
     /// - Parameters:
     ///   - image: Composited `CGImage` for the active tab.
     ///   - width: Image width in pixels.
     ///   - height: Image height in pixels.
+    ///   - contentOffset: Pixel offset of the inner screenshot inside `image`.
+    ///   - contentSize: Source screenshot size in pixels, or `nil` to use `width` and `height`.
+    ///   - resetTransientGesture: `true` to drop an unfinished stroke or selection drag.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: `canvasView.setImage(cg, width: 1200, height: 800)`
@@ -186,12 +192,15 @@ final class EditorCanvasView: NSView, NSDraggingSource {
         width: Int,
         height: Int,
         contentOffset: CGPoint = .zero,
-        contentSize: NSSize? = nil
+        contentSize: NSSize? = nil,
+        resetTransientGesture: Bool = true
     ) {
         displayImage = nil
         bitmapContext = nil
-        strokePoints.removeAll()
-        draggingSelection = false
+        if resetTransientGesture {
+            strokePoints.removeAll()
+            draggingSelection = false
+        }
         displayImage = image
         let w = CGFloat(max(1, width))
         let h = CGFloat(max(1, height))

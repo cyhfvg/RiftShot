@@ -463,6 +463,10 @@ extension EditorWindowController {
 
     /// Moves the currently selected annotation by `(dx, dy)` pixels via `riftshot-core`.
     ///
+    /// A single unframed selection still patches the canvas in place and drops the stale
+    /// annotated cache. Beautify and multi-selection drags re-render the framed canvas
+    /// without ending the live pointer gesture.
+    ///
     /// - Parameters:
     ///   - dx: Horizontal delta in pixels.
     ///   - dy: Vertical delta in pixels.
@@ -495,6 +499,8 @@ extension EditorWindowController {
                         rgba: patch.rgba
                     )
                     if applied {
+                        tab.cachedAnnotatedRGBA = nil
+                        tab.cachedCGImage = nil
                         syncCanvasSelection(tab: tab)
                     } else {
                         refreshRenderedImage()
@@ -979,6 +985,7 @@ extension EditorWindowController {
     ///
     /// The live scroll and zoom are stored first. Reloading the canvas restores those values,
     /// so a restyle does not jump the viewport back to an older saved position.
+    /// An in-progress selection drag or stroke stays alive across this same-tab refresh.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -986,6 +993,6 @@ extension EditorWindowController {
     /// - Example: Called after every annotation mutation or undo/redo.
     func refreshRenderedImage() {
         saveCurrentTabScrollOrigin()
-        reloadActiveTabCanvas(reRender: true)
+        reloadActiveTabCanvas(reRender: true, resetTransientGesture: false)
     }
 }

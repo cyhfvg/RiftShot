@@ -74,6 +74,9 @@ extension EditorWindowController {
 
     /// Copies the session composite into the active tab cache while the canvas is showing drag pixels.
     ///
+    /// The unframed drag path patches the canvas in place, so `cachedCGImage` and
+    /// `cachedAnnotatedRGBA` stay at the pre-drag pixels until this store runs.
+    ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never. A closed session leaves the previous cache in place.
@@ -96,6 +99,7 @@ extension EditorWindowController {
         saveCurrentTabScrollOrigin()
         commitInlineEditorIfNeeded()
         flushPendingTextStyleIfNeeded()
+        _ = canvasView.cancelActiveGestureIfNeeded()
         storeLiveCompositeIfNeeded()
         activeTabID = id
         reloadActiveTabCanvas(reRender: false)
@@ -121,6 +125,7 @@ extension EditorWindowController {
         if tabs[idx].id == activeTabID {
             commitInlineEditorIfNeeded()
             flushPendingTextStyleIfNeeded()
+            _ = canvasView.cancelActiveGestureIfNeeded()
         }
         if tabs[idx].isDirty {
             switch runUnsavedAnnotationsAlert() {
@@ -169,6 +174,7 @@ extension EditorWindowController {
         saveCurrentTabScrollOrigin()
         commitInlineEditorIfNeeded()
         flushPendingTextStyleIfNeeded()
+        _ = canvasView.cancelActiveGestureIfNeeded()
         storeLiveCompositeIfNeeded()
         if from != index, tabs.indices.contains(index) {
             let item = tabs.remove(at: from)
@@ -189,10 +195,11 @@ extension EditorWindowController {
     ///
     /// - Parameters:
     ///   - reRender: `true` to re-render fresh RGBA bytes from `riftshot-core`; `false` reuses cached `CGImage` if present.
+    ///   - resetTransientGesture: `true` to drop an unfinished stroke or selection drag. Same-tab refreshes pass `false`.
     /// - Returns: None.
     /// - Throws: Never.
     /// - Example: `reloadActiveTabCanvas(reRender: true)`
-    func reloadActiveTabCanvas(reRender: Bool) {
+    func reloadActiveTabCanvas(reRender: Bool, resetTransientGesture: Bool = true) {
         guard let tab = activeTab else {
             canvasView.setImage(nil, width: 1, height: 1)
             return
@@ -219,7 +226,8 @@ extension EditorWindowController {
             width: imgW,
             height: imgH,
             contentOffset: offset,
-            contentSize: NSSize(width: max(1, srcW), height: max(1, srcH))
+            contentSize: NSSize(width: max(1, srcW), height: max(1, srcH)),
+            resetTransientGesture: resetTransientGesture
         )
         syncCanvasSelection(tab: tab)
         scrollView.magnification = tab.magnification

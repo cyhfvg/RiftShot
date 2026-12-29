@@ -239,6 +239,9 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
 
     /// Appends a screenshot or loaded image as a new panel tab inside the single Editor window and activates it.
     ///
+    /// An unframed drag leaves live pixels on the current tab. Those pixels are stored
+    /// before the new tab is shown, so returning later still shows the moved mark.
+    ///
     /// - Parameters:
     ///   - image: RGBA8 image to edit.
     ///   - title: Optional display title; defaults to localized `"Capture #N"`.
@@ -259,6 +262,8 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         saveCurrentTabScrollOrigin()
         commitInlineEditorIfNeeded()
         flushPendingTextStyleIfNeeded()
+        _ = canvasView.cancelActiveGestureIfNeeded()
+        storeLiveCompositeIfNeeded()
 
         let item = EditorTabItem(title: tabTitle, session: session)
         tabs.append(item)
@@ -371,6 +376,7 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
     /// - Throws: Never.
     /// - Example: Invoked automatically by AppKit via `NSWindowDelegate`.
     public func windowWillClose(_ notification: Notification) {
+        _ = canvasView.cancelActiveGestureIfNeeded()
         tabs.removeAll()
         activeTabID = nil
         captureSequence = 0
