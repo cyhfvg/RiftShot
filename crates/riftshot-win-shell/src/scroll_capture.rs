@@ -145,8 +145,6 @@ pub fn start_scroll_capture() -> Result<()> {
 
     use crate::overlay::WinOverlayAction;
     use crate::overlay::win32::run_selection_overlay;
-    use crate::screen::win32::capture_virtual_rect_rgba;
-
     if SCROLL_IN_FLIGHT.swap(true, Ordering::AcqRel) {
         request_stop();
         return Ok(());
@@ -242,7 +240,7 @@ pub fn start_scroll_capture() -> Result<()> {
                 if stopped_during_wait {
                     break;
                 }
-                let frame = capture_virtual_rect_rgba(left, top, px_width, px_height)?;
+                let frame = capture_scroll_frame(left, top, px_width, px_height)?;
                 match session.push_frame(frame) {
                     ScrollFrameStatus::Appended { new_rows, .. } if new_rows > 0 => {
                         consecutive_duplicates = 0;
@@ -289,6 +287,63 @@ pub fn start_scroll_capture() -> Result<()> {
     });
 
     Ok(())
+}
+
+/// Recaptures the original scroll region, clamped to the current virtual desktop.
+///
+/// A mid-capture resolution or DPI change can shrink the desktop so the original pixel
+/// rectangle no longer fits. The returned frame then has a different width, which
+/// [`riftshot_core::scroll_capture::ScrollStitchSession::push_frame`] reports as a width mismatch.
+///
+/// # Arguments
+/// * `left` - Original capture left edge in virtual-screen pixels.
+/// * `top` - Original capture top edge in virtual-screen pixels.
+/// * `px_width` - Original capture width in pixels.
+/// * `px_height` - Original capture height in pixels.
+///
+/// # Returns
+/// * `Result<riftshot_core::image_buf::RgbaImage>` - Live frame of the clamped region.
+///
+/// # Errors / Exceptions
+/// * Returns an error when desktop capture fails.
+///
+/// # Examples
+/// ```ignore
+/// let frame = capture_scroll_frame(left, top, px_width, px_height)?;
+/// ```
+#[cfg(windows)]
+fn capture_scroll_frame(
+    left: i32,
+    top: i32,
+    px_width: u32,
+    px_height: u32,
+) -> Result<riftshot_core::image_buf::RgbaImage> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+        SM_YVIRTUALSCREEN,
+    };
+
+    use crate::screen::win32::capture_virtual_rect_rgba;
+
+    // SAFETY: Querying the current virtual-desktop bounds so a live resolution change is visible.
+    let (vx, vy, vw, vh) = unsafe {
+        (
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1),
+            GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1),
+        )
+    };
+    let live_left = left.clamp(vx, vx.saturating_add(vw - 1));
+    let live_top = top.clamp(vy, vy.saturating_add(vh - 1));
+    let max_w = vx.saturating_add(vw).saturating_sub(live_left).max(1) as u32;
+    let max_h = vy.saturating_add(vh).saturating_sub(live_top).max(1) as u32;
+    capture_virtual_rect_rgba(
+        live_left,
+        live_top,
+        px_width.min(max_w),
+        px_height.min(max_h),
+    )
 }
 
 /// Captures `WDA_EXCLUDEFROMCAPTURE` (`0x00000011`) constant so the floating HUD never appears in screenshots.
