@@ -313,7 +313,7 @@ extension EditorWindowController {
             }
             if extend {
                 applyExtendedSelection(tab: tab, hit: hit)
-            } else {
+            } else if !(hit.map { tab.selectedAnnotationID == $0 || tab.extraSelectedIDs.contains($0) } ?? false) {
                 tab.extraSelectedIDs.removeAll()
                 tab.selectedAnnotationID = hit
             }
