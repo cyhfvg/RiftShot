@@ -532,6 +532,13 @@ fn drain_worker_events(hwnd: HWND) {
         // Preflight runs inside `request_quit_for_update` before the relaunch is scheduled.
         // Keep this window visible when Cancel or a failed save aborts the relaunch.
         crate::tray::win32::request_quit_for_update(target_exe);
+        // Install already finished. Leave Installing so Close/Esc can dismiss the window.
+        UPDATE_WIN.with(|slot| {
+            if let Some(s) = slot.borrow_mut().as_mut() {
+                s.phase = UpdatePhase::Idle;
+                set_pulse_timer(s, false);
+            }
+        });
         // SAFETY: Repainting if the dirty-tab preflight aborted the relaunch.
         unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
     } else {

@@ -570,10 +570,10 @@ pub fn close_all_editor_windows() {
 
 /// Runs the existing all-dirty Editor close preflight before tray Quit or an updater relaunch.
 ///
-/// Commits any in-progress inline text, then prompts once when any tab is dirty. Cancel or a
-/// cancelled/failed save returns `false` so the caller aborts teardown. Shutdown still destroys
-/// the Editor with [`close_all_editor_windows`] and does not send `WM_CLOSE`, so this preflight
-/// is the only prompt.
+/// Restores a minimized Editor first, then commits any in-progress inline text and prompts once
+/// when any tab is dirty. Cancel or a cancelled/failed save returns `false` so the caller aborts
+/// teardown. Shutdown still destroys the Editor with [`close_all_editor_windows`] and does not
+/// send `WM_CLOSE`, so this preflight is the only prompt.
 ///
 /// # Arguments
 /// * None.
@@ -593,7 +593,17 @@ pub fn close_all_editor_windows() {
 pub fn confirm_editor_quit_preflight() -> bool {
     let hwnd_opt = EDITOR.with(|slot| slot.borrow().as_ref().map(|ed| ed.hwnd));
     match hwnd_opt {
-        Some(hwnd) => super::win32_actions::confirm_close_all_dirty(hwnd),
+        Some(hwnd) => {
+            // SAFETY: `hwnd` is the live Editor window; restore it so the owned confirm
+            // dialog is not centered on a minimized off-screen owner.
+            unsafe {
+                if IsIconic(hwnd) != 0 {
+                    ShowWindow(hwnd, SW_RESTORE);
+                }
+                SetForegroundWindow(hwnd);
+            }
+            super::win32_actions::confirm_close_all_dirty(hwnd)
+        }
         None => true,
     }
 }

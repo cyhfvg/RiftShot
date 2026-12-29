@@ -4,7 +4,7 @@
 //! `WS_POPUP` dialog that follows the `DESIGN.md` design system (Action Blue primary button,
 //! Pearl/Secondary capsules, Parchment body, pinned Action Blue primary on the right).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ptr;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -72,6 +72,7 @@ struct ConfirmState {
 
 thread_local! {
     static CONFIRM_WIN: RefCell<Option<ConfirmState>> = const { RefCell::new(None) };
+    static CONFIRM_OPEN: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Shows a modern, modal, three-button confirmation dialog owned by `owner` and blocks until answered.
@@ -91,8 +92,9 @@ thread_local! {
 ///
 /// # Returns
 /// * [`ConfirmResult`] - The chosen button (`Primary`, `Secondary`, or `Cancel`).
-///   A fresh `Esc` selects `Secondary`. Auto-repeat is ignored. Dialog `WM_CLOSE` and
-///   window-creation failure select `Cancel`.
+///   A fresh `Esc` selects `Secondary`. Auto-repeat is ignored. Dialog `WM_CLOSE`,
+///   window-creation failure, and a nested call while another confirm is already open
+///   select `Cancel`.
 ///
 /// # Safety
 /// * `owner` must be null or a valid live Win32 `HWND` on the current UI thread.
@@ -112,6 +114,10 @@ pub unsafe fn show_modern_confirm(
     secondary_label: &str,
     cancel_label: &str,
 ) -> ConfirmResult {
+    if CONFIRM_OPEN.with(Cell::get) {
+        return ConfirmResult::Cancel;
+    }
+    CONFIRM_OPEN.with(|flag| flag.set(true));
     // SAFETY: Current module handle.
     let hinstance = unsafe { GetModuleHandleW(ptr::null()) };
     let class_name = to_wide_null("RiftShotModernConfirmClass");
@@ -150,6 +156,7 @@ pub unsafe fn show_modern_confirm(
         )
     };
     if hwnd.is_null() {
+        CONFIRM_OPEN.with(|flag| flag.set(false));
         return ConfirmResult::Cancel;
     }
 
@@ -271,6 +278,7 @@ pub unsafe fn show_modern_confirm(
             DeleteObject(fonts.2);
         }
     }
+    CONFIRM_OPEN.with(|flag| flag.set(false));
     choice
 }
 
