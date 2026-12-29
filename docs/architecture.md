@@ -138,6 +138,7 @@ To prevent offset or blurry selections on macOS Retina (`2.0x`/`3.0x`) and Windo
 - **macOS Single-Instance Dynamic Dock Activation (`AppDelegate.swift`)**:
   - Starts in `.accessory` menu-bar mode (`LSUIElement = true`) and promotes dynamically to `NSApp.setActivationPolicy(.regular)` whenever any standalone window (Editor, Stitcher, Settings, About) is open or minimized — exposing **strictly one** RiftShot icon in the Dock and `⌘Tab` switcher even when multiple standalone windows are open, complete with localized native `NSApp.mainMenu` (`RiftShot`, `Edit`, `Window` / `NSApp.windowsMenu`), Dock reopen (`applicationShouldHandleReopen`), and Dock quick menu (`applicationDockMenu`).
   - Automatically reverts to `.accessory` once all standalone windows close (`applicationShouldTerminateAfterLastWindowClosed -> false`), and guards against duplicate GUI processes via `NSWorkspace.shared.runningApplications` + `DistributedNotificationCenter` activation handoff.
+  - Menu Quit and `⌘Q` call `NSApp.terminate`. `applicationShouldTerminate` commits inline text and runs the same all-dirty Editor preflight used by window close. Cancel or a failed save returns `.terminateCancel`. The updater runs that preflight before launching its swap helper, then terminate skips a second prompt.
 
 ## 9. Annotation Burn-In, Stroke Grids & Stitcher OOM Safety Guard
 

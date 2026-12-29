@@ -333,20 +333,30 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         return alert.runModal()
     }
 
-    /// Saves each dirty tab through its own panel without changing the visible tab.
+    /// When `true`, `windowShouldClose` skips the unsaved alert because quit already ran it.
+    var skipUnsavedPromptAfterQuitApproval = false
+
+    /// Commits inline text, then asks once for every dirty tab before close or quit.
     ///
-    /// Cancelling any panel aborts the close. Tabs already saved stay clean.
+    /// Cancelling any save panel aborts. Tabs already saved stay clean.
     /// A fresh Escape on the unsaved alert discards every dirty tab and returns `true`.
     ///
-    /// - Parameters:
-    ///   - sender: Editor window requesting close.
-    /// - Returns: `true` to close, `false` when the user cancels.
+    /// - Parameters: None.
+    /// - Returns: `true` when every dirty tab was saved or discarded, `false` when the user cancels
+    ///   or a save fails.
     /// - Throws: Never.
-    /// - Example: Invoked automatically by AppKit.
-    public func windowShouldClose(_ sender: NSWindow) -> Bool {
+    /// - Example: `if editor.confirmCloseAllDirtyTabs() { NSApp.terminate(nil) }`
+    func confirmCloseAllDirtyTabs() -> Bool {
         commitInlineEditorIfNeeded()
         flushPendingTextStyleIfNeeded()
         guard tabs.contains(where: \.isDirty) else { return true }
+        if let win = window {
+            if win.isMiniaturized {
+                win.deminiaturize(nil)
+            }
+            win.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
         switch runUnsavedAnnotationsAlert() {
         case .alertFirstButtonReturn:
             let dirtyIDs = tabs.filter(\.isDirty).map(\.id)
@@ -361,6 +371,24 @@ public final class EditorWindowController: NSWindowController, NSWindowDelegate 
         default:
             return false
         }
+    }
+
+    /// Saves each dirty tab through its own panel without changing the visible tab.
+    ///
+    /// Cancelling any panel aborts the close. Tabs already saved stay clean.
+    /// A fresh Escape on the unsaved alert discards every dirty tab and returns `true`.
+    /// After a successful quit or update preflight, this returns `true` without asking again.
+    ///
+    /// - Parameters:
+    ///   - sender: Editor window requesting close.
+    /// - Returns: `true` to close, `false` when the user cancels.
+    /// - Throws: Never.
+    /// - Example: Invoked automatically by AppKit.
+    public func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if skipUnsavedPromptAfterQuitApproval {
+            return true
+        }
+        return confirmCloseAllDirtyTabs()
     }
 
     /// Clears open tabs when the user closes the Editor window so sessions are released cleanly.
