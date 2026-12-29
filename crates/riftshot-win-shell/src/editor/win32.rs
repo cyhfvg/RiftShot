@@ -598,6 +598,47 @@ pub fn confirm_editor_quit_preflight() -> bool {
     }
 }
 
+/// Marks every open Editor tab clean after a successful update preflight.
+///
+/// Discard leaves tabs dirty for a normal close. After the user accepts Save or Discard
+/// before an update starts, those tabs are marked clean so the later relaunch preflight
+/// prompts only if new edits appear during download or install.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `()` - Clears the dirty flag on every tab in the open Editor, if any.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// if confirm_editor_quit_preflight() {
+///     acknowledge_editor_update_preflight();
+/// }
+/// ```
+pub fn acknowledge_editor_update_preflight() {
+    let hwnd_opt = EDITOR.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let ed = guard.as_mut()?;
+        let count = ed.workspace.tabs().len();
+        for index in 0..count {
+            if let Some(tab) = ed.workspace.tab_mut(index) {
+                tab.mark_clean();
+            }
+        }
+        Some(ed.hwnd)
+    });
+    if let Some(hwnd) = hwnd_opt {
+        // SAFETY: `hwnd` is the live Editor window after the dirty flags were cleared.
+        unsafe {
+            InvalidateRect(hwnd, ptr::null(), 0);
+        }
+    }
+}
+
 /// Intercepts `WM_KEYDOWN` / `WM_SYSKEYDOWN` messages targeting the Editor window or its canvas
 /// so customizable shortcuts, `Ctrl+W`, and single-key tool hotkeys always work regardless of focus.
 ///

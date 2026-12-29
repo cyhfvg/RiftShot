@@ -365,11 +365,14 @@ fn start_manual_check(hwnd: HWND) {
 
 /// Spawns a background thread to download, SHA-256 verify, extract in pure Rust, and atomically replace `RiftShot.exe`.
 ///
+/// Runs the Editor all-dirty preflight first, including in-progress inline text. Cancel or a
+/// failed save returns immediately so the installed binary is left unchanged.
+///
 /// # Arguments
 /// * `hwnd` - Live Update window handle.
 ///
 /// # Returns
-/// * `()` - Transitions UI to `Downloading` and posts progress/completion events.
+/// * `()` - Transitions UI to `Downloading` and posts progress/completion events. Does nothing when the preflight is cancelled.
 ///
 /// # Errors / Exceptions
 /// * Download, checksum, extraction, or replacement errors are reported via [`UpdateWorkerEvent::InstallFailed`].
@@ -379,6 +382,17 @@ fn start_manual_check(hwnd: HWND) {
 /// start_manual_install(hwnd);
 /// ```
 fn start_manual_install(hwnd: HWND) {
+    let can_start = UPDATE_WIN.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|s| s.can_install() && s.last_result.is_some())
+    });
+    if !can_start {
+        return;
+    }
+    if !crate::editor::win32::confirm_editor_quit_preflight() {
+        return;
+    }
     let maybe_result = UPDATE_WIN.with(|slot| {
         let mut guard = slot.borrow_mut();
         let s = guard.as_mut()?;
@@ -404,6 +418,7 @@ fn start_manual_install(hwnd: HWND) {
     let Some(res) = maybe_result else {
         return;
     };
+    crate::editor::win32::acknowledge_editor_update_preflight();
     // SAFETY: Triggering repaint of download state.
     unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
 
