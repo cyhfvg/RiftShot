@@ -97,6 +97,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                     handle,
                 );
             }
+            let mut rebuild_bgra = false;
             EDITOR.with(|slot| {
                 if let Some(ed) = slot.borrow_mut().as_mut()
                     && ed.canvas_hwnd == hwnd
@@ -117,9 +118,13 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         tab.ctrl.session.end_drag_preview();
                     }
                     needs_repaint = true;
+                    rebuild_bgra = was_moving;
                 }
             });
-            if needs_repaint {
+            if rebuild_bgra {
+                // Capture loss ends the preview after geometry moved; rebuild BGRA from that composite.
+                refresh_editor_canvas(editor_hwnd, None);
+            } else if needs_repaint {
                 // SAFETY: Repainting canvas after unexpected capture loss.
                 unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
             }
@@ -347,7 +352,13 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         ed.last_select_pt = pt;
                         if let Some(id) = hit {
                             tab.ctrl.begin_move_gesture();
-                            if ed.dragging_selection {
+                            // Fast dirty-rect preview is only valid for one unframed annotation.
+                            // Beautify and multi-select take the full-refresh path, which needs
+                            // `move_item` to keep the session composite in sync.
+                            if ed.dragging_selection
+                                && tab.ctrl.selected_count() == 1
+                                && !tab.beautify.enabled
+                            {
                                 tab.ctrl.session.begin_drag_preview(id);
                             }
                         }
@@ -592,6 +603,7 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                         return DragPaint::None;
                     }
                     if tab.ctrl.selected_count() > 1 || tab.beautify.enabled {
+                        tab.ctrl.session.end_drag_preview();
                         return DragPaint::Full;
                     }
                     let (iw, ih) = tab.ctrl.image_dimensions();
@@ -777,17 +789,29 @@ pub(super) unsafe extern "system" fn editor_canvas_wnd_proc(
                 return 0;
             }
 
+            let finished_selection_drag = EDITOR.with(|slot| {
+                let mut guard = slot.borrow_mut();
+                let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
+                if !ed.dragging_selection {
+                    return None;
+                }
+                ed.dragging_selection = false;
+                if let Some(tab) = ed.workspace.active_tab_mut() {
+                    tab.ctrl.end_move_gesture();
+                    tab.ctrl.session.end_drag_preview();
+                }
+                Some(())
+            });
+            if finished_selection_drag.is_some() {
+                // SAFETY: Releasing pointer capture taken while moving the selection.
+                unsafe { ReleaseCapture() };
+                refresh_editor_canvas(editor_hwnd, None);
+                return 0;
+            }
+
             let commit = EDITOR.with(|slot| {
                 let mut guard = slot.borrow_mut();
                 let ed = guard.as_mut().filter(|e| e.hwnd == editor_hwnd)?;
-                if ed.dragging_selection {
-                    ed.dragging_selection = false;
-                    if let Some(tab) = ed.workspace.active_tab_mut() {
-                        tab.ctrl.end_move_gesture();
-                        tab.ctrl.session.end_drag_preview();
-                    }
-                    return None;
-                }
                 if ed.stroke_points.is_empty() {
                     return None;
                 }
