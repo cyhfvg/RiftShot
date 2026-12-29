@@ -356,7 +356,7 @@ public enum ScrollCapture {
                 break
             }
             guard let liveGeometry = await MacScreenCapture.currentGeometry(for: display.displayID) else {
-                break
+                return (try? session.render(), true)
             }
             if liveGeometry != display.geometry {
                 return (try? session.render(), true)
@@ -371,7 +371,7 @@ public enum ScrollCapture {
                 break
             }
             guard let capturedGeometry = await MacScreenCapture.currentGeometry(for: display.displayID) else {
-                break
+                return (try? session.render(), true)
             }
             if capturedGeometry != display.geometry {
                 return (try? session.render(), true)
