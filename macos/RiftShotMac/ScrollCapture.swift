@@ -309,7 +309,7 @@ public enum ScrollCapture {
     ///   - displays: Initial display snapshots used to locate the target display and seed frame 0.
     ///   - region: Committed selection rectangle in virtual-desktop top-left logical points.
     /// - Returns: Stitched `CoreImageData` (or `nil` when the region cannot be served) and whether capture stopped because the frame width changed.
-    /// - Throws: Never; capture or core errors stop scrolling and return the frames gathered so far.
+    /// - Throws: Never; capture or core errors stop scrolling and return the frames gathered so far. If the original region no longer fits the live display, capture stops and reports a width change.
     /// - Example: Called from the overlay completion callback on a detached async task.
     private static func runScrollLoop(
         displays: [CapturedDisplay],
@@ -355,10 +355,21 @@ public enum ScrollCapture {
             if stopFlag.isStopped {
                 break
             }
-            guard let liveDisplay = try? await MacScreenCapture.captureDisplayLive(matching: display),
-                  let frame = cropRegion(display: liveDisplay, region: region)
-            else {
+            guard let liveDisplay = try? await MacScreenCapture.captureDisplayLive(matching: display) else {
                 break
+            }
+            let regionFits = region.x >= liveDisplay.geometry.origin_x
+                && region.y >= liveDisplay.geometry.origin_y
+                && region.x + region.width <= liveDisplay.geometry.origin_x + liveDisplay.geometry.width
+                && region.y + region.height <= liveDisplay.geometry.origin_y + liveDisplay.geometry.height
+            if !regionFits {
+                return (try? session.render(), true)
+            }
+            guard let frame = cropRegion(display: liveDisplay, region: region) else {
+                break
+            }
+            if frame.width != first.width || frame.height != first.height {
+                return (try? session.render(), true)
             }
             do {
                 let status = try session.pushFrame(image: frame)
