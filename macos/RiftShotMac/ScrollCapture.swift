@@ -364,6 +364,10 @@ public enum ScrollCapture {
             guard let liveDisplay = try? await MacScreenCapture.captureDisplayLive(matching: display),
                   let frame = cropRegion(display: liveDisplay, region: region)
             else {
+                let failedGeometry = await MacScreenCapture.currentGeometry(for: display.displayID)
+                if failedGeometry != display.geometry {
+                    return (try? session.render(), true)
+                }
                 break
             }
             guard let capturedGeometry = await MacScreenCapture.currentGeometry(for: display.displayID) else {
