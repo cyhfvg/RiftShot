@@ -299,6 +299,8 @@
     "menu.launch_at_login": "Launch at Login",
     "scroll.hud.finish": "Finish (Esc)",
     "scroll.hud.status": "Scrolling capture: {frames} · Finish (Esc)",
+    "scroll.width_changed_title": "Scrolling Capture Stopped",
+    "scroll.width_changed_body": "The captured width changed, so scrolling capture stopped. Frames gathered so far were kept.",
     "update.error.invalid_endpoint": "Invalid update URL: {url}",
     "update.error.http_status": "The update server returned HTTP {code}.",
     "update.error.missing_asset": "This release has no download for this system.",

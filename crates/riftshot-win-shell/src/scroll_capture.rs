@@ -38,6 +38,10 @@ type ScrollOutcome = Result<(
 #[cfg(windows)]
 static SCROLL_RESULT: std::sync::Mutex<Option<ScrollOutcome>> = std::sync::Mutex::new(None);
 
+#[cfg(windows)]
+static SCROLL_WIDTH_CHANGED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Requests an active Windows scroll-capture worker to stop early and emit its stitched frames.
 ///
 /// # Arguments
@@ -81,14 +85,37 @@ pub(crate) fn drain_completed_result() -> Option<ScrollOutcome> {
     }
 }
 
+/// Takes whether the last completed scroll capture stopped because the frame width changed.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `bool` - `true` when the worker reported [`riftshot_core::scroll_capture::ScrollFrameStatus::WidthMismatch`].
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// if riftshot_win_shell::scroll_capture::drain_width_changed() { /* tell the user */ }
+/// ```
+#[cfg(windows)]
+pub(crate) fn drain_width_changed() -> bool {
+    SCROLL_WIDTH_CHANGED.swap(false, std::sync::atomic::Ordering::AcqRel)
+}
+
 /// Runs the interactive scroll-capture flow: select a region, auto-scroll off-thread, stitch, open the editor.
+///
+/// Stops after two unchanged frames, or immediately when a later frame's width differs from the previous capture.
 ///
 /// # Arguments
 /// * None.
 ///
 /// # Returns
 /// * `Result<()>` - `Ok(())` once the background worker has been launched, or when the user
-///   cancelled the initial region selection.
+///   cancelled the initial region selection. A later width mismatch stops the worker and is
+///   reported to the user on the UI thread.
 ///
 /// # Errors / Exceptions
 /// * Returns an error when the initial selection overlay fails.
@@ -122,6 +149,7 @@ pub fn start_scroll_capture() -> Result<()> {
         return Ok(());
     }
     SCROLL_STOP.store(false, Ordering::Relaxed);
+    SCROLL_WIDTH_CHANGED.store(false, Ordering::Relaxed);
 
     let selection = match run_selection_overlay(WinOverlayAction::Edit) {
         Ok(Some(sel)) => sel,
@@ -174,6 +202,7 @@ pub fn start_scroll_capture() -> Result<()> {
 
         let mut consecutive_duplicates = 0u32;
         let mut frames_captured = 1usize;
+        let mut width_changed = false;
         update_scroll_hud(hud, frames_captured);
         let outcome: ScrollOutcome = (|| {
             for _ in 0..MAX_FRAMES {
@@ -224,10 +253,16 @@ pub fn start_scroll_capture() -> Result<()> {
                             break;
                         }
                     }
+                    ScrollFrameStatus::WidthMismatch => {
+                        width_changed = true;
+                        break;
+                    }
                 }
             }
             Ok((session.render()?, action, region))
         })();
+
+        SCROLL_WIDTH_CHANGED.store(width_changed, Ordering::Release);
 
         destroy_scroll_hud(hud);
 

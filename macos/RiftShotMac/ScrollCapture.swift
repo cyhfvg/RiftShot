@@ -8,13 +8,15 @@ public enum ScrollFrameStatus: Sendable {
     case appended(newRows: UInt32, overlapRows: UInt32)
     /// Frame was identical to the previous capture; the session is complete.
     case duplicate
+    /// Frame width differed from the previous capture, so stitching cannot continue.
+    case widthMismatch
 }
 
 /// JSON payload returned by `riftshot_scroll_session_push_frame`.
 private struct ScrollFrameStatusDTO: Codable, Sendable {
     let status: String
-    let new_rows: UInt32
-    let overlap_rows: UInt32
+    let new_rows: UInt32?
+    let overlap_rows: UInt32?
 }
 
 /// RAII Swift wrapper managing an opaque `RiftShotScrollSessionHandle` for long-screenshot stitching.
@@ -54,7 +56,7 @@ public final class ScrollStitchSessionBridge {
     ///
     /// - Parameters:
     ///   - image: New scroll frame.
-    /// - Returns: `.appended(newRows:overlapRows:)` or `.duplicate` when content stopped moving.
+    /// - Returns: `.appended(newRows:overlapRows:)`, `.duplicate` when content stopped moving, or `.widthMismatch` when the frame width changed.
     /// - Throws: `CoreBridgeError` on invalid frame dimensions or FFI failure.
     /// - Example: `let status = try session.pushFrame(image: frame)`
     public func pushFrame(image: CoreImageData) throws -> ScrollFrameStatus {
@@ -73,9 +75,11 @@ public final class ScrollStitchSessionBridge {
         switch dto.status {
         case "appended":
             frameCount &+= 1
-            return .appended(newRows: dto.new_rows, overlapRows: dto.overlap_rows)
+            return .appended(newRows: dto.new_rows ?? 0, overlapRows: dto.overlap_rows ?? 0)
         case "duplicate":
             return .duplicate
+        case "width_mismatch":
+            return .widthMismatch
         default:
             throw CoreBridgeError(code: 3, message: "unknown scroll frame status: \(dto.status)")
         }
@@ -247,7 +251,7 @@ public enum ScrollCapture {
     /// - Parameters:
     ///   - onOpenEditor: Main-actor callback receiving the stitched image.
     /// - Returns: None.
-    /// - Throws: Never; failures are surfaced via `NSAlert` or silently abort the flow.
+    /// - Throws: Never; failures are surfaced via `NSAlert` or silently abort the flow. A mid-capture width change also shows an informational alert and keeps the frames gathered so far.
     /// - Example: `ScrollCapture.start { stitched in editor.addTab(image: stitched) }`
     @MainActor
     public static func start(onOpenEditor: @escaping @MainActor (CoreImageData) -> Void) {
@@ -269,7 +273,7 @@ public enum ScrollCapture {
                         let stopFlag = ScrollStopFlag()
                         let hud = ScrollCaptureHUD { stopFlag.stop() }
                         Task.detached(priority: .userInitiated) {
-                            let stitched = await Self.runScrollLoop(
+                            let (stitched, widthChanged) = await Self.runScrollLoop(
                                 displays: displays,
                                 region: region,
                                 stopFlag: stopFlag,
@@ -279,6 +283,13 @@ public enum ScrollCapture {
                             )
                             await MainActor.run {
                                 hud.close()
+                                if widthChanged {
+                                    let alert = NSAlert()
+                                    alert.alertStyle = .informational
+                                    alert.messageText = L.tr("scroll.width_changed_title")
+                                    alert.informativeText = L.tr("scroll.width_changed_body")
+                                    alert.runModal()
+                                }
                                 if let stitched {
                                     onOpenEditor(stitched)
                                 }
@@ -297,7 +308,7 @@ public enum ScrollCapture {
     /// - Parameters:
     ///   - displays: Initial display snapshots used to locate the target display and seed frame 0.
     ///   - region: Committed selection rectangle in virtual-desktop top-left logical points.
-    /// - Returns: Stitched `CoreImageData`, or `nil` when the region cannot be served.
+    /// - Returns: Stitched `CoreImageData` (or `nil` when the region cannot be served) and whether capture stopped because the frame width changed.
     /// - Throws: Never; capture or core errors stop scrolling and return the frames gathered so far.
     /// - Example: Called from the overlay completion callback on a detached async task.
     private static func runScrollLoop(
@@ -305,7 +316,7 @@ public enum ScrollCapture {
         region: LogicalRectDTO,
         stopFlag: ScrollStopFlag,
         onFrameCount: @escaping @Sendable (Int) -> Void
-    ) async -> CoreImageData? {
+    ) async -> (CoreImageData?, Bool) {
         guard
             let display = displays.first(where: { d in
                 region.x >= d.geometry.origin_x
@@ -315,7 +326,7 @@ public enum ScrollCapture {
             }),
             let first = cropRegion(display: display, region: region)
         else {
-            return nil
+            return (nil, false)
         }
 
         let session: ScrollStitchSessionBridge
@@ -324,7 +335,7 @@ public enum ScrollCapture {
             let _ = try session.pushFrame(image: first)
             onFrameCount(1)
         } catch {
-            return nil
+            return (nil, false)
         }
 
         // `CGEvent.location` uses Quartz top-left global coordinates, matching `region`.
@@ -356,13 +367,15 @@ public enum ScrollCapture {
                 case .duplicate:
                     consecutiveDuplicates += 1
                     if consecutiveDuplicates >= 2 {
-                        return try? session.render()
+                        return (try? session.render(), false)
                     }
+                case .widthMismatch:
+                    return (try? session.render(), true)
                 case .appended(let newRows, _):
                     if newRows == 0 {
                         consecutiveDuplicates += 1
                         if consecutiveDuplicates >= 2 {
-                            return try? session.render()
+                            return (try? session.render(), false)
                         }
                     } else {
                         consecutiveDuplicates = 0
@@ -373,7 +386,7 @@ public enum ScrollCapture {
             }
         }
 
-        return try? session.render()
+        return (try? session.render(), false)
     }
 
     /// Crops `region` from one frozen display snapshot through `riftshot-core` DPI math.

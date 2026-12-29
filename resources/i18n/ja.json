@@ -299,6 +299,8 @@
     "menu.launch_at_login": "ログイン時に起動",
     "scroll.hud.finish": "終了 (Esc)",
     "scroll.hud.status": "スクロール撮影: {frames} · 終了 (Esc)",
+    "scroll.width_changed_title": "スクロール撮影を停止しました",
+    "scroll.width_changed_body": "キャプチャ幅が変わったため、スクロール撮影を停止しました。ここまでに取得したフレームは保持しています。",
     "update.error.invalid_endpoint": "更新URLが無効です: {url}",
     "update.error.http_status": "更新サーバーが HTTP {code} を返しました。",
     "update.error.missing_asset": "このリリースにはこのシステム向けのダウンロードがありません。",

@@ -97,7 +97,7 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 ### Scrolling Capture Session (FEAT-02)
 - `RiftShotScrollSessionHandle *riftshot_scroll_session_create(uint32_t max_rows)` — Creates a scroll-stitch session bounded to `max_rows` output rows (`0` = unlimited).
 - `void riftshot_scroll_session_destroy(RiftShotScrollSessionHandle *handle)` — Frees the session and every accepted frame.
-- `RiftShotResult riftshot_scroll_session_push_frame(RiftShotScrollSessionHandle *handle, const uint8_t *rgba_ptr, size_t rgba_len, uint32_t width, uint32_t height)` — Appends one frame, trimming the rows it shares with the previous capture; returns `{"status":"appended","new_rows":N,"overlap_rows":M}` or `{"status":"duplicate"}`.
+- `RiftShotResult riftshot_scroll_session_push_frame(RiftShotScrollSessionHandle *handle, const uint8_t *rgba_ptr, size_t rgba_len, uint32_t width, uint32_t height)` — Appends one frame, trimming the rows it shares with the previous capture; returns `{"status":"appended","new_rows":N,"overlap_rows":M}`, `{"status":"duplicate"}`, or `{"status":"width_mismatch"}` when the new frame width differs from the previous capture.
 - `RiftShotImageResult riftshot_scroll_session_render(const RiftShotScrollSessionHandle *handle)` — Renders every accepted frame into one tall RGBA8 image.
 
 ### Cross-Monitor Selection (FEAT-06)
