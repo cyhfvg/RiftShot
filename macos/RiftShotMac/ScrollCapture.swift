@@ -355,21 +355,16 @@ public enum ScrollCapture {
             if stopFlag.isStopped {
                 break
             }
-            guard let liveDisplay = try? await MacScreenCapture.captureDisplayLive(matching: display) else {
+            guard let liveGeometry = await MacScreenCapture.currentGeometry(for: display.displayID) else {
                 break
             }
-            let regionFits = region.x >= liveDisplay.geometry.origin_x
-                && region.y >= liveDisplay.geometry.origin_y
-                && region.x + region.width <= liveDisplay.geometry.origin_x + liveDisplay.geometry.width
-                && region.y + region.height <= liveDisplay.geometry.origin_y + liveDisplay.geometry.height
-            if !regionFits {
+            if liveGeometry != display.geometry {
                 return (try? session.render(), true)
             }
-            guard let frame = cropRegion(display: liveDisplay, region: region) else {
+            guard let liveDisplay = try? await MacScreenCapture.captureDisplayLive(matching: display),
+                  let frame = cropRegion(display: liveDisplay, region: region)
+            else {
                 break
-            }
-            if frame.width != first.width || frame.height != first.height {
-                return (try? session.render(), true)
             }
             do {
                 let status = try session.pushFrame(image: frame)

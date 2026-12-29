@@ -147,7 +147,7 @@ public struct CoreImageData: Sendable {
 }
 
 /// JSON DTO matching `DisplayGeometry` in `riftshot-core`.
-public struct DisplayGeometryDTO: Codable, Sendable {
+public struct DisplayGeometryDTO: Codable, Sendable, Equatable {
     public let origin_x: Double
     public let origin_y: Double
     public let width: Double

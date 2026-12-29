@@ -304,15 +304,48 @@ public enum MacScreenCapture {
         )
     }
 
+    /// Reads the current virtual-desktop geometry of `displayID` on the main actor.
+    ///
+    /// AppKit screen state is queried only on the main thread. Scrolling capture uses this to
+    /// detect a mid-session origin, size, or scale change before cropping the next frame.
+    ///
+    /// - Parameters:
+    ///   - displayID: Display whose current geometry should be read.
+    /// - Returns: Current `DisplayGeometryDTO`, or `nil` when the display is gone.
+    /// - Throws: Never.
+    /// - Example: `let live = await MacScreenCapture.currentGeometry(for: display.displayID)`
+    @MainActor
+    public static func currentGeometry(for displayID: CGDirectDisplayID) -> DisplayGeometryDTO? {
+        let screens = NSScreen.screens
+        guard
+            let primaryFrame = screens.first?.frame,
+            let screen = screens.first(where: { candidate in
+                guard let num = candidate.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+                    return false
+                }
+                return CGDirectDisplayID(num.uint32Value) == displayID
+            })
+        else {
+            return nil
+        }
+        let frame = screen.frame
+        return DisplayGeometryDTO(
+            origin_x: Double(frame.origin.x - primaryFrame.origin.x),
+            origin_y: Double(primaryFrame.maxY - frame.maxY),
+            width: Double(frame.width),
+            height: Double(frame.height),
+            scale_factor: max(1.0, Double(screen.backingScaleFactor))
+        )
+    }
+
     /// Captures a fresh live RGBA8 frame of the display identified by `reference`, excluding RiftShot's own windows.
     ///
     /// Used by scrolling capture loops so each scroll tick inspects newly rendered pixels on screen
-    /// rather than reusing the pre-overlay frozen snapshot. The live frame uses the display's current
-    /// size and backing scale, so a mid-capture resolution or DPI change is visible to the stitcher.
+    /// rather than reusing the pre-overlay frozen snapshot.
     ///
     /// - Parameters:
-    ///   - reference: Initial `CapturedDisplay` whose display ID identifies the target display.
-    /// - Returns: Fresh `CapturedDisplay` with updated pixels and current geometry, or `nil` if the display is unavailable.
+    ///   - reference: Initial `CapturedDisplay` whose display ID, frame, and geometry identify the target display.
+    /// - Returns: Fresh `CapturedDisplay` with updated pixels, or `nil` if the display is unavailable.
     /// - Throws: `ScreenCaptureKit` or `MacCaptureError` when live capture fails.
     /// - Example: `let live = try await MacScreenCapture.captureDisplayLive(matching: display)`
     public static func captureDisplayLive(matching reference: CapturedDisplay) async throws -> CapturedDisplay? {
@@ -330,39 +363,22 @@ public enum MacScreenCapture {
             excludingApplications: ownApps,
             exceptingWindows: []
         )
-        let liveScreen = NSScreen.screens.first { screen in
-            guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
-                return false
-            }
-            return CGDirectDisplayID(num.uint32Value) == reference.displayID
-        }
-        let liveFrame = liveScreen?.frame ?? reference.appKitFrame
-        let liveScale = liveScreen.map { max(1.0, Double($0.backingScaleFactor)) } ?? reference.geometry.scale_factor
-        let primaryFrame = NSScreen.screens.first?.frame ?? liveFrame
         let config = SCStreamConfiguration()
-        config.width = Int((Double(liveFrame.width) * liveScale).rounded())
-        config.height = Int((Double(liveFrame.height) * liveScale).rounded())
+        config.width = Int((reference.geometry.width * reference.geometry.scale_factor).rounded())
+        config.height = Int((reference.geometry.height * reference.geometry.scale_factor).rounded())
         config.showsCursor = false
         config.capturesAudio = false
         let shot = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         guard let image = CoreImageData.from(cgImage: shot), let cgImage = image.toCGImage() else {
             return nil
         }
-        let virtualOriginX = Double(liveFrame.origin.x - primaryFrame.origin.x)
-        let virtualOriginY = Double(primaryFrame.maxY - liveFrame.maxY)
         return CapturedDisplay(
             displayID: reference.displayID,
-            appKitFrame: liveFrame,
-            geometry: DisplayGeometryDTO(
-                origin_x: virtualOriginX,
-                origin_y: virtualOriginY,
-                width: Double(liveFrame.width),
-                height: Double(liveFrame.height),
-                scale_factor: liveScale
-            ),
+            appKitFrame: reference.appKitFrame,
+            geometry: reference.geometry,
             image: image,
             cgImage: cgImage,
-            virtualOrigin: NSPoint(x: virtualOriginX, y: virtualOriginY)
+            virtualOrigin: reference.virtualOrigin
         )
     }
 
