@@ -32,6 +32,7 @@ use crate::state::{
 /// let saved = execute_save_action_at(hwnd, 1, false);
 /// ```
 pub(super) fn execute_save_action_at(hwnd: HWND, index: usize, allow_alt_override: bool) -> bool {
+    let _guard = super::win32_quit::DirtyCloseGuard::enter();
     super::inline_text::commit_if_active();
     let title = EDITOR.with(|slot| {
         slot.borrow()

@@ -121,7 +121,7 @@ thread_local! {
 }
 
 pub use super::win32_quit::{
-    confirm_editor_quit_preflight, editor_changed_since_update_preflight,
+    confirm_editor_quit_preflight, editor_changed_since_update_preflight, is_dirty_close_active,
     snapshot_editor_update_preflight,
 };
 

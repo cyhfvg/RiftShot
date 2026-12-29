@@ -299,7 +299,6 @@ pub unsafe fn show_modern_confirm(
         }
     }
     CONFIRM_OPEN.with(|flag| flag.set(false));
-    crate::tray::win32::notify_confirm_closed();
     choice
 }
 

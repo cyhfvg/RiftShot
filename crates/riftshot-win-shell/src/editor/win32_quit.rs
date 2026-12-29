@@ -1,6 +1,6 @@
 //! Unsaved-edit preflight used before Windows tray Quit and Software Update replacement.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
@@ -13,6 +13,69 @@ thread_local! {
     /// Tab id, session revision, and Beautify snapshot taken after Update Now preflight.
     static UPDATE_PREFLIGHT: RefCell<Option<Vec<(u64, u64, WinBeautifyPanel)>>> =
         const { RefCell::new(None) };
+    /// Nested dirty-close and Save-dialog depth. Update relaunch waits until this is zero.
+    static DIRTY_CLOSE_DEPTH: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Holds update relaunch until a dirty-close prompt or Save dialog finishes.
+///
+/// `GetSaveFileNameW` pumps messages, so a deferred relaunch must not run between the
+/// unsaved-edits prompt and the file write.
+pub(super) struct DirtyCloseGuard;
+
+impl DirtyCloseGuard {
+    /// Marks a dirty-close or Save dialog as active on this UI thread.
+    ///
+    /// # Arguments
+    /// * None.
+    ///
+    /// # Returns
+    /// * [`DirtyCloseGuard`] - Dropping the guard ends one nested dirty-close level.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let _guard = DirtyCloseGuard::enter();
+    /// ```
+    pub(super) fn enter() -> Self {
+        DIRTY_CLOSE_DEPTH.with(|depth| depth.set(depth.get().saturating_add(1)));
+        Self
+    }
+}
+
+impl Drop for DirtyCloseGuard {
+    fn drop(&mut self) {
+        let remaining = DIRTY_CLOSE_DEPTH.with(|depth| {
+            let next = depth.get().saturating_sub(1);
+            depth.set(next);
+            next
+        });
+        if remaining == 0 {
+            crate::tray::win32::notify_confirm_closed();
+        }
+    }
+}
+
+/// Returns whether a dirty-close prompt or Save dialog is still running.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `bool` - `true` while [`DirtyCloseGuard`] is held on this UI thread.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// if is_dirty_close_active() { return; }
+/// ```
+#[must_use]
+pub fn is_dirty_close_active() -> bool {
+    DIRTY_CLOSE_DEPTH.with(Cell::get) > 0
 }
 
 /// Runs the existing all-dirty Editor close preflight before tray Quit or an updater relaunch.
@@ -38,6 +101,7 @@ thread_local! {
 /// }
 /// ```
 pub fn confirm_editor_quit_preflight() -> bool {
+    let _guard = DirtyCloseGuard::enter();
     let hwnd_opt = EDITOR.with(|slot| slot.borrow().as_ref().map(|ed| ed.hwnd));
     match hwnd_opt {
         Some(hwnd) => {

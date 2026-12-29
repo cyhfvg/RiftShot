@@ -690,6 +690,9 @@ pub(super) unsafe extern "system" fn tray_wnd_proc(
                 // Tray teardown destroys the Editor without `WM_CLOSE`, so run the all-dirty
                 // preflight first. Cancel or a failed save leaves the tray and Editor open.
                 if confirm_editor_quit_preflight() {
+                    // Saving during Quit changes tab revisions. Refresh the Update Now snapshot
+                    // so a deferred relaunch does not prompt again after this accepted close.
+                    crate::editor::win32::snapshot_editor_update_preflight();
                     // SAFETY: Terminates tray window and main message loop.
                     unsafe { DestroyWindow(hwnd) };
                 }

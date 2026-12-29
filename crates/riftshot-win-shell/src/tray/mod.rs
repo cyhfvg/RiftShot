@@ -480,7 +480,8 @@ pub mod win32 {
     /// request_quit_for_update(target_exe);
     /// ```
     pub fn request_quit_for_update(relaunch_exe: std::path::PathBuf) {
-        if crate::dialogs::win32::is_confirm_open() {
+        if crate::dialogs::win32::is_confirm_open() || crate::editor::win32::is_dirty_close_active()
+        {
             PENDING_UPDATE_RELAUNCH.with(|slot| {
                 *slot.borrow_mut() = Some(relaunch_exe);
             });
@@ -505,7 +506,7 @@ pub mod win32 {
         }
     }
 
-    /// Posts a tray retry after a confirmation dialog closes so a deferred update relaunch can run.
+    /// Posts a tray retry after a dirty-close prompt or Save dialog finishes.
     ///
     /// # Arguments
     /// * None.
