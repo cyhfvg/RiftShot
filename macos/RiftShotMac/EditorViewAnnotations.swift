@@ -463,10 +463,6 @@ extension EditorWindowController {
 
     /// Moves the currently selected annotation by `(dx, dy)` pixels via `riftshot-core`.
     ///
-    /// A single unframed selection still patches the canvas in place and drops the stale
-    /// annotated cache. Beautify and multi-selection drags re-render the framed canvas
-    /// without ending the live pointer gesture.
-    ///
     /// - Parameters:
     ///   - dx: Horizontal delta in pixels.
     ///   - dy: Vertical delta in pixels.
@@ -486,6 +482,9 @@ extension EditorWindowController {
                 try tab.session.move(id: id, dx: Float(dx), dy: Float(dy))
             }
             if ids.count >= 2 || tab.beautifyConfig != nil {
+                if ids.count == 1 {
+                    _ = try? tab.session.patchDrag()
+                }
                 refreshRenderedImage()
                 return
             }
@@ -801,7 +800,11 @@ extension EditorWindowController {
         } catch {
             NSAlert(error: error).runModal()
         }
-        syncCanvasSelection(tab: tab)
+        if tab.beautifyConfig != nil || !tab.extraSelectedIDs.isEmpty {
+            refreshRenderedImage()
+        } else {
+            syncCanvasSelection(tab: tab)
+        }
     }
 
     /// Returns a view-space dashed preview for the unselected annotation under `pt`.
@@ -985,7 +988,6 @@ extension EditorWindowController {
     ///
     /// The live scroll and zoom are stored first. Reloading the canvas restores those values,
     /// so a restyle does not jump the viewport back to an older saved position.
-    /// An in-progress selection drag or stroke stays alive across this same-tab refresh.
     ///
     /// - Parameters: None.
     /// - Returns: None.
