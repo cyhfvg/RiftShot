@@ -174,8 +174,9 @@ final class EditorCanvasView: NSView, NSDraggingSource {
 
     /// Updates displayed bitmap and canvas frame dimensions cleanly when switching between panel tabs.
     ///
-    /// A same-tab refresh can keep an in-progress selection drag or stroke. Tab switches
-    /// still reset those gestures after the editor cancels them on purpose.
+    /// A same-tab refresh can keep an in-progress selection drag or stroke when the
+    /// image size and Beautify offset stay the same. Tab switches still reset those
+    /// gestures after the editor cancels them on purpose.
     ///
     /// - Parameters:
     ///   - image: Composited `CGImage` for the active tab.

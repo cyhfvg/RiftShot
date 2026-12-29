@@ -988,6 +988,7 @@ extension EditorWindowController {
     ///
     /// The live scroll and zoom are stored first. Reloading the canvas restores those values,
     /// so a restyle does not jump the viewport back to an older saved position.
+    /// An unfinished stroke or drag stays active when the canvas geometry is unchanged.
     ///
     /// - Parameters: None.
     /// - Returns: None.

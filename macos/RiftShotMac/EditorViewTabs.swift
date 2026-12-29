@@ -193,6 +193,10 @@ extension EditorWindowController {
 
     /// Re-renders (or restores cached) composited pixels for the active tab onto `canvasView`.
     ///
+    /// A same-tab refresh keeps an unfinished stroke or selection drag only while the
+    /// canvas size, source size, and Beautify offset stay the same. A frame change
+    /// cancels that gesture so the next pointer sample is not measured from a new origin.
+    ///
     /// - Parameters:
     ///   - reRender: `true` to re-render fresh RGBA bytes from `riftshot-core`; `false` reuses cached `CGImage` if present.
     ///   - resetTransientGesture: `true` to drop an unfinished stroke or selection drag. Same-tab refreshes pass `false`.
@@ -221,12 +225,19 @@ extension EditorWindowController {
         let offset = tab.beautifyConfig != nil
             ? CGPoint(x: max(0, (imgW - srcW) / 2), y: max(0, (imgH - srcH) / 2))
             : .zero
+        let sourceSize = NSSize(width: max(1, srcW), height: max(1, srcH))
+        if !resetTransientGesture,
+           canvasView.imageSize != NSSize(width: CGFloat(max(1, imgW)), height: CGFloat(max(1, imgH)))
+            || canvasView.contentSize != sourceSize
+            || canvasView.contentOffset != offset {
+            _ = canvasView.cancelActiveGestureIfNeeded()
+        }
         canvasView.setImage(
             tab.cachedCGImage,
             width: imgW,
             height: imgH,
             contentOffset: offset,
-            contentSize: NSSize(width: max(1, srcW), height: max(1, srcH)),
+            contentSize: sourceSize,
             resetTransientGesture: resetTransientGesture
         )
         syncCanvasSelection(tab: tab)
