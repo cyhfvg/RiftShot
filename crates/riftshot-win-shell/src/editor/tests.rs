@@ -820,7 +820,7 @@ fn rewrite_text_annotation_keeps_the_overlay_style() {
 
 #[test]
 fn restyle_highlighter_keeps_width_until_toolbar_stroke_changes() {
-    use riftshot_core::annotate::{AnnotationKind, LineStyle, highlighter_nib_width};
+    use riftshot_core::annotate::{AnnotationKind, highlighter_nib_width};
 
     let base = RgbaImage::filled(120, 80, RgbaColor::white()).expect("valid");
     let mut editor = WinEditorController::new(base);
@@ -832,7 +832,7 @@ fn restyle_highlighter_keeps_width_until_toolbar_stroke_changes() {
         .expect("commit")
         .expect("id");
     editor
-        .restyle_selected(RgbaColor::rgb(0, 120, 255), 3.0, LineStyle::Solid)
+        .recolor_selected(RgbaColor::rgb(0, 120, 255))
         .expect("color restyle");
     match &editor.session.items()[0].kind {
         AnnotationKind::Highlighter {
@@ -846,7 +846,7 @@ fn restyle_highlighter_keeps_width_until_toolbar_stroke_changes() {
         other => panic!("expected highlighter, got {other:?}"),
     }
     editor
-        .restyle_selected_from_toolbar(RgbaColor::rgb(0, 120, 255), 8.0, LineStyle::Solid)
+        .restroke_selected_from_toolbar(8.0)
         .expect("stroke restyle");
     match &editor.session.items()[0].kind {
         AnnotationKind::Highlighter { stroke_width, .. } => {
@@ -858,8 +858,6 @@ fn restyle_highlighter_keeps_width_until_toolbar_stroke_changes() {
 
 #[test]
 fn stroke_or_dash_restyle_does_not_rewrite_selected_text() {
-    use riftshot_core::annotate::LineStyle;
-
     let base = RgbaImage::filled(160, 80, RgbaColor::white()).expect("valid");
     let mut editor = WinEditorController::new(base);
     editor.set_tool(WinEditorTool::Text);
@@ -874,9 +872,7 @@ fn stroke_or_dash_restyle_does_not_rewrite_selected_text() {
         .expect("commit")
         .expect("id");
     let before = editor.selected_text_style().expect("text");
-    let changed = editor
-        .restyle_selected_from_toolbar(RgbaColor::rgb(255, 0, 0), 22.0, LineStyle::Dashed)
-        .expect("stroke");
+    let changed = editor.restroke_selected_from_toolbar(22.0).expect("stroke");
     assert!(!changed);
     assert_eq!(editor.selected_text_style().expect("still text"), before);
     assert!(editor.undo());

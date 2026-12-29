@@ -6,12 +6,15 @@ mod beautify_actions;
 #[cfg(windows)]
 mod canvas_zoom;
 mod controller_ops;
+mod controller_style;
 mod gesture;
 #[cfg(windows)]
 mod inline_text;
 #[cfg(windows)]
 mod inline_text_ime;
 mod selection;
+#[cfg(test)]
+mod style_tests;
 #[cfg(test)]
 mod tests;
 mod tool;

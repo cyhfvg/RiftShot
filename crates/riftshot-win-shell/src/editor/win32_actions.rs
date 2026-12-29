@@ -23,7 +23,7 @@ pub(super) use super::win32_keys::handle_editor_keydown;
 use super::win32_layout::{
     invalidate_editor_top_bar, layout_editor_controls, sync_canvas_scrollbars,
 };
-use super::win32_style_menu::{open_style_dropdown, restyle_selected_text_if_any};
+use super::win32_style_menu::open_style_dropdown;
 use crate::screen::rgba_to_bgra;
 use crate::state::{wtr, wtr_args};
 use crate::ui::gdi::choose_color_dialog;
@@ -778,29 +778,7 @@ pub(super) fn execute_editor_target_inner(
             });
             // SAFETY: `hwnd` is the live editor window; no `RefCell` borrow held.
             if let Some(chosen) = unsafe { choose_color_dialog(hwnd, initial) } {
-                let canvas = EDITOR.with(|slot| {
-                    let mut guard = slot.borrow_mut();
-                    let ed = guard.as_mut().filter(|e| e.hwnd == hwnd)?;
-                    ed.workspace.set_color(chosen);
-                    let style = (
-                        chosen,
-                        ed.workspace.stroke_width(),
-                        ed.workspace.line_style(),
-                    );
-                    let _ = ed
-                        .workspace
-                        .active_tab_mut()
-                        .map(|tab| tab.ctrl.restyle_selected(style.0, style.1, style.2));
-                    Some(ed.canvas_hwnd)
-                });
-                let _ = restyle_selected_text_if_any(hwnd, false);
-                if let Some(ch) = canvas {
-                    // SAFETY: Repainting color swatch pill and restoring focus to canvas.
-                    unsafe {
-                        InvalidateRect(hwnd, ptr::null(), 0);
-                        SetFocus(ch);
-                    }
-                }
+                super::win32_style_menu::apply_toolbar_color(hwnd, chosen);
             }
             return;
         }
