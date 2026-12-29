@@ -75,6 +75,26 @@ thread_local! {
     static CONFIRM_OPEN: Cell<bool> = const { Cell::new(false) };
 }
 
+/// Returns whether a modern confirmation dialog is currently pumping messages.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `bool` - `true` while [`show_modern_confirm`] is open on this UI thread.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// if is_confirm_open() { return; }
+/// ```
+#[must_use]
+pub fn is_confirm_open() -> bool {
+    CONFIRM_OPEN.with(Cell::get)
+}
+
 /// Shows a modern, modal, three-button confirmation dialog owned by `owner` and blocks until answered.
 ///
 /// The primary button is rendered Action Blue (`Primary`), the secondary button uses the
@@ -279,6 +299,7 @@ pub unsafe fn show_modern_confirm(
         }
     }
     CONFIRM_OPEN.with(|flag| flag.set(false));
+    crate::tray::win32::notify_confirm_closed();
     choice
 }
 

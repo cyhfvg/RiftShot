@@ -564,6 +564,10 @@ pub(super) unsafe extern "system" fn tray_wnd_proc(
             }
             0
         }
+        super::win32::WM_RETRY_UPDATE_RELAUNCH => {
+            super::win32::retry_pending_update_relaunch();
+            0
+        }
         super::win32::WM_SCROLL_CAPTURE_DONE => {
             if let Some(res) = crate::scroll_capture::drain_completed_result() {
                 match res {

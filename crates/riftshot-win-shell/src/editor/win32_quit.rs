@@ -90,6 +90,9 @@ pub fn snapshot_editor_update_preflight() {
 
 /// Returns whether the Editor changed after the last Update Now preflight snapshot.
 ///
+/// An open inline text overlay, including unfinished IME composition, counts as a change
+/// even when tab revisions are unchanged, so relaunch still commits and prompts.
+///
 /// # Arguments
 /// * None.
 ///
@@ -104,6 +107,9 @@ pub fn snapshot_editor_update_preflight() {
 /// if editor_changed_since_update_preflight() && !confirm_editor_quit_preflight() { return; }
 /// ```
 pub fn editor_changed_since_update_preflight() -> bool {
+    if super::inline_text::is_active() {
+        return true;
+    }
     let current = EDITOR.with(|slot| {
         slot.borrow().as_ref().map(|ed| {
             ed.workspace
