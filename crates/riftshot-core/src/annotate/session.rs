@@ -590,6 +590,8 @@ impl AnnotationSession {
     }
 
     /// Resizes an annotation (or moves an endpoint for lines/arrows) using a [`ResizeHandle`], recording an undo point.
+    /// A zero delta, or a nonzero delta that clamping leaves unchanged, is ignored and does not
+    /// record history or advance [`Self::revision`].
     ///
     /// # Arguments
     /// * `&mut self` - Mutable editing session.
@@ -599,7 +601,7 @@ impl AnnotationSession {
     /// * `dy` - Vertical delta in pixels.
     ///
     /// # Returns
-    /// * `CoreResult<()>` - `Ok(())` when updated.
+    /// * `CoreResult<()>` - `Ok(())` when updated or when the resize leaves the annotation unchanged.
     ///
     /// # Errors / Exceptions
     /// * Returns [`CoreError::AnnotationNotFound`] if `id` does not exist.
@@ -635,23 +637,28 @@ impl AnnotationSession {
         if dx == 0.0 && dy == 0.0 {
             return Ok(());
         }
+        let mut next = self.items[idx].kind.clone();
+        if handle == ResizeHandle::Move {
+            translate_kind(&mut next, dx, dy);
+        } else {
+            resize_kind(&mut next, handle, dx, dy);
+            clamp_callout_tail_to_image(
+                &mut next,
+                handle,
+                self.base_image.width(),
+                self.base_image.height(),
+            );
+        }
+        if next == self.items[idx].kind {
+            return Ok(());
+        }
         let (cw, ch) = (
             self.base_image.width() as i32,
             self.base_image.height() as i32,
         );
         let old = composite::damage_bounds(&self.items[idx].kind, cw, ch);
         self.record_gesture_mutation();
-        if handle == ResizeHandle::Move {
-            translate_kind(&mut self.items[idx].kind, dx, dy);
-        } else {
-            resize_kind(&mut self.items[idx].kind, handle, dx, dy);
-            clamp_callout_tail_to_image(
-                &mut self.items[idx].kind,
-                handle,
-                self.base_image.width(),
-                self.base_image.height(),
-            );
-        }
+        self.items[idx].kind = next;
         let new_bounds = composite::damage_bounds(&self.items[idx].kind, cw, ch);
         self.repaint(composite::union_bounds(old, new_bounds));
         Ok(())

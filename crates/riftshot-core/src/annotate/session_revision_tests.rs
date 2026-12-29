@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::annotate::LineStyle;
+use crate::capture_math::ResizeHandle;
 use crate::image_buf::RgbaColor;
 
 /// Builds a session with one rectangle annotation.
@@ -141,6 +142,34 @@ fn later_coalesced_style_write_advances_revision_once_undone() {
     match &session.items()[0].kind {
         AnnotationKind::Rect { stroke_color, .. } => {
             assert_eq!(*stroke_color, RgbaColor::black());
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[test]
+fn clamped_later_resize_keeps_copied_revision() {
+    let (mut session, id) = rect_session();
+    session.begin_gesture();
+    session
+        .resize_item(id, ResizeHandle::BottomRight, -18.0, -18.0)
+        .expect("shrink to minimum");
+    match &session.items()[0].kind {
+        AnnotationKind::Rect { width, height, .. } => {
+            assert_eq!((*width, *height), (2.0, 2.0));
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+    let copied_revision = session.revision();
+    session
+        .resize_item(id, ResizeHandle::BottomRight, -1.0, -1.0)
+        .expect("clamped no-op");
+    session.end_gesture();
+    assert_eq!(session.revision(), copied_revision);
+    assert_eq!(session.snapshot().undo_count, 2);
+    match &session.items()[0].kind {
+        AnnotationKind::Rect { width, height, .. } => {
+            assert_eq!((*width, *height), (2.0, 2.0));
         }
         other => panic!("unexpected {other:?}"),
     }
