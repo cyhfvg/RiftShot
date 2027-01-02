@@ -16,8 +16,8 @@ use riftshot_core::image_buf::RgbaImage;
 use std::cell::{Cell, RefCell};
 
 use riftshot_core::stitch::{
-    PreparedStitchImages, StitchConfig, StitchPlan, StitchQueue, estimate_prepared_images,
-    prepare_stitch_images, stitch_prepared_images,
+    PreparedStitchImages, StitchConfig, StitchDirection, StitchPlan, StitchQueue,
+    estimate_prepared_images, prepare_stitch_images, stitch_prepared_images,
 };
 use riftshot_core::stitch_overlap::StitchOverlapMode;
 
@@ -664,6 +664,59 @@ impl WinStitchController {
         }
     }
 
+    /// Returns whether Auto trim can be offered for the current stitch direction.
+    ///
+    /// # Arguments
+    /// * `&self` - Controller reference.
+    ///
+    /// # Returns
+    /// * `bool` - `true` only for vertical stitches; horizontal stitches keep every pixel.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::stitcher::WinStitchController;
+    ///
+    /// let ctrl = WinStitchController::new();
+    /// assert!(ctrl.overlap_trim_available());
+    /// ```
+    #[must_use]
+    pub const fn overlap_trim_available(&self) -> bool {
+        matches!(self.config.direction, StitchDirection::Vertical)
+    }
+
+    /// Sets stitch direction and turns Auto trim off when the stitch is horizontal.
+    ///
+    /// # Arguments
+    /// * `direction` - Vertical or horizontal layout.
+    ///
+    /// # Returns
+    /// * `()` - Stores the direction and clears Auto trim for horizontal stitches.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::stitch::StitchDirection;
+    /// use riftshot_core::stitch_overlap::StitchOverlapMode;
+    /// use riftshot_win_shell::stitcher::WinStitchController;
+    ///
+    /// let mut ctrl = WinStitchController::new();
+    /// ctrl.set_overlap_mode(StitchOverlapMode::Auto);
+    /// ctrl.set_direction(StitchDirection::Horizontal);
+    /// assert_eq!(ctrl.overlap_mode(), StitchOverlapMode::Off);
+    /// assert!(!ctrl.overlap_trim_available());
+    /// ```
+    pub fn set_direction(&mut self, direction: StitchDirection) {
+        self.config.direction = direction;
+        if direction == StitchDirection::Horizontal {
+            self.set_overlap_mode(StitchOverlapMode::Off);
+        }
+    }
+
     /// Returns how many duplicated rows the last [`Self::render`] trimmed.
     ///
     /// # Arguments
@@ -713,6 +766,8 @@ impl WinStitchController {
 
     /// Sets the overlap-trimming policy applied by [`Self::render`].
     ///
+    /// Horizontal stitches ignore `Auto` and store [`StitchOverlapMode::Off`].
+    ///
     /// # Arguments
     /// * `mode` - New trimming policy.
     ///
@@ -732,6 +787,11 @@ impl WinStitchController {
     /// assert_eq!(ctrl.overlap_mode(), StitchOverlapMode::Auto);
     /// ```
     pub fn set_overlap_mode(&mut self, mode: StitchOverlapMode) {
+        let mode = if self.overlap_trim_available() {
+            mode
+        } else {
+            StitchOverlapMode::Off
+        };
         if self.overlap_mode != mode {
             self.overlap_mode = mode;
             self.config.overlap_mode = mode;
@@ -740,6 +800,8 @@ impl WinStitchController {
     }
 
     /// Toggles between full-image and auto-trimmed stitching.
+    ///
+    /// Horizontal stitches keep [`StitchOverlapMode::Off`] and do not toggle.
     ///
     /// # Arguments
     /// * `&mut self` - Controller reference.
@@ -759,6 +821,10 @@ impl WinStitchController {
     /// assert_eq!(ctrl.toggle_overlap_mode(), StitchOverlapMode::Auto);
     /// ```
     pub fn toggle_overlap_mode(&mut self) -> StitchOverlapMode {
+        if !self.overlap_trim_available() {
+            self.set_overlap_mode(StitchOverlapMode::Off);
+            return self.overlap_mode;
+        }
         self.set_overlap_mode(match self.overlap_mode {
             StitchOverlapMode::Off => StitchOverlapMode::Auto,
             StitchOverlapMode::Auto => StitchOverlapMode::Off,
@@ -881,8 +947,10 @@ mod tests {
         let mut ctrl = WinStitchController::new();
         ctrl.queue_mut().push(first);
         ctrl.queue_mut().push(second);
-        ctrl.config_mut().direction = StitchDirection::Horizontal;
+        ctrl.set_direction(StitchDirection::Horizontal);
         ctrl.set_overlap_mode(StitchOverlapMode::Auto);
+        assert_eq!(ctrl.overlap_mode(), StitchOverlapMode::Off);
+        assert!(!ctrl.overlap_trim_available());
         let rendered = ctrl.render().expect("render");
         assert_eq!(rendered.height(), first_h.max(second_h));
         assert_eq!(ctrl.last_trim_rows(), 0);
