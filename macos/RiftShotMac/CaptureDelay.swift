@@ -13,6 +13,7 @@ public final class CaptureDelayController {
     private var keyMonitor: Any?
     private var remaining = 0
     private var onFire: (() -> Void)?
+    private var fireWork: DispatchWorkItem?
 
     /// Shows `seconds` and calls `onFire` after the countdown and a short hide delay.
     ///
@@ -51,7 +52,7 @@ public final class CaptureDelayController {
         }
     }
 
-    /// Hides the countdown and drops the pending capture.
+    /// Hides the countdown and drops the pending capture, including one already waiting out the short hide delay.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -66,6 +67,8 @@ public final class CaptureDelayController {
         }
         panel?.orderOut(nil)
         onFire = nil
+        fireWork?.cancel()
+        fireWork = nil
     }
 
     /// Decrements the visible second. At zero, hides the panel before invoking `onFire`.
@@ -79,9 +82,11 @@ public final class CaptureDelayController {
         if remaining <= 0 {
             let fire = onFire
             cancel()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            let work = DispatchWorkItem {
                 fire?()
             }
+            fireWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
         } else {
             refresh()
         }
