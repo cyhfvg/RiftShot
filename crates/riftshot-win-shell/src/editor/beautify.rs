@@ -1,8 +1,8 @@
 //! Per-tab Beautify panel state (padding, corner radius, shadow, backdrop, aspect) for the Windows Editor.
 //!
 //! The panel is stored per [`WinEditorTab`](super::WinEditorTab) so every tab keeps its own Beautify
-//! configuration, and converts into [`riftshot_core::beautify::BeautifyConfig`] only on the Copy/Save
-//! export path.
+//! configuration, and converts into [`riftshot_core::beautify::BeautifyConfig`] on the Copy, Save,
+//! Send to Stitcher, and Stitch Tabs export path.
 
 use riftshot_core::beautify::{AspectPreset, BackdropFill, BeautifyConfig};
 use riftshot_core::image_buf::RgbaColor;
@@ -35,11 +35,11 @@ pub enum WinAspectPreset {
 
 /// Per-tab Beautify panel configuration for the Windows annotation Editor.
 ///
-/// Persists independently per panel tab and feeds [`Self::to_core_config`] on the Copy/Save export
-/// path so the framed render never mutates the raw annotated canvas used by the Stitcher.
+/// Persists independently per panel tab and feeds [`Self::to_core_config`] on the Copy, Save,
+/// Send to Stitcher, and Stitch Tabs export path so each tab keeps its own framed output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WinBeautifyPanel {
-    /// Whether Beautify framing is applied on Copy/Save for this tab.
+    /// Whether Beautify framing is applied on Copy, Save, Send to Stitcher, and Stitch Tabs for this tab.
     pub enabled: bool,
     /// Uniform padding around the screenshot in pixels.
     pub padding: u32,

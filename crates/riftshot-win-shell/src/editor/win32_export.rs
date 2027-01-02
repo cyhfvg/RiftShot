@@ -1,4 +1,4 @@
-//! Copy and Save commands for the Windows Editor.
+//! Copy, Save, Send to Stitcher, and Stitch Tabs commands for the Windows Editor.
 //!
 //! Extracted from `win32_actions` so the editor action dispatcher stays under the 1000-line cap.
 
@@ -234,4 +234,67 @@ pub(super) fn execute_copy_action(
             }
         }
     }
+}
+
+/// Appends the active tab's export image, including Beautify, to the Stitcher queue.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+///
+/// # Returns
+/// * `()` - Opens the Stitcher on success. A failed export leaves the queue unchanged.
+///
+/// # Errors / Exceptions
+/// * Beautify render errors are surfaced by [`super::beautify_actions::export_active_tab_image`].
+///
+/// # Examples
+/// ```ignore
+/// execute_send_to_stitch(hwnd);
+/// ```
+pub(super) fn execute_send_to_stitch(hwnd: HWND) {
+    let title = EDITOR.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|e| e.hwnd == hwnd)
+            .and_then(|ed| ed.workspace.active_tab())
+            .map(|tab| tab.title.clone())
+    });
+    let Some(title) = title else {
+        return;
+    };
+    let Some(rendered) = super::beautify_actions::export_active_tab_image(hwnd) else {
+        return;
+    };
+    crate::tray::win32::send_image_to_stitcher(rendered, Some(title));
+    set_editor_status(hwnd, wtr("editor.status.sent_stitch").to_string());
+}
+
+/// Replaces the Stitcher queue with every open tab's export image, including per-tab Beautify frames.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+///
+/// # Returns
+/// * `()` - Opens the Stitcher on success. A failed tab export leaves the queue unchanged.
+///
+/// # Errors / Exceptions
+/// * Beautify render errors are surfaced by [`super::beautify_actions::export_tab_image_at`].
+///
+/// # Examples
+/// ```ignore
+/// execute_stitch_all_tabs(hwnd);
+/// ```
+pub(super) fn execute_stitch_all_tabs(hwnd: HWND) {
+    let Some(tab_images) = super::beautify_actions::export_all_tabs_for_stitch(hwnd) else {
+        return;
+    };
+    let count = tab_images.len();
+    crate::tray::win32::stitch_editor_tabs(tab_images);
+    set_editor_status(
+        hwnd,
+        wtr_args(
+            "editor.status.stitched_tabs",
+            &[("count", &count.to_string())],
+        ),
+    );
 }

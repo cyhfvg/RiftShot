@@ -17,7 +17,10 @@ use super::tool::style_kinds;
 use super::win32::{
     EDITOR, EditorDropdown, format_ready_status, show_error_box, update_editor_window_title,
 };
-use super::win32_export::{execute_copy_action, execute_save_action, execute_save_action_at};
+use super::win32_export::{
+    execute_copy_action, execute_save_action, execute_save_action_at, execute_send_to_stitch,
+    execute_stitch_all_tabs,
+};
 use super::win32_geom::EditorHitTarget;
 pub(super) use super::win32_keys::handle_editor_keydown;
 use super::win32_layout::{
@@ -877,38 +880,10 @@ pub(super) fn execute_editor_target_inner(
             execute_copy_action(hwnd, false, false, allow_alt_override);
         }
         EditorHitTarget::SendToStitch => {
-            let img_with_lbl = EDITOR.with(|slot| {
-                slot.borrow()
-                    .as_ref()
-                    .filter(|e| e.hwnd == hwnd)
-                    .and_then(|ed| ed.workspace.active_tab())
-                    .map(|tab| (tab.title.clone(), tab.ctrl.render()))
-            });
-            if let Some((tab_title, rendered)) = img_with_lbl {
-                crate::tray::win32::send_image_to_stitcher(rendered, Some(tab_title));
-                set_editor_status(hwnd, wtr("editor.status.sent_stitch").to_string());
-            }
+            execute_send_to_stitch(hwnd);
         }
         EditorHitTarget::StitchAllTabs => {
-            let items = EDITOR.with(|slot| {
-                let guard = slot.borrow();
-                let ed = guard.as_ref().filter(|e| e.hwnd == hwnd)?;
-                if !ed.workspace.can_stitch_tabs() {
-                    return None;
-                }
-                Some(ed.workspace.render_all_tabs())
-            });
-            if let Some(tab_images) = items {
-                let count = tab_images.len();
-                crate::tray::win32::stitch_editor_tabs(tab_images);
-                set_editor_status(
-                    hwnd,
-                    wtr_args(
-                        "editor.status.stitched_tabs",
-                        &[("count", &count.to_string())],
-                    ),
-                );
-            }
+            execute_stitch_all_tabs(hwnd);
         }
         EditorHitTarget::Save => {
             let _ = execute_save_action(hwnd, allow_alt_override);
