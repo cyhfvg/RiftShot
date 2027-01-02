@@ -5,6 +5,7 @@ use std::ptr;
 
 use anyhow::{Result, anyhow};
 use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+use riftshot_core::stitch::StitchConfig;
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::{DeleteObject, HFONT, InvalidateRect};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -57,6 +58,8 @@ pub(super) struct StitcherRuntime {
     pub(super) summary_text: String,
     pub(super) summary_is_error: bool,
     pub(super) last_rendered: Option<RgbaImage>,
+    pub(super) last_preview_revision: u64,
+    pub(super) last_preview_config: Option<StitchConfig>,
     pub(super) preview_bgra: Option<(u32, u32, Vec<u8>)>,
     pub(super) preview_zoom: StitchPreviewZoom,
     pub(super) panning_preview: bool,
@@ -105,6 +108,8 @@ impl StitcherRuntime {
             summary_text: String::new(),
             summary_is_error: false,
             last_rendered: None,
+            last_preview_revision: 0,
+            last_preview_config: None,
             preview_bgra: None,
             preview_zoom: StitchPreviewZoom::new_fit(),
             panning_preview: false,
@@ -640,7 +645,42 @@ pub(super) fn ensure_selected_row_visible() {
     });
 }
 
+/// Writes a stitch-preview cache event for live diagnostics.
+///
+/// # Arguments
+/// * `event` - Short event name such as `"reused last rendered"`.
+///
+/// # Returns
+/// * `()` - Prints one stderr line and, when `RIFTSHOT_STITCH_PREVIEW_LOG` is set, appends the same line to that file.
+///
+/// # Errors / Exceptions
+/// * File write failures are ignored so preview refresh still completes.
+///
+/// # Examples
+/// ```ignore
+/// log_stitch_preview("restitched from cached overlap-trimmed pixels");
+/// ```
+fn log_stitch_preview(event: &str) {
+    let line = format!("riftshot stitch preview: {event}");
+    eprintln!("{line}");
+    tracing::info!("{line}");
+    if let Ok(path) = std::env::var("RIFTSHOT_STITCH_PREVIEW_LOG") {
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .and_then(|mut file| {
+                use std::io::Write;
+                writeln!(file, "{line}")
+            });
+    }
+}
+
 /// Re-runs OOM safety estimation + live preview rendering, updates summary text, and repaints `hwnd`.
+///
+/// Reuses [`StitcherRuntime::last_rendered`] when the queue revision and stitch config are unchanged.
+/// Gap, padding, alignment, background, and resize edits restitch from cached overlap-trimmed pixels.
+/// Queue, direction, or overlap changes rebuild that cache.
 ///
 /// # Arguments
 /// * None.
@@ -667,12 +707,25 @@ pub(super) fn refresh_estimate_and_preview() {
         if qlen == 0 {
             rt.summary_is_error = false;
             rt.last_rendered = None;
+            rt.last_preview_config = None;
             rt.preview_bgra = None;
             rt.preview_zoom.zoom_to_fit();
             rt.summary_text = wtr("stitch.summary.empty").to_string();
             return rt.hwnd;
         }
 
+        let preview_config = rt.ctrl.preview_config();
+        let preview_revision = rt.ctrl.queue_revision();
+        if rt.last_rendered.is_some()
+            && rt.preview_bgra.is_some()
+            && rt.last_preview_revision == preview_revision
+            && rt.last_preview_config == Some(preview_config)
+        {
+            log_stitch_preview("reused last rendered");
+            return rt.hwnd;
+        }
+
+        let rebuilt_overlap = rt.ctrl.prepare_preview_pixels();
         match rt.ctrl.estimate() {
             Ok(plan) => {
                 let mb = plan.estimated_bytes as f64 / (1024.0 * 1024.0);
@@ -692,8 +745,15 @@ pub(super) fn refresh_estimate_and_preview() {
                             (iw, ih, rgba_to_bgra(&img))
                         };
                         rt.last_rendered = Some(img);
+                        rt.last_preview_revision = preview_revision;
+                        rt.last_preview_config = Some(preview_config);
                         rt.preview_bgra = Some((pw, ph, bgra));
                         rt.summary_is_error = false;
+                        if rebuilt_overlap {
+                            log_stitch_preview("rebuilt overlap-trimmed cache");
+                        } else {
+                            log_stitch_preview("restitched from cached overlap-trimmed pixels");
+                        }
                         rt.summary_text = wtr_args(
                             "stitch.summary.output",
                             &[
@@ -706,6 +766,7 @@ pub(super) fn refresh_estimate_and_preview() {
                     }
                     Err(err) => {
                         rt.last_rendered = None;
+                        rt.last_preview_config = None;
                         rt.preview_bgra = None;
                         rt.summary_is_error = true;
                         rt.summary_text =
@@ -715,6 +776,7 @@ pub(super) fn refresh_estimate_and_preview() {
             }
             Err(err) => {
                 rt.last_rendered = None;
+                rt.last_preview_config = None;
                 rt.preview_bgra = None;
                 rt.summary_is_error = true;
                 rt.summary_text =

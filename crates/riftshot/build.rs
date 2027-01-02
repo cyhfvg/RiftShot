@@ -41,6 +41,7 @@ const MACOS_SWIFT_SOURCES: &[&str] = &[
     "StitchPanel.swift",
     "StitchPanelActions.swift",
     "StitchPanelParams.swift",
+    "StitchPanelPreview.swift",
     "AboutWindow.swift",
     "SettingsWindow.swift",
     "UpdateManager.swift",

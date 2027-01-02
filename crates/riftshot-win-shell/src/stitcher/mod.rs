@@ -13,13 +13,13 @@ mod win32_wnd;
 
 use riftshot_core::error::CoreResult;
 use riftshot_core::image_buf::RgbaImage;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use riftshot_core::stitch::{
-    StitchConfig, StitchDirection, StitchPlan, StitchQueue, stitch_owned_images,
+    PreparedStitchImages, StitchConfig, StitchDirection, StitchPlan, StitchQueue,
+    estimate_prepared_images, prepare_stitch_images, stitch_prepared_images,
 };
 use riftshot_core::stitch_overlap::StitchOverlapMode;
-use riftshot_core::stitch_overlap::trim_overlaps;
 
 /// Portable controller wrapping [`StitchQueue`], [`StitchConfig`], and display labels for the Windows Stitcher window.
 #[derive(Debug, Default)]
@@ -29,6 +29,9 @@ pub struct WinStitchController {
     config: StitchConfig,
     overlap_mode: StitchOverlapMode,
     last_trim_rows: Cell<u32>,
+    queue_revision: Cell<u64>,
+    overlap_prepare_count: Cell<u32>,
+    prepared: RefCell<Option<(u64, PreparedStitchImages)>>,
 }
 
 impl WinStitchController {
@@ -98,7 +101,110 @@ impl WinStitchController {
     /// assert_eq!(ctrl.queue().len(), 1);
     /// ```
     pub fn queue_mut(&mut self) -> &mut StitchQueue {
+        self.invalidate_overlap_cache();
         &mut self.queue
+    }
+
+    /// Returns the queue revision used to decide whether overlap-trimmed pixels can be reused.
+    ///
+    /// # Arguments
+    /// * `&self` - Controller reference.
+    ///
+    /// # Returns
+    /// * `u64` - Monotonic revision bumped whenever the queue contents or order change.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Infallible getter.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::stitcher::WinStitchController;
+    ///
+    /// assert_eq!(WinStitchController::new().queue_revision(), 0);
+    /// ```
+    #[must_use]
+    pub fn queue_revision(&self) -> u64 {
+        self.queue_revision.get()
+    }
+
+    /// Returns how many times Auto overlap trim rebuilt the prepared pixel cache.
+    ///
+    /// # Arguments
+    /// * `&self` - Controller reference.
+    ///
+    /// # Returns
+    /// * `u32` - Prepare-pass count since construction.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Infallible getter.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_win_shell::stitcher::WinStitchController;
+    ///
+    /// assert_eq!(WinStitchController::new().overlap_prepare_count(), 0);
+    /// ```
+    #[must_use]
+    pub fn overlap_prepare_count(&self) -> u32 {
+        self.overlap_prepare_count.get()
+    }
+
+    /// Drops cached overlap-trimmed pixels and bumps the queue revision.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable controller.
+    ///
+    /// # Returns
+    /// * `()` - Next [`Self::estimate`] or [`Self::render`] rebuilds the cache.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Infallible invalidation.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// ctrl.invalidate_overlap_cache();
+    /// ```
+    fn invalidate_overlap_cache(&mut self) {
+        self.queue_revision
+            .set(self.queue_revision.get().saturating_add(1));
+        *self.prepared.borrow_mut() = None;
+    }
+
+    /// Rebuilds or reuses overlap-trimmed source pixels for the current queue, axis, and overlap policy.
+    ///
+    /// # Arguments
+    /// * `&self` - Controller reference.
+    ///
+    /// # Returns
+    /// * `bool` - `true` when this call ran a new overlap prepare pass.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Empty queues store an empty prepared cache.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let rebuilt = ctrl.ensure_prepared_pixels();
+    /// ```
+    fn ensure_prepared_pixels(&self) -> bool {
+        let revision = self.queue_revision.get();
+        let direction = self.config.direction;
+        let overlap_mode = self.overlap_mode;
+        {
+            let cache = self.prepared.borrow();
+            if let Some((cached_revision, prepared)) = cache.as_ref()
+                && *cached_revision == revision
+                && prepared.matches(direction, overlap_mode)
+            {
+                self.last_trim_rows.set(prepared.trim_rows());
+                return false;
+            }
+        }
+        let prepared = prepare_stitch_images(self.queue.images(), direction, overlap_mode);
+        self.last_trim_rows.set(prepared.trim_rows());
+        self.overlap_prepare_count
+            .set(self.overlap_prepare_count.get().saturating_add(1));
+        *self.prepared.borrow_mut() = Some((revision, prepared));
+        true
     }
 
     /// Borrows the active [`StitchConfig`].
@@ -143,6 +249,26 @@ impl WinStitchController {
     /// ```
     pub fn config_mut(&mut self) -> &mut StitchConfig {
         &mut self.config
+    }
+
+    /// Returns the active stitch configuration including the overlap policy.
+    ///
+    /// # Arguments
+    /// * `&self` - Controller reference.
+    ///
+    /// # Returns
+    /// * [`StitchConfig`] - Layout settings plus the active [`StitchOverlapMode`].
+    ///
+    /// # Errors / Exceptions
+    /// * None. Infallible getter.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let config = ctrl.effective_config();
+    /// ```
+    #[must_use]
+    pub fn preview_config(&self) -> StitchConfig {
+        self.effective_config()
     }
 
     /// Synchronizes internal label metadata length with `self.queue.len()`.
@@ -207,6 +333,7 @@ impl WinStitchController {
             crate::state::wtr_args("stitch.capture_item", &[("index", &(idx + 1).to_string())])
         });
         self.labels.push(name);
+        self.invalidate_overlap_cache();
         idx
     }
 
@@ -237,6 +364,7 @@ impl WinStitchController {
         self.sync_labels();
         if self.queue.move_up(index) {
             self.labels.swap(index, index - 1);
+            self.invalidate_overlap_cache();
             true
         } else {
             false
@@ -270,6 +398,7 @@ impl WinStitchController {
         self.sync_labels();
         if self.queue.move_down(index) {
             self.labels.swap(index, index + 1);
+            self.invalidate_overlap_cache();
             true
         } else {
             false
@@ -346,6 +475,7 @@ impl WinStitchController {
             if index < self.labels.len() {
                 self.labels.remove(index);
             }
+            self.invalidate_overlap_cache();
             true
         } else {
             false
@@ -374,6 +504,7 @@ impl WinStitchController {
     pub fn clear(&mut self) {
         self.queue.clear();
         self.labels.clear();
+        self.invalidate_overlap_cache();
     }
 
     /// Formats human-readable queue rows (`"1. Capture #1  (800×600)"`) for UI list rendering.
@@ -439,7 +570,12 @@ impl WinStitchController {
     /// assert_eq!((plan.output_width, plan.output_height), (100, 40));
     /// ```
     pub fn estimate(&self) -> CoreResult<StitchPlan> {
-        self.queue.estimate(&self.effective_config())
+        let _ = self.ensure_prepared_pixels();
+        let cache = self.prepared.borrow();
+        let Some((_, prepared)) = cache.as_ref() else {
+            return self.queue.estimate(&self.effective_config());
+        };
+        estimate_prepared_images(prepared, &self.effective_config())
     }
 
     /// Renders all queued images into one stitched [`RgbaImage`].
@@ -466,29 +602,44 @@ impl WinStitchController {
     /// assert_eq!(out.height(), 25);
     /// ```
     pub fn render(&self) -> CoreResult<RgbaImage> {
-        let config = self.effective_config();
-        if config.direction == StitchDirection::Vertical
-            && config.overlap_mode == StitchOverlapMode::Auto
-        {
-            let mut images = self.queue.images().to_vec();
-            let trimmed = trim_overlaps(&mut images);
-            self.last_trim_rows
-                .set(u32::try_from(trimmed).unwrap_or(u32::MAX));
-            let stitch_config = StitchConfig {
-                overlap_mode: StitchOverlapMode::Off,
-                ..config
-            };
-            let refs: Vec<&RgbaImage> = images.iter().collect();
-            return riftshot_core::stitch::stitch_images(&refs, &stitch_config);
-        }
-        self.last_trim_rows.set(0);
-        stitch_owned_images(
-            self.queue.images().to_vec(),
-            &StitchConfig {
-                overlap_mode: StitchOverlapMode::Off,
-                ..config
-            },
-        )
+        let _ = self.ensure_prepared_pixels();
+        let cache = self.prepared.borrow();
+        let Some((_, prepared)) = cache.as_ref() else {
+            return stitch_prepared_images(
+                &prepare_stitch_images(
+                    self.queue.images(),
+                    self.config.direction,
+                    self.overlap_mode,
+                ),
+                &self.effective_config(),
+            );
+        };
+        stitch_prepared_images(prepared, &self.effective_config())
+    }
+
+    /// Rebuilds overlap-trimmed pixels when needed and reports whether that rebuild ran.
+    ///
+    /// # Arguments
+    /// * `&self` - Controller reference.
+    ///
+    /// # Returns
+    /// * `bool` - `true` when the queue, direction, or overlap policy forced a new prepare pass.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Infallible cache refresh.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_win_shell::stitcher::WinStitchController;
+    ///
+    /// let mut ctrl = WinStitchController::new();
+    /// ctrl.queue_mut().push(RgbaImage::filled(8, 8, RgbaColor::white()).unwrap());
+    /// assert!(ctrl.prepare_preview_pixels());
+    /// assert!(!ctrl.prepare_preview_pixels());
+    /// ```
+    pub fn prepare_preview_pixels(&self) -> bool {
+        self.ensure_prepared_pixels()
     }
 
     /// Builds a [`StitchConfig`] that includes the controller overlap policy.
@@ -641,8 +792,11 @@ impl WinStitchController {
         } else {
             StitchOverlapMode::Off
         };
-        self.overlap_mode = mode;
-        self.config.overlap_mode = mode;
+        if self.overlap_mode != mode {
+            self.overlap_mode = mode;
+            self.config.overlap_mode = mode;
+            *self.prepared.borrow_mut() = None;
+        }
     }
 
     /// Toggles between full-image and auto-trimmed stitching.
@@ -683,6 +837,7 @@ impl WinStitchController {
 mod tests {
     use super::*;
     use riftshot_core::image_buf::RgbaColor;
+    use riftshot_core::stitch::StitchDirection;
 
     #[test]
     fn labeled_stitch_queue_supports_reorder_remove_and_fallback_labels() {
@@ -804,5 +959,28 @@ mod tests {
             (plan.output_width, plan.output_height),
             (rendered.width(), rendered.height())
         );
+    }
+
+    #[test]
+    fn gap_change_reuses_overlap_cache_and_overlap_change_rebuilds() {
+        let (first, second) = textured_scroll_pair();
+        let mut ctrl = WinStitchController::new();
+        ctrl.queue_mut().push(first);
+        ctrl.queue_mut().push(second);
+        ctrl.set_overlap_mode(StitchOverlapMode::Auto);
+        let first_render = ctrl.render().expect("first render");
+        let prepares_after_first = ctrl.overlap_prepare_count();
+        assert!(prepares_after_first >= 1);
+
+        ctrl.config_mut().gap = 12;
+        let gapped = ctrl.render().expect("gap render");
+        assert_eq!(ctrl.overlap_prepare_count(), prepares_after_first);
+        assert_eq!(gapped.height(), first_render.height() + 12);
+        assert_ne!(gapped.as_bytes(), first_render.as_bytes());
+
+        ctrl.set_overlap_mode(StitchOverlapMode::Off);
+        let rebuilt = ctrl.render().expect("overlap off render");
+        assert!(ctrl.overlap_prepare_count() > prepares_after_first);
+        assert!(rebuilt.height() > gapped.height());
     }
 }

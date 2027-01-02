@@ -264,6 +264,103 @@ public enum CoreBridge {
         }
     }
 
+    /// Creates an empty stitch preview cache that can keep overlap-trimmed pixels across layout edits.
+    ///
+    /// - Parameters: None.
+    /// - Returns: Opaque preview cache handle.
+    /// - Throws: Never.
+    /// - Example: `let handle = CoreBridge.stitchPreviewCreate()`
+    public static func stitchPreviewCreate() -> OpaquePointer {
+        riftshot_stitch_preview_create()
+    }
+
+    /// Destroys a stitch preview cache created by ``stitchPreviewCreate()``.
+    ///
+    /// - Parameters:
+    ///   - handle: Live preview cache handle, or `nil`.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `CoreBridge.stitchPreviewDestroy(handle)`
+    public static func stitchPreviewDestroy(_ handle: OpaquePointer?) {
+        riftshot_stitch_preview_destroy(handle)
+    }
+
+    /// Rebuilds overlap-trimmed source pixels for the current queue, axis, and overlap policy.
+    /// Pins each source image's existing RGBA `Data` for the duration of the FFI call.
+    ///
+    /// - Parameters:
+    ///   - handle: Live preview cache handle.
+    ///   - images: Ordered source images.
+    ///   - direction: `vertical` or `horizontal`.
+    ///   - overlapMode: `off` or `auto`.
+    /// - Returns: None.
+    /// - Throws: `CoreBridgeError` when the queue is empty or pixels are invalid.
+    /// - Example: `try CoreBridge.stitchPreviewPrepare(handle: handle, images: queue, direction: "vertical", overlapMode: "auto")`
+    public static func stitchPreviewPrepare(
+        handle: OpaquePointer,
+        images: [CoreImageData],
+        direction: String,
+        overlapMode: String
+    ) throws {
+        var slices: [RiftShotRgbaSlice] = []
+        slices.reserveCapacity(images.count)
+        try withPinnedRgbaSlices(images: images, index: 0, slices: &slices) { pinned in
+            try pinned.withUnsafeBufferPointer { sliceBuf in
+                try direction.withCString { dirPtr in
+                    try overlapMode.withCString { overlapPtr in
+                        let raw = riftshot_stitch_preview_prepare(
+                            handle,
+                            sliceBuf.baseAddress,
+                            sliceBuf.count,
+                            dirPtr,
+                            overlapPtr
+                        )
+                        _ = try consumeResult(raw)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Estimates a stitch plan from cached overlap-trimmed pixels.
+    ///
+    /// - Parameters:
+    ///   - handle: Live preview cache handle with a prepared queue.
+    ///   - config: Current layout, spacing, background, and limits.
+    /// - Returns: Validated `StitchPlanDTO`.
+    /// - Throws: `CoreBridgeError` when the cache is empty or limits are exceeded.
+    /// - Example: `let plan = try CoreBridge.stitchPreviewEstimate(handle: handle, config: cfg)`
+    public static func stitchPreviewEstimate(
+        handle: OpaquePointer,
+        config: StitchConfigDTO
+    ) throws -> StitchPlanDTO {
+        let cfgJson = try encodeJSON(config)
+        let data = try cfgJson.withCString { cPtr in
+            let raw = riftshot_stitch_preview_estimate(handle, cPtr)
+            return try consumeResult(raw)
+        }
+        return try decodeJSON(StitchPlanDTO.self, from: data)
+    }
+
+    /// Stitches cached overlap-trimmed pixels with the current layout config.
+    ///
+    /// - Parameters:
+    ///   - handle: Live preview cache handle with a prepared queue.
+    ///   - config: Current layout, spacing, background, and limits.
+    /// - Returns: Stitched `CoreImageData`.
+    /// - Throws: `CoreBridgeError` when the cache is empty or limits are exceeded.
+    /// - Example: `let img = try CoreBridge.stitchPreviewRender(handle: handle, config: cfg)`
+    public static func stitchPreviewRender(
+        handle: OpaquePointer,
+        config: StitchConfigDTO
+    ) throws -> CoreImageData {
+        let cfgJson = try encodeJSON(config)
+        return try cfgJson.withCString { cPtr in
+            let raw = riftshot_stitch_preview_render(handle, cPtr)
+            return try consumeImageResult(raw)
+        }
+    }
+
     /// Applies padding, rounded corners, a drop shadow, and a backdrop fill to an RGBA8 screenshot.
     ///
     /// - Parameters:

@@ -247,7 +247,7 @@ public struct EncodeOptionsDTO: Codable, Sendable {
 }
 
 /// JSON DTO matching `StitchMemoryLimits` in `riftshot-core`.
-public struct StitchLimitsDTO: Codable, Sendable {
+public struct StitchLimitsDTO: Codable, Sendable, Equatable {
     public let max_width: UInt32
     public let max_height: UInt32
     public let max_pixels: UInt64
@@ -255,13 +255,13 @@ public struct StitchLimitsDTO: Codable, Sendable {
 }
 
 /// JSON DTO matching `ResizeStrategy` in `riftshot-core`.
-public struct ResizeStrategyDTO: Codable, Sendable {
+public struct ResizeStrategyDTO: Codable, Sendable, Equatable {
     public let mode: String
     public let target: UInt32?
 }
 
 /// JSON DTO matching `StitchConfig` in `riftshot-core`.
-public struct StitchConfigDTO: Codable, Sendable {
+public struct StitchConfigDTO: Codable, Sendable, Equatable {
     public let direction: String
     public let alignment: String
     public let gap: UInt32

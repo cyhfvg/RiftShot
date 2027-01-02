@@ -10,6 +10,7 @@ mod history;
 mod scroll_capture;
 mod session;
 mod session_ops;
+mod stitch_preview;
 mod stitch_settings;
 #[cfg(test)]
 mod tests;
@@ -21,6 +22,7 @@ pub use history::*;
 pub use scroll_capture::*;
 pub use session::*;
 pub use session_ops::*;
+pub use stitch_preview::*;
 pub use stitch_settings::*;
 pub use update_ffi::*;
 pub use virtual_desktop::*;
@@ -692,7 +694,7 @@ pub fn ensure_ffi_symbols_linked() {
         riftshot_session_undo as *const () as usize,
         riftshot_session_redo as *const () as usize,
     ];
-    let extra: [usize; 39] = [
+    let extra: [usize; 44] = [
         riftshot_scroll_session_create as *const () as usize,
         riftshot_scroll_session_destroy as *const () as usize,
         riftshot_scroll_session_push_frame as *const () as usize,
@@ -710,6 +712,11 @@ pub fn ensure_ffi_symbols_linked() {
         riftshot_stitch_estimate_json as *const () as usize,
         riftshot_stitch_estimate_rgba as *const () as usize,
         riftshot_stitch_rgba as *const () as usize,
+        riftshot_stitch_preview_create as *const () as usize,
+        riftshot_stitch_preview_destroy as *const () as usize,
+        riftshot_stitch_preview_prepare as *const () as usize,
+        riftshot_stitch_preview_estimate as *const () as usize,
+        riftshot_stitch_preview_render as *const () as usize,
         riftshot_i18n_locales_json as *const () as usize,
         riftshot_i18n_bundle_json as *const () as usize,
         riftshot_about_metadata_json as *const () as usize,

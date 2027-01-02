@@ -63,6 +63,11 @@ typedef struct RiftShotImageResult {
  */
 typedef struct RiftShotSessionHandle RiftShotSessionHandle;
 
+/**
+ * Opaque stitch preview cache that keeps overlap-trimmed source pixels.
+ */
+typedef struct RiftShotStitchPreviewHandle RiftShotStitchPreviewHandle;
+
 /** Returns a static NUL-terminated semantic version string (do NOT free). */
 const char *riftshot_core_version(void);
 
@@ -345,6 +350,33 @@ RiftShotImageResult riftshot_stitch_rgba(
 RiftShotImageResult riftshot_stitch_encoded(
     const RiftShotByteSlice *buffers_ptr,
     size_t count,
+    const char *config_json
+);
+
+/** Creates an empty stitch preview cache handle. */
+RiftShotStitchPreviewHandle *riftshot_stitch_preview_create(void);
+
+/** Frees a stitch preview cache handle. */
+void riftshot_stitch_preview_destroy(RiftShotStitchPreviewHandle *handle);
+
+/** Rebuilds overlap-trimmed source pixels for the current queue, axis, and overlap policy. */
+RiftShotResult riftshot_stitch_preview_prepare(
+    RiftShotStitchPreviewHandle *handle,
+    const RiftShotRgbaSlice *images_ptr,
+    size_t count,
+    const char *direction,
+    const char *overlap_mode
+);
+
+/** Estimates a stitch plan from cached overlap-trimmed pixels. */
+RiftShotResult riftshot_stitch_preview_estimate(
+    const RiftShotStitchPreviewHandle *handle,
+    const char *config_json
+);
+
+/** Stitches cached overlap-trimmed pixels with the current layout config. */
+RiftShotImageResult riftshot_stitch_preview_render(
+    const RiftShotStitchPreviewHandle *handle,
     const char *config_json
 );
 
