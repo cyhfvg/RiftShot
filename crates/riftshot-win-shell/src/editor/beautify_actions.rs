@@ -4,7 +4,6 @@
 
 use std::ptr;
 
-use riftshot_core::beautify::render_beautified;
 use riftshot_core::image_buf::RgbaImage;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
@@ -63,23 +62,60 @@ pub(super) fn export_active_tab_image(hwnd: HWND) -> Option<RgbaImage> {
 /// let img = export_tab_image_at(hwnd, 1);
 /// ```
 pub(super) fn export_tab_image_at(hwnd: HWND, index: usize) -> Option<RgbaImage> {
-    let (raw, panel) = EDITOR.with(|slot| {
+    let exported = EDITOR.with(|slot| {
         let guard = slot.borrow();
         let ed = guard.as_ref().filter(|e| e.hwnd == hwnd)?;
         let tab = ed.workspace.tabs().get(index)?;
-        Some((tab.ctrl.render(), tab.beautify))
+        Some(tab.export_image())
     })?;
-    if !panel.enabled {
-        return Some(raw);
-    }
-    match render_beautified(&raw, &panel.to_core_config()) {
-        Ok(framed) => Some(framed),
+    match exported {
+        Ok(image) => Some(image),
         Err(err) => {
             // SAFETY: `hwnd` is the live editor window.
             unsafe { show_error_box(hwnd, &format!("beautify render failed: {err}")) };
             None
         }
     }
+}
+
+/// Exports every open tab through [`export_tab_image_at`] without changing the active tab.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+///
+/// # Returns
+/// * `Option<Vec<(String, RgbaImage)>>` - Ordered `(tab_title, export_image)` entries when every tab succeeds.
+///
+/// # Errors / Exceptions
+/// * Returns `None` when fewer than two tabs are open, a tab is missing, or any tab export fails.
+/// * A Beautify render error is surfaced via [`show_error_box`]. The Stitcher queue is not touched.
+///
+/// # Examples
+/// ```ignore
+/// let items = export_all_tabs_for_stitch(hwnd);
+/// ```
+pub(super) fn export_all_tabs_for_stitch(hwnd: HWND) -> Option<Vec<(String, RgbaImage)>> {
+    let count = EDITOR.with(|slot| {
+        let guard = slot.borrow();
+        let ed = guard.as_ref().filter(|e| e.hwnd == hwnd)?;
+        if !ed.workspace.can_stitch_tabs() {
+            return None;
+        }
+        Some(ed.workspace.tabs().len())
+    })?;
+    let mut items = Vec::with_capacity(count);
+    for index in 0..count {
+        let title = EDITOR.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .filter(|e| e.hwnd == hwnd)
+                .and_then(|ed| ed.workspace.tabs().get(index))
+                .map(|tab| tab.title.clone())
+        })?;
+        let image = export_tab_image_at(hwnd, index)?;
+        items.push((title, image));
+    }
+    Some(items)
 }
 
 /// Beautify numeric field identifier (padding vs corner radius).
