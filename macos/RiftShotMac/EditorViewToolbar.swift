@@ -445,6 +445,9 @@ extension EditorWindowController {
 
     /// Stores a drawer-edited configuration on the active tab (or clears it when disabled) and refreshes the canvas.
     ///
+    /// Live drag pixels are stored first, so enabling Beautify after an unframed move
+    /// frames the mark at its new position.
+    ///
     /// - Parameters:
     ///   - newConfig: Configuration edited in the Beautify drawer.
     /// - Returns: None.
@@ -460,10 +463,12 @@ extension EditorWindowController {
             beautifyBtn.buttonStyle = .optionChip(selected: false)
         }
         tabBar.reload(tabs: tabs, activeTabID: activeTabID)
+        storeLiveCompositeIfNeeded()
         beautifyDebounceWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self, weak tab] in
             guard let self, let tab, self.activeTab?.id == tab.id else { return }
             do {
+                self.storeLiveCompositeIfNeeded()
                 let raw: CoreImageData
                 if let cached = tab.cachedAnnotatedRGBA {
                     raw = cached
@@ -474,7 +479,7 @@ extension EditorWindowController {
                 }
                 let display = try self.framedOutput(for: tab, raw: raw)
                 tab.cachedCGImage = display.toCGImage()
-                self.reloadActiveTabCanvas(reRender: false)
+                self.reloadActiveTabCanvas(reRender: false, resetTransientGesture: false)
             } catch {
                 NSAlert(error: error).runModal()
             }
