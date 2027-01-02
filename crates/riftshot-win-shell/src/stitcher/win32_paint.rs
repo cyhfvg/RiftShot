@@ -308,7 +308,11 @@ pub(super) unsafe fn paint_modern_stitcher(
             &mut surf,
             g.btn_overlap,
             StitchHitTarget::ToggleOverlap,
-            ButtonVisualStyle::PearlCapsule,
+            if rt.ctrl.overlap_trim_available() {
+                ButtonVisualStyle::PearlCapsule
+            } else {
+                ButtonVisualStyle::Disabled
+            },
         );
 
         // 2. Right Summary Card (`store-utility-card` or `#272729` high-contrast error card)
@@ -573,16 +577,20 @@ pub(super) unsafe fn paint_modern_stitcher(
             rt.ui_font,
             DesignTokens::INK_MUTED_80,
         );
-        let overlap_label = match rt.ctrl.overlap_mode() {
-            riftshot_core::stitch_overlap::StitchOverlapMode::Off => {
-                wtr("stitch.param.overlap_off").to_string()
-            }
-            riftshot_core::stitch_overlap::StitchOverlapMode::Auto => {
-                let rows = rt.ctrl.last_trim_rows();
-                if rows == 0 {
-                    wtr("stitch.param.overlap_auto").to_string()
-                } else {
-                    wtr_args("stitch.seam_matched_fmt", &[("rows", &rows.to_string())])
+        let overlap_label = if !rt.ctrl.overlap_trim_available() {
+            wtr("stitch.param.overlap_off").to_string()
+        } else {
+            match rt.ctrl.overlap_mode() {
+                riftshot_core::stitch_overlap::StitchOverlapMode::Off => {
+                    wtr("stitch.param.overlap_off").to_string()
+                }
+                riftshot_core::stitch_overlap::StitchOverlapMode::Auto => {
+                    let rows = rt.ctrl.last_trim_rows();
+                    if rows == 0 {
+                        wtr("stitch.param.overlap_auto").to_string()
+                    } else {
+                        wtr_args("stitch.seam_matched_fmt", &[("rows", &rows.to_string())])
+                    }
                 }
             }
         };
