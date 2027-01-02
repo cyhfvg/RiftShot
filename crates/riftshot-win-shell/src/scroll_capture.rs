@@ -252,6 +252,7 @@ pub fn start_scroll_capture() -> Result<()> {
     let px_height = (height.round().max(1.0) as u32).min(max_h);
     let center_x = left + i32::try_from(px_width / 2).unwrap_or(0);
     let center_y = top + i32::try_from(px_height / 2).unwrap_or(0);
+    let initial_monitors = crate::screen::win32::enumerate_monitors().unwrap_or_default();
 
     std::thread::spawn(move || {
         let mut session = ScrollStitchSession::new(0);
@@ -304,7 +305,7 @@ pub fn start_scroll_capture() -> Result<()> {
                 if stopped_during_wait {
                     break;
                 }
-                if !scroll_region_fits_desktop(left, top, px_width, px_height) {
+                if !scroll_region_fits_desktop(left, top, px_width, px_height, &initial_monitors) {
                     width_changed = true;
                     break;
                 }
@@ -357,34 +358,152 @@ pub fn start_scroll_capture() -> Result<()> {
     Ok(())
 }
 
-/// Returns whether the original scroll rectangle still sits entirely on the current monitors.
+/// Returns whether every part of the original scroll rectangle that started on a monitor is still on one.
 ///
-/// A mid-capture resolution or monitor change can leave the original region inside the virtual
-/// bounding box while part of it no longer lies on any display. Capture then stops instead of
-/// shifting or clipping the rectangle.
+/// A selection may include a virtual-desktop gap between monitors. Those gap pixels were never on a
+/// display, so an unchanged layout must not stop capture. Capture stops when a pixel that started on
+/// a monitor is no longer covered, without shifting or clipping the rectangle.
 ///
 /// # Arguments
 /// * `left` - Original capture left edge in virtual-screen pixels.
 /// * `top` - Original capture top edge in virtual-screen pixels.
 /// * `px_width` - Original capture width in pixels.
 /// * `px_height` - Original capture height in pixels.
+/// * `initial_monitors` - Monitor rectangles recorded when scrolling capture started.
 ///
 /// # Returns
-/// * `bool` - `true` when every pixel of the original rectangle is still on a monitor.
+/// * `bool` - `true` when the starting on-monitor pixels are still covered.
 ///
 /// # Errors / Exceptions
 /// * None. A failed monitor enumeration is treated as the region no longer fitting.
 ///
 /// # Examples
 /// ```ignore
-/// if !scroll_region_fits_desktop(left, top, px_width, px_height) { /* stop */ }
+/// if !scroll_region_fits_desktop(left, top, px_width, px_height, &initial_monitors) { /* stop */ }
 /// ```
 #[cfg(windows)]
-fn scroll_region_fits_desktop(left: i32, top: i32, px_width: u32, px_height: u32) -> bool {
+fn scroll_region_fits_desktop(
+    left: i32,
+    top: i32,
+    px_width: u32,
+    px_height: u32,
+    initial_monitors: &[crate::screen::MonitorInfo],
+) -> bool {
     let Ok(monitors) = crate::screen::win32::enumerate_monitors() else {
         return false;
     };
-    region_covered_by_monitors(left, top, px_width, px_height, &monitors)
+    if initial_monitors.is_empty() {
+        return region_covered_by_monitors(left, top, px_width, px_height, &monitors);
+    }
+    region_coverage_preserved(left, top, px_width, px_height, initial_monitors, &monitors)
+}
+
+/// Returns whether every region pixel covered at capture start is still covered now.
+///
+/// # Arguments
+/// * `left` - Region left edge in virtual-screen pixels.
+/// * `top` - Region top edge in virtual-screen pixels.
+/// * `px_width` - Region width in pixels.
+/// * `px_height` - Region height in pixels.
+/// * `initial_monitors` - Monitors present when capture started.
+/// * `current_monitors` - Monitors present now.
+///
+/// # Returns
+/// * `bool` - `true` when no starting on-monitor pixel has fallen off every current monitor.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// assert!(region_coverage_preserved(0, 0, 100, 100, &start, &now));
+/// ```
+#[cfg(windows)]
+fn region_coverage_preserved(
+    left: i32,
+    top: i32,
+    px_width: u32,
+    px_height: u32,
+    initial_monitors: &[crate::screen::MonitorInfo],
+    current_monitors: &[crate::screen::MonitorInfo],
+) -> bool {
+    let right = left.saturating_add(i32::try_from(px_width).unwrap_or(i32::MAX));
+    let bottom = top.saturating_add(i32::try_from(px_height).unwrap_or(i32::MAX));
+    if right <= left || bottom <= top {
+        return false;
+    }
+
+    let mut uncovered = vec![(left, top, right, bottom)];
+    for monitor in current_monitors {
+        let mut next = Vec::new();
+        for rect in uncovered {
+            subtract_monitor_rect(rect, monitor_rect(monitor), &mut next);
+        }
+        uncovered = next;
+        if uncovered.is_empty() {
+            return true;
+        }
+    }
+    uncovered
+        .iter()
+        .all(|piece| !rect_intersects_any_monitor(*piece, initial_monitors))
+}
+
+/// Returns the virtual-screen pixel rectangle of one monitor.
+///
+/// # Arguments
+/// * `monitor` - Monitor whose physical bounds should be returned.
+///
+/// # Returns
+/// * `(i32, i32, i32, i32)` - `(left, top, right, bottom)` in virtual-screen pixels.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let bounds = monitor_rect(&monitor);
+/// ```
+#[cfg(windows)]
+fn monitor_rect(monitor: &crate::screen::MonitorInfo) -> (i32, i32, i32, i32) {
+    (
+        monitor.physical_x,
+        monitor.physical_y,
+        monitor
+            .physical_x
+            .saturating_add(i32::try_from(monitor.physical_width).unwrap_or(i32::MAX)),
+        monitor
+            .physical_y
+            .saturating_add(i32::try_from(monitor.physical_height).unwrap_or(i32::MAX)),
+    )
+}
+
+/// Returns whether `rect` overlaps any monitor rectangle.
+///
+/// # Arguments
+/// * `rect` - Piece as `(left, top, right, bottom)`.
+/// * `monitors` - Monitor rectangles to test.
+///
+/// # Returns
+/// * `bool` - `true` when the piece overlaps at least one monitor.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// assert!(rect_intersects_any_monitor((0, 0, 10, 10), &monitors));
+/// ```
+#[cfg(windows)]
+fn rect_intersects_any_monitor(
+    rect: (i32, i32, i32, i32),
+    monitors: &[crate::screen::MonitorInfo],
+) -> bool {
+    let (left, top, right, bottom) = rect;
+    monitors.iter().any(|monitor| {
+        let (monitor_left, monitor_top, monitor_right, monitor_bottom) = monitor_rect(monitor);
+        left < monitor_right && right > monitor_left && top < monitor_bottom && bottom > monitor_top
+    })
 }
 
 /// Returns whether `left/top/px_width/px_height` is fully covered by the given monitor rectangles.
@@ -817,5 +936,17 @@ mod tests {
         assert!(!region_covered_by_monitors(2000, 0, 400, 120, &monitors));
         assert!(region_covered_by_monitors(100, 100, 400, 300, &monitors));
         assert!(region_covered_by_monitors(1800, 240, 240, 200, &monitors));
+    }
+
+    #[test]
+    fn unchanged_gap_selection_keeps_starting_coverage() {
+        let monitors = [monitor(0, 0, 1920, 1080), monitor(1920, 200, 1280, 880)];
+        assert!(super::region_coverage_preserved(
+            1800, 0, 400, 400, &monitors, &monitors
+        ));
+        let shrunk = [monitor(0, 0, 1920, 1080), monitor(1920, 200, 640, 880)];
+        assert!(!super::region_coverage_preserved(
+            1800, 240, 400, 200, &monitors, &shrunk
+        ));
     }
 }
