@@ -109,6 +109,67 @@ public final class RiftShotAppDelegate: NSObject, NSApplicationDelegate {
         false
     }
 
+    /// Asks about unsaved editor tabs before menu Quit, `⌘Q`, Dock quit, or updater relaunch.
+    ///
+    /// Cancel or a failed save returns `.terminateCancel` and leaves RiftShot open.
+    /// A prior successful preflight skips a second prompt only while the editor still matches
+    /// that approval snapshot.
+    ///
+    /// - Parameters:
+    ///   - sender: Shared `NSApplication` instance.
+    /// - Returns: `.terminateNow` when the approval snapshot still matches, otherwise `.terminateLater`.
+    /// - Throws: Never.
+    /// - Example: Queried automatically by AppKit from `NSApp.terminate(_:)`.
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if editorController?.quitApprovalStillValid() == true {
+            return .terminateNow
+        }
+        // Ask after this callback returns so the unsaved alert can run a normal modal session.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else {
+                NSApp.reply(toApplicationShouldTerminate: true)
+                return
+            }
+            let allowed = self.prepareForQuitPreservingUnsavedEdits()
+            NSApp.reply(toApplicationShouldTerminate: allowed)
+        }
+        return .terminateLater
+    }
+
+    /// Runs the editor all-dirty preflight, including unfinished inline text, and records approval.
+    ///
+    /// The updater calls this before launching its swap helper so Cancel cannot leave a helper
+    /// waiting to replace a still-running app. Closing the Editor window still uses the same
+    /// preflight through `windowShouldClose`. Later edits invalidate the recorded snapshot.
+    ///
+    /// - Parameters: None.
+    /// - Returns: `true` when quit or update may continue, `false` when the user cancels or a save fails.
+    /// - Throws: Never.
+    /// - Example: `guard delegate.prepareForQuitPreservingUnsavedEdits() else { throw CancellationError() }`
+    func prepareForQuitPreservingUnsavedEdits() -> Bool {
+        if editorController?.quitApprovalStillValid() == true {
+            return true
+        }
+        if let editor = editorController, editor.hasOpenTabs {
+            guard editor.confirmCloseAllDirtyTabs() else {
+                editor.quitApprovalSnapshot = nil
+                return false
+            }
+            editor.recordQuitApprovalSnapshot()
+        }
+        return true
+    }
+
+    /// Clears quit approval after an update helper fails to launch so later closes still ask.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `delegate.clearUnsavedQuitApproval()`
+    func clearUnsavedQuitApproval() {
+        editorController?.quitApprovalSnapshot = nil
+    }
+
     /// Restores and brings open standalone RiftShot windows to front when the user clicks the Dock icon.
     ///
     /// - Parameters:
