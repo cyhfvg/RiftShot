@@ -143,6 +143,9 @@ impl AnnotationSession {
 
     /// Records one undo snapshot for a pointer gesture, or one snapshot per call when no gesture is open.
     ///
+    /// Later actual writes inside an open gesture keep that single undo snapshot and still advance
+    /// [`AnnotationSession::revision`] so a Copy or Save taken mid-drag does not hide later movement.
+    ///
     /// # Arguments
     /// * `&mut self` - Mutable editing session.
     ///
@@ -161,10 +164,33 @@ impl AnnotationSession {
             if !self.gesture_recorded {
                 self.push_undo_snapshot();
                 self.gesture_recorded = true;
+            } else {
+                self.advance_revision();
             }
         } else {
             self.push_undo_snapshot();
         }
+    }
+
+    /// Advances the live revision without pushing another undo snapshot.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable editing session.
+    ///
+    /// # Returns
+    /// * `()` - Updates `revision` and `next_revision` in place.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Infallible counter update.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// self.advance_revision();
+    /// ```
+    fn advance_revision(&mut self) {
+        self.revision = self.next_revision;
+        self.next_revision = self.next_revision.saturating_add(1);
+        self.redo_stack.clear();
     }
 
     /// Saves a shared snapshot of `self.items` onto the bounded undo stack and clears the redo stack.
