@@ -368,3 +368,57 @@ fn ffi_crop_virtual_desktop_spans_monitors() {
     // SAFETY: Allocated by `riftshot-core` and freed once here.
     unsafe { riftshot_free_image_result(cropped) };
 }
+
+#[test]
+fn ffi_stitch_preview_reuses_prepared_pixels_after_gap_change() {
+    let first = RgbaImage::filled(16, 10, RgbaColor::rgb(255, 0, 0)).expect("first");
+    let second = RgbaImage::filled(16, 12, RgbaColor::rgb(0, 0, 255)).expect("second");
+    let slices = [
+        RiftShotRgbaSlice {
+            data: first.as_bytes().as_ptr(),
+            len: first.as_bytes().len(),
+            width: first.width(),
+            height: first.height(),
+        },
+        RiftShotRgbaSlice {
+            data: second.as_bytes().as_ptr(),
+            len: second.as_bytes().len(),
+            width: second.width(),
+            height: second.height(),
+        },
+    ];
+    let handle = riftshot_stitch_preview_create();
+    assert!(!handle.is_null());
+    let direction = CString::new("vertical").expect("dir");
+    let overlap = CString::new("off").expect("overlap");
+    // SAFETY: Handle, slices, and C strings stay live for the prepare call.
+    let prepared = unsafe {
+        riftshot_stitch_preview_prepare(
+            handle,
+            slices.as_ptr(),
+            slices.len(),
+            direction.as_ptr(),
+            overlap.as_ptr(),
+        )
+    };
+    assert_eq!(prepared.code, FfiErrorCode::Ok.as_i32());
+    // SAFETY: `prepared` was returned by riftshot-core.
+    unsafe { riftshot_free_result(prepared) };
+
+    let cfg_gap0 = CString::new(r#"{"direction":"vertical","gap":0,"padding":0}"#).expect("cfg");
+    let cfg_gap8 = CString::new(r#"{"direction":"vertical","gap":8,"padding":0}"#).expect("cfg");
+    // SAFETY: Handle remains live; config strings are valid.
+    let first_img = unsafe { riftshot_stitch_preview_render(handle, cfg_gap0.as_ptr()) };
+    assert_eq!(first_img.code, FfiErrorCode::Ok.as_i32());
+    assert_eq!((first_img.width, first_img.height), (16, 22));
+    // SAFETY: Handle remains live; config strings are valid.
+    let gapped = unsafe { riftshot_stitch_preview_render(handle, cfg_gap8.as_ptr()) };
+    assert_eq!(gapped.code, FfiErrorCode::Ok.as_i32());
+    assert_eq!((gapped.width, gapped.height), (16, 30));
+    // SAFETY: Results and handle were allocated by riftshot-core and are freed once.
+    unsafe {
+        riftshot_free_image_result(first_img);
+        riftshot_free_image_result(gapped);
+        riftshot_stitch_preview_destroy(handle);
+    }
+}

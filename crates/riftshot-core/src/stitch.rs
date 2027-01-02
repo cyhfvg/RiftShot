@@ -498,6 +498,246 @@ pub fn stitch_owned_images(
     stitch_images(&refs, config)
 }
 
+/// Overlap-trimmed source pixels that can be restitched after gap, padding, or other layout edits.
+#[derive(Debug, Clone)]
+pub struct PreparedStitchImages {
+    images: Vec<RgbaImage>,
+    trim_rows: u32,
+    direction: StitchDirection,
+    overlap_mode: StitchOverlapMode,
+}
+
+impl PreparedStitchImages {
+    /// Borrows the prepared source images in stitch order.
+    ///
+    /// # Arguments
+    /// * `&self` - Prepared pixel cache.
+    ///
+    /// # Returns
+    /// * `&[RgbaImage]` - Images after any Auto overlap trim.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Infallible getter.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_core::stitch::prepare_stitch_images;
+    /// use riftshot_core::stitch::StitchDirection;
+    /// use riftshot_core::stitch_overlap::StitchOverlapMode;
+    ///
+    /// let images = [RgbaImage::filled(8, 8, RgbaColor::white()).unwrap()];
+    /// let prepared = prepare_stitch_images(&images, StitchDirection::Vertical, StitchOverlapMode::Off);
+    /// assert_eq!(prepared.images().len(), 1);
+    /// ```
+    #[must_use]
+    pub fn images(&self) -> &[RgbaImage] {
+        &self.images
+    }
+
+    /// Returns how many rows Auto overlap removed while preparing these pixels.
+    ///
+    /// # Arguments
+    /// * `&self` - Prepared pixel cache.
+    ///
+    /// # Returns
+    /// * `u32` - Trimmed row count (`0` when overlap is off or no seam matched).
+    ///
+    /// # Errors / Exceptions
+    /// * None. Infallible getter.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_core::stitch::prepare_stitch_images;
+    /// use riftshot_core::stitch::StitchDirection;
+    /// use riftshot_core::stitch_overlap::StitchOverlapMode;
+    ///
+    /// let images = [RgbaImage::filled(8, 8, RgbaColor::white()).unwrap()];
+    /// let prepared = prepare_stitch_images(&images, StitchDirection::Vertical, StitchOverlapMode::Off);
+    /// assert_eq!(prepared.trim_rows(), 0);
+    /// ```
+    #[must_use]
+    pub const fn trim_rows(&self) -> u32 {
+        self.trim_rows
+    }
+
+    /// Returns whether this cache was built for `direction` and `overlap_mode`.
+    ///
+    /// # Arguments
+    /// * `&self` - Prepared pixel cache.
+    /// * `direction` - Current stitch axis.
+    /// * `overlap_mode` - Current overlap policy.
+    ///
+    /// # Returns
+    /// * `bool` - `true` when the cache can be reused without another overlap detect.
+    ///
+    /// # Errors / Exceptions
+    /// * None. Infallible getter.
+    ///
+    /// # Examples
+    /// ```
+    /// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+    /// use riftshot_core::stitch::prepare_stitch_images;
+    /// use riftshot_core::stitch::StitchDirection;
+    /// use riftshot_core::stitch_overlap::StitchOverlapMode;
+    ///
+    /// let images = [RgbaImage::filled(8, 8, RgbaColor::white()).unwrap()];
+    /// let prepared = prepare_stitch_images(&images, StitchDirection::Vertical, StitchOverlapMode::Off);
+    /// assert!(prepared.matches(StitchDirection::Vertical, StitchOverlapMode::Off));
+    /// ```
+    #[must_use]
+    pub fn matches(&self, direction: StitchDirection, overlap_mode: StitchOverlapMode) -> bool {
+        self.direction == direction && self.overlap_mode == overlap_mode
+    }
+}
+
+/// Copies queue pixels and applies Auto overlap trim when the axis and policy require it.
+///
+/// Layout-only edits such as gap or padding can reuse the returned pixels and skip a second
+/// overlap detect. Rebuild when the queue, direction, or overlap mode changes.
+///
+/// # Arguments
+/// * `images` - Screenshots in stitch order.
+/// * `direction` - Vertical or horizontal stitch axis. Auto trim applies only to vertical stitches.
+/// * `overlap_mode` - `Off` keeps every pixel; `Auto` trims shared rows.
+///
+/// # Returns
+/// * [`PreparedStitchImages`] - Cached source pixels ready for layout estimate and stitch.
+///
+/// # Errors / Exceptions
+/// * None. Images that cannot be trimmed keep their original pixels.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+/// use riftshot_core::stitch::prepare_stitch_images;
+/// use riftshot_core::stitch::StitchDirection;
+/// use riftshot_core::stitch_overlap::StitchOverlapMode;
+///
+/// let images = [
+///     RgbaImage::filled(12, 10, RgbaColor::white()).unwrap(),
+///     RgbaImage::filled(12, 10, RgbaColor::black()).unwrap(),
+/// ];
+/// let prepared = prepare_stitch_images(&images, StitchDirection::Vertical, StitchOverlapMode::Off);
+/// assert_eq!(prepared.trim_rows(), 0);
+/// ```
+#[must_use]
+pub fn prepare_stitch_images(
+    images: &[RgbaImage],
+    direction: StitchDirection,
+    overlap_mode: StitchOverlapMode,
+) -> PreparedStitchImages {
+    let mut prepared = images.to_vec();
+    let trim_rows = if direction == StitchDirection::Vertical
+        && overlap_mode == StitchOverlapMode::Auto
+        && prepared.len() >= 2
+    {
+        u32::try_from(trim_overlaps(&mut prepared)).unwrap_or(u32::MAX)
+    } else {
+        0
+    };
+    PreparedStitchImages {
+        images: prepared,
+        trim_rows,
+        direction,
+        overlap_mode,
+    }
+}
+
+/// Builds a layout config that composites already-trimmed pixels without running overlap again.
+///
+/// # Arguments
+/// * `config` - Caller layout, spacing, background, resize, and limits.
+///
+/// # Returns
+/// * [`StitchConfig`] - Same layout fields with overlap forced to [`StitchOverlapMode::Off`].
+///
+/// # Errors / Exceptions
+/// * None. Infallible helper.
+///
+/// # Examples
+/// ```ignore
+/// let layout = layout_config_without_overlap(&cfg);
+/// ```
+fn layout_config_without_overlap(config: &StitchConfig) -> StitchConfig {
+    StitchConfig {
+        overlap_mode: StitchOverlapMode::Off,
+        ..*config
+    }
+}
+
+/// Estimates a stitch plan from previously prepared overlap-trimmed pixels.
+///
+/// # Arguments
+/// * `prepared` - Cache produced by [`prepare_stitch_images`].
+/// * `config` - Current layout, spacing, styling, and limits. Overlap is ignored because trim already ran.
+///
+/// # Returns
+/// * `CoreResult<StitchPlan>` - Output size, placements, and memory estimate.
+///
+/// # Errors / Exceptions
+/// * Returns [`CoreError::EmptyStitchInput`] when `prepared` is empty and
+///   [`CoreError::StitchMemoryLimitExceeded`] when the plan exceeds `config.limits`.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+/// use riftshot_core::stitch::{StitchConfig, StitchDirection, estimate_prepared_images, prepare_stitch_images};
+/// use riftshot_core::stitch_overlap::StitchOverlapMode;
+///
+/// let images = [RgbaImage::filled(20, 10, RgbaColor::white()).unwrap()];
+/// let prepared = prepare_stitch_images(&images, StitchDirection::Vertical, StitchOverlapMode::Off);
+/// let plan = estimate_prepared_images(&prepared, &StitchConfig::default()).unwrap();
+/// assert_eq!((plan.output_width, plan.output_height), (20, 10));
+/// ```
+pub fn estimate_prepared_images(
+    prepared: &PreparedStitchImages,
+    config: &StitchConfig,
+) -> CoreResult<StitchPlan> {
+    let dims: Vec<(u32, u32)> = prepared
+        .images
+        .iter()
+        .map(|image| (image.width(), image.height()))
+        .collect();
+    plan_stitch(&dims, &layout_config_without_overlap(config))
+}
+
+/// Stitches previously prepared overlap-trimmed pixels with the current layout controls.
+///
+/// # Arguments
+/// * `prepared` - Cache produced by [`prepare_stitch_images`].
+/// * `config` - Current layout, spacing, styling, and limits. Overlap is ignored because trim already ran.
+///
+/// # Returns
+/// * `CoreResult<RgbaImage>` - Stitched canvas at full resolution.
+///
+/// # Errors / Exceptions
+/// * Returns [`CoreError::EmptyStitchInput`] when `prepared` is empty and
+///   [`CoreError::StitchMemoryLimitExceeded`] when the plan exceeds `config.limits`.
+///
+/// # Examples
+/// ```
+/// use riftshot_core::image_buf::{RgbaColor, RgbaImage};
+/// use riftshot_core::stitch::{StitchConfig, StitchDirection, prepare_stitch_images, stitch_prepared_images};
+/// use riftshot_core::stitch_overlap::StitchOverlapMode;
+///
+/// let images = [
+///     RgbaImage::filled(20, 10, RgbaColor::white()).unwrap(),
+///     RgbaImage::filled(20, 10, RgbaColor::black()).unwrap(),
+/// ];
+/// let prepared = prepare_stitch_images(&images, StitchDirection::Vertical, StitchOverlapMode::Off);
+/// let out = stitch_prepared_images(&prepared, &StitchConfig { gap: 4, ..StitchConfig::default() }).unwrap();
+/// assert_eq!(out.height(), 24);
+/// ```
+pub fn stitch_prepared_images(
+    prepared: &PreparedStitchImages,
+    config: &StitchConfig,
+) -> CoreResult<RgbaImage> {
+    let refs: Vec<&RgbaImage> = prepared.images.iter().collect();
+    stitch_images(&refs, &layout_config_without_overlap(config))
+}
+
 /// Estimates a stitch plan from image pixels, trimming shared rows first when overlap is `Auto`.
 ///
 /// Dimension-only [`plan_stitch`] cannot see shared rows. Callers that already have the
