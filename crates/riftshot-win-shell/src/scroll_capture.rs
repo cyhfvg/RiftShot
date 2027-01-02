@@ -357,10 +357,11 @@ pub fn start_scroll_capture() -> Result<()> {
     Ok(())
 }
 
-/// Returns whether the original scroll rectangle still fits entirely on the current virtual desktop.
+/// Returns whether the original scroll rectangle still sits entirely on the current monitors.
 ///
-/// A mid-capture resolution or DPI change can shrink the desktop so the original region no longer
-/// fits. Capture then stops instead of shifting or clipping the rectangle.
+/// A mid-capture resolution or monitor change can leave the original region inside the virtual
+/// bounding box while part of it no longer lies on any display. Capture then stops instead of
+/// shifting or clipping the rectangle.
 ///
 /// # Arguments
 /// * `left` - Original capture left edge in virtual-screen pixels.
@@ -369,10 +370,10 @@ pub fn start_scroll_capture() -> Result<()> {
 /// * `px_height` - Original capture height in pixels.
 ///
 /// # Returns
-/// * `bool` - `true` when the original rectangle is still fully on-screen.
+/// * `bool` - `true` when every pixel of the original rectangle is still on a monitor.
 ///
 /// # Errors / Exceptions
-/// * None.
+/// * None. A failed monitor enumeration is treated as the region no longer fitting.
 ///
 /// # Examples
 /// ```ignore
@@ -380,23 +381,122 @@ pub fn start_scroll_capture() -> Result<()> {
 /// ```
 #[cfg(windows)]
 fn scroll_region_fits_desktop(left: i32, top: i32, px_width: u32, px_height: u32) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-        SM_YVIRTUALSCREEN,
+    let Ok(monitors) = crate::screen::win32::enumerate_monitors() else {
+        return false;
     };
+    region_covered_by_monitors(left, top, px_width, px_height, &monitors)
+}
 
-    // SAFETY: Querying the current virtual-desktop bounds so a live resolution change is visible.
-    let (vx, vy, vw, vh) = unsafe {
-        (
-            GetSystemMetrics(SM_XVIRTUALSCREEN),
-            GetSystemMetrics(SM_YVIRTUALSCREEN),
-            GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1),
-            GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1),
-        )
-    };
+/// Returns whether `left/top/px_width/px_height` is fully covered by the given monitor rectangles.
+///
+/// The virtual-screen bounding box can contain gaps between monitors. Coverage is checked against
+/// each monitor rectangle so a region in such a gap does not count as still on the desktop.
+///
+/// # Arguments
+/// * `left` - Region left edge in virtual-screen pixels.
+/// * `top` - Region top edge in virtual-screen pixels.
+/// * `px_width` - Region width in pixels.
+/// * `px_height` - Region height in pixels.
+/// * `monitors` - Current monitor rectangles in the same virtual-screen pixel space.
+///
+/// # Returns
+/// * `bool` - `true` when the monitor union covers the whole region.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// assert!(region_covered_by_monitors(0, 0, 100, 100, &monitors));
+/// ```
+#[cfg(windows)]
+fn region_covered_by_monitors(
+    left: i32,
+    top: i32,
+    px_width: u32,
+    px_height: u32,
+    monitors: &[crate::screen::MonitorInfo],
+) -> bool {
     let right = left.saturating_add(i32::try_from(px_width).unwrap_or(i32::MAX));
     let bottom = top.saturating_add(i32::try_from(px_height).unwrap_or(i32::MAX));
-    left >= vx && top >= vy && right <= vx.saturating_add(vw) && bottom <= vy.saturating_add(vh)
+    if right <= left || bottom <= top {
+        return false;
+    }
+
+    let mut uncovered = vec![(left, top, right, bottom)];
+    for monitor in monitors {
+        let monitor_right = monitor
+            .physical_x
+            .saturating_add(i32::try_from(monitor.physical_width).unwrap_or(i32::MAX));
+        let monitor_bottom = monitor
+            .physical_y
+            .saturating_add(i32::try_from(monitor.physical_height).unwrap_or(i32::MAX));
+        let mut next = Vec::new();
+        for rect in uncovered {
+            subtract_monitor_rect(
+                rect,
+                (
+                    monitor.physical_x,
+                    monitor.physical_y,
+                    monitor_right,
+                    monitor_bottom,
+                ),
+                &mut next,
+            );
+        }
+        uncovered = next;
+        if uncovered.is_empty() {
+            return true;
+        }
+    }
+    uncovered.is_empty()
+}
+
+/// Removes the overlap with `monitor` from `rect` and appends any leftover pieces to `out`.
+///
+/// # Arguments
+/// * `rect` - Uncovered piece as `(left, top, right, bottom)`.
+/// * `monitor` - Monitor rectangle as `(left, top, right, bottom)`.
+/// * `out` - Destination for the pieces of `rect` that the monitor does not cover.
+///
+/// # Returns
+/// * `()` - Appends zero or more leftover rectangles.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// subtract_monitor_rect((0, 0, 10, 10), (0, 0, 4, 10), &mut leftovers);
+/// ```
+#[cfg(windows)]
+fn subtract_monitor_rect(
+    rect: (i32, i32, i32, i32),
+    monitor: (i32, i32, i32, i32),
+    out: &mut Vec<(i32, i32, i32, i32)>,
+) {
+    let (left, top, right, bottom) = rect;
+    let (monitor_left, monitor_top, monitor_right, monitor_bottom) = monitor;
+    let overlap_left = left.max(monitor_left);
+    let overlap_top = top.max(monitor_top);
+    let overlap_right = right.min(monitor_right);
+    let overlap_bottom = bottom.min(monitor_bottom);
+    if overlap_left >= overlap_right || overlap_top >= overlap_bottom {
+        out.push(rect);
+        return;
+    }
+    if top < overlap_top {
+        out.push((left, top, right, overlap_top));
+    }
+    if overlap_bottom < bottom {
+        out.push((left, overlap_bottom, right, bottom));
+    }
+    if left < overlap_left {
+        out.push((left, overlap_top, overlap_left, overlap_bottom));
+    }
+    if overlap_right < right {
+        out.push((overlap_right, overlap_top, right, overlap_bottom));
+    }
 }
 
 /// Captures `WDA_EXCLUDEFROMCAPTURE` (`0x00000011`) constant so the floating HUD never appears in screenshots.
@@ -684,4 +784,38 @@ pub fn start_scroll_capture() -> Result<()> {
     Err(anyhow::anyhow!(
         "scroll capture requires the native Windows shell"
     ))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::region_covered_by_monitors;
+    use crate::screen::MonitorInfo;
+    use riftshot_core::capture_math::DisplayGeometry;
+
+    fn monitor(x: i32, y: i32, width: u32, height: u32) -> MonitorInfo {
+        MonitorInfo {
+            id: 0,
+            name: "DISPLAY".to_string(),
+            geometry: DisplayGeometry::new(
+                f64::from(x),
+                f64::from(y),
+                f64::from(width),
+                f64::from(height),
+                1.0,
+            ),
+            physical_x: x,
+            physical_y: y,
+            physical_width: width,
+            physical_height: height,
+            is_primary: x == 0 && y == 0,
+        }
+    }
+
+    #[test]
+    fn region_in_a_monitor_gap_is_not_covered() {
+        let monitors = [monitor(0, 0, 1920, 1080), monitor(1920, 200, 1280, 880)];
+        assert!(!region_covered_by_monitors(2000, 0, 400, 120, &monitors));
+        assert!(region_covered_by_monitors(100, 100, 400, 300, &monitors));
+        assert!(region_covered_by_monitors(1800, 240, 240, 200, &monitors));
+    }
 }
