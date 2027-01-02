@@ -643,6 +643,9 @@ extension RiftShotAppDelegate: NSMenuDelegate {
 
     /// Terminates the macOS RiftShot application.
     ///
+    /// `NSApp.terminate` asks `applicationShouldTerminate` first, which runs the unsaved-tab
+    /// preflight for menu Quit and `⌘Q`.
+    ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
