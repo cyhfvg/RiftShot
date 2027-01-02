@@ -227,6 +227,7 @@ public enum MacUpdateManager {
     ///
     /// Upon handing off to the detached swap helper script, terminates the current app cleanly so the
     /// helper swaps the bundle/binary at the exact same path and relaunches the updated version.
+    /// Unsaved editor tabs, including unfinished inline text, are confirmed before the helper starts.
     ///
     /// - Parameters:
     ///   - update: Evaluated update result returned by `checkForUpdates()`.
@@ -351,25 +352,41 @@ public enum MacUpdateManager {
             }
         }
 
-        // 5. Perform atomic in-place replacement at the exact existing install path and relaunch
-        if let targetApp = currentApp {
-            try launchInPlaceAppBundleReplacement(
-                stagedAppURL: stagedAppURL,
-                targetAppURL: targetApp,
-                stagingRoot: stagingRoot
-            )
-        } else if let targetBin = Bundle.main.executableURL?.standardizedFileURL {
-            let stagedBin = stagedAppURL.appendingPathComponent("Contents/MacOS/RiftShot")
-            guard FileManager.default.fileExists(atPath: stagedBin.path) else {
-                throw MacUpdateError.missingExtractedBundle
+        // 5. Confirm unsaved editor tabs before launching the helper that replaces this process.
+        let quitAllowed = await MainActor.run { () -> Bool in
+            guard let delegate = NSApp.delegate as? RiftShotAppDelegate else { return true }
+            return delegate.prepareForQuitPreservingUnsavedEdits()
+        }
+        guard quitAllowed else {
+            throw CancellationError()
+        }
+
+        // 6. Perform atomic in-place replacement at the exact existing install path and relaunch
+        do {
+            if let targetApp = currentApp {
+                try launchInPlaceAppBundleReplacement(
+                    stagedAppURL: stagedAppURL,
+                    targetAppURL: targetApp,
+                    stagingRoot: stagingRoot
+                )
+            } else if let targetBin = Bundle.main.executableURL?.standardizedFileURL {
+                let stagedBin = stagedAppURL.appendingPathComponent("Contents/MacOS/RiftShot")
+                guard FileManager.default.fileExists(atPath: stagedBin.path) else {
+                    throw MacUpdateError.missingExtractedBundle
+                }
+                try launchInPlaceBinaryReplacement(
+                    stagedBinURL: stagedBin,
+                    targetBinURL: targetBin,
+                    stagingRoot: stagingRoot
+                )
+            } else {
+                throw MacUpdateError.installFailed("Unable to determine current executable path.")
             }
-            try launchInPlaceBinaryReplacement(
-                stagedBinURL: stagedBin,
-                targetBinURL: targetBin,
-                stagingRoot: stagingRoot
-            )
-        } else {
-            throw MacUpdateError.installFailed("Unable to determine current executable path.")
+        } catch {
+            await MainActor.run {
+                (NSApp.delegate as? RiftShotAppDelegate)?.clearUnsavedQuitApproval()
+            }
+            throw error
         }
 
         keepStagingForHelper = true
