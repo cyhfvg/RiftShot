@@ -1,6 +1,7 @@
 //! Single-window multi-tab workspace managing multiple open screenshots inside one Editor window.
 
 use riftshot_core::annotate::{LineStyle, TextBoxStyle};
+use riftshot_core::error::CoreResult;
 use riftshot_core::image_buf::{RgbaColor, RgbaImage};
 
 pub use super::workspace_tab::WinEditorTab;
@@ -486,16 +487,16 @@ impl WinEditorWorkspace {
         self.tabs.len() >= 2
     }
 
-    /// Renders the composited (annotated) image for every open panel tab in tab order for direct stitching.
+    /// Exports every open panel tab in tab order, applying each tab's own Beautify frame.
     ///
     /// # Arguments
     /// * `&self` - Workspace reference.
     ///
     /// # Returns
-    /// * `Vec<(String, RgbaImage)>` - Ordered `(tab_title, composited_image)` entries.
+    /// * `CoreResult<Vec<(String, RgbaImage)>>` - Ordered `(tab_title, export_image)` entries.
     ///
     /// # Errors / Exceptions
-    /// * None.
+    /// * Returns the first tab export error. Callers must not mutate the Stitcher queue on `Err`.
     ///
     /// # Examples
     /// ```
@@ -505,15 +506,14 @@ impl WinEditorWorkspace {
     /// let mut ws = WinEditorWorkspace::new();
     /// ws.open_tab(RgbaImage::filled(20, 10, RgbaColor::white()).unwrap(), Some("One".into()));
     /// ws.open_tab(RgbaImage::filled(20, 15, RgbaColor::black()).unwrap(), Some("Two".into()));
-    /// let all = ws.render_all_tabs();
+    /// let all = ws.export_all_tabs().unwrap();
     /// assert_eq!(all.len(), 2);
     /// assert_eq!(all[0].0, "One");
     /// ```
-    #[must_use]
-    pub fn render_all_tabs(&self) -> Vec<(String, RgbaImage)> {
+    pub fn export_all_tabs(&self) -> CoreResult<Vec<(String, RgbaImage)>> {
         self.tabs
             .iter()
-            .map(|tab| (tab.title.clone(), tab.ctrl.render()))
+            .map(|tab| Ok((tab.title.clone(), tab.export_image()?)))
             .collect()
     }
 
