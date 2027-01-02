@@ -573,7 +573,7 @@ pub(super) unsafe extern "system" fn tray_wnd_proc(
                                     hwnd,
                                     wtr("scroll.width_changed_title"),
                                     wtr("scroll.width_changed_body"),
-                                )
+                                );
                             };
                         }
                         handle_overlay_completed(stitched, action, region);
