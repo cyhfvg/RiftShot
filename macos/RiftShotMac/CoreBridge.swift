@@ -957,28 +957,56 @@ public final class AnnotationSessionBridge {
         return try CoreBridge.decodeJSON(HitTestResultDTO.self, from: data).id
     }
 
+    /// Copies `width` and `height` from the session's current composited image.
+    ///
+    /// Undo and redo restore `base_image` pixels in `riftshot-core` without updating this
+    /// wrapper's cached dimensions. Canvas hit testing, the window title, and Beautify
+    /// offsets all read those cached values, so they must match the restored image.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: `CoreBridgeError` if the session is closed or cannot render.
+    /// - Example: `try session.syncDimensionsFromRenderedImage()`
+    public func syncDimensionsFromRenderedImage() throws {
+        let image = try renderRGBA()
+        width = image.width
+        height = image.height
+    }
+
     /// Undoes the latest edit in the session.
+    ///
+    /// After a successful history restore, both cached dimensions are copied from the
+    /// post-history composited image so a later crop, rotate, or annotation uses the
+    /// restored canvas size.
     ///
     /// - Parameters: None.
     /// - Returns: Updated history counts and whether state changed.
-    /// - Throws: `CoreBridgeError` if the session is closed.
+    /// - Throws: `CoreBridgeError` if the session is closed or cannot render.
     /// - Example: `let res = try session.undo()`
     public func undo() throws -> HistoryActionResultDTO {
         guard let h = handle else { throw CoreBridgeError(code: 1, message: "session destroyed") }
         let data = try CoreBridge.consumeResult(riftshot_session_undo(h))
-        return try CoreBridge.decodeJSON(HistoryActionResultDTO.self, from: data)
+        let result = try CoreBridge.decodeJSON(HistoryActionResultDTO.self, from: data)
+        try syncDimensionsFromRenderedImage()
+        return result
     }
 
     /// Redoes the latest undone edit in the session.
     ///
+    /// After a successful history restore, both cached dimensions are copied from the
+    /// post-history composited image so a later crop, rotate, or annotation uses the
+    /// restored canvas size.
+    ///
     /// - Parameters: None.
     /// - Returns: Updated history counts and whether state changed.
-    /// - Throws: `CoreBridgeError` if the session is closed.
+    /// - Throws: `CoreBridgeError` if the session is closed or cannot render.
     /// - Example: `let res = try session.redo()`
     public func redo() throws -> HistoryActionResultDTO {
         guard let h = handle else { throw CoreBridgeError(code: 1, message: "session destroyed") }
         let data = try CoreBridge.consumeResult(riftshot_session_redo(h))
-        return try CoreBridge.decodeJSON(HistoryActionResultDTO.self, from: data)
+        let result = try CoreBridge.decodeJSON(HistoryActionResultDTO.self, from: data)
+        try syncDimensionsFromRenderedImage()
+        return result
     }
 
     /// Renders and burns all active annotations into an RGBA8 image.
