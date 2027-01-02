@@ -642,7 +642,7 @@ fn multi_tab_editor_workspace_isolates_history_and_exports_tabs_for_stitching() 
     assert!(!ws.active_tab_mut().expect("tab1").ctrl.undo());
 
     // Render all tabs preserves tab order, titles, and dimensions
-    let rendered = ws.render_all_tabs();
+    let rendered = ws.export_all_tabs().expect("export");
     assert_eq!(rendered.len(), 2);
     assert_eq!(rendered[0].0, "Shot A");
     assert_eq!((rendered[0].1.width(), rendered[0].1.height()), (100, 60));
@@ -727,7 +727,8 @@ fn editor_tabs_move_preserves_active_session_scroll_and_stitch_order() {
     );
     assert_eq!(ws.active_index(), 2);
     assert_eq!(
-        ws.render_all_tabs()
+        ws.export_all_tabs()
+            .expect("export")
             .into_iter()
             .map(|(title, _)| title)
             .collect::<Vec<_>>(),

@@ -1,6 +1,7 @@
 //! Single panel tab state (`WinEditorTab`) for the multi-tab Windows Editor workspace.
 
 use riftshot_core::beautify::{compute_beautify_layout, render_beautified};
+use riftshot_core::error::CoreResult;
 use riftshot_core::image_buf::RgbaImage;
 
 use super::{WinBeautifyPanel, WinEditorController};
@@ -138,6 +139,29 @@ impl WinEditorTab {
         )
     }
 
+    /// Renders this tab's export image, applying Beautify framing when that tab enables it.
+    ///
+    /// # Arguments
+    /// * `&self` - Tab reference.
+    ///
+    /// # Returns
+    /// * `CoreResult<RgbaImage>` - Raw annotated image, or the framed render when Beautify is enabled.
+    ///
+    /// # Errors / Exceptions
+    /// * Returns the Beautify renderer error when framing is enabled and the framed canvas cannot be allocated.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let img = tab.export_image()?;
+    /// ```
+    pub fn export_image(&self) -> CoreResult<RgbaImage> {
+        let raw = self.ctrl.render();
+        if !self.beautify.enabled {
+            return Ok(raw);
+        }
+        render_beautified(&raw, &self.beautify.to_core_config())
+    }
+
     /// Renders this tab's composited RGBA8 image, applying Beautify framing when enabled.
     ///
     /// # Arguments
@@ -155,10 +179,6 @@ impl WinEditorTab {
     /// ```
     #[must_use]
     pub fn render_display_image(&self) -> RgbaImage {
-        let raw = self.ctrl.render();
-        if !self.beautify.enabled {
-            return raw;
-        }
-        render_beautified(&raw, &self.beautify.to_core_config()).unwrap_or(raw)
+        self.export_image().unwrap_or_else(|_| self.ctrl.render())
     }
 }
