@@ -18,6 +18,8 @@ mod selection;
 #[cfg(test)]
 mod style_tests;
 #[cfg(test)]
+mod stitch_export_tests;
+#[cfg(test)]
 mod tests;
 mod tool;
 #[cfg(windows)]
