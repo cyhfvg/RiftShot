@@ -55,7 +55,7 @@ pub(super) fn resize_text_box(
     );
     let old_h = raster_bitmap
         .as_ref()
-        .map_or_else(|| *font_size * 1.2, |b| b.height as f32);
+        .map_or(*font_size * 1.2, |b| b.height as f32);
     let new_w = match handle {
         ResizeHandle::TopLeft | ResizeHandle::Left | ResizeHandle::BottomLeft => {
             (old_w - dx).max(2.0)
@@ -108,7 +108,7 @@ pub(super) fn resize_text_box(
     );
     let grown_h = raster_bitmap
         .as_ref()
-        .map_or_else(|| next * 1.2, |b| b.height as f32);
+        .map_or(next * 1.2, |b| b.height as f32);
     if matches!(
         handle,
         ResizeHandle::TopLeft | ResizeHandle::Left | ResizeHandle::BottomLeft
