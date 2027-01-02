@@ -176,6 +176,7 @@ public enum CoreBridge {
     }
 
     /// Estimates a stitch plan from image pixels, applying Auto overlap trim when requested.
+    /// Pins each source image's existing RGBA `Data` for the duration of the FFI call.
     ///
     /// - Parameters:
     ///   - images: Ordered array of source RGBA8 images.
@@ -188,43 +189,21 @@ public enum CoreBridge {
         config: StitchConfigDTO
     ) throws -> StitchPlanDTO {
         let cfgJson = try encodeJSON(config)
-        let pinnedData: [Data] = images.map(\.rgba)
         var slices: [RiftShotRgbaSlice] = []
         slices.reserveCapacity(images.count)
-
-        let buffers: [UnsafeMutableBufferPointer<UInt8>] = pinnedData.indices.map { i in
-            let count = pinnedData[i].count
-            let ptr = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: count)
-            _ = pinnedData[i].copyBytes(to: ptr)
-            return ptr
-        }
-        defer {
-            for b in buffers {
-                b.deallocate()
-            }
-        }
-
-        for i in images.indices {
-            slices.append(
-                RiftShotRgbaSlice(
-                    data: UnsafePointer(buffers[i].baseAddress),
-                    len: buffers[i].count,
-                    width: images[i].width,
-                    height: images[i].height
-                )
-            )
-        }
-
-        let data = try slices.withUnsafeBufferPointer { sliceBuf in
-            try cfgJson.withCString { cPtr in
-                let raw = riftshot_stitch_estimate_rgba(sliceBuf.baseAddress, sliceBuf.count, cPtr)
-                return try consumeResult(raw)
+        let data = try withPinnedRgbaSlices(images: images, index: 0, slices: &slices) { pinned in
+            try pinned.withUnsafeBufferPointer { sliceBuf in
+                try cfgJson.withCString { cPtr in
+                    let raw = riftshot_stitch_estimate_rgba(sliceBuf.baseAddress, sliceBuf.count, cPtr)
+                    return try consumeResult(raw)
+                }
             }
         }
         return try decodeJSON(StitchPlanDTO.self, from: data)
     }
 
     /// Stitches multiple `CoreImageData` buffers into one image via `riftshot-core`.
+    /// Pins each source image's existing RGBA `Data` for the duration of the FFI call.
     ///
     /// - Parameters:
     ///   - images: Ordered array of source RGBA8 images.
@@ -234,79 +213,55 @@ public enum CoreBridge {
     /// - Example: `let combined = try CoreBridge.stitch(images: queue, config: cfg)`
     public static func stitch(images: [CoreImageData], config: StitchConfigDTO) throws -> CoreImageData {
         let cfgJson = try encodeJSON(config)
-        let pinnedData: [Data] = images.map(\.rgba)
         var slices: [RiftShotRgbaSlice] = []
         slices.reserveCapacity(images.count)
-
-        // Pin all buffers for the duration of the FFI call using temporary contiguous allocation
-        let buffers: [UnsafeMutableBufferPointer<UInt8>] = pinnedData.indices.map { i in
-            let count = pinnedData[i].count
-            let ptr = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: count)
-            _ = pinnedData[i].copyBytes(to: ptr)
-            return ptr
-        }
-        defer {
-            for b in buffers {
-                b.deallocate()
-            }
-        }
-
-        for i in images.indices {
-            slices.append(
-                RiftShotRgbaSlice(
-                    data: UnsafePointer(buffers[i].baseAddress),
-                    len: buffers[i].count,
-                    width: images[i].width,
-                    height: images[i].height
-                )
-            )
-        }
-
-        return try slices.withUnsafeBufferPointer { sliceBuf in
-            try cfgJson.withCString { cPtr in
-                let raw = riftshot_stitch_rgba(sliceBuf.baseAddress, sliceBuf.count, cPtr)
-                return try consumeImageResult(raw)
+        return try withPinnedRgbaSlices(images: images, index: 0, slices: &slices) { pinned in
+            try pinned.withUnsafeBufferPointer { sliceBuf in
+                try cfgJson.withCString { cPtr in
+                    let raw = riftshot_stitch_rgba(sliceBuf.baseAddress, sliceBuf.count, cPtr)
+                    return try consumeImageResult(raw)
+                }
             }
         }
     }
 
-    /// Pins `images` into temporary RGBA slices for one FFI call.
+    /// Recursively pins every source RGBA8 `Data` buffer so stitch FFI reads the existing image bytes.
     ///
     /// - Parameters:
-    ///   - images: Ordered source images.
-    ///   - body: Closure that receives the pinned slice buffer.
-    /// - Returns: The closure result.
-    /// - Throws: Any error thrown by `body`.
-    /// - Example: `try CoreBridge.withPinnedSlices(images) { buf in ... }`
-    private static func withPinnedSlices<T>(
-        _ images: [CoreImageData],
-        _ body: (UnsafeBufferPointer<RiftShotRgbaSlice>) throws -> T
+    ///   - images: Ordered source images whose backing `Data` buffers must remain pinned.
+    ///   - index: Current recursion index into `images`.
+    ///   - slices: Accumulated `RiftShotRgbaSlice` descriptors built inside nested `withUnsafeBytes` scopes.
+    ///   - body: Closure invoked once every image buffer is simultaneously pinned.
+    /// - Returns: Result returned by `body`.
+    /// - Throws: Rethrows any error raised by `body`.
+    /// - Example: `try CoreBridge.withPinnedRgbaSlices(images: queue, index: 0, slices: &buf) { ... }`
+    private static func withPinnedRgbaSlices<T>(
+        images: [CoreImageData],
+        index: Int,
+        slices: inout [RiftShotRgbaSlice],
+        body: ([RiftShotRgbaSlice]) throws -> T
     ) throws -> T {
-        let pinnedData: [Data] = images.map(\.rgba)
-        var slices: [RiftShotRgbaSlice] = []
-        slices.reserveCapacity(images.count)
-        let buffers: [UnsafeMutableBufferPointer<UInt8>] = pinnedData.indices.map { i in
-            let count = pinnedData[i].count
-            let ptr = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: count)
-            _ = pinnedData[i].copyBytes(to: ptr)
-            return ptr
+        if index == images.count {
+            return try body(slices)
         }
-        defer {
-            for buffer in buffers {
-                buffer.deallocate()
-            }
-        }
-        for i in images.indices {
+        let image = images[index]
+        return try image.rgba.withUnsafeBytes { raw in
+            let buf = raw.bindMemory(to: UInt8.self)
             slices.append(
                 RiftShotRgbaSlice(
-                    data: UnsafePointer(buffers[i].baseAddress),
-                    len: buffers[i].count,
-                    width: images[i].width,
-                    height: images[i].height
+                    data: buf.baseAddress,
+                    len: buf.count,
+                    width: image.width,
+                    height: image.height
                 )
             )
+            return try withPinnedRgbaSlices(
+                images: images,
+                index: index + 1,
+                slices: &slices,
+                body: body
+            )
         }
-        return try slices.withUnsafeBufferPointer(body)
     }
 
     /// Creates an empty stitch preview cache that can keep overlap-trimmed pixels across layout edits.
@@ -331,6 +286,7 @@ public enum CoreBridge {
     }
 
     /// Rebuilds overlap-trimmed source pixels for the current queue, axis, and overlap policy.
+    /// Pins each source image's existing RGBA `Data` for the duration of the FFI call.
     ///
     /// - Parameters:
     ///   - handle: Live preview cache handle.
@@ -346,17 +302,21 @@ public enum CoreBridge {
         direction: String,
         overlapMode: String
     ) throws {
-        try withPinnedSlices(images) { sliceBuf in
-            try direction.withCString { dirPtr in
-                try overlapMode.withCString { overlapPtr in
-                    let raw = riftshot_stitch_preview_prepare(
-                        handle,
-                        sliceBuf.baseAddress,
-                        sliceBuf.count,
-                        dirPtr,
-                        overlapPtr
-                    )
-                    _ = try consumeResult(raw)
+        var slices: [RiftShotRgbaSlice] = []
+        slices.reserveCapacity(images.count)
+        try withPinnedRgbaSlices(images: images, index: 0, slices: &slices) { pinned in
+            try pinned.withUnsafeBufferPointer { sliceBuf in
+                try direction.withCString { dirPtr in
+                    try overlapMode.withCString { overlapPtr in
+                        let raw = riftshot_stitch_preview_prepare(
+                            handle,
+                            sliceBuf.baseAddress,
+                            sliceBuf.count,
+                            dirPtr,
+                            overlapPtr
+                        )
+                        _ = try consumeResult(raw)
+                    }
                 }
             }
         }

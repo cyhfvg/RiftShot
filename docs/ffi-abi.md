@@ -15,6 +15,7 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 2. **Static Pointers**: `riftshot_core_version()` returns a static NUL-terminated string; callers MUST NOT free it.
 3. **Opaque Session Handles**: Every non-null `RiftShotSessionHandle *` created by `riftshot_session_create(...)` MUST be destroyed exactly once with `riftshot_session_destroy(handle)`.
 4. **No Cross-FFI Panics**: All exported `extern "C"` entry points execute inside `std::panic::catch_unwind`; any unexpected panic is translated into `FfiErrorCode::InternalPanic (99)`.
+5. **Borrowed Input Slices**: Callers keep input RGBA8 / encoded buffers alive for the duration of the FFI call. The macOS `CoreBridge.stitchEstimate(images:)`, `CoreBridge.stitch(images:)`, and `CoreBridge.stitchPreviewPrepare` wrappers pin each source `Data` buffer and pass those existing bytes to `riftshot_stitch_estimate_rgba` / `riftshot_stitch_rgba` / `riftshot_stitch_preview_prepare`.
 
 ## 2. Stable Error Codes (`FfiErrorCode`)
 
