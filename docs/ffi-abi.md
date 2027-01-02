@@ -158,7 +158,7 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 ```json
 {
   "name": "RiftShot",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "slogan": "Capture, annotate, and stitch screenshots with native speed.",
   "author": "cSan",
   "repository": "https://github.com/cyhfvg/RiftShot"
@@ -273,7 +273,7 @@ Supported `"type"` variants:
 `riftshot_update_config_json()` returns:
 ```json
 {
-  "current_version": "0.2.6",
+  "current_version": "0.2.7",
   "api_url": "https://api.github.com/repos/cyhfvg/RiftShot/releases/latest",
   "releases_url": "https://github.com/cyhfvg/RiftShot/releases",
   "target_triple": "aarch64-apple-darwin"
@@ -282,19 +282,19 @@ Supported `"type"` variants:
 `riftshot_update_evaluate_release_json(...)` returns:
 ```json
 {
-  "current_version": "0.2.6",
-  "latest_version": "0.2.6",
-  "tag_name": "v0.2.6",
+  "current_version": "0.2.7",
+  "latest_version": "0.2.7",
+  "tag_name": "v0.2.7",
   "has_update": false,
   "release_notes": "### Highlights\n...",
-  "html_url": "https://github.com/cyhfvg/RiftShot/releases/tag/v0.2.6",
+  "html_url": "https://github.com/cyhfvg/RiftShot/releases/tag/v0.2.7",
   "published_at": "2026-12-23T22:47:25Z",
   "asset": {
-    "name": "RiftShot-v0.2.6-aarch64-apple-darwin.tar.gz",
-    "download_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.2.6/RiftShot-v0.2.6-aarch64-apple-darwin.tar.gz",
+    "name": "RiftShot-v0.2.7-aarch64-apple-darwin.tar.gz",
+    "download_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.2.7/RiftShot-v0.2.7-aarch64-apple-darwin.tar.gz",
     "size": 3916652
   },
-  "checksums_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.2.6/SHA256SUMS.txt",
+  "checksums_url": "https://github.com/cyhfvg/RiftShot/releases/download/v0.2.7/SHA256SUMS.txt",
   "target_triple": "aarch64-apple-darwin"
 }
 ```

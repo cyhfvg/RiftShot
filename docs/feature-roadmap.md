@@ -1,4 +1,4 @@
-# RiftShot 功能路线图与 FEAT-01–FEAT-06 编码设计（0.2.6 已交付）
+# RiftShot 功能路线图与 FEAT-01–FEAT-06 编码设计（0.2.7 已交付）
 
 > **关联文档**：存量代码缺陷（Bug）与功能不人性化（UX）审查及修复方案请同步参阅 [`docs/code-review-report.md`](./code-review-report.md)；完整文档导航请参阅 [`docs/index.md`](./index.md)。
 
@@ -8,9 +8,9 @@
 
 ### 0.1 与行业标杆产品的能力矩阵对比
 
-对标跨平台与各平台头部成熟截图工具（**CleanShot X**、**Snipaste**、**PixPin**、**Shottr**、**FastStone Capture**、**ShareX**）。下表记录 **RiftShot `0.2.6`** 的当前能力。`FEAT-01`–`FEAT-06` 已在 0.2.x 落地；后文章节保留当时的编码设计与验收方案，不再表示这些能力仍然缺失。
+对标跨平台与各平台头部成熟截图工具（**CleanShot X**、**Snipaste**、**PixPin**、**Shottr**、**FastStone Capture**、**ShareX**）。下表记录 **RiftShot `0.2.7`** 的当前能力。`FEAT-01`–`FEAT-06` 已在 0.2.x 落地；后文章节保留当时的编码设计与验收方案，不再表示这些能力仍然缺失。
 
-| 核心能力维度 | CleanShot X | Snipaste | PixPin | Shottr | RiftShot (当前 `v0.2.6`) | 规划新增特性编号 |
+| 核心能力维度 | CleanShot X | Snipaste | PixPin | Shottr | RiftShot (当前 `v0.2.7`) | 规划新增特性编号 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
 | 基础选区 / 窗口拾取 / 延时截屏 | ✅ | ✅ | ✅ | ✅ | ✅ | 见审查报告 `BUG-15`/`UX-11` |
 | 多图手动队列纵横拼接 | ❌ | ❌ | ✅ | ❌ | ✅ | 已具备（RiftShot 差异化优势） |
