@@ -69,7 +69,21 @@ extension StitchWindowController {
             background: bg,
             resize_strategy: resize,
             limits: limits,
-            overlap_mode: overlapDropdown.selectedIndex == 1 ? "auto" : "off"
+            overlap_mode: direction == "vertical" && overlapDropdown.selectedIndex == 1 ? "auto" : "off"
         )
+    }
+
+    /// Disables Auto trim while Direction is Horizontal and restores the control for Vertical.
+    ///
+    /// - Parameters: None.
+    /// - Returns: None.
+    /// - Throws: Never.
+    /// - Example: `syncOverlapControlAvailability()`
+    func syncOverlapControlAvailability() {
+        let vertical = directionDropdown.selectedIndex != 1
+        if !vertical {
+            overlapDropdown.select(index: 0)
+        }
+        overlapDropdown.isEnabled = vertical
     }
 }

@@ -175,7 +175,13 @@ pub(super) unsafe extern "system" fn stitcher_wnd_proc(
                     }
                     return false;
                 }
-                let hit = rt.geom.hit_test(mx, my, qlen, rt.queue_scroll_y);
+                let hit = rt.geom.hit_test(
+                    mx,
+                    my,
+                    qlen,
+                    rt.queue_scroll_y,
+                    rt.ctrl.overlap_trim_available(),
+                );
                 if rt.hovered != hit {
                     rt.hovered = hit;
                     true
@@ -214,7 +220,13 @@ pub(super) unsafe extern "system" fn stitcher_wnd_proc(
             let (changed, start_capture) = STITCHER.with(|slot| {
                 let mut rt = slot.borrow_mut();
                 let qlen = rt.ctrl.queue().len();
-                let hit = rt.geom.hit_test(mx, my, qlen, rt.queue_scroll_y);
+                let hit = rt.geom.hit_test(
+                    mx,
+                    my,
+                    qlen,
+                    rt.queue_scroll_y,
+                    rt.ctrl.overlap_trim_available(),
+                );
                 if hit.is_none()
                     && rt.geom.preview_card.contains(mx, my)
                     && let Some((iw, ih, _)) = rt.preview_bgra.as_ref()
@@ -279,7 +291,13 @@ pub(super) unsafe extern "system" fn stitcher_wnd_proc(
                     return (false, None, true);
                 }
                 let p = rt.pressed.take();
-                let h = rt.geom.hit_test(mx, my, qlen, rt.queue_scroll_y);
+                let h = rt.geom.hit_test(
+                    mx,
+                    my,
+                    qlen,
+                    rt.queue_scroll_y,
+                    rt.ctrl.overlap_trim_available(),
+                );
                 let act = p.filter(|&pt| Some(pt) == h);
                 (false, act, false)
             });
