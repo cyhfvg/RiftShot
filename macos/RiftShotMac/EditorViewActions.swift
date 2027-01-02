@@ -18,6 +18,8 @@ extension EditorWindowController {
 
     /// Undoes the last edit in the active tab via `riftshot-core`.
     ///
+    /// An unfinished stroke or selection drag is cancelled first, so the undo applies
+    /// to the document and does not leave that gesture running on the restored image.
     /// The toolbar is copied from the restored selection so the next color or font edit
     /// does not write the values from before the undo.
     ///
@@ -28,6 +30,7 @@ extension EditorWindowController {
     func performUndo() {
         commitInlineEditorIfNeeded()
         flushPendingTextStyleIfNeeded()
+        _ = canvasView.cancelActiveGestureIfNeeded()
         guard let tab = activeTab else { return }
         do {
             let res = try tab.session.undo()
@@ -48,6 +51,8 @@ extension EditorWindowController {
 
     /// Redoes the last undone edit in the active tab via `riftshot-core`.
     ///
+    /// An unfinished stroke or selection drag is cancelled first, so the redo applies
+    /// to the document and does not leave that gesture running on the restored image.
     /// The toolbar is copied from the restored selection so the next color or font edit
     /// does not write the values from before the redo.
     ///
@@ -58,6 +63,7 @@ extension EditorWindowController {
     func performRedo() {
         commitInlineEditorIfNeeded()
         flushPendingTextStyleIfNeeded()
+        _ = canvasView.cancelActiveGestureIfNeeded()
         guard let tab = activeTab else { return }
         do {
             let res = try tab.session.redo()
@@ -78,6 +84,9 @@ extension EditorWindowController {
 
     /// Rotates or flips the active tab and clears its selection.
     ///
+    /// An unfinished stroke or selection drag is cancelled first, because rotate and
+    /// flip change the image the gesture coordinates were measured against.
+    ///
     /// - Parameters:
     ///   - flip: `true` mirrors horizontally. `false` rotates 90 degrees clockwise.
     /// - Returns: None.
@@ -86,6 +95,7 @@ extension EditorWindowController {
     func transformActiveTab(flip: Bool) {
         commitInlineEditorIfNeeded()
         flushPendingTextStyleIfNeeded()
+        _ = canvasView.cancelActiveGestureIfNeeded()
         guard let tab = activeTab else { return }
         do {
             if flip {
@@ -105,6 +115,9 @@ extension EditorWindowController {
 
     /// Deletes all currently selected annotations in the active tab as a single undo step via `riftshot-core`.
     ///
+    /// An unfinished stroke or selection drag is cancelled first, so Delete does not
+    /// remove marks while that gesture is still moving them.
+    ///
     /// - Parameters: None.
     /// - Returns: None.
     /// - Throws: Never.
@@ -112,6 +125,7 @@ extension EditorWindowController {
     func deleteSelected() {
         commitInlineEditorIfNeeded()
         flushPendingTextStyleIfNeeded()
+        _ = canvasView.cancelActiveGestureIfNeeded()
         guard let tab = activeTab, let id = tab.selectedAnnotationID else { return }
         let ids = [id] + tab.extraSelectedIDs
         do {
