@@ -562,10 +562,15 @@ pub(super) unsafe extern "system" fn tray_wnd_proc(
             0
         }
         super::win32::WM_SCROLL_CAPTURE_DONE => {
+            if crate::overlay::win32::overlay_session_active() {
+                crate::scroll_capture::defer_completion();
+                return 0;
+            }
             let width_changed = crate::scroll_capture::drain_width_changed();
             if let Some(res) = crate::scroll_capture::drain_completed_result() {
                 match res {
                     Ok((stitched, action, region)) => {
+                        handle_overlay_completed(stitched, action, region);
                         if width_changed {
                             // SAFETY: `hwnd` is the live hidden tray coordinator window on the UI thread.
                             unsafe {
@@ -576,7 +581,6 @@ pub(super) unsafe extern "system" fn tray_wnd_proc(
                                 );
                             };
                         }
-                        handle_overlay_completed(stitched, action, region);
                     }
                     Err(err) => {
                         // SAFETY: `hwnd` is the live hidden tray coordinator window on the UI thread.

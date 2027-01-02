@@ -62,6 +62,29 @@ pub fn dismiss_active_overlay() {
             }
         }
     }
+    crate::scroll_capture::repost_deferred_completion();
+}
+
+/// Returns whether a selection overlay session is currently open on this UI thread.
+///
+/// Scroll-capture completion waits until this is false so the width-change notice is not
+/// shown behind a topmost overlay.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `bool` - `true` while an overlay window session is active.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// if overlay_session_active() { /* defer scroll completion */ }
+/// ```
+pub fn overlay_session_active() -> bool {
+    CURRENT_OVERLAY.with(|slot| slot.borrow().is_some())
 }
 
 /// Launches a modeless full-desktop selection overlay driven by the main tray message loop.
@@ -374,6 +397,7 @@ fn finalize_overlay(hwnd: HWND, confirmed: Option<(RgbaImage, WinOverlayAction, 
         }
         NextStep::None => {}
     }
+    crate::scroll_capture::repost_deferred_completion();
 }
 
 /// Crops the active overlay selection and confirms it with `action`, closing the overlay on success.

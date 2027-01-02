@@ -42,6 +42,10 @@ static SCROLL_RESULT: std::sync::Mutex<Option<ScrollOutcome>> = std::sync::Mutex
 static SCROLL_WIDTH_CHANGED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+#[cfg(windows)]
+static SCROLL_COMPLETION_DEFERRED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Requests an active Windows scroll-capture worker to stop early and emit its stitched frames.
 ///
 /// # Arguments
@@ -106,6 +110,64 @@ pub(crate) fn drain_completed_result() -> Option<ScrollOutcome> {
 #[cfg(windows)]
 pub(crate) fn drain_width_changed() -> bool {
     SCROLL_WIDTH_CHANGED.swap(false, std::sync::atomic::Ordering::AcqRel)
+}
+
+/// Remembers that scroll-capture completion arrived while a selection overlay was open.
+///
+/// The result stays queued until [`repost_deferred_completion`] runs after the overlay closes.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `()` - Marks the completion as deferred.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// riftshot_win_shell::scroll_capture::defer_completion();
+/// ```
+#[cfg(windows)]
+pub(crate) fn defer_completion() {
+    SCROLL_COMPLETION_DEFERRED.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// Posts `WM_SCROLL_CAPTURE_DONE` again when a completion was deferred behind an overlay.
+///
+/// # Arguments
+/// * None.
+///
+/// # Returns
+/// * `()` - Posts the tray completion message when a deferral was pending.
+///
+/// # Errors / Exceptions
+/// * None. A missing tray window leaves the result queued for the next completion message.
+///
+/// # Examples
+/// ```ignore
+/// riftshot_win_shell::scroll_capture::repost_deferred_completion();
+/// ```
+#[cfg(windows)]
+pub(crate) fn repost_deferred_completion() {
+    if !SCROLL_COMPLETION_DEFERRED.swap(false, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    let notify_hwnd = crate::tray::win32::tray_owner_hwnd();
+    if notify_hwnd.is_null() {
+        SCROLL_COMPLETION_DEFERRED.store(true, std::sync::atomic::Ordering::Release);
+        return;
+    }
+    // SAFETY: Posting completion notification back to the UI thread's hidden tray window.
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+            notify_hwnd,
+            crate::tray::win32::WM_SCROLL_CAPTURE_DONE,
+            0,
+            0,
+        );
+    }
 }
 
 /// Runs the interactive scroll-capture flow: select a region, auto-scroll off-thread, stitch, open the editor.
