@@ -11,7 +11,7 @@ use riftshot_core::update::DEFAULT_RELEASES_PAGE_URL;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{DeleteObject, InvalidateRect};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, VK_ESCAPE};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, IDC_ARROW, IsIconic, IsWindow, KillTimer,
@@ -246,6 +246,7 @@ pub fn show_update_window() -> Result<()> {
             release_rect: UiRect::default(),
             close_rect: UiRect::default(),
             update_rect: UiRect::default(),
+            pending_restart: false,
         });
     });
 
@@ -365,11 +366,14 @@ fn start_manual_check(hwnd: HWND) {
 
 /// Spawns a background thread to download, SHA-256 verify, extract in pure Rust, and atomically replace `RiftShot.exe`.
 ///
+/// Runs the Editor all-dirty preflight first, including in-progress inline text. Cancel or a
+/// failed save returns immediately so the installed binary is left unchanged.
+///
 /// # Arguments
 /// * `hwnd` - Live Update window handle.
 ///
 /// # Returns
-/// * `()` - Transitions UI to `Downloading` and posts progress/completion events.
+/// * `()` - Transitions UI to `Downloading` and posts progress/completion events. Does nothing when the preflight is cancelled.
 ///
 /// # Errors / Exceptions
 /// * Download, checksum, extraction, or replacement errors are reported via [`UpdateWorkerEvent::InstallFailed`].
@@ -379,6 +383,23 @@ fn start_manual_check(hwnd: HWND) {
 /// start_manual_install(hwnd);
 /// ```
 fn start_manual_install(hwnd: HWND) {
+    let can_start = UPDATE_WIN.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|s| s.can_install() && s.last_result.is_some())
+    });
+    if !can_start {
+        return;
+    }
+    // SAFETY: Disable the Update window so Check Again, Update Now, and Close cannot
+    // reenter while the unsaved-edits prompt is open.
+    unsafe { EnableWindow(hwnd, 0) };
+    let accepted = crate::editor::win32::confirm_editor_quit_preflight();
+    // SAFETY: Re-enable the Update window after the modal preflight.
+    unsafe { EnableWindow(hwnd, 1) };
+    if !accepted {
+        return;
+    }
     let maybe_result = UPDATE_WIN.with(|slot| {
         let mut guard = slot.borrow_mut();
         let s = guard.as_mut()?;
@@ -404,6 +425,7 @@ fn start_manual_install(hwnd: HWND) {
     let Some(res) = maybe_result else {
         return;
     };
+    crate::editor::win32::snapshot_editor_update_preflight();
     // SAFETY: Triggering repaint of download state.
     unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
 
@@ -514,9 +536,20 @@ fn drain_worker_events(hwnd: HWND) {
     });
 
     if let Some(target_exe) = relaunch_exe {
-        // SAFETY: Hiding Update window before clean tray exit so updated `RiftShot.exe` relaunches cleanly.
-        unsafe { ShowWindow(hwnd, SW_HIDE) };
+        // Preflight runs inside `request_quit_for_update` before the relaunch is scheduled.
+        // Keep this window visible when Cancel or a failed save aborts the relaunch.
         crate::tray::win32::request_quit_for_update(target_exe);
+        // Install already finished. Leave Installing so Close/Esc can dismiss the window,
+        // and keep Update Now disabled so the new binary is not replaced again.
+        UPDATE_WIN.with(|slot| {
+            if let Some(s) = slot.borrow_mut().as_mut() {
+                s.phase = UpdatePhase::Idle;
+                s.pending_restart = true;
+                set_pulse_timer(s, false);
+            }
+        });
+        // SAFETY: Repainting if the dirty-tab preflight aborted the relaunch.
+        unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
     } else {
         // SAFETY: Repainting updated progress/status.
         unsafe { InvalidateRect(hwnd, ptr::null(), 0) };

@@ -120,6 +120,11 @@ thread_local! {
     pub(super) static EDITOR: RefCell<Option<EditorWindowState>> = const { RefCell::new(None) };
 }
 
+pub use super::win32_quit::{
+    confirm_editor_quit_preflight, editor_changed_since_update_preflight, is_dirty_close_active,
+    snapshot_editor_update_preflight,
+};
+
 /// Maps an optional font family name to its dropdown index (`0` = System Default, `1..` = `WINDOWS_FONT_FAMILIES`).
 ///
 /// # Arguments
