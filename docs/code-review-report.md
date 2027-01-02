@@ -1,6 +1,6 @@
 # RiftShot 全量代码审查报告：缺陷（Bug）、安全/性能隐患与交互不人性化（UX）修复方案
 
-> **关联文档**：缺失功能盘点与新特性研发详细设计请同步参阅 [`docs/feature-roadmap.md`](./feature-roadmap.md)；完整文档导航请参阅 [`docs/index.md`](./index.md)。
+> **关联文档**：`FEAT-01`–`FEAT-06` 功能路线图与编码设计（0.2.6 已交付）请同步参阅 [`docs/feature-roadmap.md`](./feature-roadmap.md)；完整文档导航请参阅 [`docs/index.md`](./index.md)。
 
 ---
 

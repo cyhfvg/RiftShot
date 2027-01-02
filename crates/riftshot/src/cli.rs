@@ -604,7 +604,7 @@ fn launch_native_gui() -> Result<()> {
 /// Parses a CLI `--resize` flag value into a [`ResizeStrategy`].
 ///
 /// # Arguments
-/// * `raw` - CLI string such as `"none"`, `"match-max"`, `"match-min"`, `"width=1200"`, or `"height=800"`.
+/// * `spec` - CLI string such as `"none"`, `"match-max"`, `"match-min"`, `"match-first"`, or `"fixed:<px>"`.
 ///
 /// # Returns
 /// * `Result<ResizeStrategy>` - Parsed resize strategy.
