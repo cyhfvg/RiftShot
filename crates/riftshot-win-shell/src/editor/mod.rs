@@ -25,6 +25,8 @@ pub mod win32;
 mod win32_actions;
 #[cfg(windows)]
 mod win32_export;
+#[cfg(windows)]
+mod win32_quit;
 
 #[cfg(windows)]
 mod win32_canvas;

@@ -252,6 +252,7 @@ pub(super) fn confirm_close_dirty(hwnd: HWND, has_dirty: bool) -> bool {
     if !has_dirty {
         return true;
     }
+    let _guard = super::win32_quit::DirtyCloseGuard::enter();
     // SAFETY: `hwnd` is the live top-level Editor window; the dialog re-enables and refocuses it.
     match unsafe {
         crate::dialogs::win32::show_modern_confirm(
@@ -290,6 +291,7 @@ pub(super) fn confirm_close_dirty(hwnd: HWND, has_dirty: bool) -> bool {
 /// if confirm_close_all_dirty(hwnd) { DestroyWindow(hwnd); }
 /// ```
 pub(super) fn confirm_close_all_dirty(hwnd: HWND) -> bool {
+    let _guard = super::win32_quit::DirtyCloseGuard::enter();
     super::inline_text::commit_if_active();
     let dirty_indices: Vec<usize> = EDITOR.with(|slot| {
         slot.borrow()
