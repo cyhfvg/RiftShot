@@ -251,10 +251,15 @@ public enum ScrollCapture {
     /// - Parameters:
     ///   - onOpenEditor: Main-actor callback receiving the stitched image.
     /// - Returns: None.
-    /// - Throws: Never; failures are surfaced via `NSAlert` or silently abort the flow. A mid-capture width change also shows an informational alert and keeps the frames gathered so far.
+    /// - Throws: Never; failures are surfaced via `NSAlert` or silently abort the flow. A mid-capture width change also shows an informational alert and keeps the frames gathered so far. The selection overlay stays retained on the app delegate until it is confirmed or cancelled.
     /// - Example: `ScrollCapture.start { stitched in editor.addTab(image: stitched) }`
     @MainActor
     public static func start(onOpenEditor: @escaping @MainActor (CoreImageData) -> Void) {
+        // The overlay confirm closure captures the controller weakly, so the controller
+        // must stay on the app delegate until the selection is confirmed or cancelled.
+        let delegate = NSApp.delegate as? RiftShotAppDelegate
+        delegate?.overlayController?.dismissAll()
+        delegate?.overlayController = nil
         MacScreenCapture.captureAllDisplays { result in
             switch result {
             case .failure(let err):
@@ -269,6 +274,7 @@ public enum ScrollCapture {
                     defaultAction: .edit,
                     pickMode: .region,
                     onComplete: { _, _, region in
+                        (NSApp.delegate as? RiftShotAppDelegate)?.overlayController = nil
                         guard let region else { return }
                         let stopFlag = ScrollStopFlag()
                         let hud = ScrollCaptureHUD { stopFlag.stop() }
@@ -296,8 +302,11 @@ public enum ScrollCapture {
                             }
                         }
                     },
-                    onCancel: { }
+                    onCancel: {
+                        (NSApp.delegate as? RiftShotAppDelegate)?.overlayController = nil
+                    }
                 )
+                (NSApp.delegate as? RiftShotAppDelegate)?.overlayController = controller
                 controller.show()
             }
         }
