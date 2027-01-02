@@ -282,6 +282,7 @@ pub(super) fn open_style_dropdown(hwnd: HWND, dropdown: EditorDropdown) {
     // SAFETY: Opening modern macOS-styled popover menu anchored at `pill_rc`.
     let chosen = unsafe { show_modern_dropdown_menu(hwnd, pill_rc, &items, cur_idx, dpi) };
     let mut should_restyle_text = false;
+    let mut should_refresh_canvas = false;
     EDITOR.with(|slot| {
         if let Some(ed) = slot.borrow_mut().as_mut()
             && ed.hwnd == hwnd
@@ -293,15 +294,11 @@ pub(super) fn open_style_dropdown(hwnd: HWND, dropdown: EditorDropdown) {
                         let clamped = idx.min(STROKE_PRESETS.len() - 1);
                         ed.stroke_idx = clamped;
                         ed.workspace.set_stroke_width(STROKE_PRESETS[clamped]);
-                        let style = (
-                            ed.workspace.color(),
-                            STROKE_PRESETS[clamped],
-                            ed.workspace.line_style(),
-                        );
                         let _ = ed.workspace.active_tab_mut().map(|tab| {
                             tab.ctrl
-                                .restyle_selected_from_toolbar(style.0, style.1, style.2)
+                                .restroke_selected_from_toolbar(STROKE_PRESETS[clamped])
                         });
+                        should_refresh_canvas = true;
                     }
                     EditorDropdown::LineStyle => {
                         let style = if idx == 0 {
@@ -311,18 +308,11 @@ pub(super) fn open_style_dropdown(hwnd: HWND, dropdown: EditorDropdown) {
                         };
                         ed.line_style_idx = idx.min(1);
                         ed.workspace.set_line_style(style);
-                        let style_triple = (
-                            ed.workspace.color(),
-                            ed.workspace.stroke_width(),
-                            ed.workspace.line_style(),
-                        );
-                        let _ = ed.workspace.active_tab_mut().map(|tab| {
-                            tab.ctrl.restyle_selected(
-                                style_triple.0,
-                                style_triple.1,
-                                style_triple.2,
-                            )
-                        });
+                        let _ = ed
+                            .workspace
+                            .active_tab_mut()
+                            .map(|tab| tab.ctrl.redash_selected(style));
+                        should_refresh_canvas = true;
                     }
                     EditorDropdown::FontFamily => {
                         let max_idx = WINDOWS_FONT_FAMILIES.len();
@@ -350,11 +340,85 @@ pub(super) fn open_style_dropdown(hwnd: HWND, dropdown: EditorDropdown) {
 
     if should_restyle_text {
         let _ = restyle_selected_text_if_any(hwnd, true);
+    } else if should_refresh_canvas {
+        refresh_editor_canvas(hwnd, None);
     }
     // SAFETY: Repainting closed dropdown pill, canvas (e.g. Eraser nib circle), and returning focus.
     unsafe {
         InvalidateRect(hwnd, ptr::null(), 0);
         InvalidateRect(canvas_hwnd, ptr::null(), 0);
         SetFocus(canvas_hwnd);
+    }
+}
+
+/// Applies a toolbar color to the current selection and rebuilds the canvas bitmap.
+///
+/// Each selected shape keeps its own stroke width and dash. Selected text and callouts keep
+/// their own fonts. Shapes and text share one undo step.
+///
+/// # Arguments
+/// * `hwnd` - Top-level Editor window handle.
+/// * `chosen` - Color picked from the toolbar well.
+///
+/// # Returns
+/// * `()` - Recolors the selection when one exists, then refreshes the canvas after a real edit.
+///
+/// # Errors / Exceptions
+/// * Restyle errors are displayed via [`show_error_box`].
+///
+/// # Examples
+/// ```ignore
+/// apply_toolbar_color(hwnd, RgbaColor::rgb(0, 122, 255));
+/// ```
+pub(super) fn apply_toolbar_color(hwnd: HWND, chosen: riftshot_core::image_buf::RgbaColor) {
+    let texts = EDITOR.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let ed = guard.as_mut().filter(|e| e.hwnd == hwnd)?;
+        ed.workspace.set_color(chosen);
+        let tab = ed.workspace.active_tab()?;
+        Some(tab.ctrl.selected_text_contents())
+    });
+    let Some(texts) = texts else {
+        return;
+    };
+    let rasters: Vec<_> = texts
+        .iter()
+        .map(|(id, text, own_family, own_size, _)| {
+            (
+                *id,
+                rasterize_text_gdi(text, own_family.as_deref(), *own_size, chosen),
+            )
+        })
+        .collect();
+    let res = EDITOR.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let ed = guard.as_mut().filter(|e| e.hwnd == hwnd)?;
+        let tab = ed.workspace.active_tab_mut()?;
+        Some(if rasters.is_empty() {
+            tab.ctrl.recolor_selected(chosen)
+        } else {
+            tab.ctrl.recolor_selected_with_text(chosen, &rasters)
+        })
+    });
+    match res {
+        Some(Ok(true)) => refresh_editor_canvas(hwnd, None),
+        Some(Err(err)) => {
+            // SAFETY: `hwnd` is the live editor window.
+            unsafe { show_error_box(hwnd, &err.to_string()) };
+        }
+        _ => {}
+    }
+    let canvas = EDITOR.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|e| e.hwnd == hwnd)
+            .map(|ed| ed.canvas_hwnd)
+    });
+    if let Some(canvas_hwnd) = canvas {
+        // SAFETY: Repainting the color swatch and returning focus to the canvas.
+        unsafe {
+            InvalidateRect(hwnd, ptr::null(), 0);
+            SetFocus(canvas_hwnd);
+        }
     }
 }
