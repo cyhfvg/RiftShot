@@ -138,15 +138,24 @@ pub(super) fn resize_selected(
     Ok(true)
 }
 
-/// Restyles every selected annotation with the active color, stroke width, and line style.
+/// One style-bar attribute applied to the current selection.
+#[derive(Clone, Copy)]
+pub(super) enum StyleChange {
+    /// Recolor each mark and keep its own stroke width and dash.
+    Color(RgbaColor),
+    /// Rewrite stroke width from a toolbar preset and keep each mark's color and dash.
+    Stroke(f32),
+    /// Rewrite solid or dashed style and keep each mark's color and stroke width.
+    LineStyle(riftshot_core::annotate::LineStyle),
+}
+
+/// Recolors every selected shape. Each mark keeps its own stroke width and dash.
 ///
-/// Highlighter marks keep their current nib width so a color-only change does not shrink the tint.
+/// Highlighter marks keep their translucent tint and current nib width.
 ///
 /// # Arguments
 /// * `editor` - Mutable editor controller.
 /// * `color` - New stroke or fill color.
-/// * `stroke_width` - New stroke width in image pixels for non-highlighter marks.
-/// * `line_style` - Solid or dashed stroke style.
 ///
 /// # Returns
 /// * `CoreResult<bool>` - `true` when at least one selected item was restyled.
@@ -156,24 +165,22 @@ pub(super) fn resize_selected(
 ///
 /// # Examples
 /// ```ignore
-/// let changed = restyle_selected(&mut ctrl, RgbaColor::red(), 4.0, LineStyle::Solid)?;
+/// let changed = recolor_selected(&mut ctrl, RgbaColor::red())?;
 /// ```
-pub(super) fn restyle_selected(
+pub(super) fn recolor_selected(
     editor: &mut WinEditorController,
     color: RgbaColor,
-    stroke_width: f32,
-    line_style: riftshot_core::annotate::LineStyle,
 ) -> CoreResult<bool> {
-    restyle_selected_with_width(editor, color, stroke_width, line_style, false)
+    apply_style_change(editor, StyleChange::Color(color), true)
 }
 
-/// Restyles the selection and maps a toolbar stroke preset onto highlighter nib width.
+/// Applies a toolbar stroke preset. Each mark keeps its own color and dash.
+///
+/// Highlighter nib width follows [`riftshot_core::annotate::highlighter_nib_width`].
 ///
 /// # Arguments
 /// * `editor` - Mutable editor controller.
-/// * `color` - New stroke or fill color.
 /// * `stroke_width` - Toolbar stroke preset in image pixels.
-/// * `line_style` - Solid or dashed stroke style.
 ///
 /// # Returns
 /// * `CoreResult<bool>` - `true` when at least one selected item was restyled.
@@ -183,25 +190,20 @@ pub(super) fn restyle_selected(
 ///
 /// # Examples
 /// ```ignore
-/// let changed = restyle_selected_from_toolbar(&mut ctrl, RgbaColor::red(), 8.0, LineStyle::Solid)?;
+/// let changed = restroke_selected_from_toolbar(&mut ctrl, 8.0)?;
 /// ```
-pub(super) fn restyle_selected_from_toolbar(
+pub(super) fn restroke_selected_from_toolbar(
     editor: &mut WinEditorController,
-    color: RgbaColor,
     stroke_width: f32,
-    line_style: riftshot_core::annotate::LineStyle,
 ) -> CoreResult<bool> {
-    restyle_selected_with_width(editor, color, stroke_width, line_style, true)
+    apply_style_change(editor, StyleChange::Stroke(stroke_width), true)
 }
 
-/// Restyles selected items, optionally remapping highlighter width from a toolbar preset.
+/// Applies solid or dashed style. Each mark keeps its own color and stroke width.
 ///
 /// # Arguments
 /// * `editor` - Mutable editor controller.
-/// * `color` - New stroke or fill color.
-/// * `stroke_width` - Stroke width or toolbar preset in image pixels.
 /// * `line_style` - Solid or dashed stroke style.
-/// * `map_highlighter_from_toolbar` - When `true`, highlighter width becomes [`riftshot_core::annotate::highlighter_nib_width`].
 ///
 /// # Returns
 /// * `CoreResult<bool>` - `true` when at least one selected item was restyled.
@@ -211,60 +213,165 @@ pub(super) fn restyle_selected_from_toolbar(
 ///
 /// # Examples
 /// ```ignore
-/// restyle_selected_with_width(&mut ctrl, RgbaColor::red(), 8.0, LineStyle::Solid, true)?;
+/// let changed = redash_selected(&mut ctrl, LineStyle::Dashed)?;
 /// ```
-fn restyle_selected_with_width(
+pub(super) fn redash_selected(
     editor: &mut WinEditorController,
-    color: RgbaColor,
-    stroke_width: f32,
     line_style: riftshot_core::annotate::LineStyle,
-    map_highlighter_from_toolbar: bool,
 ) -> CoreResult<bool> {
-    use riftshot_core::annotate::{AnnotationKind, highlighter_nib_width};
+    apply_style_change(editor, StyleChange::LineStyle(line_style), true)
+}
+
+/// Applies one style attribute to selected shapes, optionally as its own undo step.
+///
+/// Text and callout items are left unchanged here. Their glyphs are rewritten by the shell.
+///
+/// # Arguments
+/// * `editor` - Mutable editor controller.
+/// * `change` - Color, stroke, or dash edit.
+/// * `record_undo` - When `true`, open and close a gesture around the updates.
+///
+/// # Returns
+/// * `CoreResult<bool>` - `true` when at least one selected item was restyled.
+///
+/// # Errors / Exceptions
+/// * Returns [`riftshot_core::error::CoreError`] when a selected item cannot be restyled.
+///
+/// # Examples
+/// ```ignore
+/// apply_style_change(&mut ctrl, StyleChange::Color(RgbaColor::red()), true)?;
+/// ```
+pub(super) fn apply_style_change(
+    editor: &mut WinEditorController,
+    change: StyleChange,
+    record_undo: bool,
+) -> CoreResult<bool> {
+    use riftshot_core::annotate::{AnnotationKind, LineStyle, highlighter_nib_width};
 
     let ids = selected_ids(editor);
     if ids.is_empty() {
         return Ok(false);
     }
-    editor.session.begin_gesture();
-    let mut changed = false;
-    for id in ids {
-        let item_width = editor
-            .session
-            .items()
-            .iter()
-            .find(|item| item.id == id)
-            .map(|item| match &item.kind {
-                AnnotationKind::Highlighter {
-                    stroke_width: current,
-                    ..
-                } => {
-                    if map_highlighter_from_toolbar {
-                        highlighter_nib_width(stroke_width)
-                    } else {
-                        *current
-                    }
-                }
-                _ => stroke_width,
-            })
-            .unwrap_or(stroke_width);
-        let current = editor
-            .session
-            .items()
-            .iter()
-            .find(|item| item.id == id)
-            .map(|item| item.kind.clone());
-        let kind = editor
-            .session
-            .update_selected_style(id, color, item_width, line_style)?;
-        if current.as_ref() == Some(&kind) {
-            continue;
-        }
-        editor.session.update_item_coalesced(id, kind)?;
-        changed = true;
+    if record_undo {
+        editor.session.begin_gesture();
     }
-    editor.session.end_gesture();
-    Ok(changed)
+    let result = (|| {
+        let mut changed = false;
+        for id in ids {
+            let Some(current) = editor
+                .session
+                .items()
+                .iter()
+                .find(|item| item.id == id)
+                .map(|item| item.kind.clone())
+            else {
+                continue;
+            };
+            let Some((cur_color, cur_width, cur_dash)) = shape_style_fields(&current) else {
+                continue;
+            };
+            let (color, stroke_width, line_style) = match change {
+                StyleChange::Color(color) => (
+                    color,
+                    cur_width.unwrap_or(1.0),
+                    cur_dash.unwrap_or(LineStyle::Solid),
+                ),
+                StyleChange::Stroke(preset) => {
+                    if cur_width.is_none() {
+                        continue;
+                    }
+                    let next_width = if matches!(current, AnnotationKind::Highlighter { .. }) {
+                        highlighter_nib_width(preset)
+                    } else {
+                        preset
+                    };
+                    (cur_color, next_width, cur_dash.unwrap_or(LineStyle::Solid))
+                }
+                StyleChange::LineStyle(style) => {
+                    if cur_dash.is_none() {
+                        continue;
+                    }
+                    (cur_color, cur_width.unwrap_or(1.0), style)
+                }
+            };
+            let kind = editor
+                .session
+                .update_selected_style(id, color, stroke_width, line_style)?;
+            if current == kind {
+                continue;
+            }
+            editor.session.update_item_coalesced(id, kind)?;
+            changed = true;
+        }
+        Ok(changed)
+    })();
+    if record_undo {
+        editor.session.end_gesture();
+    }
+    result
+}
+
+/// Returns color, optional stroke width, and optional dash stored on a shape.
+///
+/// # Arguments
+/// * `kind` - Annotation primitive.
+///
+/// # Returns
+/// * `Option<(RgbaColor, Option<f32>, Option<LineStyle>)>` - Style fields, or `None` for text, callout, and other non-shape marks.
+///
+/// # Errors / Exceptions
+/// * None.
+///
+/// # Examples
+/// ```ignore
+/// let fields = shape_style_fields(&kind);
+/// ```
+fn shape_style_fields(
+    kind: &AnnotationKind,
+) -> Option<(
+    RgbaColor,
+    Option<f32>,
+    Option<riftshot_core::annotate::LineStyle>,
+)> {
+    match kind {
+        AnnotationKind::Rect {
+            stroke_color,
+            stroke_width,
+            line_style,
+            ..
+        }
+        | AnnotationKind::Ellipse {
+            stroke_color,
+            stroke_width,
+            line_style,
+            ..
+        } => Some((*stroke_color, Some(*stroke_width), Some(*line_style))),
+        AnnotationKind::Line {
+            color,
+            stroke_width,
+            line_style,
+            ..
+        }
+        | AnnotationKind::Arrow {
+            color,
+            stroke_width,
+            line_style,
+            ..
+        } => Some((*color, Some(*stroke_width), Some(*line_style))),
+        AnnotationKind::Pen {
+            color,
+            stroke_width,
+            ..
+        }
+        | AnnotationKind::Highlighter {
+            color,
+            stroke_width,
+            ..
+        } => Some((*color, Some(*stroke_width), None)),
+        AnnotationKind::StepNumber { fill_color, .. } => Some((*fill_color, None, None)),
+        AnnotationKind::Mask { mask_color, .. } => Some((*mask_color, None, None)),
+        _ => None,
+    }
 }
 
 /// Hit-tests `(x, y)` and replaces or toggles membership in the multi-selection set when `extend` is `true`.

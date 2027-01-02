@@ -270,6 +270,33 @@ impl WinEditorController {
             return Ok(false);
         }
         self.session.begin_gesture();
+        let changed = self.apply_style_to_text_ids_in_open_gesture(rasters, toolbar_font)?;
+        self.session.end_gesture();
+        Ok(changed)
+    }
+
+    /// Restyles listed text or callout items inside an already open undo gesture.
+    ///
+    /// # Arguments
+    /// * `&mut self` - Mutable controller.
+    /// * `rasters` - `(id, bitmap)` pairs rasterized with the font and color that will be stored.
+    /// * `toolbar_font` - `true` for a font-family or font-size edit. `false` for a color edit.
+    ///
+    /// # Returns
+    /// * `CoreResult<bool>` - `true` when at least one text or callout was updated.
+    ///
+    /// # Errors / Exceptions
+    /// * Returns [`riftshot_core::error::CoreError::InvalidAnnotation`] if an updated annotation fails validation.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// ctrl.apply_style_to_text_ids_in_open_gesture(&[(id, None)], false)?;
+    /// ```
+    pub(super) fn apply_style_to_text_ids_in_open_gesture(
+        &mut self,
+        rasters: &[(u64, Option<RasterTextBitmap>)],
+        toolbar_font: bool,
+    ) -> CoreResult<bool> {
         let mut changed = false;
         for (id, raster) in rasters {
             let Some(existing) = self
@@ -310,7 +337,6 @@ impl WinEditorController {
             self.session.update_item_coalesced(*id, updated)?;
             changed = true;
         }
-        self.session.end_gesture();
         Ok(changed)
     }
 
@@ -623,63 +649,6 @@ impl WinEditorController {
         dy: f32,
     ) -> CoreResult<bool> {
         selection::resize_selected(self, handle, dx, dy)
-    }
-
-    /// Restyles the current selection with the active color, stroke width, and line style.
-    ///
-    /// Highlighter marks keep their current nib width. Use [`Self::restyle_selected_from_toolbar`]
-    /// when the stroke dropdown itself changed.
-    ///
-    /// # Arguments
-    /// * `&mut self` - Mutable controller.
-    /// * `color` - New stroke or fill color.
-    /// * `stroke_width` - New stroke width in image pixels for non-highlighter marks.
-    /// * `line_style` - Solid or dashed stroke style.
-    ///
-    /// # Returns
-    /// * `CoreResult<bool>` - `true` when at least one selected item changed.
-    ///
-    /// # Errors / Exceptions
-    /// * Returns an error when a selected item cannot be restyled.
-    ///
-    /// # Examples
-    /// ```ignore
-    /// ctrl.restyle_selected(RgbaColor::red(), 4.0, LineStyle::Solid)?;
-    /// ```
-    pub fn restyle_selected(
-        &mut self,
-        color: RgbaColor,
-        stroke_width: f32,
-        line_style: LineStyle,
-    ) -> CoreResult<bool> {
-        selection::restyle_selected(self, color, stroke_width, line_style)
-    }
-
-    /// Restyles the current selection and maps a toolbar stroke preset onto highlighter width.
-    ///
-    /// # Arguments
-    /// * `&mut self` - Mutable controller.
-    /// * `color` - New stroke or fill color.
-    /// * `stroke_width` - Toolbar stroke preset in image pixels.
-    /// * `line_style` - Solid or dashed stroke style.
-    ///
-    /// # Returns
-    /// * `CoreResult<bool>` - `true` when at least one selected item changed.
-    ///
-    /// # Errors / Exceptions
-    /// * Returns an error when a selected item cannot be restyled.
-    ///
-    /// # Examples
-    /// ```ignore
-    /// ctrl.restyle_selected_from_toolbar(RgbaColor::red(), 8.0, LineStyle::Solid)?;
-    /// ```
-    pub fn restyle_selected_from_toolbar(
-        &mut self,
-        color: RgbaColor,
-        stroke_width: f32,
-        line_style: LineStyle,
-    ) -> CoreResult<bool> {
-        selection::restyle_selected_from_toolbar(self, color, stroke_width, line_style)
     }
 
     /// Opens a pointer-drag undo group for the active annotation session.
