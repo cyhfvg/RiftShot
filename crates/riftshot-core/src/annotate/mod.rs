@@ -15,6 +15,8 @@ mod raster_veil;
 pub use callout::{TextBoxStyle, compute_callout_tail_base};
 mod session;
 mod session_history;
+#[cfg(test)]
+mod session_revision_tests;
 mod session_style;
 #[cfg(test)]
 mod tests;
