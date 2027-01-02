@@ -286,7 +286,10 @@ public final class StitchWindowController: NSWindowController, NSWindowDelegate,
         let paramCard = AppleUtilityCard()
         paramSectionLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        directionDropdown.onSelect = { [weak self] _, _ in self?.configChanged() }
+        directionDropdown.onSelect = { [weak self] _, _ in
+            self?.syncOverlapControlAvailability()
+            self?.configChanged()
+        }
         alignmentDropdown.onSelect = { [weak self] _, _ in self?.configChanged() }
         resizeDropdown.onSelect = { [weak self] _, _ in self?.configChanged() }
         bgDropdown.onSelect = { [weak self] _, _ in self?.configChanged() }
@@ -508,6 +511,7 @@ public final class StitchWindowController: NSWindowController, NSWindowDelegate,
             AppleDropdownOption(title: L.tr("stitch.dir.vertical"), value: "vertical"),
             AppleDropdownOption(title: L.tr("stitch.dir.horizontal"), value: "horizontal"),
         ], defaultIndex: 0)
+        syncOverlapControlAvailability()
 
         repopulateDropdown(alignmentDropdown, options: [
             AppleDropdownOption(title: L.tr("stitch.align.start"), value: "start"),
@@ -722,6 +726,7 @@ public final class StitchWindowController: NSWindowController, NSWindowDelegate,
         let padding = min(512, max(0, Int(paddingField.textField.stringValue) ?? 0))
         gapField.textField.stringValue = "\(gap)"
         paddingField.textField.stringValue = "\(padding)"
+        syncOverlapControlAvailability()
         refreshEstimateAndPreview()
     }
 
