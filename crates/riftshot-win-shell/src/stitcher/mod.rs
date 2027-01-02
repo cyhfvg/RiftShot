@@ -16,8 +16,8 @@ use riftshot_core::image_buf::RgbaImage;
 use std::cell::{Cell, RefCell};
 
 use riftshot_core::stitch::{
-    PreparedStitchImages, StitchConfig, StitchDirection, StitchPlan, StitchQueue,
-    estimate_prepared_images, prepare_stitch_images, stitch_prepared_images,
+    PreparedStitchImages, StitchConfig, StitchPlan, StitchQueue, estimate_prepared_images,
+    prepare_stitch_images, stitch_prepared_images,
 };
 use riftshot_core::stitch_overlap::StitchOverlapMode;
 
@@ -771,6 +771,7 @@ impl WinStitchController {
 mod tests {
     use super::*;
     use riftshot_core::image_buf::RgbaColor;
+    use riftshot_core::stitch::StitchDirection;
 
     #[test]
     fn labeled_stitch_queue_supports_reorder_remove_and_fallback_labels() {
