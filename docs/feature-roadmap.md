@@ -1,4 +1,4 @@
-# RiftShot 缺失功能盘点与新增功能研发规划（含详细编码设计与验收方案）
+# RiftShot 功能路线图与 FEAT-01–FEAT-06 编码设计（0.2.6 已交付）
 
 > **关联文档**：存量代码缺陷（Bug）与功能不人性化（UX）审查及修复方案请同步参阅 [`docs/code-review-report.md`](./code-review-report.md)；完整文档导航请参阅 [`docs/index.md`](./index.md)。
 
