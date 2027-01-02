@@ -179,7 +179,7 @@ RiftShotScrollSessionHandle *riftshot_scroll_session_create(uint32_t max_rows);
 /** Destroys a scroll session handle created by riftshot_scroll_session_create(). */
 void riftshot_scroll_session_destroy(RiftShotScrollSessionHandle *handle);
 
-/** Appends one scroll frame; returns JSON {"status":"appended","new_rows":N,"overlap_rows":M} or {"status":"duplicate"}. */
+/** Appends one scroll frame; returns JSON {"status":"appended","new_rows":N,"overlap_rows":M}, {"status":"duplicate"}, or {"status":"width_mismatch"}. */
 RiftShotResult riftshot_scroll_session_push_frame(
     RiftShotScrollSessionHandle *handle,
     const uint8_t *rgba_ptr,

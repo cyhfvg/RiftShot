@@ -25,14 +25,14 @@ use crate::overlay::{OverlayPickMode, WinOverlayAction};
 use crate::screen::win32::{copy_image_to_clipboard, is_alt_key_down, open_images_dialog};
 use crate::state::{
     current_copy_quality, current_save_quality, current_settings, resolve_effective_quality,
-    switch_language,
+    switch_language, wtr,
 };
 use crate::stitcher::win32::{
     append_image_and_show, clear_stitch_queue, export_stitch_queue_direct,
     hide_stitcher_for_capture, replace_images_and_show, show_stitcher_window,
 };
 use crate::tray_menu::show_tray_context_menu;
-use crate::ui::gdi::show_error_box;
+use crate::ui::gdi::{show_error_box, show_info_box};
 
 /// Waits briefly for DWM composition so closing menus or hidden windows vanish before screen `BitBlt`.
 ///
@@ -569,10 +569,25 @@ pub(super) unsafe extern "system" fn tray_wnd_proc(
             0
         }
         super::win32::WM_SCROLL_CAPTURE_DONE => {
+            if crate::overlay::win32::overlay_session_active() {
+                crate::scroll_capture::defer_completion();
+                return 0;
+            }
+            let width_changed = crate::scroll_capture::drain_width_changed();
             if let Some(res) = crate::scroll_capture::drain_completed_result() {
                 match res {
                     Ok((stitched, action, region)) => {
                         handle_overlay_completed(stitched, action, region);
+                        if width_changed {
+                            // SAFETY: `hwnd` is the live hidden tray coordinator window on the UI thread.
+                            unsafe {
+                                show_info_box(
+                                    hwnd,
+                                    wtr("scroll.width_changed_title"),
+                                    wtr("scroll.width_changed_body"),
+                                );
+                            };
+                        }
                     }
                     Err(err) => {
                         // SAFETY: `hwnd` is the live hidden tray coordinator window on the UI thread.

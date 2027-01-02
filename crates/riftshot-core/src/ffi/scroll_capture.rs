@@ -86,8 +86,8 @@ pub unsafe extern "C" fn riftshot_scroll_session_destroy(handle: *mut RiftShotSc
 /// * `height` - Frame height in pixels.
 ///
 /// # Returns
-/// * [`RiftShotResult`] - UTF-8 JSON `{"status":"appended","new_rows":N,"overlap_rows":M}` or
-///   `{"status":"duplicate"}`.
+/// * [`RiftShotResult`] - UTF-8 JSON `{"status":"appended","new_rows":N,"overlap_rows":M}`,
+///   `{"status":"duplicate"}`, or `{"status":"width_mismatch"}`.
 ///
 /// # Errors / Exceptions
 /// * Returns non-zero `code` (`NullPointer`, `InvalidArgument`) on invalid input.
@@ -145,6 +145,7 @@ pub unsafe extern "C" fn riftshot_scroll_session_push_frame(
                 "overlap_rows": overlap_rows,
             }),
             ScrollFrameStatus::Duplicate => serde_json::json!({ "status": "duplicate" }),
+            ScrollFrameStatus::WidthMismatch => serde_json::json!({ "status": "width_mismatch" }),
         };
         Ok(serde_json::to_vec(&payload)?)
     })

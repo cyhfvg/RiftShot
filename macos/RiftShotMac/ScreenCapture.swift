@@ -304,6 +304,40 @@ public enum MacScreenCapture {
         )
     }
 
+    /// Reads the current virtual-desktop geometry of `displayID` on the main actor.
+    ///
+    /// AppKit screen state is queried only on the main thread. Scrolling capture uses this to
+    /// detect a mid-session origin, size, or scale change before cropping the next frame.
+    ///
+    /// - Parameters:
+    ///   - displayID: Display whose current geometry should be read.
+    /// - Returns: Current `DisplayGeometryDTO`, or `nil` when the display is gone.
+    /// - Throws: Never.
+    /// - Example: `let live = await MacScreenCapture.currentGeometry(for: display.displayID)`
+    @MainActor
+    public static func currentGeometry(for displayID: CGDirectDisplayID) -> DisplayGeometryDTO? {
+        let screens = NSScreen.screens
+        guard
+            let primaryFrame = screens.first?.frame,
+            let screen = screens.first(where: { candidate in
+                guard let num = candidate.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+                    return false
+                }
+                return CGDirectDisplayID(num.uint32Value) == displayID
+            })
+        else {
+            return nil
+        }
+        let frame = screen.frame
+        return DisplayGeometryDTO(
+            origin_x: Double(frame.origin.x - primaryFrame.origin.x),
+            origin_y: Double(primaryFrame.maxY - frame.maxY),
+            width: Double(frame.width),
+            height: Double(frame.height),
+            scale_factor: max(1.0, Double(screen.backingScaleFactor))
+        )
+    }
+
     /// Captures a fresh live RGBA8 frame of the display identified by `reference`, excluding RiftShot's own windows.
     ///
     /// Used by scrolling capture loops so each scroll tick inspects newly rendered pixels on screen

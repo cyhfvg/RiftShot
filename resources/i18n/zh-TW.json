@@ -299,6 +299,8 @@
     "menu.launch_at_login": "開機自動啟動",
     "scroll.hud.finish": "完成 (Esc)",
     "scroll.hud.status": "捲動長截圖: {frames} · 完成 (Esc)",
+    "scroll.width_changed_title": "捲動長截圖已停止",
+    "scroll.width_changed_body": "擷取寬度發生了變化，捲動長截圖已停止。已保留目前截到的畫面。",
     "update.error.invalid_endpoint": "更新網址無效: {url}",
     "update.error.http_status": "更新伺服器傳回 HTTP {code}。",
     "update.error.missing_asset": "此版本沒有適用於本系統的下載。",

@@ -16,6 +16,8 @@ pub enum ScrollFrameStatus {
     },
     /// Frame was identical to the previous capture or the row cap was reached.
     Duplicate,
+    /// Frame width differed from the previous capture, so stitching cannot continue.
+    WidthMismatch,
 }
 
 /// Accumulates scroll frames into one tall image using incremental row strips.
@@ -120,7 +122,7 @@ impl ScrollStitchSession {
     /// * `frame` - New scroll frame.
     ///
     /// # Returns
-    /// * `ScrollFrameStatus` - Appended row counts or duplicate/limit detection.
+    /// * `ScrollFrameStatus` - Appended row counts, duplicate/limit detection, or a width mismatch.
     ///
     /// # Errors / Exceptions
     /// * None.
@@ -141,7 +143,7 @@ impl ScrollStitchSession {
         let row_bytes = frame.width() as usize * 4;
         if let Some(previous) = self.last_frame.as_ref() {
             if previous.width() != frame.width() {
-                return ScrollFrameStatus::Duplicate;
+                return ScrollFrameStatus::WidthMismatch;
             }
             if previous.height() == frame.height() && previous.as_bytes() == frame.as_bytes() {
                 return ScrollFrameStatus::Duplicate;
@@ -309,5 +311,20 @@ mod tests {
         assert_eq!(session.push_frame(third), ScrollFrameStatus::Duplicate);
         let out = session.render().expect("render");
         assert_eq!(out.height(), 10);
+    }
+
+    #[test]
+    fn width_mismatch_is_not_reported_as_duplicate() {
+        let mut session = ScrollStitchSession::new(0);
+        let first = RgbaImage::filled(4, 6, RgbaColor::rgb(10, 20, 30)).expect("first");
+        let wider = RgbaImage::filled(6, 6, RgbaColor::rgb(40, 50, 60)).expect("wider");
+        assert!(matches!(
+            session.push_frame(first),
+            ScrollFrameStatus::Appended { .. }
+        ));
+        assert_eq!(session.push_frame(wider), ScrollFrameStatus::WidthMismatch);
+        assert_eq!(session.frame_count(), 1);
+        let out = session.render().expect("render");
+        assert_eq!((out.width(), out.height()), (4, 6));
     }
 }
