@@ -313,7 +313,7 @@ extension EditorWindowController {
             }
             if extend {
                 applyExtendedSelection(tab: tab, hit: hit)
-            } else {
+            } else if !(hit.map { tab.selectedAnnotationID == $0 || tab.extraSelectedIDs.contains($0) } ?? false) {
                 tab.extraSelectedIDs.removeAll()
                 tab.selectedAnnotationID = hit
             }
@@ -482,6 +482,9 @@ extension EditorWindowController {
                 try tab.session.move(id: id, dx: Float(dx), dy: Float(dy))
             }
             if ids.count >= 2 || tab.beautifyConfig != nil {
+                if ids.count == 1 {
+                    _ = try? tab.session.patchDrag()
+                }
                 refreshRenderedImage()
                 return
             }
@@ -495,6 +498,8 @@ extension EditorWindowController {
                         rgba: patch.rgba
                     )
                     if applied {
+                        tab.cachedAnnotatedRGBA = nil
+                        tab.cachedCGImage = nil
                         syncCanvasSelection(tab: tab)
                     } else {
                         refreshRenderedImage()
@@ -795,7 +800,11 @@ extension EditorWindowController {
         } catch {
             NSAlert(error: error).runModal()
         }
-        syncCanvasSelection(tab: tab)
+        if tab.beautifyConfig != nil || !tab.extraSelectedIDs.isEmpty {
+            refreshRenderedImage()
+        } else {
+            syncCanvasSelection(tab: tab)
+        }
     }
 
     /// Returns a view-space dashed preview for the unselected annotation under `pt`.
@@ -979,6 +988,7 @@ extension EditorWindowController {
     ///
     /// The live scroll and zoom are stored first. Reloading the canvas restores those values,
     /// so a restyle does not jump the viewport back to an older saved position.
+    /// An unfinished stroke or drag stays active when the canvas geometry is unchanged.
     ///
     /// - Parameters: None.
     /// - Returns: None.
@@ -986,6 +996,6 @@ extension EditorWindowController {
     /// - Example: Called after every annotation mutation or undo/redo.
     func refreshRenderedImage() {
         saveCurrentTabScrollOrigin()
-        reloadActiveTabCanvas(reRender: true)
+        reloadActiveTabCanvas(reRender: true, resetTransientGesture: false)
     }
 }
