@@ -91,8 +91,10 @@ impl AnnotationSession {
 
     /// Returns the content revision identifier for the current session state.
     ///
-    /// Starts at `0`, advances on every mutation, and restores the saved snapshot's revision on
+    /// Starts at `0`, advances on every actual mutation, and restores the saved snapshot's revision on
     /// [`Self::undo`] / [`Self::redo`] so undoing back to a saved state returns the exact clean revision.
+    /// Later writes inside an open [`Self::begin_gesture`] group also advance the revision while
+    /// keeping one undo step, so a Copy or Save taken mid-drag does not hide later movement.
     ///
     /// # Arguments
     /// * `&self` - Session reference.
@@ -381,7 +383,9 @@ impl AnnotationSession {
     /// Replaces an annotation without pushing an undo snapshot when a gesture is already open.
     ///
     /// Use [`Self::begin_gesture`] before the first coalesced change and [`Self::end_gesture`]
-    /// after the burst so the whole style drag lands as one undo step.
+    /// after the burst so the whole style drag lands as one undo step. An identical replacement
+    /// is ignored and does not advance [`Self::revision`]. Later actual replacements inside the
+    /// open gesture still advance the revision.
     ///
     /// # Arguments
     /// * `&mut self` - Mutable editing session.
@@ -405,6 +409,9 @@ impl AnnotationSession {
         validate_annotation(&kind)?;
         self.sync_drag_preview();
         let idx = self.find_index(id)?;
+        if self.items[idx].kind == kind {
+            return Ok(());
+        }
         self.record_gesture_mutation();
         let (cw, ch) = (
             self.base_image.width() as i32,
@@ -525,8 +532,9 @@ impl AnnotationSession {
     /// Opens a pointer-drag undo group.
     ///
     /// The first nonzero [`Self::move_item`] or [`Self::resize_item`] inside the group records
-    /// one snapshot. Later changes in the same group do not. Calling this again starts a new
-    /// group so a missed [`Self::end_gesture`] cannot merge two drags.
+    /// one snapshot. Later actual changes in the same group keep that snapshot and still advance
+    /// [`Self::revision`]. Calling this again starts a new group so a missed [`Self::end_gesture`]
+    /// cannot merge two drags.
     ///
     /// # Arguments
     /// * `&mut self` - Mutable editing session.
@@ -582,6 +590,8 @@ impl AnnotationSession {
     }
 
     /// Resizes an annotation (or moves an endpoint for lines/arrows) using a [`ResizeHandle`], recording an undo point.
+    /// A zero delta, or a nonzero delta that clamping leaves unchanged, is ignored and does not
+    /// record history or advance [`Self::revision`].
     ///
     /// # Arguments
     /// * `&mut self` - Mutable editing session.
@@ -591,7 +601,7 @@ impl AnnotationSession {
     /// * `dy` - Vertical delta in pixels.
     ///
     /// # Returns
-    /// * `CoreResult<()>` - `Ok(())` when updated.
+    /// * `CoreResult<()>` - `Ok(())` when updated or when the resize leaves the annotation unchanged.
     ///
     /// # Errors / Exceptions
     /// * Returns [`CoreError::AnnotationNotFound`] if `id` does not exist.
@@ -627,23 +637,28 @@ impl AnnotationSession {
         if dx == 0.0 && dy == 0.0 {
             return Ok(());
         }
+        let mut next = self.items[idx].kind.clone();
+        if handle == ResizeHandle::Move {
+            translate_kind(&mut next, dx, dy);
+        } else {
+            resize_kind(&mut next, handle, dx, dy);
+            clamp_callout_tail_to_image(
+                &mut next,
+                handle,
+                self.base_image.width(),
+                self.base_image.height(),
+            );
+        }
+        if next == self.items[idx].kind {
+            return Ok(());
+        }
         let (cw, ch) = (
             self.base_image.width() as i32,
             self.base_image.height() as i32,
         );
         let old = composite::damage_bounds(&self.items[idx].kind, cw, ch);
         self.record_gesture_mutation();
-        if handle == ResizeHandle::Move {
-            translate_kind(&mut self.items[idx].kind, dx, dy);
-        } else {
-            resize_kind(&mut self.items[idx].kind, handle, dx, dy);
-            clamp_callout_tail_to_image(
-                &mut self.items[idx].kind,
-                handle,
-                self.base_image.width(),
-                self.base_image.height(),
-            );
-        }
+        self.items[idx].kind = next;
         let new_bounds = composite::damage_bounds(&self.items[idx].kind, cw, ch);
         self.repaint(composite::union_bounds(old, new_bounds));
         Ok(())
