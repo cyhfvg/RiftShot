@@ -199,11 +199,11 @@ fn open_stitch_dropdown(hwnd: HWND, field: DropdownField) {
         if let Some(idx) = chosen {
             match field {
                 DropdownField::Direction => {
-                    rt.ctrl.config_mut().direction = if idx == 1 {
+                    rt.ctrl.set_direction(if idx == 1 {
                         StitchDirection::Horizontal
                     } else {
                         StitchDirection::Vertical
-                    };
+                    });
                 }
                 DropdownField::Alignment => {
                     rt.ctrl.config_mut().alignment = match idx {
@@ -432,6 +432,10 @@ pub(super) fn execute_stitch_target(hwnd: HWND, target: StitchHitTarget) {
             }
         }
         StitchHitTarget::ToggleOverlap => {
+            let available = STITCHER.with(|slot| slot.borrow().ctrl.overlap_trim_available());
+            if !available {
+                return;
+            }
             STITCHER.with(|slot| {
                 slot.borrow_mut().ctrl.toggle_overlap_mode();
             });

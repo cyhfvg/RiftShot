@@ -311,6 +311,7 @@ impl ModernStitchGeometry {
     /// * `my` - Pointer Y in client coordinates.
     /// * `queue_len` - Number of items currently in the stitch queue.
     /// * `scroll_y` - Vertical scroll offset inside `queue_well`.
+    /// * `overlap_available` - When `false`, the overlap button is not a hit target.
     ///
     /// # Returns
     /// * `Option<StitchHitTarget>` - Hovered row, button, dropdown, or stepper zone, if any.
@@ -320,7 +321,7 @@ impl ModernStitchGeometry {
     ///
     /// # Examples
     /// ```ignore
-    /// let hit = geom.hit_test(mx, my, qlen, scroll_y);
+    /// let hit = geom.hit_test(mx, my, qlen, scroll_y, true);
     /// ```
     pub(super) fn hit_test(
         &self,
@@ -328,6 +329,7 @@ impl ModernStitchGeometry {
         my: i32,
         queue_len: usize,
         scroll_y: i32,
+        overlap_available: bool,
     ) -> Option<StitchHitTarget> {
         if self.queue_well.contains(mx, my) {
             let rel_y = my - self.queue_well.y + scroll_y;
@@ -374,6 +376,9 @@ impl ModernStitchGeometry {
             (self.btn_save, StitchHitTarget::Save),
         ];
         for (rc, tgt) in buttons {
+            if tgt == StitchHitTarget::ToggleOverlap && !overlap_available {
+                continue;
+            }
             if rc.contains(mx, my) {
                 return Some(tgt);
             }
