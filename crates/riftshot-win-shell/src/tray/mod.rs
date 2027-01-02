@@ -219,7 +219,7 @@ pub mod win32 {
         Shell_NotifyIconW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, IsWindow, MSG,
+        CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, IsWindow, MSG, PostMessageW,
         RegisterClassW, TranslateMessage, WM_APP, WM_KEYDOWN, WM_SYSKEYDOWN, WNDCLASSW,
     };
 
@@ -249,12 +249,14 @@ pub mod win32 {
 
     pub(super) const WM_TRAY_ICON: u32 = WM_APP + 1;
     pub(crate) const WM_SCROLL_CAPTURE_DONE: u32 = WM_APP + 2;
+    pub(super) const WM_RETRY_UPDATE_RELAUNCH: u32 = WM_APP + 3;
     pub(super) const ID_LANG_BASE: u16 = 1300;
 
     thread_local! {
         static TRAY_HWND: Cell<HWND> = const { Cell::new(ptr::null_mut()) };
         static REGISTERED_HOTKEYS: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
         static RELAUNCH_AFTER_UPDATE: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
+        static PENDING_UPDATE_RELAUNCH: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
     }
 
     /// Returns the live hidden tray coordinator window handle on the UI thread.
@@ -458,11 +460,17 @@ pub mod win32 {
 
     /// Requests a clean shutdown of the Windows tray shell and schedules relaunch of the updated `RiftShot.exe`.
     ///
+    /// Runs the Editor all-dirty preflight first when tabs changed after Update Now, including
+    /// in-progress inline text. Cancel or a failed save aborts without recording the relaunch
+    /// path or destroying the tray window. If an unsaved-edits dialog is already open, the
+    /// relaunch is deferred until that dialog closes so its nested message loop cannot swallow
+    /// the tray `WM_QUIT`.
+    ///
     /// # Arguments
     /// * `relaunch_exe` - Full path to the newly installed `RiftShot.exe` to spawn once hotkeys and tray icon are released.
     ///
     /// # Returns
-    /// * `()` - Records the relaunch path and destroys the hidden tray coordinator window to exit the main message pump cleanly.
+    /// * `()` - Records the relaunch path and destroys the hidden tray coordinator window to exit the main message pump cleanly. Leaves the process running when the preflight is cancelled or deferred.
     ///
     /// # Errors / Exceptions
     /// * None.
@@ -472,6 +480,18 @@ pub mod win32 {
     /// request_quit_for_update(target_exe);
     /// ```
     pub fn request_quit_for_update(relaunch_exe: std::path::PathBuf) {
+        if crate::dialogs::win32::is_confirm_open() || crate::editor::win32::is_dirty_close_active()
+        {
+            PENDING_UPDATE_RELAUNCH.with(|slot| {
+                *slot.borrow_mut() = Some(relaunch_exe);
+            });
+            return;
+        }
+        if crate::editor::win32::editor_changed_since_update_preflight()
+            && !crate::editor::win32::confirm_editor_quit_preflight()
+        {
+            return;
+        }
         RELAUNCH_AFTER_UPDATE.with(|slot| {
             *slot.borrow_mut() = Some(relaunch_exe);
         });
@@ -483,6 +503,55 @@ pub mod win32 {
                     DestroyWindow(hwnd);
                 }
             }
+        }
+    }
+
+    /// Posts a tray retry after a dirty-close prompt or Save dialog finishes.
+    ///
+    /// # Arguments
+    /// * None.
+    ///
+    /// # Returns
+    /// * `()` - Queues [`WM_RETRY_UPDATE_RELAUNCH`] on the live tray window when one exists.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// notify_confirm_closed();
+    /// ```
+    pub(crate) fn notify_confirm_closed() {
+        let hwnd = tray_owner_hwnd();
+        if hwnd.is_null() {
+            return;
+        }
+        // SAFETY: Posting to the live tray coordinator after the modal confirm loop ends.
+        unsafe {
+            if IsWindow(hwnd) != 0 {
+                PostMessageW(hwnd, WM_RETRY_UPDATE_RELAUNCH, 0, 0);
+            }
+        }
+    }
+
+    /// Retries a deferred updater relaunch after the unsaved-edits dialog has closed.
+    ///
+    /// # Arguments
+    /// * None.
+    ///
+    /// # Returns
+    /// * `()` - Calls [`request_quit_for_update`] with the stashed path, or does nothing when none is pending.
+    ///
+    /// # Errors / Exceptions
+    /// * None.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// retry_pending_update_relaunch();
+    /// ```
+    pub(super) fn retry_pending_update_relaunch() {
+        if let Some(relaunch_exe) = PENDING_UPDATE_RELAUNCH.with(|slot| slot.borrow_mut().take()) {
+            request_quit_for_update(relaunch_exe);
         }
     }
 
@@ -598,6 +667,12 @@ pub mod win32 {
         unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
         destroy_cached_icons();
         TRAY_HWND.with(|slot| slot.set(ptr::null_mut()));
+
+        if RELAUNCH_AFTER_UPDATE.with(|slot| slot.borrow().is_none()) {
+            if let Some(pending) = PENDING_UPDATE_RELAUNCH.with(|slot| slot.borrow_mut().take()) {
+                RELAUNCH_AFTER_UPDATE.with(|slot| *slot.borrow_mut() = Some(pending));
+            }
+        }
 
         if let Some(relaunch_exe) = RELAUNCH_AFTER_UPDATE.with(|slot| slot.borrow_mut().take()) {
             if let Err(err) = spawn_relaunched_gui(&relaunch_exe) {
