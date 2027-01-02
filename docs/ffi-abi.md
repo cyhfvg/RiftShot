@@ -67,7 +67,7 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 - `RiftShotResult riftshot_session_rotate_cw(RiftShotSessionHandle *handle)` — Undoably bakes annotations and rotates the session 90 degrees clockwise.
 - `RiftShotResult riftshot_session_flip_horizontal(RiftShotSessionHandle *handle)` — Undoably bakes annotations and mirrors the session horizontally.
 - `RiftShotResult riftshot_session_move(RiftShotSessionHandle *handle, uint64_t id, float dx, float dy)`
-- `RiftShotResult riftshot_session_begin_gesture(RiftShotSessionHandle *handle)` — Opens a pointer-drag or batch undo group. Mutations inside the group share one undo step.
+- `RiftShotResult riftshot_session_begin_gesture(RiftShotSessionHandle *handle)` — Opens a pointer-drag or batch undo group. Mutations inside the group share one undo step. Later actual writes in that group still advance the session revision.
 - `RiftShotResult riftshot_session_end_gesture(RiftShotSessionHandle *handle)` — Closes the undo group.
 - `RiftShotResult riftshot_session_resize(RiftShotSessionHandle *handle, uint64_t id, const char *handle_json, float dx, float dy)`
 - `RiftShotResult riftshot_session_reorder(RiftShotSessionHandle *handle, uint64_t id, const char *op_json)`
@@ -78,7 +78,7 @@ Swift wrapper: [`macos/RiftShotMac/CoreBridge.swift`](../macos/RiftShotMac/CoreB
 - `RiftShotResult riftshot_session_snapshot_json(const RiftShotSessionHandle *handle)`
 - `RiftShotResult riftshot_session_undo(RiftShotSessionHandle *handle)`
 - `RiftShotResult riftshot_session_redo(RiftShotSessionHandle *handle)`
-- `uint64_t riftshot_session_revision(const RiftShotSessionHandle *handle)` — Returns the monotonic session revision counter (`0` on initial state, incremented on content/geometry/transform mutations and restored on undo/redo) for exact dirty-state tracking.
+- `uint64_t riftshot_session_revision(const RiftShotSessionHandle *handle)` — Returns the monotonic session revision counter (`0` on initial state, incremented on every actual content/geometry/transform mutation, including later writes inside an open drag gesture, and restored on undo/redo) for exact dirty-state tracking.
 - `RiftShotImageResult riftshot_session_render_rgba(const RiftShotSessionHandle *handle)`
 - `RiftShotResult riftshot_session_begin_drag(RiftShotSessionHandle *handle, uint64_t id)` — Caches an underlay so later moves of `id` patch one annotation.
 - `RiftShotResult riftshot_session_patch_drag(RiftShotSessionHandle *handle, int32_t *out_x, int32_t *out_y, uint32_t *out_width, uint32_t *out_height)` — Tightly packed RGBA8 of the dirty rectangle. Width or height `0` means nothing visible changed.
