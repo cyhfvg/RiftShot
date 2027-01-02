@@ -6,6 +6,8 @@ mod beautify_actions;
 #[cfg(windows)]
 mod canvas_zoom;
 mod controller_ops;
+#[cfg(test)]
+mod copy_shortcut_tests;
 mod gesture;
 #[cfg(windows)]
 mod inline_text;
