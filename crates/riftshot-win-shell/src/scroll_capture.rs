@@ -215,6 +215,10 @@ pub fn start_scroll_capture() -> Result<()> {
     }
     SCROLL_STOP.store(false, Ordering::Relaxed);
 
+    // The overlay freezes the desktop before the user finishes the selection, so the
+    // coverage baseline must be the monitor layout from that same moment.
+    let initial_monitors = crate::screen::win32::enumerate_monitors().unwrap_or_default();
+
     let selection = match run_selection_overlay(WinOverlayAction::Edit) {
         Ok(Some(sel)) => sel,
         Ok(None) => {
@@ -252,7 +256,6 @@ pub fn start_scroll_capture() -> Result<()> {
     let px_height = (height.round().max(1.0) as u32).min(max_h);
     let center_x = left + i32::try_from(px_width / 2).unwrap_or(0);
     let center_y = top + i32::try_from(px_height / 2).unwrap_or(0);
-    let initial_monitors = crate::screen::win32::enumerate_monitors().unwrap_or_default();
 
     std::thread::spawn(move || {
         let mut session = ScrollStitchSession::new(0);
@@ -944,7 +947,18 @@ mod tests {
         assert!(super::region_coverage_preserved(
             1800, 0, 400, 400, &monitors, &monitors
         ));
-        let shrunk = [monitor(0, 0, 1920, 1080), monitor(1920, 200, 640, 880)];
+        // Width 640 still covers this region, which ends at x=2200. Width 200 ends at
+        // x=2120, so the strip from 2120 to 2200 is a real coverage loss.
+        let still_covered = [monitor(0, 0, 1920, 1080), monitor(1920, 200, 640, 880)];
+        assert!(super::region_coverage_preserved(
+            1800,
+            240,
+            400,
+            200,
+            &monitors,
+            &still_covered
+        ));
+        let shrunk = [monitor(0, 0, 1920, 1080), monitor(1920, 200, 200, 880)];
         assert!(!super::region_coverage_preserved(
             1800, 240, 400, 200, &monitors, &shrunk
         ));
